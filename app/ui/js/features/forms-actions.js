@@ -3,6 +3,7 @@ import { call } from '../host.js';
 import { S } from '../tools.js';
 import { button, dialog, emit, h, on, plural, safely, toast } from '../ui.js';
 import { fieldsOf, formPages } from './forms-kit.js';
+import { openWeb } from './marks/links.js';
 
 const KINDS = [['reset', 'Resets fields'], ['web', 'Opens an address'], ['go', 'Goes to a page'], ['print', 'Prints'], ['show', 'Shows or hides fields'], ['submit', 'Sends the form']];
 const STEPS = [['first', 'The first'], ['previous', 'The one before'], ['next', 'The next'], ['last', 'The last'], ['number', 'Page number']];
@@ -70,8 +71,7 @@ const DO = {
     else await S.doc.run('reset_form', {}, await redrawn());
   },
   async web(a) {
-    if (!(await sure('Open this address?', [h('p', {}, 'The button opens this in your web browser:'), h('p', { class: 'address' }, a.url)], 'Open'))) return false;
-    await call('open_web', { doc: S.doc.id, url: a.url });
+    return openWeb(a.url);
   },
   async go(a) {
     const [now, last] = [S.view.current ?? 0, S.doc.pages.length - 1];

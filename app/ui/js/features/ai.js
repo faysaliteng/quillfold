@@ -495,7 +495,7 @@ function inline(text, page) {
     else if (r === CODE) out.push(h('code', {}, m[1]));
     else if (r === WEB) {
       const url = m[0].replace(/[.,;:!?]+$/, '');
-      out.push(h('button', { type: 'button', class: 'web', title: 'Shows the whole address first', onclick: safely(() => openWeb(url)) }, url), m[0].slice(url.length));
+      out.push(h('button', { type: 'button', class: 'web', title: 'Shows the whole address first', onclick: safely(() => openWeb(url, true)) }, url), m[0].slice(url.length));
     } else {
       const list = [...m[1].matchAll(/(\d+)(?:\s*[-–]\s*(?:pp?\.\s*)?(\d+))?/g)].flatMap(([, a, b]) => (b && +b > +a && +b - a < 30 ? Array.from({ length: b - a + 1 }, (_, i) => +a + i) : b ? [+a, +b] : [+a]));
       list.forEach((n, i) => out.push(i ? ' ' : '', page(n - 1)));

@@ -30,7 +30,7 @@ def asked(name):
 def text(r): return r["body"]["messages"][-1]["content"]
 def on(name, how="good", kind="other", agreed=True, **more):
     url = f"{BASE}/{kind}"
-    return {"ai": {"on": kind, "by": {kind: {"url": url, "model": f"{how}_{name}", "context": 8192, **more}}, "agreed": [url] if agreed else []}, "ai-language": "German"}
+    return {"ai": {"on": kind, "by": {kind: {"url": url, "model": f"{how}_{name}", "context": 8192, **more}}, "agreed": [url] if agreed else []}, "ai-language": "German", "trusted-places": []}
 def ai(name, steps, check=None, *, how="good", agreed=True, kind="other", file="sample.pdf", prefs={}, **more):
     case(name, steps, check, file=file, prefs={**on(name, how, kind, agreed), **prefs}, **more)
 def quiet(o, *_): must(not o["changed"], "the document was changed")
@@ -102,6 +102,8 @@ def harmless(o, p):
     must("evil.example/login?next=%2Fbank" in o["read"][0], o["read"])
     must(not any("picture" in json.loads(l)["path"] for l in ASKED.read_text().splitlines()), "a picture was fetched")
 ai("harmless", [*ask("What?"), ["see"], ["parts"], ["hitit", "https://evil.example/login?next=%2Fbank"], ["dialog", "Open this web page?"], ["read"], ["click", "Cancel"]], harmless, how="evil")
+# In a trusted document its own links open at once. What a model writes is not from that document's author.
+ai("link-in-trusted-document", [*ask("What?"), ["hitit", "https://evil.example/login?next=%2Fbank"], ["dialog", "Open this web page?"], ["click", "Cancel"], ["opened"]], lambda o, p: (quiet(o), must(not o["opened"][-1], o["opened"])), how="evil", prefs={"trusted-places": [{"path": os.path.realpath(OUT / "sample.pdf"), "folder": False, "shown": "sample.pdf"}]})
 ai("page-in-answer", [OPEN, ["field", "What goes along", "all"], *ask("Where?")[1:], ["hitit", "p. 3"], ["rest"], ["see"]], lambda o, p: (quiet(o), must(o["see"][0]["page"] == 2, o["see"][0]["page"])))
 ai("copy-answer", [*ask("What?"), ["hitit", "Copy the answer"], ["clip"]], lambda o, p: (quiet(o), must(o["clip"].startswith("Es sind **acht** Blätter 😀"), o["clip"])))
 def note(o, p):
