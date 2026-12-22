@@ -91,7 +91,7 @@ async function pageOf(i, ...points) {
   const pv = S.view.mounted.get(S.doc.pages[i]);
   await pv.painted();
   const r = pv.el.getBoundingClientRect();
-  return points.map(([x, y]) => [r.left + x * S.view.scale, r.top + y * S.view.scale]);
+  return points.map(([x, y]) => S.view.placeOf(i, { x, y, w: 0, h: 0 })).map(({ x, y }) => [r.left + x * S.view.scale, r.top + y * S.view.scale]);
 }
 const pull = (a, b, held) => robot([['move', ...a, { held }], ['press', ...a, { held }],
   ...[0.02, 0.2, 0.4, 0.6, 0.8, 0.95, 1, 1].map((t) => ['move', a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, { held, button: 'held' }]), ['release', ...b, { held }]]);
@@ -137,6 +137,10 @@ const STEPS = {
     g.drawImage(m, 0, 0);
     o.clip = [m.width, m.height, ...[[0.5, 0.5], [0.02, 0.02]].map(([x, y]) => [...g.getImageData(m.width * x, m.height * y, 1, 1).data])];
   },
+  /** What the second pane shows. */
+  pane: async (o) => { await rest(); await sleep(150); const q = document.querySelector('.pane'); (o.pane ??= []).push(q && { name: q.querySelector('.pane-bar span').textContent, box: ['left', 'top', 'width', 'height'].map((k) => q.getBoundingClientRect()[k]), main: ['left', 'top', 'width', 'height'].map((k) => S.view.el.getBoundingClientRect()[k]), scroll: q.querySelector('.view').scrollTop, ink: [...q.querySelectorAll('.base')].some((c) => c.width > 10), text: q.querySelectorAll('.text span').length }); },
+  panepull: async (o, sel, by) => { const a = middle(document.querySelector(sel)); await pull(a, [a[0] + by[0], a[1] + by[1]]); await rest(); },
+  effect: async (o) => { (o.effect ??= []).push(getComputedStyle(document.querySelector('.view .page')).animationName); },
   slide: async (o, v) => { const el = document.querySelector('.zoom-slider'); el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); await rest(); },
   rows: async (o) => { await rest(); (o.rows ??= []).push(S.view.rows); },
   focusview: async () => { S.view.el.focus(); },
@@ -259,7 +263,7 @@ async function one(c, out) {
   if (document.querySelector('.glass')) press('loupe');
   if (localStorage.getItem('props-folded') === 'true') document.getElementById('props-handle').click();
   if (document.body.classList.contains('present')) await robot([['down', 'Escape'], ['up', 'Escape']]);
-  for (const k of ['layout', 'paper', 'theme', 'ruler', 'gridlines', 'signature', 'comment-colors', 'pen-width']) if (!(c.keep ?? []).includes(k)) prefs.set(k, undefined);
+  for (const k of ['effect', 'layout', 'paper', 'theme', 'ruler', 'gridlines', 'signature', 'comment-colors', 'pen-width']) if (!(c.keep ?? []).includes(k)) prefs.set(k, undefined);
   if (S.doc) await STEPS.sidepages();
   while (S.doc) {
     const { doc } = S;

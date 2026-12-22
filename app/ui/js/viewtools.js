@@ -3,7 +3,7 @@ import { fullScreen } from './host.js';
 import { addCommands } from './ribbon.js';
 import { S, hint, setTool, settle, tools } from './tools.js';
 import { $, button, clamp, emit, h, on, popupMenu, prefs, safely, toast } from './ui.js';
-import { picture } from './view.js';
+import { View, addSource, picture } from './view.js';
 
 // ---- Layout
 
@@ -74,7 +74,7 @@ function rulers() {
   if (!document.body.classList.contains('ruled') || !v?.tops) { across.remove(); down.remove(); return; }
   if (!across.isConnected) $('views').append(across, down);
   const i = v.current ?? 0;
-  const p = S.doc.pages[i];
+  const p = S.doc.pages[i] && v.size(i);
   if (!p || v.tops[i] == null) return;
   ruler(across, true, v.lefts[i] - v.el.scrollLeft, v.scale, p.w);
   ruler(down, false, v.tops[i] - v.el.scrollTop, v.scale, p.h);
@@ -95,8 +95,7 @@ function follow(e, move, done) {
   addEventListener('pointerup', stop);
   addEventListener('pointercancel', stop);
 }
-function grab(e) {
-  const { el } = S.view;
+function grab(e, { el } = S.view) {
   const from = [el.scrollLeft + e.clientX, el.scrollTop + e.clientY];
   document.body.classList.add('grabbing');
   follow(e, (m) => { [el.scrollLeft, el.scrollTop] = [from[0] - m.clientX, from[1] - m.clientY]; }, () => document.body.classList.remove('grabbing'));
@@ -139,8 +138,9 @@ tools.marquee = {
   bar: () => hint('Draw a frame around what you want to see large.'),
   press: frame((pv, r) => {
     const { view } = pv;
-    view.zoomTo(Math.min(view.el.clientWidth / r.w, view.el.clientHeight / r.h) * 0.95);
     const i = pv.i;
+    r = view.placeOf(i, r);
+    view.zoomTo(Math.min(view.el.clientWidth / r.w, view.el.clientHeight / r.h) * 0.95);
     view.el.scrollLeft = view.lefts[i] + (r.x + r.w / 2) * view.scale - view.el.clientWidth / 2;
     view.el.scrollTop = view.tops[i] + (r.y + r.h / 2) * view.scale - view.el.clientHeight / 2;
   }),
@@ -179,10 +179,19 @@ function peer(e) {
   if (glass.width !== w) [glass.width, glass.height] = [w, hh];
   const g = glass.getContext('2d');
   const scale = pv.view.scale * GLASS.times * k;
-  const from = [at.x * scale - w / 2, at.y * scale - hh / 2];
+  const { turned } = pv.view;
+  const [cw, ch] = turned % 2 ? [hh, w] : [w, hh];
+  const from = [at.x * scale - cw / 2, at.y * scale - ch / 2].map(Math.round);
   g.fillStyle = '#888';
   g.fillRect(0, 0, w, hh);
-  g.drawImage(pv.base, -from[0], -from[1], pv.page.w * scale, pv.page.h * scale);
+  const draw = (img, x, y, ...size) => {
+    g.save();
+    g.translate(w / 2, hh / 2);
+    g.rotate((turned * Math.PI) / 2);
+    g.drawImage(img, x - cw / 2, y - ch / 2, ...size);
+    g.restore();
+  };
+  draw(pv.base, -from[0], -from[1], pv.page.w * scale, pv.page.h * scale);
   const [x, y] = [e.clientX + 24, e.clientY + 24];
   glass.style.left = `${x + GLASS.w > innerWidth ? e.clientX - 24 - GLASS.w : x}px`;
   glass.style.top = `${y + GLASS.h > innerHeight ? e.clientY - 24 - GLASS.h : y}px`;
@@ -191,8 +200,8 @@ function peer(e) {
   const { ver } = pv.page;
   crisp = setTimeout(async () => {
     const mine = crisp;
-    const img = await picture(pv.view.doc, pv.i, scale, [...from.map(Math.round), w, hh]).catch(() => null);
-    if (img && mine === crisp && ver === pv.page.ver) g.drawImage(await createImageBitmap(img), 0, 0);
+    const img = await picture(pv.view.doc, pv.i, scale, [...from, cw, ch].map(Math.round)).catch(() => null);
+    if (img && mine === crisp && ver === pv.page.ver) draw(await createImageBitmap(img), 0, 0);
   }, 90);
 }
 function setGlass(yes) {
@@ -227,7 +236,48 @@ function glide(yes) {
   emit('view');
 }
 
+// ---- Two places at once: a second pane that only shows, next to the one that is worked in
+
+const SPLITS = [['', 'Not split'], ['side', 'Side by side'], ['stack', 'One above the other']];
+/** What the second pane shows: how it lies, and a document, or null for the one in front. */
+let split = null;
+let second = null;
+const pane = h('div', { class: 'pane', 'aria-label': 'Second view' });
+const divider = h('div', { class: 'divider', onpointerdown: (e) => {
+  const r = $('views').getBoundingClientRect();
+  follow(e, (m) => $('views').style.setProperty('--at', `${clamp(100 * (split.lies === 'side' ? (m.clientX - r.left) / r.width : (m.clientY - r.top) / r.height), 15, 85)}%`));
+} });
+function splitView(lies, doc = null) {
+  split = lies ? { lies, doc } : null;
+  showSplit();
+  emit('view');
+}
+function showSplit() {
+  const doc = split?.doc ?? S.doc;
+  if (!S.doc || (split?.doc && !S.docs.includes(split.doc))) split = null;
+  $('views').dataset.split = split?.lies ?? '';
+  if (!split) { pane.remove(); divider.remove(); second = null; return; }
+  if (second?.doc !== doc) {
+    second = new View(doc, true);
+    pane.replaceChildren(second.el, h('div', { class: 'pane-bar' }, h('span', {}, doc.info.name),
+      button({ icon: 'minus', label: 'Zoom the second view out', onclick: () => second.zoomTo(second.scale / 1.25) }), button({ icon: 'plus', label: 'Zoom the second view in', onclick: () => second.zoomTo(second.scale * 1.25) }),
+      button({ icon: 'close', label: 'Close the second view', onclick: () => splitView('') })));
+    const { el } = second;
+    el.addEventListener('pointerdown', (e) => { if (!e.button && e.target.closest('.page')) grab(e, { el }); });
+  }
+  $('views').append(pane, divider);
+}
+addSource(() => second?.nextPicture());
+for (const name of ['active', 'tool']) on(name, showSplit);
+on('changed', (doc) => { if (second?.doc === doc && second.tops) second.layout(); });
+const splitMenu = (el) => popupMenu(el, [
+  ...SPLITS.map(([v, text]) => ({ text: `${(split?.lies ?? '') === v && !split?.doc ? '✓ ' : '    '}${text}`, run: () => splitView(v) })),
+  ...S.docs.filter((d) => d !== S.doc).flatMap((d, i) => [!i && null, { text: `${split?.doc === d ? '✓ ' : '    '}Beside ${d.info.name}`, run: () => splitView('side', d) }]).filter((x) => x !== false),
+]);
+
 // ---- Full screen
+
+const EFFECTS = [['', 'None'], ['fade', 'Fade'], ['slide', 'Slide'], ['rise', 'Rise'], ['grow', 'Grow']];
 
 let before = null;
 async function present(yes) {
@@ -237,6 +287,7 @@ async function present(yes) {
     if (S.tool !== 'select') await setTool('select');
     before = { view: v, spread: v.spread, paged: v.paged, fit: v.fit, scale: v.scale };
     document.body.classList.add('present');
+    document.body.dataset.effect = prefs.get('effect', '');
     v.arrange({ spread: 'one', paged: true });
     await fullScreen(true);
     v.applyFit('page');
@@ -278,6 +329,8 @@ export const VIEW_COMMANDS = {
   loupe: () => setGlass(!magnify),
   autoscroll: () => glide(!gliding),
   present: () => present(true),
+  'view-left': () => { S.view.turnView(-1); emit('view'); },
+  'view-right': () => { S.view.turnView(1); emit('view'); },
 };
 addCommands({
   ...Object.fromEntries(Object.entries(LAYOUTS).map(([id, [, face]]) => [id, face])),
@@ -287,6 +340,10 @@ addCommands({
   gridlines: { icon: 'gridlines', label: 'Grid', title: `Lays a grid of ${metric ? '1 centimetre' : 'half an inch'} over the pages on screen`, on: () => prefs.get('gridlines', false) },
   loupe: { icon: 'loupe', label: 'Magnifier', title: 'Shows what is under the pointer larger', on: () => magnify },
   autoscroll: { icon: 'autoscroll', label: 'Auto scroll', title: 'Scrolls slowly by itself. Click again to stop.', on: () => !!gliding },
+  'view-left': { icon: 'left', label: 'Turn view left', title: 'Turns what you see. The file stays as it is.', on: () => S.view?.turned === 3 },
+  'view-right': { icon: 'right', label: 'Turn view right', title: 'Turns what you see. The file stays as it is.', on: () => S.view?.turned === 1 },
+  split: { icon: 'split-view', label: 'Split view', title: 'Shows two places of a document, or two documents, at once', on: () => !!split, menu: splitMenu },
+  effect: { icon: 'effect', label: 'Page change', title: 'How pages change in full screen', menu: choice('effect', EFFECTS) },
   present: { icon: 'present', label: 'Full screen', title: 'Shows one page after the other on the whole screen' },
 });
 document.body.style.setProperty('--grid', metric ? '28.3465px' : '36px');

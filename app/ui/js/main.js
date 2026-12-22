@@ -21,7 +21,7 @@ import { S, redecorate, refreshBar, separator, setTool, settle, tools } from './
 import { $, APP, CANCELLED, ask, button, clamp, dialog, emit, fileName, h, icon, isMac, mod, on, popupMenu, prefs, report, safely, toast } from './ui.js';
 import { FULL_SIZE, View, addSource } from './view.js';
 
-const docs = [];
+const docs = S.docs;
 const RECENT = 8;
 
 // ---- Opening, saving, closing
@@ -414,7 +414,7 @@ document.addEventListener('pointerdown', (e) => {
   const page = e.target.closest?.('.page');
   if (!page || e.button || !S.view) return;
   const pv = [...S.view.mounted.values()].find((p) => p.el === page);
-  if (!e.target.closest('.box, .field-input')) tools[S.tool].press?.(pv, e, pv.toPoint(e.clientX, e.clientY));
+  if (pv && !e.target.closest('.box, .field-input')) tools[S.tool].press?.(pv, e, pv.toPoint(e.clientX, e.clientY));
 });
 
 addSource(() => (S.view && S.tool !== 'pages' ? S.view.nextPicture() : null));
