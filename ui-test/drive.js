@@ -243,6 +243,14 @@ const STEPS = {
     S.view.el.style.translate = '';
   },
   aside: async (o) => { await rest(); (o.aside ??= []).push(document.querySelector('.inspector')?.innerText ?? ''); },
+  /** What was typed before and is offered in the field that is in use. */
+  earlier: async (o) => { await rest(); (o.earlier ??= []).push([...(document.activeElement.list?.options ?? [])].map((x) => x.value)); },
+  /** The colour of the page at a field, and whether the field has a frame that says it is wanted. */
+  fieldlook: async (o, name) => { await rest(); await S.view.mounted.get(S.doc.pages[0]).painted(); const el = await until(`the field ${name}`, () => [...document.querySelectorAll('.form .field-input')].find((e) => e.field?.name === name)); const pv = S.view.mounted.get(S.doc.pages[0]); const k = pv.base.width / pv.page.w; const f = el.field.rect; (o.fieldlook ??= []).push({ back: [...pv.base.getContext('2d').getImageData(Math.round((f.x + f.w - 6) * k), Math.round((f.y + f.h / 2) * k), 1, 1).data].slice(0, 3), frame: getComputedStyle(el).outlineStyle, over: el.matches(':hover'), kind: el.className }); },
+  /** The picture of a part of a page, to see whether it changed. */
+  patch: async (o, i, [x, y, w, hh]) => { await rest(); const pv = S.view.mounted.get(S.doc.pages[i]); await pv.painted(); const k = pv.base.width / pv.page.w; let sum = 0; for (const v of pv.base.getContext('2d').getImageData(Math.round(x * k), Math.round(y * k), Math.round(w * k), Math.round(hh * k)).data) sum = (sum * 31 + v) >>> 0; (o.patch ??= []).push(sum); },
+  until_bar: async (o, text) => { await until(`the setup to say “${text}”`, () => document.querySelector('.setup-bar')?.innerText.includes(text)); await rest(); },
+  gone: async (o, sel) => { await rest(); if (document.querySelector(sel)) throw new Error(`${sel} is still there`); },
   units: async (o) => { await rest(); (o.units ??= []).push([...document.querySelectorAll('.units li')].map((l) => l.innerText.replace(/\s+/g, ' ').trim())); },
   /** The one thing that a small window asks for. */
   setone: async (o, value) => { put((await until('a window', top)).querySelector('input, select, textarea'), value); },

@@ -81,7 +81,7 @@ def said(text): return lambda o, p: must(text in o["toast"], o["toast"])
 
 # ---- Making fields
 
-NAMES = dict(text="Text", check="Box", radio="Group", combo="Choice", list="List", date="Date", signature="Signature", button="Button", picture="Picture")
+NAMES = dict(text="Text", check="Box", radio="Group", combo="Choice", list="List", date="Date", signature="Signature", button="Button", picture="Picture", barcode="Barcode")
 def draw(kind, x=100, y=100, w=150, h=24, page=0):
     if kind in ("check", "radio"): w = h = 18
     return [["press", f"field-{kind}"], ["drag", page, [x, y], [x + w, y + h], ["Alt"]]]
@@ -93,7 +93,7 @@ def is_(what, want): return lambda p: eq(what(p), want)
 def on(name, bit, want=True): return lambda p: eq(flag(p, name, bit), want)
 def look(name, key): return lambda p: field(p, name)[key]
 
-TYPES = dict(text="/Tx", check="/Btn", radio="/Btn", combo="/Ch", list="/Ch", date="/Tx", signature="/Sig", button="/Btn", picture="/Btn")
+TYPES = dict(text="/Tx", check="/Btn", radio="/Btn", combo="/Ch", list="/Ch", date="/Tx", signature="/Sig", button="/Btn", picture="/Btn", barcode="/Tx")
 for kind, name in NAMES.items():
     def drawn(p, kind=kind, name=name):
         a = field(p, name); eq(str(up(a, "/FT")), TYPES[kind]); must("/AP" in a, "no appearance")
@@ -102,9 +102,10 @@ for kind, name in NAMES.items():
     made(kind, "drawn", [], drawn)
     made(kind, "tooltip", [("tip", "Tell us – ষ")], is_(lambda p, n=name: str(up(field(p, n), "/TU")), "Tell us – ষ"))
     made(kind, "tooltip taken out", [("tip", "x"), ("tip", "")], lambda p, n=name: must(not up(field(p, n), "/TU"), "still there"))
-    made(kind, "read-only", [("readonly", True)], on(name, 0))
-    made(kind, "read-only off", [("readonly", True), ("readonly", False)], on(name, 0, False))
-    if kind not in ("button", "picture"):
+    if kind != "barcode":
+        made(kind, "read-only", [("readonly", True)], on(name, 0))
+        made(kind, "read-only off", [("readonly", True), ("readonly", False)], on(name, 0, False))
+    if kind not in ("button", "picture", "barcode"):
         made(kind, "required", [("required", True)], on(name, 1))
         made(kind, "required off", [("required", True), ("required", False)], on(name, 1, False))
     made(kind, "background", [("fill-on", True), ("fill", "#ffff00")], lambda p, n=name: must(ink(p, place(p, n), (255, 255, 0)) > 300, "no colour"))
@@ -114,8 +115,14 @@ for kind, name in NAMES.items():
     for v in (0, 1, 12): made(kind, f"frame width {v}", [("width", 5), ("width", v)], lambda p, n=name, v=v: eq(float(field(p, n)["/BS"]["/W"]), v))
     made(kind, "frame width 13", [("width", 13)], is_(lambda p, n=name: float(field(p, n)["/BS"]["/W"]), 1), toast="from 0 to 12")
     made(kind, "frame width -1", [("width", -1)], is_(lambda p, n=name: float(field(p, n)["/BS"]["/W"]), 1), toast="from 0 to 12")
-    made(kind, "dashed", [("dashed", True)], is_(lambda p, n=name: str(field(p, n)["/BS"]["/S"]), "/D"))
-    made(kind, "dashed off", [("dashed", True), ("dashed", False)], is_(lambda p, n=name: str(field(p, n)["/BS"]["/S"]), "/S"))
+    for v, sign in dict(dashed="/D", raised="/B", sunken="/I", underline="/U").items(): made(kind, f"frame {v}", [("line", v)], is_(lambda p, n=name: str(field(p, n)["/BS"]["/S"]), sign))
+    made(kind, "frame plain again", [("line", "dashed"), ("line", "solid")], is_(lambda p, n=name: str(field(p, n)["/BS"]["/S"]), "/S"))
+    for v, bits in dict(hidden=6, screen=0, print=36, visible=4).items():
+        def seen(p, name=name, bits=bits):
+            a = [x.get_object() for x in reader(p).pages[0]["/Annots"] if title(x.get_object()) == name][0]; eq(int(a.get("/F", 0)) & 38, bits)
+        made(kind, f"seen {v}", [("seen", "screen" if v != "screen" else "hidden"), ("seen", v)], seen)
+    for v in (90, 180, 270): made(kind, f"turned {v}", [("turn", str(v))], is_(lambda p, n=name: int(field(p, n)["/MK"]["/R"]), v))
+    if kind != "radio": case(f"{kind} locked", draw(kind) + [["setting", "locked", True], ["pullfield", name, None, [50, 30], ["Alt"]]], lambda o, p, n=name: (eq(int(field(p, n)["/F"]) & 128, 128), eq(place(p, n)[:2], [100, 100])), file=PAPER, changes=99, toast="locked")
 WRITTEN = dict(text=("Text", "value", "Words"), date=("Date", "value", "2026-03-09"), combo=("Choice", "value", "First choice"), list=("List", "value", "First choice"), button=("Button", "caption", "Words"))
 for kind, (name, id, v) in WRITTEN.items():
     for f, short in (("Helvetica", "Helv"), ("Times", "TiRo"), ("Courier", "Cour")):
@@ -180,6 +187,21 @@ for f, v in {"dd/mm/yyyy": "09/03/2026", "mm/dd/yyyy": "03/09/2026", "dd.mm.yyyy
     made("text", f"date {f.replace('/', ' ')}", [("format", "date"), ("pattern", "yyyy-mm-dd"), ("pattern", f), ("value", "2026-03-09")], shows(v, f'AFDate_FormatEx("{f}");'))
 made("text", "date that is none", [("format", "date"), ("value", "31/02/2026")], lambda p: must(not value(p, "Text"), "taken"), toast="takes a date")
 
+def typed_(kind, key=None): return lambda p: must(script(p, "Text", key or "/K") == kind, script(p, "Text", key or "/K"))
+for v, want in {"50%": "0.5", "0.125": "0.125"}.items(): made("text", f"percentage {v.replace('%', ' in hundred')}", [("format", "percent"), ("decimals", 1), ("value", v)], lambda p, want=want: (eq(value(p, "Text"), want), shows({"0.5": "50.0%", "0.125": "12.5%"}[want], "AFPercent_Format(1, 0);")(p)))
+for f, js, v in (("HH:MM", "AFTime_Format(0);", "14:05"), ("h:MM tt", "AFTime_Format(1);", "2:05 pm"), ("HH:MM:ss", "AFTime_Format(2);", "14:05:00")): made("text", f"time {f.replace(':', ' ')}", [("format", "time"), ("pattern", f), ("value", "14:05")], shows(v, js))
+made("text", "time that is none", [("format", "time"), ("value", "25:00")], lambda p: must(not value(p, "Text"), "taken"), toast="takes a time")
+for i, (w, v, want) in enumerate((("zip", "12345", "12345"), ("zip4", "123456789", "12345-6789"), ("phone", "2025550123", "(202) 555-0123"), ("ssn", "000000000", "000-00-0000"))): made("text", f"US number {w}", [("format", "special"), ("what", "zip4" if w == "zip" else "zip"), ("what", w), ("value", v)], shows(want, f"AFSpecial_Format({i});"))
+made("text", "own pattern", [("format", "mask"), ("mask", "AA-99"), ("value", "xy-12")], lambda p: (eq(value(p, "Text"), "xy-12"), eq(script(p, "Text", "/K"), 'AFSpecial_KeystrokeEx("AA-99");')))
+made("text", "own pattern that does not fit", [("format", "mask"), ("mask", "AA-99"), ("value", "12-xy")], lambda p: must(not value(p, "Text"), "taken"), toast="AA-99")
+made("text", "own date pattern", [("format", "date"), ("pattern-own", "d.m.yyyy"), ("value", "2026-03-09")], shows("9.3.2026", 'AFDate_FormatEx("d.m.yyyy");'))
+made("text", "below zero in brackets", [NUM, ("below", "2"), ("value", "-5")], shows("(5.00)", 'AFNumber_Format(2, 0, 2, 0, "", true);'))
+made("text", "below zero in red", [NUM, ("below", "1"), ("size", 14), ("value", "-5")], lambda p: (shows("5.00")(p), must(ink(p, BOX, (255, 0, 0)) > 15, "not red")))
+RANGE = [NUM, ("least", 1), ("most", 10)]
+made("text", "allowed range", RANGE + [("value", "7")], lambda p: (eq(value(p, "Text"), "7"), eq(script(p, "Text", "/V"), "AFRange_Validate(true, 1, true, 10);")))
+made("text", "outside of the range", RANGE + [("value", "11")], lambda p: must(not value(p, "Text"), "taken"), toast="from 1 to 10")
+made("text", "range off again", RANGE + [("least", ""), ("most", ""), ("value", "11")], lambda p: (eq(value(p, "Text"), "11"), must("/V" not in field(p, "Text")["/AA"], "still there")))
+
 # ---- Choices
 def options(p, n): return [str(x) if not isinstance(x, list) else [str(y) for y in x] for x in up(field(p, n), "/Opt")]
 for kind in ("combo", "list"):
@@ -201,6 +223,10 @@ made("button", "does nothing", [("action", "none")], lambda p: must("/A" not in 
 made("button", "resets", [("action", "none"), ("action", "reset")], is_(lambda p: str(field(p, "Button")["/A"]["/S"]), "/ResetForm"))
 for u in ("https://example.org/a?b=1", "http://example.org", "mailto:someone@example.org"): made("button", f"opens {re.sub('[:/?]+', ' ', u)}", [("action", "web"), ("url", u)], lambda p, u=u: eq((str(field(p, "Button")["/A"]["/S"]), str(field(p, "Button")["/A"]["/URI"])), ("/URI", u)))
 for u in ("javascript:alert(1)", "file:///etc/hosts"): made("button", f"opens {u.split(':')[0]}", [("action", "web"), ("url", u)], lambda p: eq(str(field(p, "Button")["/A"]["/URI"]), "https://example.com"), toast=".")
+made("button", "opens a page", [("action", "go"), ("act-to", "number"), ("act-page", 3)], lambda p: (eq(str(field(p, "Button")["/A"]["/S"]), "/GoTo"), eq(field(p, "Button")["/A"]["/D"][0].idnum, reader(p).pages[2].indirect_reference.idnum)))
+made("button", "opens the next page", [("action", "go")], lambda p: eq((str(field(p, "Button")["/A"]["/S"]), str(field(p, "Button")["/A"]["/N"])), ("/Named", "/NextPage")))
+made("button", "prints", [("action", "print")], lambda p: eq((str(field(p, "Button")["/A"]["/S"]), str(field(p, "Button")["/A"]["/N"])), ("/Named", "/Print")))
+for f, bits in dict(fdf=0, xfdf=32, html=4, pdf=256).items(): made("button", f"sends {f}", [("action", "submit"), ("url", "https://example.com/in"), ("act-format", f)], lambda p, bits=bits: (eq(str(field(p, "Button")["/A"]["/S"]), "/SubmitForm"), eq(str(field(p, "Button")["/A"]["/F"]["/F"]), "https://example.com/in"), eq(int(field(p, "Button")["/A"].get("/Flags", 0)) & 292, bits)))
 PIC = draw("picture", h=60)
 def blue(p, box=(100, 100, 150, 60)): return ink(p, box, (0, 0, 220))
 case("picture chosen", PIC + [["hitit", ".inspector >> Choose picture…"], ["type", str(OUT / "blue.png")]], lambda o, p: must(blue(p) > 5000, blue(p)), file=PAPER, changes=9)
@@ -227,11 +253,30 @@ sum_("largest", [("calc", "max"), *picks("A", "B")], "10", simple("MAX", "A", "B
 sum_("difference", [("calc", "difference"), ("calc-first", "A"), *picks("B", "C")], "3.5")
 sum_("without one again", [("calc", "sum"), *picks("A", "B"), ("calc B", False)], "10", simple("SUM", "A"))
 sum_("nothing again", [("calc", "sum"), *picks("A"), ("calc", "none")], "10")
+sum_("formula", [("calc", "formula"), ("formula", "round((A + B) * C / 3, 1)")], "11.7")
+sum_("formula that is wrong", [("calc", "formula"), ("formula", "A + * B")], None, toast=".")
+sum_("formula with an unknown field", [("calc", "formula"), ("formula", "A + Nobody")], None, toast="Nobody")
 def refill(o, p): eq([value(p, n) for n in ("sum", "minus", "twice")], ["1012.5", "987.5", "2025"]); must("1,012.50" in words(p), words(p))
 SUMS = ABC + [add(new("text", "sum", 250, 300, format=NUMBER, calc=dict(op="sum", of=["A", "B", "C"])), new("text", "minus", 250, 330, calc=dict(op="difference", of=["A", "B", "C"]))), add(new("text", "twice", 250, 360, calc=dict(op="sum", of=["sum", "sum"])))]
 case("calculate while filling", [["fill", "A", "1,000"], ["fill", "B", "10"]], refill, file=PAPER, before=SUMS, changes=9)
 case("calculate in a circle", [["press", "form-fields"], ["pickfield", "sum"], ["setting", "calc twice", True]], lambda o, p: must(not o["changed"], "taken"), file=PAPER, before=SUMS, toast=".")
 case("calculate typed over", [["fill", "sum", "1"]], lambda o, p: eq(value(p, "sum") if o["changed"] else "16.5", "16.5"), file=PAPER, before=SUMS)
+
+# ---- Barcodes. What they say is read by another decoder in the tests of the engine.
+def holds(p, name="Barcode"): b = field(p, name)["/QuillfoldBarcode"]; return b
+for code, text in dict(qr="Größe – ষ", pdf417="Any text", datamatrix="Any text", code128="ABC-123", code39="ABC 123", ean13="400638133393").items():
+    def bars(p, code=code):
+        eq(str(holds(p)["/Code"]).strip("/").lower(), code); eq("/PMD" in field(p, "Barcode"), code in ("qr", "pdf417", "datamatrix")); must(ink(p, (100, 100, 200, 120), (0, 0, 0)) > 400, "no bars")
+    case(f"barcode {code}", draw("barcode", w=200, h=120) + [["setting", "bar-text", "123456789012"], ["setting", "bar-code", code], ["setting", "bar-text", text]], lambda o, p, bars=bars: bars(p), file=PAPER, changes=9)
+case("barcode that cannot hold it", draw("barcode", w=200, h=120) + [["setting", "bar-code", "code39"], ["aside"]], lambda o, p: must("cannot hold" in o["aside"][0], o["aside"]), file=PAPER, changes=9)
+FOLLOW = ABC + draw("barcode", w=120, h=120) + [["setting", "bar-from", "fields"], ["setting", "bar A", True], ["setting", "bar B", True], ["setting", "bar-layout", "named"], ["key", "Escape"], ["press", "select"]]
+def follows(o, p):
+    a, b = o["patch"]; must(a != b, "the barcode did not change")
+    eq([str(x) for x in holds(p)["/Of"]], ["A", "B"])
+case("barcode follows the fields", [["patch", 0, [100, 100, 120, 120]], ["fill", "A", "77"], ["patch", 0, [100, 100, 120, 120]]], follows, file=PAPER, before=FOLLOW, changes=9)
+case("barcode on the page", [["press", "barcode"], ["panel", "Text of the barcode", "https://example.org"], ["drag", 0, [100, 100], [220, 220]]], lambda o, p: (eq(fields(p), []), must(ink(p, (100, 100, 120, 120), (0, 0, 0)) > 3000, "no bars")), file=PAPER)
+case("barcode on a turned page", [["press", "barcode"], ["panel", "Kind of barcode", "code128"], ["panel", "Text of the barcode", "ABC"], ["drag", 3, [100, 100], [300, 160]], ["panel", "Kind of barcode", "qr"]], lambda o, p: must(ink(p, (100, 100, 200, 60), (0, 0, 0), 3) > 2000, "no bars"), file=PAPER)
+case("barcode without a text", [["press", "barcode"], ["panel", "Text of the barcode", ""], ["drag", 0, [100, 100], [220, 220]]], lambda o, p: must(not o["changed"], "changed"), file=PAPER, toast="text of the barcode")
 
 # ---- Placing
 ONE = [add(new("text", "a", 100, 100), new("check", "c", 300, 300, 20, 20)), ["press", "form-fields"], ["pickfield", "a"]]
@@ -260,6 +305,7 @@ case("field put into the selection and out", [["pickfield", "c", ["Shift"]], ["p
 for v, want, t in (("x.y", "x.y", None), ("বাংলা", "বাংলা", None), ("", "a", "."), ("c", "a", "."), (".x", "a", ".")):
     case(f"field named {v or 'nothing'}", [["setting", "name", v]], (lambda o, p, want=want: eq(names(p)[0], want)) if t is None else (lambda o, p: must(not o["changed"], "taken")), toast=t, **more)
 case("field on a turned page", draw("text", 200, 200, page=3) + [["setting", "value", "Turned"]], lambda o, p: (eq(int(field(p, "Text")["/MK"]["/R"]), 90), must(ink(p, (202, 202, 146, 20), (0, 0, 0), 3) > 30, "not drawn upright")), file=PAPER, changes=9)
+case("field drawn and moved at once", draw("text") + [["pullfield", "Text", None, [50, 30], ["Alt"]]], lambda o, p: eq(place(p, "Text")[:2], [150, 130]), file=PAPER, changes=2)
 case("field in line with another", [["pullfield", "c", None, [0, -201]]], lambda o, p: eq(place(p, "c")[1], 100.0), **more)
 
 THREE = [add(new("text", "a", 50, 100, 100, 20), new("text", "b", 200, 130, 60, 30), new("text", "c", 400, 200, 80, 50)), ["press", "form-fields"], ["rest"], ["key", "a", ["Mod"]]]
@@ -269,7 +315,7 @@ for how, want in {
     "Same width": [(50, 100, 100, 20), (200, 130, 100, 30), (400, 200, 100, 50)], "Same height": [(50, 100, 100, 20), (200, 130, 60, 20), (400, 200, 80, 20)], "Same size": [(50, 100, 100, 20), (200, 130, 100, 20), (400, 200, 100, 20)],
     "Spread evenly across": [(50, 100, 100, 20), (245, 130, 60, 30), (400, 200, 80, 50)], "Spread evenly down": [(50, 100, 100, 20), (200, 145, 60, 30), (400, 200, 80, 50)], "Centre on the page": [(82.5, 100, 100, 20), (232.5, 130, 60, 30), (432.5, 200, 80, 50)],
 }.items(): case(f"fields {how}", [["hitit", ".inspector >> Align"], ["hitit", f".menu >> {how}"]], lambda o, p, want=want: eq([tuple(place(p, n)) for n in "abc"], [tuple(map(float, w)) for w in want]), file=PAPER, before=THREE)
-for id, v, get in (("required", True, lambda p, n: flag(p, n, 1)), ("size", 9, lambda p, n: " 9 Tf" in str(up(field(p, n), "/DA"))), ("dashed", True, lambda p, n: field(p, n)["/BS"]["/S"] == "/D"), ("align", "2", lambda p, n: up(field(p, n), "/Q") == 2)):
+for id, v, get in (("required", True, lambda p, n: flag(p, n, 1)), ("size", 9, lambda p, n: " 9 Tf" in str(up(field(p, n), "/DA"))), ("line", "dashed", lambda p, n: field(p, n)["/BS"]["/S"] == "/D"), ("seen", "print", lambda p, n: int(field(p, n)["/F"]) & 38 == 36), ("turn", "90", lambda p, n: field(p, n)["/MK"]["/R"] == 90), ("align", "2", lambda p, n: up(field(p, n), "/Q") == 2)):
     case(f"fields together {id}", [["setting", id, v]], lambda o, p, get=get: must(all(get(p, n) for n in "abc"), "not all"), file=PAPER, before=THREE)
 for pages, how, want in (("2-3", "same", ["a", "a", "a"]), ("2-3", "own", ["a", "a 2", "a 3"]), ("2, 4", "same", ["a", None, "a"]), ("1-3", "same", ["a", "a", "a"])):
     case(f"copies on {pages} {how}", [["hitit", ".inspector >> Other pages…"], ["dialog", ""], ["set", dict(pages=pages, same=how)], ["ok"]], lambda o, p, pages=pages, how=how: eq([(i + 1, n) for i, n, _ in fields(p) if n != "c"], {("2-3", "same"): [(1, "a"), (2, "a"), (3, "a")], ("2-3", "own"): [(1, "a"), (2, "a 2"), (3, "a 3")], ("2, 4", "same"): [(1, "a"), (2, "a"), (4, "a")], ("1-3", "same"): [(1, "a"), (2, "a"), (3, "a")]}[pages, how]), **more)
@@ -329,7 +375,7 @@ def handed(kind, path):
     if kind == "xfdf":
         import xml.etree.ElementTree as E
         ns = "{http://ns.adobe.com/xfdf/}"; v = {f.get("name"): [x.text for x in f.findall(ns + "value")] for f in E.fromstring(t.encode()).iter(ns + "field")}; eq((v["name"], v["many"], v["size"]), (['Ada "A", B'], ["One", "Three"], ["M"]))
-    if kind == "fdf": must(t.startswith("%FDF-1.2") and '/T <6E616D65>/V <416461202241222C2042>'.replace(" ", "") in t.replace(" ", ""), t[:200])
+    if kind == "fdf": must("/T <73697A65>/V /M" in t, "the radio button is not in the file: " + t[:900]); must(t.startswith("%FDF-1.2") and '/T <6E616D65>/V <416461202241222C2042>'.replace(" ", "") in t.replace(" ", ""), t[:200])
 for k in ("fdf", "xfdf", "csv", "json"):
     f = str(folder("data") / f"data.{k}")
     case(f"export {k} and import it", [["press", "form-export"], ["dialog", "Export"], ["set", dict(kind=k)], ["ok"], ["type", f], ["rest"], ["press", "form-reset"], ["dialog", "Reset"], ["click", "Reset"], ["rest"], ["press", "form-import"], ["type", f]],
@@ -344,6 +390,46 @@ case("reset by its button", [["tap", 0, [100, 450]], ["dialog", "Reset"], ["clic
 case("button without a task", [["tap", 0, [100, 480]]], lambda o, p: must(not o["changed"], "changed"), file=PAPER, before=form(), toast="Nothing happens")
 case("button with an address", [["tap", 0, [100, 510]], ["read"], ["click", "Cancel"]], lambda o, p: must("https://example.com" in o["read"][0], o["read"]), file=PAPER, before=form())
 case("picture field while filling", [["tap", 0, [100, 550]], ["type", str(OUT / "blue.png")]], lambda o, p: must(blue(p, (50, 530, 160, 40)) > 2000, "no picture"), file=PAPER, before=form())
+# What buttons do
+ACTS = [add(new("text", "one", 50, 100, value="start"), new("text", "two", 50, 130), new("check", "more", 50, 160, 16, 16, action=dict(kind="show", of=["two"], hide=True)), new("button", "do", 50, 200, caption="Do"))]
+def does(label, action, steps, check, **more): case(f"button {label}", [["tap", 0, [100, 210]], *steps], check, file=PAPER, before=[add(new("text", "one", 50, 100, value="start"), new("text", "two", 50, 130), new("text", "pin", 50, 160, password=True), new("button", "do", 50, 200, caption="Do", action=action)), ["fill", "one", "Ada"], ["fill", "two", "Lovelace"]], **more)
+does("goes to page 3", dict(kind="go", to="3"), [["rest"], ["see"]], lambda o, p: (must(not o["changed"], "changed"), eq(o["see"][0]["page"], 2)))
+does("goes to the last page", dict(kind="go", to="last"), [["rest"], ["see"]], lambda o, p: eq(o["see"][0]["page"], 3))
+does("hides a field", dict(kind="show", of=["two"], hide=True), [["rest"]], lambda o, p: eq(names(p, 0), ["one", "pin", "do"]))
+does("resets one field", dict(kind="reset", of=["one"]), [["dialog", "Reset"], ["read"], ["click", "Reset"]], lambda o, p: (eq((value(p, "one"), value(p, "two")), ("start", "Lovelace")), must("one" in o["read"][0] and "two" not in o["read"][0], o["read"])))
+does("does two things", dict(kind="several", list=[dict(kind="show", of=["two"], hide=True), dict(kind="go", to="next")]), [["rest"], ["see"]], lambda o, p: (eq(names(p, 0), ["one", "pin", "do"]), eq(o["see"][0]["page"], 1)))
+SEND = dict(kind="submit", url="http://127.0.0.1:9/in", format="fdf")
+does("asks before it sends", SEND, [["dialog", "Send this form"], ["read"], ["click", "Cancel"]], lambda o, p: (must(not o["changed"], "changed"), must(all(t in o["read"][0] for t in ("http://127.0.0.1:9/in", "not encrypted", "2 fields", "one", "two")) and "pin" not in o["read"][0], o["read"])))
+does("says when nobody is there", SEND, [["dialog", "Send this form"], ["click", "Send"]], lambda o, p: must(not o["changed"], "changed"), toast="could not be sent")
+case("tick box that hides a field", [["tap", 0, [58, 168]], ["rest"]], lambda o, p: (eq(names(p, 0), ["one", "more", "do"]), eq(value(p, "more"), "/Yes")), file=PAPER, before=ACTS, changes=2)
+case("button set up by hand", [["press", "form-fields"], ["pickfield", "do"], ["setting", "action", "show"], ["setting", "act two", True], ["hitit", ".inspector >> Add another action"], ["setting", "act-to-2", "last"], ["key", "Escape"], ["press", "select"], ["tap", 0, [100, 210]], ["rest"], ["see"]], lambda o, p: (eq(names(p, 0), ["one", "more", "do"]), eq(o["see"][0]["page"], 3)), file=PAPER, before=ACTS, changes=9)
+if FRESH:
+    # A form of another program, with one script that is known and one that is not.
+    w = pypdf.PdfWriter(); p_ = plain(w, [[72, 60, 12, "Scripts"]]); all_ = ArrayObject()
+    for k, (n, js) in enumerate((("price", {"/F": 'AFNumber_Format(2, 0, 0, 0, "", true);', "/K": 'AFNumber_Keystroke(2, 0, 0, 0, "", true);'}), ("odd", {"/V": "if (event.value == 1) app.alert('no');"}))):
+        a = DictionaryObject({N("/Type"): N("/Annot"), N("/Subtype"): N("/Widget"), N("/FT"): N("/Tx"), N("/T"): TextStringObject(n), N("/F"): NumberObject(4), N("/DA"): TextStringObject("/Helv 11 Tf 0 g"), N("/Rect"): ArrayObject([FloatObject(v) for v in (72, 700 - 40 * k, 222, 720 - 40 * k)]),
+            N("/AA"): DictionaryObject({N(t): DictionaryObject({N("/S"): N("/JavaScript"), N("/JS"): TextStringObject(j)}) for t, j in js.items()})})
+        all_.append(w._add_object(a))
+    all_.append(w._add_object(DictionaryObject({N("/Type"): N("/Annot"), N("/Subtype"): N("/Widget"), N("/FT"): N("/Btn"), N("/Ff"): NumberObject(1 << 16), N("/T"): TextStringObject("mail"), N("/F"): NumberObject(4), N("/Rect"): ArrayObject([FloatObject(v) for v in (72, 600, 222, 620)]),
+        N("/A"): DictionaryObject({N("/S"): N("/SubmitForm"), N("/F"): DictionaryObject({N("/FS"): N("/URL"), N("/F"): TextStringObject("mailto:someone@example.org")})})})))
+    p_[N("/Annots")] = all_
+    font = DictionaryObject({N("/Type"): N("/Font"), N("/Subtype"): N("/Type1"), N("/BaseFont"): N("/Helvetica")})
+    w._root_object[N("/AcroForm")] = w._add_object(DictionaryObject({N("/Fields"): ArrayObject(all_), N("/DR"): DictionaryObject({N("/Font"): DictionaryObject({N("/Helv"): w._add_object(font)})}), N("/DA"): TextStringObject("/Helv 11 Tf 0 g")}))
+    write(w, "scripts.pdf")
+case("scripts that do not run are named", [["fill", "price", "1234.5"]], lambda o, p: (eq(value(p, "price"), "1234.5"), must("1,234.50" in words(p), words(p))), file="scripts.pdf", toast="1 script that Quillfold does not run")
+case("button sends no e-mail", [["tap", 0, [100, 232]]], lambda o, p: must(not o["changed"], "changed"), file="scripts.pdf", toast="by e-mail")
+case("scripts in a list", [["press", "form-scripts"], ["dialog", "1 script"], ["read"], ["shut"]], lambda o, p: must("odd" in o["read"][0] and "price" not in o["read"][0], o["read"]), file="scripts.pdf")
+case("scripts are kept", [["fill", "odd", "1"]], lambda o, p: (eq(value(p, "odd"), "1"), eq(script(p, "odd", "/V"), "if (event.value == 1) app.alert('no');")), file="scripts.pdf")
+case("scripts where none are", [["press", "form-scripts"]], lambda o, p: must(not o["changed"], "changed"), file=PAPER, toast="No script")
+
+# Colours and earlier entries
+OPTIONS = [["press", "form-filling"], ["dialog", "Filling in"]]
+case("remember nothing unasked", [["fill", "name", "Ada Example"], ["rest"], ["stored"]], lambda o, p: must("Ada Example" not in o["stored"], "remembered"), file=PAPER, before=form())
+case("remember entries", OPTIONS + [["set", dict(remember=True)], ["ok"], ["fill", "name", "Ada Example"], ["fill", "secret", "hidden"], ["fill", "notes", "A long text"], ["fill", "sum", "1"], ["fill", "name", ""], ["rest"], ["stored"], ["tap", 0, [100, 50]], ["earlier"], *OPTIONS, ["set", dict(remember=False)], ["ok"]],
+     lambda o, p: (must("Ada Example" in o["stored"], "not remembered"), must("hidden" not in o["stored"] and "A long text" not in o["stored"], "a secret is stored"), eq(o["earlier"], [["Ada Example"]])), file=PAPER, before=form(), changes=9)
+case("forget entries", OPTIONS + [["set", dict(remember=True)], ["ok"], ["fill", "name", "Ada Example"], *OPTIONS, ["click", "Forget 1 entry"], ["ok"], ["stored"], *OPTIONS, ["set", dict(remember=False)], ["ok"]], lambda o, p: must("Ada Example" not in o["stored"], "still there"), file=PAPER, before=form(), changes=9)
+case("colours of fields", [["hover", 0, [400, 700]], ["fieldlook", "amount"], *OPTIONS, ["set", dict(color="#ffff00")], ["ok"], ["fieldlook", "amount"], *OPTIONS, ["set", dict(tint=False, wanted=False)], ["ok"], ["fieldlook", "amount"], ["fieldlook", "name"], *OPTIONS, ["set", dict(tint=True, wanted=True)], ["ok"], *OPTIONS, ["set", dict(color="#d9e6ff")], ["ok"], ["fieldlook", "name"]],
+     lambda o, p: (must(not o["changed"], "changed"), must((lambda a, b, c: a[0] < a[2] and b[2] < b[0] and min(c) == 255)(*[v["back"] for v in o["fieldlook"][:3]]), o["fieldlook"]), eq([v["frame"] for v in o["fieldlook"]], ["none", "none", "none", "none", "solid"])), file=PAPER, before=form())
 for n, v in ((1, "Ann"), (2, "Ben")):
     case(f"import line {n}", [["press", "form-import"], ["type", str(OUT / "rows.csv")], ["dialog", "Choose a line"], ["setone", str(n - 1)], ["ok"]], lambda o, p, v=v, n=n: eq((value(p, "name"), value(p, "amount"), value(p, "size")), (v, "1" if n == 1 else "2.5", "/S" if n == 1 else "/M")), file=PAPER, before=form())
 case("import what does not fit", [["press", "form-import"], ["type", str(OUT / "misfit.csv")], ["until", "do not fit"], ["read"], ["shut"]], lambda o, p: (eq((value(p, "name"), value(p, "colour")), ("Bob", None)), must(all(t in o["read"][0] for t in ("Purple", "XL", "takes a date", "takes a number", "unknown")), o["read"])), file=PAPER, before=form())
@@ -391,6 +477,11 @@ for v in ("", "english please"): case(f"check and give the language {v or 'nothi
 case("check and mend the tab order", CHECK + [["hitit", ".inspector >> Fix"], ["rest"], ["aside"]], lambda o, p: (must("Tab order not set" not in report(o), report(o)), eq("".join(names(p, 0)), "abcd")), file=PAPER, before=ORDER)
 case("check and give tooltips", CHECK + [["hitit", ".inspector >> Tooltips…"], ["dialog", "Tooltips"], ["click", "Use the suggestions for empty ones"], ["ok"], ["rest"], ["aside"]], lambda o, p: must("All form fields have a tooltip" in report(o), report(o)), file=FLAT, before=SUGGEST)
 case("check, change and check again", CHECK + [["press", "rotate-right"], ["rest"], ["aside"], ["hitit", ".inspector >> Check again"], ["aside"]], lambda o, p: must("has changed since" in o["aside"][0] and "has changed since" not in o["aside"][1], o["aside"]), file=FLAT)
+for k in ("text", "markdown", "csv", "pdf"):
+    def saved(o, p, k=k):
+        f = MADE / "check" / f"check.{k}"; t = run("pdftotext", str(f), "-") if k == "pdf" else f.read_text("utf-8")
+        for w_ in ("No tags", "No title", "This line is far too pale", "not a certificate" if k != "csv" else "To fix"): must(w_ in t, f"{w_} is not in {t[:600]}")
+    folder("check"); case(f"save the check as {k}", CHECK + [["hitit", ".inspector >> Save report…"], ["dialog", "Save the report"], ["set", dict(format=k)], ["ok"], ["type", str(MADE / "check" / f"check.{k}")]], saved, file=FLAT, toast="Saved as")
 TAG = [["press", "access-tag"], ["dialog", "Tag this"]]
 def tagged(o, p):
     t = tags(p); eq(str(root(p)["/Lang"]), "en"); must(root(p)["/MarkInfo"]["/Marked"], "not marked")
@@ -426,4 +517,20 @@ case("reading order by clicking", READ + [["hitit", ".inspector >> Set a new ord
 case("reading order cancelled", READ + [["hitit", ".inspector >> Set a new order"], ["hitit", ".box.readbox", 2], ["hitit", ".inspector >> Cancel"]], lambda o, p: must(not o["changed"], "changed"), file="report.pdf")
 for k in range(1, 7): case(f"reading order kind Heading {k}", READ + [["hitit", ".units li", 1], ["hitit", ".inspector .more"], ["hitit", f".menu >> Heading {k}"]], lambda o, p, k=k: must(re.search(rf"H{k} \(block\)\s+NonStruct\s+\"This is an", tags(p)), tags(p)[:300]), file="report.pdf")
 case("reading order kind Paragraph", READ + [["hitit", ".units li", 0], ["hitit", ".inspector .more"], ["hitit", ".menu >> Paragraph"]], lambda o, p: must("H1" not in tags(p), tags(p)[:300]), file="report.pdf")
+TABLES = [["press", "access-tables"], ["dialog", "Table 1 of"]]
+def heads(p): return re.findall(r"^\s*(T[HD])\b", tags(p), re.M)
+case("table headings", TABLES + [["ticks"], ["set", dict(top=False, side=True)], ["click", "Close"]], lambda o, p: (must("TH" in heads(p) and "TD" in heads(p), heads(p)), must(heads(p)[:2] == ["TH", "TD"], heads(p))), file="report.pdf", changes=9)
+case("table headings in both", TABLES + [["set", dict(top=True, side=True)], ["click", "Close"]], lambda o, p: eq(heads(p)[:2], ["TH", "TH"]), file="report.pdf", changes=9)
+case("table headings where no tables are", [["press", "access-tables"]], lambda o, p: must(not o["changed"], "changed"), file=FLAT, before=TAGGED, toast="no tables")
+STEP = lambda t: ["until_bar", t]
+NEXT = ["hitit", ".setup-bar >> Next"]
+def set_up(o, p):
+    eq(str(reader(p).metadata.title), "Membership"); eq(str(root(p)["/Lang"]), "en"); t = tags(p); must("H1" in t and "Form" in t, t[:300]); eq([str(up(a, "/TU")) for _, _, a in fields(p)], ["First name", "Date of birth"])
+    must("In order" in o["aside"][0] and "No tags" not in o["aside"][0], o["aside"])
+case("set up step by step", [["press", "access-setup"], STEP("Step 1 of 8"), ["hitit", ".setup-bar >> Set title…"], ["dialog", "Title"], ["setone", "Membership"], ["ok"], STEP("The title is “Membership”"), NEXT,
+     STEP("Step 2 of 8"), ["hitit", ".setup-bar >> Set language…"], ["dialog", "Language"], ["setone", "en"], ["ok"], STEP("The language is English"), NEXT,
+     STEP("Step 3 of 8"), ["hitit", ".setup-bar >> Tag document…"], ["dialog", "Tag this"], ["ok"], ["dialog", "The document has tags"], ["shut"], STEP("The document has tags"), NEXT,
+     STEP("2 of 2 fields have no tooltip"), ["hitit", ".setup-bar >> Tooltips…"], ["dialog", "Tooltips"], ["click", "Use the suggestions for empty ones"], ["ok"], STEP("All form fields have a tooltip"), NEXT,
+     STEP("Step 5 of 8"), ["hitit", ".setup-bar >> Look at it"], ["units"], NEXT, STEP("There are no pictures"), NEXT, STEP("The tags know of no tables"), NEXT, STEP("Step 8 of 8"), ["hitit", ".setup-bar >> Run the check"], ["rest"], ["aside"], ["hitit", ".setup-bar >> Finish"], ["gone", ".setup-bar"]], set_up, file=FLAT, before=SUGGEST, changes=9)
+case("set up without tags", [["press", "access-setup"], STEP("Step 1 of 8"), ["hitit", ".setup-steps button", 5], STEP("This step needs tags"), ["hitit", ".setup-bar >> Close the setup"], ["gone", ".setup-bar"]], lambda o, p: must(not o["changed"], "changed"), file=FLAT)
 main()
