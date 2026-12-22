@@ -49,10 +49,9 @@ if sys.argv[1:] == []:
     s_ = DecodedStreamObject(); s_.set_data(b"BT /F1 12 Tf 72 700 Td (Name:) Tj ET 120 698 m 400 698 l S BT /F1 12 Tf 72 650 Td (Town:) Tj ET 120 648 m 400 648 l S"); p[N("/Contents")] = w._add_object(s_); p[N("/Resources")] = DictionaryObject({N("/Font"): DictionaryObject({N("/F1"): f})}); w.write(OUT / "paperform.pdf")
 def word(o, d):
     t = " ".join(raw(d["scanned.pdf"], 0).split()); assert "garden behind the house" in t and "flowers in May" in t, t; assert "words recognised" in o["read"][0] and "nothing to recognise" in o["read"][0], o["read"][0]
-case("ba recognise text", go("b30", [str(OUT / "scanned.pdf"), O3], [("recognise", {"straighten": False})]), check("b30", ["other3.pdf", "scanned.pdf"], word))
 case("ba find fields", go("b31", [str(OUT / "paperform.pdf"), O3], [("findFields", {})]), check("b31", ["other3.pdf", "paperform.pdf"], lambda o, d: must(sorted(reader(d["paperform.pdf"]).get_fields()) == ["Name", "Town"] and "2 fields added" in o["read"][0] and "no places to fill in" in o["read"][0], (reader(d["paperform.pdf"]).get_fields(), o["read"][0]))))
 def gone(o, d):
-    a, b = ("".join(texts(d[n])).lower() for n in ("sample.pdf", "other3.pdf")); assert "sheet" not in a and "sheet" in "".join(texts(S0)).lower(), a[:200]; assert b"Sheet" not in Path(d["sample.pdf"]).read_bytes(); assert "8 places removed" in o["read"][0], o["read"][0]
+    a, b = ("".join(texts(d[n])).lower() for n in ("sample.pdf", "other3.pdf")); assert "sheet" not in a and "sheet" in "".join(texts(S0)).lower(), a[:200]; assert b"Sheet" not in Path(d["sample.pdf"]).read_bytes(); n = "".join(texts(S0)).lower().count("sheet"); assert f"{n} places removed" in o["read"][0] and "sheet" not in "".join(texts(O3)).lower() and "none of the words is in it" in o["read"][0], (n, o["read"][0])
 case("ba remove words", go("b32", [S0, O3], [("redactWords", {"words": "SHEET\n\nno such words"})]), check("b32", two, gone))
 case("ba remove no words", [["press", "batch"], ["dialog", "Batch"], ["emptyplan"], ["set", {"Add a step": "redactWords"}], ["dialog", "Remove words"], ["ok"], ["shut"]], refused="at least one word")
 def stamped(o, d):
@@ -63,4 +62,6 @@ def stamped(o, d):
 case("ba stamp", go("b33", [S0, O3], [("seal", {"title": "SEEN", "dated": False})]), check("b33", two, stamped))
 case("ba tiff", go("b34", [O3], [("pagePictures", {"type": "tiff", "dpi": 72})]), check("b34", ["other3.tif"], lambda o, d: must(Image.open(d["other3.tif"]).n_frames == 3)))
 case("ba smaller with own numbers", go("b35", [PH], [("shrink", {"level": "own"})]), check("b35", ["photo.pdf"], lambda o, d: must(max(i.image.width for q in reader(d["photo.pdf"]).pages for i in q.images) == 900)))
+# The last one: a system that is slow to get its reader ready must not hold up the others.
+case("ba recognise text", go("b30", [str(OUT / "scanned.pdf"), O3], [("recognise", {"straighten": False})]), check("b30", ["other3.pdf", "scanned.pdf"], word))
 main()
