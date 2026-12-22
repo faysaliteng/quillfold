@@ -353,3 +353,55 @@ fn calculations() {
     fill(&mut d, "count 2", "2").unwrap();
     assert_eq!([value(&mut d, "row 1"), value(&mut d, "row 2")], ["3751.5", "2501"]);
 }
+
+#[test]
+fn pictures_in_fields() {
+    let png = { let mut b = std::io::Cursor::new(vec![]); image::RgbImage::from_pixel(40, 20, image::Rgb([0, 0, 200])).write_to(&mut b, image::ImageFormat::Png).unwrap(); b.into_inner() };
+    for (rot, crop, b) in pages() {
+        let what = format!("rotation {rot}, crop {crop}");
+        let mut d = open(&b);
+        let a = d.add_fields(&new(json!([{ "page": 0, "rect": r(50., 50., 100., 100.), "kind": "picture", "name": "photo", "tip": "Your photo" }]))).unwrap()[0];
+        d.set_picture(a.0, a.1, Some(&png)).unwrap();
+        let out = d.to_bytes().unwrap();
+        let mut e = open(&out);
+        assert_eq!(e.design().unwrap()[0].spec.kind, "picture");
+        for (who, pic) in [("poppler", poppler(&out, 0)), ("engine", engine_pic(&mut e, 0))] {
+            let blue = [0, 0, 200];
+            assert!(like(pic.at(100., 100.), blue) && like(pic.at(54., 100.), blue) && like(pic.at(146., 80.), blue) && !like(pic.at(100., 60.), blue) && !like(pic.at(100., 140.), blue), "{who}, {what}: {:?}", pic.at(100., 100.));
+        }
+        d.place_fields(&[(a.0, a.1, r(50., 50., 60., 60.))]).unwrap();
+        let p = poppler(&d.to_bytes().unwrap(), 0);
+        assert!(like(p.at(80., 80.), [0, 0, 200]) && !like(p.at(80., 58.), [0, 0, 200]) && !like(p.at(130., 80.), [0, 0, 200]), "{what}");
+        d.set_picture(a.0, a.1, None).unwrap();
+        assert!(!like(poppler(&d.to_bytes().unwrap(), 0).at(80., 80.), [0, 0, 200]));
+        assert!(d.set_picture(a.0, a.1, Some(b"no picture")).is_err());
+    }
+}
+
+#[test]
+fn a_page_again_with_new_fields() {
+    let mut m = Mk::new();
+    m.page(&text_at(50, 700, "First"), helv(), dictionary! {});
+    m.page(&text_at(50, 700, "Last"), helv(), dictionary! {});
+    let mut d = open(&m.done());
+    d.add_fields(&new(all())).unwrap();
+    let a = at(&mut d, "one line");
+    d.add_fields(&new(json!([{ "page": 0, "rect": r(300., 50., 80., 18.), "name": "n" }, { "page": 0, "rect": r(300., 80., 80., 18.), "name": "twice", "calc": { "op": "sum", "of": ["n", "n"] } }]))).unwrap();
+    d.repeat_page(0, 2).unwrap();
+    let out = d.to_bytes().unwrap();
+    let mut e = open(&out);
+    assert_eq!(e.page_count(), 4);
+    let v = e.design().unwrap();
+    assert_eq!((0..4).map(|p| v.iter().filter(|f| f.page == p).count()).collect::<Vec<_>>(), [14, 14, 14, 0]);
+    let on = |p: usize| v.iter().filter(|f| f.page == p).map(|f| f.spec.name.clone()).collect::<Vec<_>>();
+    assert!(on(1).contains(&"one line 2".into()) && on(2).contains(&"one line 3".into()) && on(1).iter().filter(|n| *n == "size 2").count() == 2, "{:?}", on(1));
+    fill(&mut e, "n 2", "21").unwrap();
+    assert_eq!([value(&mut e, "twice"), value(&mut e, "twice 2"), value(&mut e, "twice 3")], ["0", "42", "0"]);
+    e.set_field(a.0, a.1, "only here").unwrap();
+    let out = e.to_bytes().unwrap();
+    let text = |p: &str| String::from_utf8_lossy(&tool("pdftotext", &["-f", p, "-l", p], &out, &["-"])).into_owned();
+    assert!(text("1").contains("only here") && text("2").contains("First") && !text("2").contains("only here") && text("4").contains("Last"));
+    assert!(d.repeat_page(0, 0).is_err());
+    d.undo().unwrap();
+    assert_eq!(d.page_count(), 2);
+}

@@ -264,3 +264,11 @@ fn bare_jpeg(b: &[u8]) -> Option<Vec<u8>> {
         }
     }
 }
+
+/// Reads a picture file and turns it the way it should be shown.
+pub(crate) fn upright(data: &[u8]) -> Result<image::DynamicImage> {
+    let turn = Picture::read(data)?.turn;
+    let mut i = image::load_from_memory(data).context(UNREADABLE)?;
+    i.apply_orientation(turn);
+    Ok(i)
+}

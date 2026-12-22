@@ -56,7 +56,11 @@ pub(crate) fn int(d: &Document, x: &Dictionary, key: &str) -> i64 {
 }
 /// Left, bottom, right, top.
 pub(crate) fn rect(d: &Document, x: &Dictionary) -> Option<[f32; 4]> {
-    let v: Vec<f32> = list(d, x, "Rect").iter().filter_map(|n| d.dereference(n).ok()?.1.as_float().ok()).collect();
+    numbers(d, x, "Rect")
+}
+/// Left, bottom, right, top.
+pub(crate) fn numbers(d: &Document, x: &Dictionary, key: &str) -> Option<[f32; 4]> {
+    let v: Vec<f32> = list(d, x, key).iter().filter_map(|n| d.dereference(n).ok()?.1.as_float().ok()).collect();
     let q = <[f32; 4]>::try_from(v).ok()?;
     Some([q[0].min(q[2]), q[1].min(q[3]), q[0].max(q[2]), q[1].max(q[3])])
 }
@@ -154,7 +158,12 @@ pub(crate) fn kind(d: &Document, id: ObjectId) -> &'static str {
     let f = flags(d, id);
     match inherited(d, id, "FT").as_ref().and_then(|o| o.as_name().ok()) {
         Some(b"Tx") => "text",
-        Some(b"Btn") if f & PUSH != 0 => "button",
+        Some(b"Btn") if f & PUSH != 0 => {
+            // A button that shows only a picture is a place for one.
+            let first = node(d, id).filter(|x| !x.has(b"MK")).and_then(|x| refs(d, x, "Kids").first().copied()).unwrap_or(id);
+            let only = node(d, first).and_then(|x| dict(d, x, "MK")).is_some_and(|m| int(d, m, "TP") == 1);
+            if only { "picture" } else { "button" }
+        }
         Some(b"Btn") if f & RADIO != 0 => "radio",
         Some(b"Btn") => "check",
         Some(b"Ch") if f & COMBO != 0 => "combo",
@@ -166,7 +175,7 @@ pub(crate) fn kind(d: &Document, id: ObjectId) -> &'static str {
 /// What a tick box or radio button is called when it is on.
 pub(crate) fn on_state(d: &Document, widget: ObjectId) -> Option<String> {
     let ap = dict(d, node(d, widget)?, "AP")?;
-    ["N", "D"].iter().filter_map(|k| dict(d, ap, k)).flat_map(|n| n.iter()).map(|(k, _)| k).find(|k| *k != b"Off").map(|k| String::from_utf8_lossy(k).into())
+    ["N", "D"].iter().filter_map(|k| get(d, ap, k)?.as_dict().ok()).flat_map(|n| n.iter()).map(|(k, _)| k).find(|k| *k != b"Off").map(|k| String::from_utf8_lossy(k).into())
 }
 /// The choices of a list: what is stored, and what is shown.
 pub(crate) fn options(d: &Document, id: ObjectId) -> Vec<(String, String)> {

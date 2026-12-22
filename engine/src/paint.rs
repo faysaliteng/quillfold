@@ -181,6 +181,19 @@ pub(crate) fn draw(d: &mut Document, e: &Engine, field: ObjectId, widget: Object
             d.get_dictionary_mut(widget)?.set("AS", Object::Name(state.into_bytes()));
             dictionary! { "N" => n }
         }
+        "picture" => {
+            let mut body = base;
+            let mut res = Dictionary::new();
+            let icon = dict(d, &x, "MK").and_then(|m| m.get(b"I").ok()?.as_reference().ok()).and_then(|i| Some((i, d.get_object(i).ok()?.as_stream().ok()?.dict.clone())));
+            if let Some((i, [l, b, r, t])) = icon.and_then(|(i, x)| Some((i, numbers(d, &x, "BBox")?))) {
+                let edge = frame.border.map_or(0.0, |_| frame.width);
+                let (iw, ih) = ((r - l).max(0.01), (t - b).max(0.01));
+                let k = ((w - 2.0 * edge) / iw).min((h - 2.0 * edge) / ih).max(0.0);
+                body += &format!("q {k} 0 0 {k} {} {} cm /Icon Do Q\n", num((w - k * iw) / 2.0 - l * k), num((h - k * ih) / 2.0 - b * k), k = num(k));
+                res.set("XObject", dictionary! { "Icon" => i });
+            }
+            dictionary! { "N" => put(d, body.into_bytes(), res) }
+        }
         "signature" | "" => dictionary! { "N" => put(d, base.into_bytes(), Dictionary::new()) },
         _ => {
             let words = match what {

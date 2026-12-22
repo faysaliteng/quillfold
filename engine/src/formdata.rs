@@ -65,7 +65,7 @@ impl Doc {
         let mut out = vec![];
         for n in &all {
             let kind = kind(&d, n.id);
-            if helper(&d, n.id) || matches!(kind, "" | "button") {
+            if helper(&d, n.id) || matches!(kind, "" | "button" | "picture") {
                 continue;
             }
             let ff = flags(&d, n.id);
@@ -133,7 +133,7 @@ impl Doc {
                     out.unknown.push(name.clone());
                     continue;
                 };
-                if matches!(kind(d, n.id), "button" | "signature" | "") {
+                if matches!(kind(d, n.id), "button" | "picture" | "signature" | "") {
                     continue;
                 }
                 match put(d, n, values) {
@@ -160,7 +160,7 @@ impl Doc {
             let mut redraw = BTreeSet::new();
             for n in nodes(d).iter().filter(|n| !n.places.is_empty()) {
                 let what = kind(d, n.id);
-                if helper(d, n.id) || matches!(what, "button" | "signature" | "") {
+                if helper(d, n.id) || matches!(what, "button" | "picture" | "signature" | "") {
                     continue;
                 }
                 let start = inherited(d, n.id, "DV");

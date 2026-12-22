@@ -29,7 +29,7 @@ pub enum Action {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
 pub struct Spec {
-    /// text, check, radio, combo, list, button or signature
+    /// text, check, radio, combo, list, button, picture or signature
     pub kind: String,
     pub name: String,
     pub tip: String,
@@ -145,7 +145,7 @@ fn spec_of(d: &Document, all: &[Node], n: &Node, widget: ObjectId) -> Spec {
         value: match what {
             "check" | "radio" => if !on.is_empty() && start == on { "true".into() } else { String::new() },
             "combo" | "list" => options.iter().find(|o| o.0 == start).map_or(start, |o| o.1.clone()),
-            "button" | "signature" => String::new(),
+            "button" | "picture" | "signature" => String::new(),
             _ => start,
         },
         max_len: inherited(d, n.id, "MaxLen").and_then(|m| usize::try_from(m.as_i64().ok()?).ok()).filter(|m| *m > 0),
@@ -511,6 +511,7 @@ impl Doc {
                             "check" => ("Btn", 0),
                             "radio" => ("Btn", RADIO | KEEP_ONE),
                             "button" => ("Btn", PUSH),
+                            "picture" => ("Btn", PUSH),
                             "combo" => ("Ch", COMBO),
                             "list" => ("Ch", 0),
                             "signature" => ("Sig", 0),
@@ -520,6 +521,12 @@ impl Doc {
                         x.set("Ff", ff);
                         if ft == "Btn" {
                             x.set("H", "P");
+                        }
+                        if s.kind == "picture" {
+                            // Shows only a picture, as large as fits, with its own proportions.
+                            let mk = x.get_mut(b"MK")?.as_dict_mut()?;
+                            mk.set("TP", 1);
+                            mk.set("IF", dictionary! { "SW" => "A", "S" => "P", "A" => vec![Object::Real(0.5), Object::Real(0.5)] });
                         }
                         let name = free_name(s.name.trim(), &|n| used(taken.keys(), n));
                         attach(d, w, &name)?;
@@ -877,4 +884,81 @@ pub(crate) fn by_rows(spots: &[(usize, Rect)]) -> Vec<usize> {
         left = rest.into_iter().map(|r| r.1).collect();
     }
     out
+}
+
+impl Doc {
+    /// Puts a picture into a picture field, or takes it out.
+    pub fn set_picture(&mut self, page: usize, id: usize, data: Option<&[u8]>) -> Result<()> {
+        let pic = data.map(crate::objects::upright).transpose()?;
+        self.reform("Choose picture", crate::lock::FILL, |d, e| {
+            let (n, p) = pick(&nodes(d), (page, id))?;
+            if kind(d, n.id) != "picture" {
+                bail!("This field does not hold a picture.");
+            }
+            let icon = match pic {
+                None => None,
+                Some(mut i) => {
+                    // More points than a good printer shows only make the file big.
+                    let [l, b, r, t] = rect(d, d.get_dictionary(p.id)?).context("This field is on no page.")?;
+                    let most = ((r - l).max(t - b) / 72.0 * 400.0).max(300.0) as u32;
+                    if i.width() > most || i.height() > most {
+                        i = i.resize(most, most, image::imageops::FilterType::Lanczos3);
+                    }
+                    let (w, h) = (i.width(), i.height());
+                    let x = crate::graphics::picture(d, w, h, &i.into_rgba8())?;
+                    let content = format!("q {w} 0 0 {h} 0 0 cm /Im Do Q").into_bytes();
+                    Some(d.add_object(lopdf::Stream::new(dictionary! { "Type" => "XObject", "Subtype" => "Form", "BBox" => vec![0.into(), 0.into(), (w as i64).into(), (h as i64).into()], "Resources" => dictionary! { "XObject" => dictionary! { "Im" => x } } }, content)))
+                }
+            };
+            for p in &n.places {
+                let mut w = d.get_dictionary(p.id)?.clone();
+                let mk = own(d, &mut w, "MK");
+                match icon {
+                    Some(i) => mk.set("I", i),
+                    None => drop(mk.remove(b"I")),
+                }
+                d.objects.insert(p.id, w.into());
+                paint::draw(d, e, n.id, p.id)?;
+            }
+            Ok(())
+        })
+    }
+
+    /// Adds copies of a page behind it, whose fields have names of their own.
+    pub fn repeat_page(&mut self, page: usize, times: usize) -> Result<()> {
+        if !(1..=100).contains(&times) {
+            bail!("Between 1 and 100 copies can be added at a time.");
+        }
+        let count = self.page_count();
+        let geo = self.geos([page])?.remove(&page).unwrap();
+        self.reform("Repeat page", MODIFY, |d, e| {
+            let mut pages = file::flat_pages(d, count)?;
+            let from = pages[page];
+            let all = nodes(d);
+            let mut ids: Vec<At> = all.iter().filter(|n| !helper(d, n.id) && !kind(d, n.id).is_empty()).flat_map(|n| n.places.iter().filter(|p| p.page == page).map(|p| (p.page, p.at))).collect();
+            ids.sort();
+            let links: Vec<Dictionary> = refs(d, d.get_dictionary(from)?, "Annots").into_iter().filter_map(|a| node(d, a)).filter(|x| name(d, x, "Subtype") == "Link").cloned().collect();
+            for _ in 0..times {
+                let mut p = d.get_dictionary(from)?.clone();
+                // These belong to one page only.
+                ["Annots", "StructParents", "B", "AA", "Metadata", "PieceInfo"].iter().for_each(|k| drop(p.remove(k.as_bytes())));
+                let new = d.add_object(p);
+                let mut annots: Vec<Object> = vec![];
+                for l in &links {
+                    let mut l = l.clone();
+                    ["StructParent", "NM"].iter().for_each(|k| drop(l.remove(k.as_bytes())));
+                    l.set("P", new);
+                    annots.push(d.add_object(l).into());
+                }
+                d.get_dictionary_mut(new)?.set("Annots", annots);
+                pages.insert(page + 1, new);
+            }
+            file::set_pages(d, &pages)?;
+            for i in 1..=times {
+                let geos = BTreeMap::from([(page, geo), (page + i, geo)]);
+                copy(d, e, &ids, page + i, false, (0.0, 0.0), &geos)?;
+            }
+            Ok(())
+        })
+    }
 }
