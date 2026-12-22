@@ -11,6 +11,7 @@ import './features/marks.js';
 import './features/forms.js';
 import { filesToPdf } from './features/convert.js';
 import './features/secure.js';
+import './features/ai.js';
 import { addCommands, checkIds, everything, find, refreshRibbon } from './ribbon.js';
 import { kindButtons } from './comment.js';
 import { VIEW_COMMANDS, layoutButtons } from './viewtools.js';
@@ -367,7 +368,7 @@ async function shortcuts() {
   await dialog({ title: 'Keyboard shortcuts', body: h('dl', { class: 'keys' }, list.map(([what, k]) => [h('dt', {}, what), h('dd', {}, k.length === 1 ? key + k : k)])), actions: [{ text: 'Close', value: '', primary: true }] });
 }
 async function about() {
-  await dialog({ title: `About ${APP}`, body: [h('img', { src: 'icon.svg', alt: '', class: 'logo' }), h('p', {}, 'A free, open-source PDF editor. Everything stays on your computer: no account, no upload, no subscription.')], actions: [{ text: 'Close', value: '', primary: true }] });
+  await dialog({ title: `About ${APP}`, body: [h('img', { src: 'icon.svg', alt: '', class: 'logo' }), h('p', {}, 'A free, open-source PDF editor. Everything stays on your computer: no account, no upload, no subscription. Only the assistant sends text to a provider, if you set it up and ask it.')], actions: [{ text: 'Close', value: '', primary: true }] });
 }
 
 function tabs() {
