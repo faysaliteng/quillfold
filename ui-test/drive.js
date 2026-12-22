@@ -149,7 +149,7 @@ const STEPS = {
   wheel: async (o, by, ctrl) => { const r = S.view.el.getBoundingClientRect(); await robot([['wheel', r.left + r.width / 2, r.top + r.height / 2, by, ctrl ? 2 : 0]]); await rest(); },
   hover: async (o, i, at) => { const [p] = await pageOf(i, at); await robot([['move', p[0] - 3, p[1]], ['move', ...p]]); await rest(); },
   /** Clicks a thing found by what it is called, or by a selector. */
-  hitit: async (o, name, n = 0, more = {}) => { const [root, what] = name.includes(' >> ') ? name.split(' >> ') : [null, name]; const all = () => (!root && /^[#.[]/.test(what) ? [...document.querySelectorAll(what)] : [...document.querySelectorAll(root ? `${root} button` : 'button, [role=button], [role=option]')].filter((b) => (b.innerText.trim() || b.ariaLabel) === what || b.ariaLabel === what)).filter((e) => e.getClientRects().length); await until(what, () => all().at(n)); await tap(middle(all().at(n)), { ...more, held: hold(more.held) }); await rest(); },
+  hitit: async (o, name, n = 0, more = {}) => { await rest(); const [root, what] = name.includes(' >> ') ? name.split(' >> ') : [null, name]; const all = () => (!root && /^[#.[]/.test(what) ? [...document.querySelectorAll(what)] : [...document.querySelectorAll(root ? `${root} button` : 'button, [role=button], [role=option]')].filter((b) => (b.innerText.trim() || b.ariaLabel) === what || b.ariaLabel === what)).filter((e) => e.getClientRects().length); await until(what, () => all().at(n)); await tap(middle(all().at(n)), { ...more, held: hold(more.held) }); await rest(); },
   pullit: async (o, sel, n, m, side = 0) => { const all = [...document.querySelectorAll(sel)]; const a = middle(all[n]); const r = all[m].getBoundingClientRect(); await pull(a, [side ? r.right - 8 : r.left + 8, r.top + r.height / 2]); await rest(); },
   menu: async (o, id, text) => { press(id); const m = await until('the menu', () => document.querySelector('.menu:popover-open:not(.seek-list)')); const b = [...m.querySelectorAll('button')].find((x) => x.textContent.replace('✓', '').trim() === text); if (!b) throw new Error(`the menu has no ${text}`); await tap(middle(b)); await rest(); },
   see: async (o) => { await rest(); (o.see ??= []).push(state()); },
@@ -240,6 +240,7 @@ const STEPS = {
   },
   /** Presses a button and lets go of it after the window has drawn it anew. */
   slowpress: async (o, name) => {
+    await rest();
     const find = () => [...document.querySelectorAll('button')].find((b) => b.ariaLabel === name || b.innerText.trim() === name);
     const [b, at] = [await until(name, find), middle(find())];
     await robot([['move', ...at], ['press', ...at]]);
