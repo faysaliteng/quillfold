@@ -25,6 +25,9 @@ async function until(what, get, ms = 8000) {
 let [asked, last] = [0, 0];
 const ask = window.fetch.bind(window);
 window.fetch = async (...a) => { asked++; try { const r = await ask(...a); if (window.LATE) await sleep(Math.random() * window.LATE); return r; } finally { asked--; last = performance.now(); } };
+/** Pages that the browser would have opened. */
+const opened = [];
+window.open = (url) => { opened.push(url); return null; };
 /** Two pictures of the window: a panel that opens moves the page only in the second one. */
 const drawn = () => Promise.race([new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))), sleep(500)]);
 const rest = async () => { await drawn(); await sleep(20); await until('the window to come to rest', () => !asked && performance.now() - last > 45 && !document.querySelector('dialog:not([open])'), 60000); };
@@ -100,7 +103,7 @@ for (const t of ['pointerdown', 'click', 'change']) addEventListener(t, (e) => {
 /** The voice that is speaking, and all it has said. */
 let talk = null;
 const works = new Map();
-window.robotDone = (id) => { works.get(id)(); works.delete(id); };
+window.robotDone = (id, said) => { works.get(id)(said); works.delete(id); };
 const robot = (list) => Promise.race([new Promise((r) => { works.set(++ticket, r); window.robot(JSON.stringify({ id: ticket, list })); }), sleep(30000).then(() => { throw new Error('the mouse does not answer'); })]);
 const MOD = /Mac/.test(navigator.platform) ? 'Meta' : 'Control';
 const hold = (held) => (held ?? []).map((k) => (k === 'Mod' ? MOD : k));
@@ -135,6 +138,7 @@ const state = () => {
     tabs: [...document.querySelectorAll('#tabs .tab')].map((t) => t.innerText.trim() + (t.dataset.active === 'true' ? '*' : '') + (t.querySelector('.dirty') ? '!' : '') + (t.querySelector('.locked-file') ? '#' : '')),
     side: document.getElementById('side').hidden ? null : document.getElementById('side').innerText, title: document.title, toast: document.getElementById('toast').textContent,
     body: document.body.className, paper: document.body.dataset.paper, scheme: document.documentElement.style.colorScheme, rulers: document.querySelectorAll('.ruler').length,
+    active: document.getElementById('active')?.hidden === false ? document.getElementById('active').innerText : '',
     notice: document.getElementById('notice').hidden ? '' : document.getElementById('notice').innerText, dialog: top()?.innerText ?? '', glass: !!document.querySelector('.glass:not([hidden])'),
     chosen: [...document.querySelectorAll('#grid .chosen')].map((t) => +t.innerText.trim()), selected: getSelection().toString(), full: !!document.fullscreenElement, back: getComputedStyle(document.body).backgroundColor,
     labels: [...document.querySelectorAll('#props:not([hidden]) [aria-label]')].map((e) => e.ariaLabel), status_hint: document.getElementById('hint').textContent, undo: S.doc?.info.undo, redo: S.doc?.info.redo, bar: document.querySelector('.selection-bar')?.innerText ?? '', props: document.getElementById('props')?.innerText ?? '',
@@ -196,6 +200,27 @@ const STEPS = {
   passw: async (o, text) => { const d = await until('the password', () => top()?.querySelector('input[type=password]') && top()); put(d.querySelector('input'), text); await hit(d, main(d)); await rest(); },
   open2: async (o, path, words) => { const old = S.doc; emit('open-files', [path]); for (const w of words) { await STEPS.passw(o, w); } await until('the file', () => S.doc !== old); },
   scribble: async () => { const r = (await until('the pad', () => document.querySelector('.pad'))).getBoundingClientRect(); await pull([r.left + r.width * 0.2, r.top + r.height * 0.7], [r.left + r.width * 0.7, r.top + r.height * 0.3]); await sleep(20); },
+  /** What the pages are called: in the box below, beside it, and under the small pictures. */
+  called: async (o) => { await rest(); const box = document.querySelector('.page-number'); (o.called ??= []).push([box.value, box.nextElementSibling.textContent, [...document.querySelectorAll('.thumbs:not(.arrange) .thumb span')].map((x) => x.textContent).join(' ')]); },
+  choicesof: async (o, label) => { o.choicesof = [...top().querySelector(`[aria-label="${label}"]`).options].map((x) => x.text); },
+  // Printing, mail and pages of the web: the test server keeps what would have left the computer.
+  printers: async (o, names) => { await call('play_printers', { names }); },
+  sent: async (o, to = []) => { await rest(); (o.sent ??= []).push(...await call('play_sent', { to })); },
+  drafted: async (o, to) => { await rest(); await call('play_mail', { to }); },
+  here: async (o, path) => { put((await until('the address', () => top()?.querySelector('#f-url'))), location.origin + path); },
+  preview: async (o) => {
+    await sleep(260); await rest();
+    const c = top().querySelector('.sheets canvas'); const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+    let dark = 0; for (let k = 0; k < d.length; k += 4) if (d[k] + d[k + 1] + d[k + 2] < 600) dark++;
+    (o.previews ??= []).push({ w: c.width, h: c.height, dark: dark / (d.length / 4), name: top().querySelector('.preview .row span').textContent, say: top().querySelector('.preview-say').textContent });
+  },
+  folio: async (o) => {
+    await rest(); await sleep(120); await rest();
+    const f = document.querySelector('#folio:not([hidden])');
+    (o.folio ??= []).push(f && { title: f.querySelector('h2').textContent, rows: [...f.querySelectorAll('tbody tr')].map((r) => [...r.cells].slice(0, 4).map((c) => c.innerText.trim())), peek: f.querySelector('.peek').innerText, canvas: !!f.querySelector('.peek canvas'), img: f.querySelector('.peek img')?.naturalWidth });
+  },
+  answer: async (o, text) => { const d = await until('the question', top); put(d.querySelector('input'), text); await hit(d, main(d)); },
+  tabs: async (o) => { await rest(); (o.tabs ??= []).push(S.docs.map((d) => d.info.name)); },
   boxdrag: async (o, cls, corner, by) => {
     const el = document.querySelector(`.box.${cls}`);
     const from = middle(corner ? el.querySelector(`[data-corner=${corner}]`) : el);
@@ -234,6 +259,8 @@ const STEPS = {
   read: async (o) => { (o.read ??= []).push((await until('a window', top)).innerText); },
   /** The commands that were sent to the engine since the last time. */
   asked: async (o) => { (o.asked ??= []).push(performance.getEntriesByType('resource').map((e) => e.name.split('/api/')[1]).filter(Boolean)); performance.clearResourceTimings(); },
+  /** What can be switched on and off in the find panels, and what is on. */
+  options: async (o) => { await rest(); (o.options ??= []).push([...document.querySelectorAll('#side [data-option]')].map((b) => [b.dataset.option, b.checked ?? b.getAttribute('aria-pressed') === 'true'])); },
   side: async (o, text) => { await until(text, () => document.getElementById('side').innerText.includes(text)); },
   shut: async () => { const d = await until('a window', top); await hit(d, named(d, 'Close') ?? named(d, 'OK') ?? named(d, 'Keep') ?? named(d, 'Cancel')); },
   rest: async () => rest(),
@@ -283,6 +310,14 @@ const STEPS = {
     S.view.el.style.translate = '';
   },
   aside: async (o) => { await rest(); (o.aside ??= []).push(document.querySelector('.inspector')?.innerText ?? ''); },
+  /** What was typed before and is offered in the field that is in use. */
+  earlier: async (o) => { await rest(); (o.earlier ??= []).push([...(document.activeElement.list?.options ?? [])].map((x) => x.value)); },
+  /** The colour of the page at a field, and whether the field has a frame that says it is wanted. */
+  fieldlook: async (o, name) => { await rest(); await S.view.mounted.get(S.doc.pages[0]).painted(); const el = await until(`the field ${name}`, () => [...document.querySelectorAll('.form .field-input')].find((e) => e.field?.name === name)); const pv = S.view.mounted.get(S.doc.pages[0]); const k = pv.base.width / pv.page.w; const f = el.field.rect; (o.fieldlook ??= []).push({ back: [...pv.base.getContext('2d').getImageData(Math.round((f.x + f.w - 6) * k), Math.round((f.y + f.h / 2) * k), 1, 1).data].slice(0, 3), frame: getComputedStyle(el).outlineStyle, over: el.matches(':hover'), kind: el.className }); },
+  /** The picture of a part of a page, to see whether it changed. */
+  patch: async (o, i, [x, y, w, hh]) => { await rest(); const pv = S.view.mounted.get(S.doc.pages[i]); await pv.painted(); const k = pv.base.width / pv.page.w; let sum = 0; for (const v of pv.base.getContext('2d').getImageData(Math.round(x * k), Math.round(y * k), Math.round(w * k), Math.round(hh * k)).data) sum = (sum * 31 + v) >>> 0; (o.patch ??= []).push(sum); },
+  until_bar: async (o, text) => { await until(`the setup to say “${text}”`, () => document.querySelector('.setup-bar')?.innerText.includes(text)); await rest(); },
+  gone: async (o, sel) => { await rest(); if (document.querySelector(sel)) throw new Error(`${sel} is still there`); },
   units: async (o) => { await rest(); (o.units ??= []).push([...document.querySelectorAll('.units li')].map((l) => l.innerText.replace(/\s+/g, ' ').trim())); },
   /** The one thing that a small window asks for. */
   setone: async (o, value) => { put((await until('a window', top)).querySelector('input, select, textarea'), value); },
@@ -294,9 +329,14 @@ const STEPS = {
   within: async (o, who, text) => { await rest(); const d = top(); const r = [...d.querySelectorAll('article, .find-row')].find((x) => x.innerText.includes(who)); const b = r && named(r, text); if (!b) throw new Error(`no ${text} for ${who}`); await hit(d, b); await rest(); },
   ticks: async (o) => { await rest(); (o.ticks ??= []).push([...top().querySelectorAll('input[type=checkbox]')].map((t) => [t.id.slice(2) || t.closest('.find-row, h3').innerText, t.checked, t.disabled])); },
   choices: async (o, id) => { (o.choices ??= []).push([...(await until('the choices', () => top()?.querySelector(`#f-${id}`))).options].map((x) => x.text)); },
+  /** Chooses a kept look by what it is called. */
+  chooselook: async (o, title) => { const s = (await until('the looks', () => top()?.querySelector('#f-look'))); put(s, [...s.options].find((x) => x.text === title)?.value); },
+  /** Whether the first field of the form can not be filled in. */
+  cityoff: async (o) => { (o.off ??= []).push((await until('the field', () => document.querySelector('.field-input'))).disabled); },
   boxshift: async (o, cls, corner, by) => { const c = middle(document.querySelector(`.box.${cls} [data-corner=${corner}]`)); await pull(c, [c[0] + by[0] * S.view.scale, c[1] + by[1] * S.view.scale], ['Shift']); await rest(); },
   yes: async (o) => { const d = await until('the question', () => top()?.getAttribute('aria-label').startsWith('This PDF is digitally signed') && top()); await hit(d, main(d)); await rest(); },
   fields: async (o) => { await rest(); o.fields = Object.fromEntries([...top().querySelectorAll('[id^=f-]')].map((e) => [e.id.slice(2), e.type === 'checkbox' ? e.checked : e.value])); },
+  opened: async (o) => { await rest(); (o.opened ??= []).push(opened.splice(0)); },
   stored: async (o) => { o.stored = JSON.stringify(localStorage); },
   // For annotate.py. Fields are found by their name, wherever they are on the screen.
   field: async (o, label, value) => { put(await until(label, () => [...(top() ?? document).querySelectorAll('input, select, textarea')].find((e) => (e.ariaLabel === label || e.closest('label')?.innerText.trim() === label) && (e.closest('label') ?? e).getClientRects().length)), value); await sleep(30); await rest(); },
@@ -346,6 +386,15 @@ const STEPS = {
     const place = (word, end) => { const w = document.createTreeWalker(document.querySelector('.ed'), NodeFilter.SHOW_TEXT); let all = ''; const nodes = []; while (w.nextNode()) { nodes.push([w.currentNode, all.length]); all += w.currentNode.data; } const k = all.indexOf(word) + (end ? word.length - 1 : 0); if (!all.includes(word)) throw new Error(`the open text has no ${word}`); const [n, at] = nodes.findLast((x) => x[1] <= k); const r = document.createRange(); r.setStart(n, k - at); r.setEnd(n, k - at + 1); const b = r.getBoundingClientRect(); /* Hebrew and Arabic words begin at their right end. */ const last = !!end !== /[\u0590-\u08ff]/.test(word[0]); return [last ? b.right - b.width * 0.1 : b.left + b.width * 0.1, b.top + b.height / 2]; };
     await pull(place(from), place(to, true)); await sleep(200); await rest();
   },
+  /** Types, moves the caret if a key for that is given, and at once presses a control for so long that the panel would follow in the meantime. */
+  writepress: async (o, text, sel, key) => {
+    const at = middle(await until(sel, () => document.querySelector(sel)));
+    await robot([['move', ...at], ['text', text], ...(key ? [['down', key], ['up', key]] : []), ['press', ...at], ['wait', 250], ['release', ...at]]); await sleep(60); await rest();
+  },
+  /** Scrolls the panel on the right by the wheel. */
+  panelwheel: async (o, dy) => { const r = document.querySelector('.props-list').getBoundingClientRect(); await robot([['wheel', r.left + 6, r.top + r.height / 2, dy], ['wait', 150]]); await rest(); },
+  /** How far the panel is scrolled, and how far it could be. */
+  panelat: async (o) => { await sleep(150); await rest(); const e = document.querySelector('.props-list'); (o.panel ??= []).push([Math.round(e.scrollTop), e.scrollHeight - e.clientHeight]); },
   /** Types into a field of the panel, whatever it may say to that. */
   edfield: async (o, label, text) => {
     const el = await until(label, () => document.querySelector(`#props :is(input, select, textarea)[aria-label="${label}"]`));
@@ -378,10 +427,51 @@ const STEPS = {
       await rest();
     }
   },
-  values: async (o) => { await rest(); (o.values ??= []).push(Object.fromEntries([...document.querySelectorAll('#props :is(input, button, select)[aria-label]')].map((e) => [e.ariaLabel, e.value !== undefined && e.tagName !== 'BUTTON' ? e.value : e.disabled ? 'off' : e.ariaPressed]))); },
+  /**
+   * Types letters one by one, as fast as a quick person, and keeps how long the window was busy for each picture.
+   * The first letters are not counted: fonts and code are still being made ready then.
+   */
+  speedtype: async (o, text) => {
+    await robot([...'warm up '].flatMap((c) => [['text', c], ['wait', 40]]));
+    await robot([['trace', true]]);
+    // Letters inside a word are the browser's work, new lines and what is taken away again are ours.
+    const tap = (key) => [['down', key], ['up', key], ['wait', 45]];
+    await robot([...text].flatMap((c) => [['text', c], ['wait', 45]]));
+    await robot([...tap('Enter'), ...Array.from({ length: 12 }, () => tap('Backspace')).flat()]);
+    (o.speed ??= []).push(await robot([['trace', false]])); await rest();
+  },
+  /** Drags from one place on the screen by some pixels in many small moves. Only the way there is measured, not what the engine does at the end. */
+  speeddrag: async (o, sel, by, held) => {
+    const a = middle(await until(sel, () => document.querySelector(sel)));
+    const n = 60;
+    const to = (k) => [a[0] + (by[0] * k) / n, a[1] + (by[1] * k) / n];
+    await robot([['move', ...a], ['press', ...a], ['move', ...to(4), { button: 'held' }], ['wait', 60], ['trace', true]]);
+    await robot(Array.from({ length: n - 4 }, (_, k) => ['move', ...to(k + 5), { button: 'held' }]).flatMap((m) => [m, ['wait', 12]]));
+    (o.speed ??= []).push(await robot([['trace', false]]));
+    await robot([['release', ...to(n)]]); await sleep(60); await rest();
+  },
+  /** Clicks into a paragraph and keeps the time from letting go of the button until the caret can be seen there. */
+  speedopen: async (o, i, at, times = 5) => {
+    const all = [];
+    for (let n = 0; n < times; n++) {
+      const [p] = await pageOf(i, at);
+      await robot([['move', p[0] - 2, p[1]], ['move', ...p]]); await rest();
+      const seen = new Promise((r) => addEventListener('pointerup', (e) => {
+        const look = () => (document.querySelector('.ed') === document.activeElement && getSelection().rangeCount ? requestAnimationFrame(() => r(performance.now() - e.timeStamp)) : setTimeout(look, 1));
+        look();
+      }, { capture: true, once: true }));
+      await robot([['press', ...p], ['release', ...p]]);
+      all.push(await Promise.race([seen, sleep(8000).then(() => { throw new Error('waited in vain for the caret'); })]));
+      await rest();
+      if (n < times - 1) { await robot([['down', 'Escape'], ['up', 'Escape']]); await rest(); }
+    }
+    (o.opened ??= []).push(all);
+  },
+  // The panel follows once the typing pauses.
+  values: async (o) => { await rest(); if (document.querySelector('.ed')) await sleep(120); (o.values ??= []).push(Object.fromEntries([...document.querySelectorAll('#props :is(input, button, select)[aria-label]')].map((e) => [e.ariaLabel, e.value !== undefined && e.tagName !== 'BUTTON' ? e.value : e.disabled ? 'off' : e.ariaPressed]))); },
   typed: async (o) => { (o.typed ??= []).push(document.querySelector('.ed')?.innerText ?? null); },
   cutclip: async () => { const e = new ClipboardEvent('cut', { clipboardData: new DataTransfer(), bubbles: true, cancelable: true }); document.activeElement.dispatchEvent(e); clip = new Blob([e.clipboardData.getData('text/plain')], { type: 'text/plain' }); await rest(); },
-  pasteclip: async (o, text) => { const d = new DataTransfer(); d.setData('text/plain', text ?? (await clip.text())); (document.activeElement ?? document.body).dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); await sleep(50); await rest(); },
+  pasteclip: async (o, text, windows) => { const d = new DataTransfer(); const t = text ?? (await clip.text()); d.setData('text/plain', windows ? t.replaceAll('\n', '\r\n') : t); (document.activeElement ?? document.body).dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); await sleep(50); await rest(); },
   pastepicture: async (o, kind) => {
     const c = new OffscreenCanvas(80, 40); const g = c.getContext('2d'); g.fillStyle = '#c81e1e'; g.fillRect(0, 0, 80, 40);
     const d = new DataTransfer(); d.items.add(new File([await c.convertToBlob({ type: `image/${kind}` })], `a.${kind}`, { type: `image/${kind}` }));
@@ -442,7 +532,7 @@ async function one(c, out, half) {
   clip = null;
   if (half) return rest_of(c, out, o, half.step);
   const old = S.doc;
-  for (const k of Object.keys(localStorage)) if (/^(mark-|page-pictures|batch-|text-style|fonts-used|find-options|places$|session$|guide-lines$|find-files$)/.test(k)) localStorage.removeItem(k);
+  for (const k of Object.keys(localStorage)) if (/^(mark-|page-pictures|batch-|text-style|list-signs|fonts-used|find-options|places$|session$|guide-lines$|find-files$)/.test(k)) localStorage.removeItem(k);
   for (const k of Object.keys(localStorage)) if (/^(mark-|page-pictures|batch-|ocr$|paper$|blank$)/.test(k)) localStorage.removeItem(k);
   for (const k of Object.keys(localStorage)) if (/^(mark-|page-pictures|batch-|field-look)/.test(k)) localStorage.removeItem(k);
   for (const [k, v] of Object.entries(c.prefs ?? {})) prefs.set(k, v);
@@ -499,7 +589,7 @@ async function rest_of(c, out, o, first) {
   if (localStorage.getItem('props-folded') === 'true') document.getElementById('props-handle').click();
   if (document.body.classList.contains('present')) await robot([['down', 'Escape'], ['up', 'Escape']]);
   for (const i of await call('index_list')) await call('index_remove', { folder: i.folder });
-  for (const k of ['effect', 'layout', 'paper', 'theme', 'ruler', 'gridlines', 'signature', 'comment-colors', 'pen-width', 'text-style', 'stamp-date', 'stamp-name', 'speech-rate', 'stamp-server', 'keep-every', 'reopen', 'remember-places', 'keys', 'open-fit', 'form-tint', 'form-hello', 'recent-count', 'snap-grid', 'grid-step', 'guides', 'guide-lines', 'heed-opening', 'heed-turns', 'advance', 'advance-loop', 'find-files', 'glide', 'author', 'keep-tool']) if (!(c.keep ?? []).includes(k)) prefs.set(k, undefined);
+  for (const k of ['effect', 'layout', 'paper', 'theme', 'ruler', 'gridlines', 'signature', 'comment-colors', 'pen-width', 'text-style', 'stamp-date', 'stamp-name', 'speech-rate', 'stamp-server', 'keep-every', 'reopen', 'remember-places', 'keys', 'open-fit', 'form-tint', 'form-hello', 'recent-count', 'snap-grid', 'grid-step', 'guides', 'guide-lines', 'heed-opening', 'heed-turns', 'advance', 'advance-loop', 'find-files', 'glide', 'author', 'keep-tool', 'print', 'print-sets', 'web', 'smaller', 'page-pictures']) if (!(c.keep ?? []).includes(k)) prefs.set(k, undefined);
   // Every part of the app reads them again.
   emit('settings', '');
   if (S.doc) await STEPS.sidepages();
@@ -524,9 +614,11 @@ export async function start(suite, part = 0, parts = 1, filter = '', kept = [], 
   const t = performance.now();
   window.testing = { done: results.length, of: list.length };
   for (const c of list.slice(results.length)) {
+    const began = performance.now();
     const o = await one(c, out, half);
     half = null;
     if (o.half) { const { step, how } = o.half; delete o.half; return { kept: results, half: { o, step }, how }; }
+    o.ms = Math.round(performance.now() - began);
     o.hits = hits.slice(-24);
     results.push(o);
     window.testing.done++;

@@ -65,7 +65,7 @@ impl Doc {
         let mut out = vec![];
         for n in &all {
             let kind = kind(&d, n.id);
-            if helper(&d, n.id) || matches!(kind, "" | "button" | "picture") {
+            if helper(&d, n.id) || matches!(kind, "" | "button" | "picture" | "barcode") {
                 continue;
             }
             let ff = flags(&d, n.id);
@@ -120,6 +120,7 @@ impl Doc {
     }
     /// Fills the form with these values. What does not fit is left as it was, and reported.
     pub fn import_form(&mut self, row: &Row) -> Result<Imported> {
+        let locked = self.locked_fields();
         self.reform("Import form data", FILL, |d, e| {
             let all = nodes(d);
             if all.is_empty() {
@@ -133,7 +134,11 @@ impl Doc {
                     out.unknown.push(name.clone());
                     continue;
                 };
-                if matches!(kind(d, n.id), "button" | "picture" | "signature" | "") {
+                if matches!(kind(d, n.id), "button" | "picture" | "signature" | "barcode" | "") {
+                    continue;
+                }
+                if locked.contains(name) {
+                    out.refused.push((name.clone(), "A signature locks this field.".into()));
                     continue;
                 }
                 match put(d, n, values) {
@@ -155,9 +160,10 @@ impl Doc {
     }
     /// Puts every field back to what it held at the start.
     pub fn reset_form(&mut self) -> Result<()> {
+        let locked = self.locked_fields();
         self.reform("Reset form", FILL, |d, e| {
             without_copy(d)?;
-            start_over(d, e, &|_| true)
+            start_over(d, e, &|n| !locked.contains(&n.name))
         })
     }
 }
@@ -166,7 +172,7 @@ pub(crate) fn start_over(d: &mut Document, e: &Engine, which: &dyn Fn(&Node) -> 
     let mut redraw = BTreeSet::new();
     for n in nodes(d).iter().filter(|n| !n.places.is_empty() && which(n)) {
         let what = kind(d, n.id);
-        if helper(d, n.id) || matches!(what, "button" | "picture" | "signature" | "") {
+        if helper(d, n.id) || matches!(what, "button" | "picture" | "signature" | "barcode" | "") {
             continue;
         }
         let start = inherited(d, n.id, "DV");
@@ -340,7 +346,7 @@ fn tree(data: &[Datum]) -> Vec<(String, Tree<'_>)> {
     }
     root
 }
-fn write_fdf(data: &[Datum], file: &str) -> Vec<u8> {
+pub(crate) fn write_fdf(data: &[Datum], file: &str) -> Vec<u8> {
     let s = |t: &str| -> String {
         let Object::String(b, _) = text_string(t) else { return "()".into() };
         format!("<{}>", b.iter().map(|b| format!("{b:02X}")).collect::<String>())
@@ -364,7 +370,7 @@ fn write_fdf(data: &[Datum], file: &str) -> Vec<u8> {
     out.extend(format!("1 0 obj\n<</FDF <</F {}/Fields [\n{}]>>>>\nendobj\ntrailer\n<</Root 1 0 R>>\n%%EOF\n", s(file), go(&tree(data), &s, &name)).bytes());
     out
 }
-fn write_xfdf(data: &[Datum], file: &str) -> String {
+pub(crate) fn write_xfdf(data: &[Datum], file: &str) -> String {
     fn esc(t: &str) -> String {
         t.chars().filter(|c| !c.is_control() || matches!(c, '\n' | '\t')).map(|c| match c {
             '&' => "&amp;".into(),

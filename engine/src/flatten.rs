@@ -39,7 +39,7 @@ impl Doc {
                 let layers = Layers::of(f);
                 let (mut gone, mut done, mut bare) = (Ids::new(), 0, vec![]);
                 for &i in &some {
-                    let (n, b) = flatten_page(f, all[i], &wanted, &layers, &mut gone)?;
+                    let (n, b) = flatten_page(f, all[i], &wanted, &layers, false, &mut gone)?;
                     done += n;
                     bare.push(b);
                 }
@@ -62,10 +62,7 @@ impl Doc {
     }
     /// Draws a page without the tint that shows where fields are.
     pub(crate) fn render_untinted(&mut self, page: usize, scale: f32) -> Result<(u32, u32, Vec<u8>)> {
-        unsafe { self.p.FPDF_SetFormFieldHighlightAlpha(self.raw.form, 0) };
-        let shown = self.render(page, scale, None);
-        unsafe { self.p.FPDF_SetFormFieldHighlightAlpha(self.raw.form, 90) };
-        shown
+        self.draw(page, scale, None, false)
     }
 }
 
@@ -73,8 +70,8 @@ fn numbers(f: &Document, x: &Dictionary, key: &str) -> Vec<f32> {
     list(f, x, key).iter().filter_map(|v| f.dereference(v).ok()?.1.as_float().ok()).collect()
 }
 /// Returns how many there were, and the places of fields that have no picture. PDFium draws a thin line around those,
-/// which is not in the file.
-fn flatten_page(f: &mut Document, page: ObjectId, wanted: &dyn Fn(&str) -> bool, layers: &Layers, gone: &mut Ids) -> Result<(usize, Vec<Rect>)> {
+/// which is not in the file. With `paper`, what is not meant for printing is left out, and otherwise what is not meant for the screen.
+pub(crate) fn flatten_page(f: &mut Document, page: ObjectId, wanted: &dyn Fn(&str) -> bool, layers: &Layers, paper: bool, gone: &mut Ids) -> Result<(usize, Vec<Rect>)> {
     let geo = page_geo(f, page);
     let ids = own_annots(f, page)?;
     let turn = get(f, f.get_dictionary(page)?, "Rotate").and_then(|o| o.as_float().ok()).unwrap_or(0.0);
@@ -90,8 +87,8 @@ fn flatten_page(f: &mut Document, page: ObjectId, wanted: &dyn Fn(&str) -> bool,
         }
         done += (kind != "Popup") as usize;
         let flags = get(f, &a, "F").and_then(|v| v.as_i64().ok()).unwrap_or(0);
-        // Hidden, or not to be shown on the screen.
-        if kind == "Popup" || flags & (2 | 32) != 0 || a.get(b"OC").is_ok_and(|o| layers.hides(f, o)) {
+        let hidden = flags & 2 != 0 || if paper { flags & 4 == 0 } else { flags & 32 != 0 };
+        if kind == "Popup" || hidden || a.get(b"OC").is_ok_and(|o| layers.hides(f, o)) {
             continue;
         }
         let Some(form) = appearance(f, &a) else {

@@ -124,4 +124,45 @@ def bysize(o, p):
     fs = sorted(folder("size").glob("*.pdf")); total = sum((names(str(q)) for q in fs), [])
     assert len(fs) > 1 and sum(len(reader(str(q)).pages) for q in fs) == 6 and all(q.stat().st_size <= 50000 or len(reader(str(q)).pages) == 1 for q in fs), [(q.name, q.stat().st_size) for q in fs]
 case("split by size", L({"how": "size", "mb": 0.05}, "size"), bysize, file="form.pdf"); case("split one page", [["press", "split"], ["sleep", 60]], lambda o, p: must(not o["changed"]), file="report.pdf", toast="only one page")
+# ---- Pages with numbers of their own, read back with pypdf
+def labels(p): return list(reader(p).page_labels)
+def labelled(src, path, *ranges):
+    w = pypdf.PdfWriter(clone_from=str(src))
+    for a, b, kw in ranges: w.set_page_label(a, b, **kw)
+    w.write(path)
+BOOK = OUT / "book.pdf"; labelled(S0, BOOK, (0, 2, {"style": "/r"}), (3, 6, {"style": "/D"}), (7, 7, {"style": "/D", "prefix": "A-"}))
+labelled(OUT / "other3.pdf", OUT / "book3.pdf", (0, 2, {"style": "/A"}))
+B = "i ii iii 1 2 3 4 A-1".split()
+def called(want, sheets=None, box=None):
+    want = want.split()
+    def f(o, p):
+        assert labels(p) == ["" if w == "-" else w for w in want], labels(p)
+        if sheets: assert names(p) == [f"Sheet {x}" if isinstance(x, int) else {"-": "blank"}.get(x, x.replace("o", "Other ")) for x in sheets], names(p)
+        shown = " ".join(f"({i+1})" if w == "-" else w for i, w in enumerate(want)); assert o["called"][-1][2] == shown, o["called"]
+        if box: assert o["called"][-1][:2] == box, o["called"]
+    return f
+lab = lambda name, steps, *check, file="book.pdf", **kw: case(f"labels {name}", steps + [["called"]], called(*check), file=file, **kw)
+def eq_(a, b): assert a == b, a
+case("labels shown", [["called"], ["goto", 3], ["called"]], lambda o, p: eq_([o["called"][0], o["called"][1][:2]], [["i", "(1 of 8)", " ".join(B)], ["1", "(4 of 8)"]]), file="book.pdf")
+GO = lambda t: [["hitit", ".page-number"], ["write", t], ["key", "Enter"], ["key", "Tab"], ["see"]]
+for t, i in {"2": 4, "iii": 2, "III": 2, "a-1": 7, "8": 7, "(3)": 2, "no such page": 0}.items(): case(f"labels go to {t}", GO(t), lambda o, p, i=i: must(o["see"][-1]["page"] == i, o["see"][-1]["page"]), file="book.pdf")
+case("labels none", [["called"]], lambda o, p: eq_(o["called"][0], ["1", "of 8", "1 2 3 4 5 6 7 8"]))
+lab("delete", [["choose", [1, 3]], ["press", "delete-pages"], ["done"]], "i iii 2 3 4 A-1", [1, 3, 5, 6, 7, 8])
+lab("insert blank", [["goto", 1], ["press", "insert-blank"], ["done"]], "i ii - iii 1 2 3 4 A-1", [1, 2, "-", 3, 4, 5, 6, 7, 8])
+lab("insert file", [["goto", 1], ["press", "insert-pdf"], ["type", str(OUT / "book3.pdf")], ["done"]], "i ii A B C iii 1 2 3 4 A-1", [1, 2, "o1", "o2", "o3", 3, 4, 5, 6, 7, 8])
+lab("insert file without numbers", [["goto", 1], ["press", "insert-pdf"], ["type", str(OUT / "other3.pdf")], ["done"]], "i ii 1 2 3 iii 1 2 3 4 A-1", [1, 2, "o1", "o2", "o3", 3, 4, 5, 6, 7, 8])
+lab("insert into a file without", [["goto", 7], ["press", "insert-pdf"], ["type", str(OUT / "book3.pdf")], ["done"]], "1 2 3 4 5 6 7 8 A B C", file="sample.pdf")
+lab("reverse", [["press", "reverse"], ["dialog", "Reverse pages"], ["ok"], ["done"]], "A-1 4 3 2 1 iii ii i", [8, 7, 6, 5, 4, 3, 2, 1])
+x5 = folder("extract") / "labels.pdf"
+case("labels extract", [["choose", [1, 4, 7]], ["press", "extract-pages"], ["type", str(x5)], ["sleep", 100]], lambda o, p: eq_(labels(str(x5)), ["ii", "2", "A-1"]), file="book.pdf")
+NUM = lambda **f: [["press", "number-pages"], ["dialog", "Number pages"], *[["set", {k: v}] for k, v in f.items()], ["ok"], ["done"]]
+N3 = dict(which="some", some="1-3", style="romanSmall")
+lab("number", NUM(**N3), "i ii iii 4 5 6 7 8", ALL, ["i", "(1 of 8)"], file="sample.pdf", undo="Number pages")
+lab("number twice", NUM(**N3) + NUM(which="some", some="4-", style="digits", prefix="A-", start=5), "i ii iii A-5 A-6 A-7 A-8 A-9", ALL, file="sample.pdf", changes=2)
+# After Z the format counts AA, BB, CC (ISO 32000, page labels). pypdf goes on with AB, so what the file itself says is read here.
+case("labels number letters", NUM(style="lettersLarge", start=25) + [["called"]], lambda o, p: eq_([str(reader(p).trailer["/Root"]["/PageLabels"]["/Nums"]), o["called"][0][2]], ["[0, {'/S': '/A', '/St': 25}]", "Y Z AA BB CC DD EE FF"]))
+lab("number only text", NUM(which="now", style="nothing", prefix="Cover"), "Cover 2 3 4 5 6 7 8", ALL, file="sample.pdf")
+lab("number taken away", NUM(), "1 2 3 4 5 6 7 8", ALL, ["1", "of 8"])
+case("labels number says what comes", [["press", "number-pages"], ["dialog", "Number pages"], ["set", {"style": "romanLarge"}], ["set", {"start": 4}], ["read"], ["shut"]], lambda o, p: must("called IV, V, …, XI." in o["read"][0] and not o["changed"], o["read"][0]))
+for n, f, why in [("no text", {"style": "nothing"}, "in front"), ("no start", {"start": ""}, "begin with"), ("wrong pages", {"which": "some", "some": "9"}, "has 8 pages")]: case(f"labels number {n}", [["press", "number-pages"], ["dialog", "Number pages"], *[["set", {k: v}] for k, v in f.items()], ["ok"]], refused=why)
 main()

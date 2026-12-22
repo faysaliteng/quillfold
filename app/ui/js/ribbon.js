@@ -11,12 +11,13 @@ const MARKS = ['mark-highlight mark-underline mark-strikeout', 'mark-note', 'mar
 const TABS = [
   ['file', 'File', [
     ['Document', 'open save save-as', 'print close'],
-    ['Make a PDF', 'from-files new-blank', 'combine pictures from-clipboard'],
+    ['Make a PDF', 'from-files new-blank web-page', 'combine pictures from-clipboard portfolio-new'],
     ['Save in another form', 'to-word export-png', ''],
+    ['Send', 'send-mail', 'portfolio-show'],
     ['Protect', 'password', ''],
     ['About the file', 'properties', 'word-count smaller'],
-    ['Many files', 'batch', ''],
-  ]],
+    ['Many files', 'batch print-files', ''],
+  ], 'Share'],
   ['home', 'Home', [
     ['Use', 'hand select', 'snapshot marquee loupe'],
     ['View', 'zoom', 'fit-width fit-page zoom-100'],
@@ -29,14 +30,14 @@ const TABS = [
   ['convert', 'Convert', [
     ['Scans', 'ocr ocr-quick ocr-check', ''],
     ['Save in another form', 'to-word to-excel to-slides', 'to-html to-markdown to-rtf to-text page-pictures all-pictures'],
-    ['Make a PDF', 'from-files from-clipboard', 'combine pictures'],
+    ['Make a PDF', 'from-files web-page from-clipboard', 'combine pictures portfolio-new'],
     ['New', 'new-blank new-template', ''],
-    ['Files', 'smaller batch', ''],
+    ['Files', 'smaller batch', 'space'],
   ], 'Convert'],
   ['edit', 'Edit', [
     ['Use', 'hand select', ''],
     ['Change', 'edit-text edit-objects edit-join spelling find', ''],
-    ['Add', 'text picture shapes article-draw', ''],
+    ['Add', 'text picture shapes article-draw', 'barcode'],
     ['Links and bookmarks', 'web-links link-add bookmark-add link-cross bookmark-headings', ''],
     ['Insert', 'insert', ''],
     ['Chosen object', '', 'object-order object-align object-turn object-clip object-outside'],
@@ -48,7 +49,7 @@ const TABS = [
     ['Turn', '', 'rotate-left rotate-right'],
     ['Order', 'split', 'duplicate replace-pages swap reverse interleave'],
     ['Size', 'crop resize', ''],
-    ['Page marks', 'watermark header-footer bates background', 'unmark'],
+    ['Page marks', 'watermark header-footer bates background', 'number-pages unmark'],
   ], 'Pages'],
   ['comment', 'Comment', [
     ['Use', 'hand select', ''],
@@ -73,21 +74,21 @@ const TABS = [
   ['forms', 'Form', [
     ['Use', 'hand select', ''],
     ['Design', 'form-fields form-find', ''],
-    ['Add a field', 'field-text field-check field-radio field-combo', 'field-list field-date field-signature field-button field-picture'],
+    ['Add a field', 'field-text field-check field-radio field-combo', 'field-list field-date field-signature field-button field-picture field-barcode'],
     ['Arrange', 'form-order form-tips form-required', 'form-repeat'],
-    ['Data', 'form-import form-export', 'form-merge form-reset'],
+    ['Data', 'form-import form-export', 'form-merge form-reset form-filling form-scripts'],
   ], 'Forms'],
   ['protect', 'Protect', [
     ['Use', 'hand select', ''],
     ['Remove', 'redact find-private whiteout clean-up', 'redact-pages safety-check flatten'],
-    ['Lock', 'password permissions encrypt-people', ''],
-    ['Sign', 'sign sign-certificate certify', 'time-stamp digital-ids'],
-    ['Check', 'check-signatures', ''],
+    ['Lock', 'password permissions encrypt-people', 'saved-protection'],
+    ['Sign', 'sign sign-certificate certify', 'time-stamp digital-ids signature-looks'],
+    ['Check', 'check-signatures lasting trusted-places', ''],
   ], 'Protect and sign'],
   ['check', 'Accessibility', [
-    ['Check', 'access-check', ''],
-    ['Tags', 'access-tag access-order access-pictures', ''],
-    ['Document', 'check-file properties word-count', ''],
+    ['Check', 'access-setup access-check', ''],
+    ['Tags', 'access-tag access-order access-pictures access-tables', ''],
+    ['Document', 'check-file properties word-count', 'space'],
   ], 'Check'],
   ['help', 'Help', [['Help', 'tools shortcuts settings about', '']]],
 ];

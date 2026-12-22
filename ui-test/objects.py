@@ -1,5 +1,7 @@
 """Text boxes, pictures, drawings, new shapes, white-out, spelling and finding: every button and field once, on files of different programs."""
 import edit as E
+import unicodedata
+from collections import Counter
 from common import *
 from edit import EDIT, APPLY, FRESH, FILES_, button, field, find, grown, level, look, places, rows, runs, spaceless, within
 for x in (CASES, CHECKS): x.clear()
@@ -55,6 +57,35 @@ for k, d in {"ArrowLeft": (-1, 0), "ArrowRight": (1, 0), "ArrowUp": (0, -1), "Ar
     box(f"box {k}", [["key", k], ["pause", 650]], moved(*d, 0.2)); box(f"box Shift {k}", [["key", k, ["Shift"]], ["pause", 650]], moved(d[0] * 10, d[1] * 10, 0.2), files=["report.pdf", "latex.pdf"] if "latex.pdf" in BOX else ["report.pdf"])
 box("box five arrows are one step", [["key", "ArrowRight", [], 5], ["pause", 650]], moved(5, 0, 0.2))
 box("box left and top by number", lambda f: [field("Left", 70), field("Top", 300 if f != "latex.pdf" else 20)], lambda o, p, f: must(near(min(w[1] for w in E.others(o, p, BOX[f][2])), 70, 3), E.others(o, p, BOX[f][2])[:2]), changes=2)
+# Text boxes are copied with their look, here and to another page.
+# Letters are counted, as other programs do not always see the same words in them.
+def letters(ws): return Counter(c for w in ws for c in unicodedata.normalize("NFKC", w[0]) if not c.isspace())
+# Poppler puts one ligature of quartz.pdf at another place of the page.
+def pasted(dx, dy, left=True):
+    def g(o, p, f):
+        was = places(B(o["name"])); w = letters(x for x in was if within(x, BOX[f][2])); w += Counter("fi" if f == "quartz.pdf" else ""); old, new = letters(was), letters(places(p)); must(len(w) > 8 and new == old + (w if left else Counter()), (new - old, old - new))
+        a, b = o["chosen"][0], o["chosen"][-1]; must(len(b) == 1 and b[0][0] == "text" and near(b[0][1] - a[0][1], dx, 1) and near(b[0][2] - a[0][2], dy, 1) and near(b[0][3], a[0][3], 1.5), (a, b)); must({r[5:10] for r in runs(p)} == {r[5:10] for r in runs(B(o["name"]))}, "other fonts, sizes or colours")
+    return g
+box("box copied and pasted", [["chosen"], button("Copy ("), button("Paste what was copied"), ["pause", 200], ["chosen"]], pasted(12, 12)); box("box duplicated by key", [["chosen"], ["key", "d", ["Mod"]], ["pause", 200], ["chosen"]], pasted(12, 12))
+box("box from the menu, Copy and Paste", lambda f: [["chosen"], ["context", 0, BOX[f][0], "Copy"], ["context", 0, BOX[f][0], "Paste what was copied in Quillfold"], ["pause", 200], ["chosen"]], pasted(12, 12), files=["report.pdf"])
+def unmoved(o, p, f): pasted(0, 0, False)(o, p, f); d = ImageChops.difference(*pages_(o, p)).convert("L").point(lambda v: 255 if v > 60 else 0); must(d.histogram()[255] < 40, f"{d.histogram()[255]} points differ")
+box("box cut and pasted in the same place", [["chosen"], button("Cut ("), button("Paste it in the same place"), ["pause", 200], ["chosen"]], unmoved, changes=2)
+# Poppler counts letters that lie exactly on the same ones only once, so it is moved away afterwards.
+box("box pasted in the same place by key", [["chosen"], button("Copy ("), ["key", "v", ["Mod", "Shift"]], ["pause", 200], ["key", "ArrowDown", ["Shift"], 3], ["pause", 650], ["chosen"]], pasted(0, 30), changes=2)
+box("box cut", [button("Cut ("), ["pause", 100], ["chosen"]], lambda o, p, f: must(o["chosen"][-1] == [] and letters(x for x in places(B(o["name"])) if not within(x, BOX[f][2])) == letters(places(p)) + Counter("fi" if f == "quartz.pdf" else ""), o["chosen"]))
+if FRESH and not (OUT / "flow.pdf").exists(): E.flow_file(OUT / "flow.pdf")
+def a_missing(a, b): return Counter(a) - Counter(b)
+# The newest copy is the one that is pasted, wherever it was made. The clipboard is one of the driver's own.
+box("box copied and pasted by key", [["chosen"], ["key", "c", ["Mod"]], ["pasteclip"], ["pause", 200], ["chosen"]], pasted(12, 12))
+box("box copied by button and pasted by key", [["chosen"], button("Copy ("), ["pasteclip", None, True], ["pause", 200], ["chosen"]], pasted(12, 12))
+ELSEWHERE = [["pasteclip", "Words from elsewhere"], ["dialog", "From clipboard"], ["read"], ["click", "Cancel"], ["pause", 60]]
+def asked(o, p, *a): must("Words from elsewhere" in o["read"][0], o["read"]); must(not o["changed"])
+box("words copied elsewhere after a box", [["key", "c", ["Mod"]], *ELSEWHERE], asked, files=["report.pdf"])
+box("a box copied again after words from elsewhere", [["chosen"], ["key", "c", ["Mod"]], *ELSEWHERE, ["key", "c", ["Mod"]], ["pasteclip"], ["pause", 200], ["chosen"]], pasted(12, 12), files=["report.pdf"])
+def first_again(o, p): a, b = o["chosen"][0], o["chosen"][-1]; must(len(a) == len(b) == 1 and near(a[0][3], b[0][3], 1) and near(a[0][4], b[0][4], 1) and near(b[0][1] - a[0][1], 12, 1), (a, b))
+case("duplicating leaves alone what was copied", EDIT + [["tap", 0, [100, 200]], ["chosen"], ["key", "c", ["Mod"]], ["tap", 0, [410, 150]], ["key", "d", ["Mod"]], ["pause", 100], ["pasteclip"], ["pause", 150], ["chosen"]], first_again, file="pictures.pdf", changes=2)
+case("text pasted in the same place on another page", EDIT + [["menu", "edit-objects", "Text"], ["rest"], ["tap", 1, E.BEANS], button("Copy ("), ["goto", 2], button("Paste it in the same place"), ["pause", 200], ["chosen"]], lambda o, p: (lambda a, b: (must(a and not a_missing(a, b), (a, b)), must(len(o["chosen"][-1]) == 1)))([(x[0], round(x[1]), round(x[2])) for x in places(p, 1) if 70 < x[2] < 100], [(x[0], round(x[1]), round(x[2])) for x in places(p, 2) if 70 < x[2] < 100]), file="flow.pdf", before=[["goto", 1]])
+case("a text box and a picture pasted together", [["menu", "edit-objects", "All"], ["rest"], ["tap", 0, [100, 107]], ["tap", 0, [320, 270], {"held": ["Shift"]}], ["chosen"], button("Copy ("), button("Paste what was copied"), ["pause", 250], ["chosen"]], lambda o, p: (lambda a, b: must(len(a) == len(b) == 2 and all(near(y[1] - x[1], 12, 1) and near(y[2] - x[2], 12, 1) for x, y in zip(sorted(a, key=str), sorted(b, key=str))), (a, b)))([c[:5] for c in o["chosen"][0]], [c[:5] for c in o["chosen"][1]]), file="pictures.pdf")
 def turned(deg):
     def g(o, p, f):
         E.others(o, p, BOX[f][2], loose=True, tall=600)
@@ -204,8 +235,10 @@ obj("delete button", [["hitit", '#props [aria-label="Delete"]']], one_less)
 def twice(o, p, r, n): a, b = rect(o, 0), rect(o); must(near(b[0] - a[0], 12, 0.5) and near(b[1] - a[1], 12, 0.5) and near(b[2], a[2], 1), (a, b)); outside(o, p, r, b)
 obj("duplicate button", [button("Duplicate")], twice); obj("duplicate by key", [["key", "d", ["Mod"]]], twice)
 obj("copied and pasted by key", [["key", "c", ["Mod"]], ["pasteclip", ""], ["pause", 100]], twice); obj("cut and pasted by key", [["cutclip"], ["pasteclip", ""], ["pause", 100]], lambda o, p, r, n: outside(o, p, r, rect(o)), changes=2)
+obj("copied by button and pasted by key", [button("Copy ("), ["pasteclip"], ["pause", 100]], twice)
+obj("words copied elsewhere after it", [["key", "c", ["Mod"]], *ELSEWHERE], asked, only=["picture", "drawing"])
 obj("menu Duplicate", lambda r: [["context", 0, [r[0] + r[2] / 2, r[1] + r[3] / 2], "Duplicate"]], twice, only=["picture", "form box"]); obj("menu Delete", lambda r: [["context", 0, [r[0] + r[2] / 2, r[1] + r[3] / 2], "Delete"]], one_less, only=["picture", "drawing"]); obj("menu Cut", lambda r: [["context", 0, [r[0] + r[2] / 2, r[1] + r[3] / 2], "Cut"]], one_less, only=["picture"])
-obj("menu Copy and Paste", lambda r: [["context", 0, [r[0] + r[2] / 2, r[1] + r[3] / 2], "Copy"], ["context", 0, [r[0] + r[2] / 2, r[1] + r[3] / 2], "Paste"], ["pause", 100]], twice, only=["picture"])
+obj("menu Copy and Paste", lambda r: [["context", 0, [r[0] + r[2] / 2, r[1] + r[3] / 2], "Copy"], ["context", 0, [r[0] + r[2] / 2, r[1] + r[3] / 2], "Paste what was copied in Quillfold"], ["pause", 100]], twice, only=["picture"])
 EDGES = {"left edges": lambda P, x, y, w, h: (0, y, w, h), "centres, side to side": lambda P, x, y, w, h: (P[0] / 2 - w / 2, y, w, h), "right edges": lambda P, x, y, w, h: (P[0] - w, y, w, h), "top edges": lambda P, x, y, w, h: (x, 0, w, h), "middles, up and down": lambda P, x, y, w, h: (x, P[1] / 2 - h / 2, w, h), "bottom edges": lambda P, x, y, w, h: (x, P[1] - h, w, h)}
 for e, fn in EDGES.items(): obj(f"to the page, {e}", [button(f"To the page: {e}")], lambda o, p, r, n, fn=fn: now(lambda *a: fn(PW[OBJ[n][0]], *a), 0.8)(o, p, r, n))
 CENTRES = {"side to side": (1, 0), "up and down": (0, 1), "both ways": (1, 1)}
@@ -284,6 +317,18 @@ for c, v in CN.items(): shape(f"fill {c}", "rect", [button(f"Fill: {c}")], has(v
 for k in CLOSED:
     shape("without fill", k, [["hitit", '#props [aria-label="No fill"]']], lacks(RED)); shape("without border", k, [["hitit", '#props [aria-label="No border"]']], lambda *a: (lacks(BLACK)(*a), has(RED, 1500)(*a)))
     for deg in (0, 90, 45): shape(f"two colours at {deg}", k, [button("Second colour: Blue"), field("Direction", deg)], lambda *a: (has(RED, 20, 45)(*a), has((31, 95, 191), 20, 45)(*a)))
+BLUE_, GREEN_ = (31, 95, 191), (46, 125, 50)
+at_ = lambda o, p, s, x, y: cut(o, p, s).getpixel((6 + x, 6 + y))
+def is_(o, p, s, *want):
+    for (x, y), c in want: must(close(at_(o, p, s, x, y), c, 45), ((x, y), at_(o, p, s, x, y), c))
+RUNS = [button("Second colour: Blue"), field("Direction", 0)]
+BETWEEN = lambda n, c: ["setit", f'#props [aria-label="Colour between {n}"]', c]
+shape("three colours", "rect", RUNS + [["hitit", "#props >> Add a colour between"], BETWEEN(1, "#2e7d32")], lambda o, p, s, f: is_(o, p, s, ((4, 40), RED), ((55, 40), GREEN_), ((106, 40), BLUE_)), files=("report.pdf", "quartz.pdf"))
+shape("a colour between in another place", "rect", RUNS + [["hitit", "#props >> Add a colour between"], BETWEEN(1, "#2e7d32"), field("Place of colour 1", 80), ["values"]], lambda o, p, s, f: (is_(o, p, s, ((88, 40), GREEN_)), must(not close(at_(o, p, s, 55, 40), GREEN_, 25), at_(o, p, s, 55, 40))))
+shape("two colours between, one taken away", "rect", RUNS + [["hitit", "#props >> Add a colour between"], BETWEEN(1, "#2e7d32"), ["hitit", "#props >> Add a colour between"], ["hitit", '#props [aria-label="Remove colour 1"]'], ["values"]], lambda o, p, s, f: must("Colour between 1" in o["values"][0] and "Colour between 2" not in o["values"][0] and len(o["chosen"][0][0][5]["more"]) == 1, o["chosen"]))
+for k in CLOSED: shape("from the middle", k, RUNS + [button("From the middle")], lambda o, p, s, f, k=k: (has(BLUE_, 20, 45)(o, p, s, f), is_(o, p, s, ((55 if k != "polygon" else 50, 40), RED)), k == "ellipse" and is_(o, p, s, ((55, 3), BLUE_), ((3, 40), BLUE_), ((107, 40), BLUE_))))
+shape("from the middle, then straight again", "rect", RUNS + [button("From the middle"), button("Straight")], lambda o, p, s, f: is_(o, p, s, ((4, 40), RED), ((106, 40), BLUE_)))
+shape("colours that run, changed later", "rect", [], lambda o, p, s, f: (is_(o, p, s, ((55, 40), RED), ((3, 3), BLUE_)), must(o["chosen"][-1][0][5]["radial"], o["chosen"][-1])), then=[*RUNS, ["pause", 60], button("From the middle"), ["pause", 80], ["chosen"]], changes=3)
 for deg in (360, -360, 999): shape(f"direction {deg}", "rect", [button("Second colour: Blue"), field("Direction", deg), ["values"]], lambda o, p, s, f, d=deg: must(o["values"][0]["Direction"] == str(min(360, d)), o["values"]))
 for k in KINDS:
     for d in ("dashed", "dotted"): shape(d, k, [["setit", "#props select", d], field("Thickness", 3)], lambda o, p, s, f: must(re.search(rb"\[[^\]]*\d[^\]]*\][^\[]{1,6}d\b", drawings(p)) or b"Fm" in drawings(p) or b" Do" in drawings(p), "no pattern"))
@@ -404,6 +449,15 @@ case("a clipping from another program is taken away", EDIT + [["tap", 0, [150, 4
 case("a clipping around a group stays, and the panel says why", EDIT + [["tap", 0, [115, 460]], ["values"], ["see"]], lambda o, p: must(not o["changed"] and "belongs to a group" in o["see"][0]["props"], o["see"][0]["props"]), file="group.pdf")
 case("an object of a group can be clipped", EDIT + [["tap", 0, [115, 460]], ["chosen"], button("Clip to a shape: Rectangle"), ["pause", 60], ["drag", 0, [105, 450], [120, 480]], ["pause", 150], ["chosen"]], lambda o, p: (outside(o, p, (99, 440, 33, 54)), must(near(rect(o)[2], 15, 1.2) and near(rect(o)[3], 30, 1.2), rect(o))), file="group.pdf")
 
+# The clipping itself is moved and sized, and the picture stays where it is.
+CLIPBOX = [["hitit", "#props >> Change clipping…"], ["pause", 60]]
+def reclipped(o, p): outside(o, p, (80, 392, 160, 120)); must(all(near(a, b, 1.5) for a, b in zip(rect(o), (120, 432, 40, 50))) and color(pages_(o, p)[1], 170, 440) == (255, 255, 255) and color(pages_(o, p)[1], 130, 440) == color(pages_(o, p)[0], 130, 440), rect(o))
+RECLIP = lambda *end: EDIT + [["tap", 0, [150, 460]], ["chosen"], *CLIPBOX, ["handle", ".cropping [data-corner=se]", [-40, 0]], *end, ["pause", 200], ["chosen"]]
+case("a clipping from another program is made smaller", RECLIP(["hitit", "#props >> Apply"]), reclipped, file="clipped.pdf"); case("a clipping made smaller with Enter", RECLIP(["key", "Enter"]), reclipped, file="clipped.pdf")
+case("a changed clipping given up with Escape", RECLIP(["key", "Escape"]), lambda o, p: must(not o["changed"]), file="clipped.pdf")
+case("a clipping dragged to another part", EDIT + [["tap", 0, [150, 460]], ["chosen"], *CLIPBOX, ["drag", 0, [150, 460], [110, 440]], ["hitit", "#props >> Apply"], ["pause", 200], ["chosen"]], lambda o, p: (outside(o, p, (80, 392, 160, 120)), must(all(near(a, b, 2) for a, b in zip(rect(o), (80, 412, 80, 50))), rect(o))), file="clipped.pdf")
+obj("a round clipping is made larger", lambda r: [button("Clip to a shape: Circle"), ["pause", 60], *over("Circle", r), ["pause", 150], ["chosen"], *CLIPBOX, ["handle", ".cropping [data-corner=se]", [0.12 * r[2], 0.12 * r[3]]], ["hitit", "#props >> Apply"], ["pause", 200]], lambda o, p, r, n: must(rect(o)[2] > rect(o, 1)[2] + 0.05 * r[2] and near(rect(o)[0], rect(o, 1)[0], 1) and color(pages_(o, p)[1], rect(o)[0] + 2, rect(o)[1] + 2) == (255, 255, 255), (rect(o, 1), rect(o))), only=["picture"], changes=2)
+
 # Shadings are things of their own.
 SH = (300, 412, 120, 80)
 def shade(name, steps, check, **more): case(f"shading: {name}", EDIT + [["menu", "edit-objects", "Shadings"], ["tap", 0, [360, 450]], ["chosen"], *steps, ["pause", 80], ["chosen"]], check, file="shading.pdf", **more)
@@ -413,6 +467,23 @@ shade("width 60", [field("Width", 60)], lambda o, p: (outside(o, p, SH), must(ne
 shade("deleted", [["key", "Delete"]], lambda o, p: (outside(o, p, SH), must(color(pages_(o, p)[1], 360, 450) == (255, 255, 255))))
 shade("opacity 50", [["setit", "#props input[type=range]", 50]], lambda o, p: (outside(o, p, SH), must(min(color(pages_(o, p)[1], 360, 450)) > 115)))
 shade("clipped to a circle", [button("Clip to a shape: Circle"), ["pause", 60], ["drag", 0, [320, 420], [380, 480]], ["pause", 150]], lambda o, p: (outside(o, p, SH), must(near(rect(o)[2], 60, 1) and color(pages_(o, p)[1], 303, 415) == (255, 255, 255), rect(o))))
+
+# The colours of what other programs drew.
+def filled(name, steps, check, **more): case(f"fill of a drawing: {name}", EDIT + [["tap", 0, [405, 80]], ["chosen"], *steps, ["pause", 100], ["chosen"]], check, file="turned.pdf", **more)
+TRI = (390, 50, 70, 60)         # Green, with its wide side on the left as the page is turned.
+def tri(o, p, *want):
+    outside(o, p, TRI); must(all(near(a, b, 1.5) for a, b in zip(rect(o), TRI)), rect(o))
+    for (x, y), c in want: must(close(color(pages_(o, p)[1], x, y), c, 40), ((x, y), color(pages_(o, p)[1], x, y), c))
+filled("another colour", [button("Fill: Red")], lambda o, p: tri(o, p, ((394, 80), RED), ((445, 80), RED)))
+filled("two colours", [button("Second colour: Blue")], lambda o, p: (tri(o, p, ((393, 80), (0, 153, 0)), ((453, 80), BLUE_)), must(o["chosen"][1][0][0] == "shading", o["chosen"])))
+filled("two colours, the other way round", [button("Second colour: Blue"), ["pause", 80], field("Direction", 180)], lambda o, p: tri(o, p, ((393, 80), BLUE_), ((453, 80), (0, 153, 0))), changes=2)
+filled("from the middle, with one between", [button("Second colour: Blue"), ["pause", 80], button("From the middle"), ["pause", 80], ["hitit", "#props >> Add a colour between"], ["pause", 80], BETWEEN(1, "#b3261e")], lambda o, p: tri(o, p, ((425, 80), (0, 153, 0)), ((393, 54), BLUE_)), changes=4)
+filled("two colours and back to one", [button("Fill: Red"), ["pause", 80], button("Second colour: Blue"), ["pause", 80], ["hitit", '#props [aria-label="One colour only"]']], lambda o, p: tri(o, p, ((394, 80), RED), ((445, 80), RED)), changes=3)
+def mid(o, p, x, y): return color(pages_(o, p)[1], x, y)
+shade("another colour at the end", [button("Second colour: Green")], lambda o, p: (outside(o, p, SH), must(close(mid(o, p, 303, 450), (255, 0, 0), 25) and close(mid(o, p, 417, 450), GREEN_, 25), (mid(o, p, 303, 450), mid(o, p, 417, 450)))))
+shade("a colour between", [["hitit", "#props >> Add a colour between"], ["pause", 80], BETWEEN(1, "#2e7d32")], lambda o, p: (outside(o, p, SH), must(close(mid(o, p, 360, 450), GREEN_, 25) and close(mid(o, p, 417, 450), (0, 0, 255), 25), mid(o, p, 360, 450))), changes=2)
+shade("one colour only", [["hitit", '#props [aria-label="One colour only"]']], lambda o, p: (outside(o, p, SH), must(close(mid(o, p, 303, 450), (255, 0, 0), 5) and close(mid(o, p, 417, 450), (255, 0, 0), 5), mid(o, p, 417, 450))))
+shade("from the middle is refused where it ends", [button("From the middle")], lambda o, p: must(not o["changed"]), toast="only its colours")
 
 # ---- The tools of the ribbon: what each one reaches
 def reached(kinds): return lambda o, p: must({c[0] for c in o["chosen"][0]} == kinds and not o["changed"], o["chosen"][0])

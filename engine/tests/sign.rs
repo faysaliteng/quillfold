@@ -195,7 +195,7 @@ fn a_signature_shows_and_other_programs_accept_it() {
         assert!(v.facts.iter().any(|f| f.contains("self-signed")));
         // The person can decide to trust it.
         let own = v.certificate.clone().unwrap();
-        assert_eq!(d.check_signatures(&[own]).unwrap()[0].trust, Trust::Own);
+        assert_eq!(d.check_signatures(&[Own { cert: own, issues: false }]).unwrap()[0].trust, Trust::Own);
     }
 }
 
@@ -220,7 +220,7 @@ fn a_picture_can_stand_beside_the_name_or_alone() {
     let mut png = std::io::Cursor::new(vec![]);
     image::RgbImage::from_pixel(40, 40, image::Rgb([220, 20, 20])).write_to(&mut png, image::ImageFormat::Png).unwrap();
     for only_picture in [false, true] {
-        let o = Signing { at: Some((0, BOX)), picture: Some(png.get_ref().clone()), only_picture, ..Default::default() };
+        let o = Signing { at: Some((0, BOX)), picture: Some(png.get_ref().clone()), show: if only_picture { Caption { name: false, date: false, reason: false, place: false } } else { Caption::default() }, ..Default::default() };
         let s = sign(&mut open(&plain()), &rsa(), &o);
         let p = poppler(&s, 0);
         assert!(p.count(BOX, [220, 20, 20]) > 1500);
@@ -361,6 +361,100 @@ fn an_empty_field_is_used_and_its_neighbours_stay() {
     assert!(poppler_text(&s).contains("Rita Sample"));
     let e = d.sign(&rsa(), &Signing { field: Some("Buyer".into()), ..Default::default() }, &dir().join("x.pdf"));
     assert!(e.is_err());
+}
+
+/// A form with two text fields in a group, one outside, and a field for a signature.
+fn contract(lock: Option<Dictionary>) -> Vec<u8> {
+    let mut m = Mk::new();
+    let ids: Vec<ObjectId> = (0..5).map(|_| m.d.new_object_id()).collect();
+    let on: Vec<Object> = [ids[1], ids[2], ids[3], ids[4]].into_iter().map(Object::from).collect();
+    let p = m.page(&text_at(72, 700, "Contract"), helv(), dictionary! { "Annots" => on });
+    let text = |y: i64, name: &str| dictionary! { "Type" => "Annot", "Subtype" => "Widget", "FT" => "Tx", "T" => Object::string_literal(name), "Rect" => ints(&[100, y, 300, y + 20]), "P" => p, "F" => 4, "DA" => Object::string_literal("/F1 12 Tf 0 g") };
+    m.d.objects.insert(ids[0], dictionary! { "T" => Object::string_literal("deal"), "Kids" => vec![Object::from(ids[1]), ids[2].into()] }.into());
+    for (i, name, y) in [(1, "price", 500), (2, "date", 460), (3, "note", 420)] {
+        let mut t = text(y, name);
+        if i < 3 { t.set("Parent", ids[0]) }
+        // One that is required already keeps that.
+        if i == 1 { t.set("Ff", 2) }
+        m.d.objects.insert(ids[i], t.into());
+    }
+    let mut w = dictionary! { "Type" => "Annot", "Subtype" => "Widget", "FT" => "Sig", "T" => Object::string_literal("Buyer"), "Rect" => ints(&[100, 300, 300, 360]), "P" => p, "F" => 4 };
+    if let Some(l) = lock { w.set("Lock", l) }
+    m.d.objects.insert(ids[4], w.into());
+    m.done_with(dictionary! { "AcroForm" => dictionary! { "Fields" => vec![Object::from(ids[0]), ids[3].into(), ids[4].into()], "DR" => helv(), "DA" => Object::string_literal("/F1 12 Tf 0 g") } }, dictionary! {})
+}
+#[test]
+fn a_signature_can_lock_fields() {
+    let locks = |s: &[u8]| -> Vec<String> { open(s).fields(0).unwrap().into_iter().filter(|f| f.readonly).map(|f| f.name).collect() };
+    for (lock, want) in [(Locks::All, vec!["deal.price", "deal.date", "note"]), (Locks::Only(vec!["deal.price".into()]), vec!["deal.price"]), (Locks::Only(vec!["deal".into(), "note".into()]), vec!["deal.price", "deal.date", "note"])] {
+        let mut d = open(&contract(None));
+        assert!(!d.empty_fields().unwrap()[0].locks);
+        let s = sign(&mut d, &rsa(), &Signing { field: Some("Buyer".into()), lock: Some(lock.clone()), ..Default::default() });
+        pdfsig(&s, 1, &["Buyer"]);
+        assert_eq!((states(&s), locks(&s)), (vec![State::Whole], want.iter().map(|w| w.to_string()).collect()), "{lock:?}");
+        // Other programs see it too, and what the flags said before is kept.
+        let x = Document::load_mem(&s).unwrap();
+        let ff = |name: &str| x.objects.values().filter_map(|o| o.as_dict().ok()).find(|o| o.get(b"T").and_then(|t| t.as_str()).is_ok_and(|t| t == name.as_bytes())).unwrap().get(b"Ff").and_then(|f| f.as_i64()).unwrap_or(0);
+        assert_eq!((ff("price"), ff("note") == 1), (3, want.contains(&"note")));
+        // Our own form tools leave the locked ones alone, and only those.
+        let mut d = open(&s);
+        for f in d.fields(0).unwrap().into_iter().filter(|f| f.kind == "text") {
+            assert_eq!(d.set_field(0, f.id, "new").is_err(), want.contains(&&f.name[..]), "{}", f.name);
+        }
+        let mut d = open(&s);
+        let row: Row = ["deal.price", "deal.date", "note"].map(|n| (n.to_owned(), vec!["filled".to_owned()])).to_vec();
+        let got = d.import_form(&row);
+        assert_eq!(got.as_ref().map_or(3, |g| g.refused.len()), want.len(), "{got:?}");
+        assert_ne!(states(&d.to_bytes().unwrap()), [State::Changed]);
+        // Another program does not care, and that is noticed.
+        let v = &views(&later(&s, |d| { let id = *d.objects.iter().find(|(_, o)| o.as_dict().is_ok_and(|o| o.get(b"T").and_then(|t| t.as_str()).is_ok_and(|t| t == b"price"))).unwrap().0; d.get_dictionary_mut(id).unwrap().set("V", Object::string_literal("999")); }))[0];
+        assert!(v.state == State::Changed && v.facts.iter().any(|f| f.contains("meant to lock")), "{:?}", v.facts);
+    }
+    // Behind another signature the flags stay as they are, so that this one stays valid. The rule counts all the same.
+    let first = sign(&mut open(&contract(None)), &rsa(), &Signing::default());
+    let s = sign(&mut open(&first), &new_id("Ben Sample", true), &Signing { field: Some("Buyer".into()), lock: Some(Locks::All), ..Default::default() });
+    assert!(s.starts_with(&first));
+    assert_eq!(states(&s), [State::Later, State::Whole]);
+    pdfsig(&s, 2, &[]);
+    assert_eq!(locks(&s).len(), 3);
+}
+#[test]
+fn what_the_maker_of_a_form_locks_goes_first() {
+    let b = contract(Some(dictionary! { "Type" => "SigFieldLock", "Action" => "Exclude", "Fields" => vec![Object::string_literal("note")] }));
+    let mut d = open(&b);
+    assert!(d.empty_fields().unwrap()[0].locks);
+    let e = d.sign(&rsa(), &Signing { field: Some("Buyer".into()), lock: Some(Locks::All), ..Default::default() }, &dir().join("x.pdf")).unwrap_err().to_string();
+    assert!(e.contains("set already"), "{e}");
+    let s = sign(&mut d, &rsa(), &Signing { field: Some("Buyer".into()), ..Default::default() });
+    assert_eq!(open(&s).fields(0).unwrap().into_iter().filter(|f| f.readonly).map(|f| f.name).collect::<Vec<_>>(), ["deal.price", "deal.date"]);
+}
+
+#[test]
+fn a_look_shows_the_chosen_words_and_a_faint_logo() {
+    let mut png = std::io::Cursor::new(vec![]);
+    image::RgbImage::from_pixel(120, 40, image::Rgb([20, 120, 40])).write_to(&mut png, image::ImageFormat::Png).unwrap();
+    let o = |show| Signing { at: Some((0, BOX)), reason: "Agreed".into(), place: "Test Town".into(), logo: Some(png.get_ref().clone()), show, ..Default::default() };
+    for (show, words) in [(Caption::default(), [true, true, true]), (Caption { name: false, ..Caption::default() }, [false, true, true]), (Caption { name: true, date: false, reason: false, place: false }, [true, false, false])] {
+        let s = sign(&mut open(&plain()), &rsa(), &o(show));
+        let text = poppler_text(&s);
+        assert_eq!(["Rita Sample", "Reason: Agreed", "Place: Test Town"].map(|w| text.contains(w)), words, "{text}");
+        assert_eq!(text.contains(&chrono::Local::now().format("%Y-").to_string()), show.date);
+        // The logo is there, but light: 22 parts of 100 of its colour on white.
+        let p = poppler(&s, 0);
+        assert!(p.count(BOX, [203, 225, 208]) > 2000 && p.count(BOX, [20, 120, 40]) == 0);
+        assert_eq!(states(&s), [State::Whole]);
+    }
+    let e = open(&plain()).sign(&rsa(), &Signing { logo: Some(b"nonsense".to_vec()), at: Some((0, BOX)), ..Default::default() }, &dir().join("x.pdf")).unwrap_err().to_string();
+    assert!(e.contains("PNG"), "{e}");
+}
+
+#[test]
+fn comments_after_signing_still_carry_the_name_of_who_writes() {
+    let mut d = open(&plain());
+    d.author = "Ada Writer".into();
+    sign(&mut d, &rsa(), &Signing::default());
+    d.add_annot(0, &NewAnnot::Note { x: 20.0, y: 20.0, text: "Hm".into(), color: [255, 200, 0] }).unwrap();
+    assert_eq!(d.annots(0).unwrap().into_iter().map(|a| a.author).collect::<Vec<_>>(), ["Ada Writer"]);
 }
 
 #[test]

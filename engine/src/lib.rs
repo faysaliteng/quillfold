@@ -2,12 +2,15 @@
 #[allow(warnings, clippy::all)]
 mod ffi;
 mod access;
+mod actions;
 mod annots;
 mod append;
 mod arrange;
 mod articles;
 mod attach;
+mod barcode;
 mod bookmarks;
+mod chain;
 mod check;
 mod filecheck;
 mod clean;
@@ -24,12 +27,17 @@ mod file;
 mod flatten;
 mod fonts;
 mod formdata;
+mod formula;
 mod forms;
 mod frames;
+mod gradient;
 mod graphics;
 mod guess;
 mod ids;
+mod labels;
+mod lasting;
 mod layers;
+mod light;
 mod links;
 mod helper;
 mod incoming;
@@ -48,6 +56,8 @@ mod paint;
 mod people;
 mod places;
 mod pictures;
+mod portfolio;
+mod print;
 mod private;
 mod proof;
 mod props;
@@ -60,11 +70,13 @@ mod shapes;
 mod show;
 mod shrink;
 mod sign;
+mod space;
 mod split;
 mod stamps;
 mod sums;
 mod surgery;
 mod tags;
+mod tagtables;
 mod tagtree;
 mod talk;
 mod text;
@@ -73,12 +85,17 @@ mod trust;
 mod typeset;
 mod walk;
 mod webfont;
+mod withdrawn;
 
 pub use access::*;
+pub use labels::Numerals;
+pub use actions::{send, Action, Letter, Unrun};
 pub use annots::*;
 pub use articles::*;
 pub use attach::*;
+pub use barcode::Barcode;
 pub use bookmarks::*;
+pub use chain::{certificate_details, Details, Own};
 pub use check::*;
 pub use filecheck::*;
 pub use clean::{Hidden, HIDDEN_KINDS};
@@ -86,9 +103,11 @@ pub use compare::*;
 pub use design::*;
 pub use exchange::*;
 pub use fonts::FontStore;
+pub use fields::set_field_tint;
 pub use formdata::*;
 pub use forms::*;
 pub use frames::*;
+pub use gradient::Paint;
 pub use ids::{fingerprint, read_certificate, DigitalId, NewId, Person};
 pub use links::*;
 pub use lock::{Protection, Rights};
@@ -101,11 +120,14 @@ pub use compose::{read_text, Paper, Source};
 pub use export::*;
 pub use helper::Helper;
 pub use incoming::*;
+pub use lasting::*;
 pub use keep::Copy;
 pub use layout::*;
 pub use ocr::*;
-pub use pictures::PictureInfo;
+pub use pictures::{PictureInfo, Tiff};
 pub use places::Named;
+pub use portfolio::*;
+pub use print::*;
 pub use private::*;
 pub use proof::*;
 pub use props::*;
@@ -114,12 +136,14 @@ pub use safety::*;
 pub use seal::*;
 pub use shapes::{Copied, Moved, Shape};
 pub use show::Turn;
-pub use shrink::{Level, Shrunk};
+pub use shrink::{Fine, Level, Limits, Shrunk};
+pub use space::Space;
 pub use sign::*;
 pub use split::*;
 pub use stamps::*;
-pub use sums::{Calc, FieldFormat};
+pub use sums::{Allowed, Calc, FieldFormat};
 pub use tags::*;
+pub use tagtables::{Faults, TagCell, TagTable};
 pub use tagtree::*;
 pub use text::*;
 pub use textbox::*;
@@ -127,6 +151,7 @@ pub use textbox::*;
 use anyhow::{anyhow, bail, Context, Result};
 use ffi::*;
 use serde::{Deserialize, Serialize};
+use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::ffi::{c_int, c_void, CString};
 use std::path::{Path, PathBuf};
@@ -251,6 +276,7 @@ impl Engine {
             lock = Some(Rc::new(lock::Lock::of(&file, password, asks)?));
             raw = Raw::load(self.p, Rc::new(save_as(self.p, raw.doc, FPDF_REMOVE_SECURITY)?), None)?;
         }
+        raw.fresh = true;
         // Fields that still wait for a signature do not count.
         let signed = unsafe {
             (0..self.p.FPDF_GetSignatureCount(raw.doc)).any(|i| {
@@ -276,6 +302,8 @@ impl Engine {
             plain_fonts: false,
             start: None,
             signed,
+            answers: vec![],
+            locked: None,
             author: String::new(),
             disk: signed.then_some(file),
             rewrite: false,
@@ -323,6 +351,10 @@ struct Raw {
     data: Rc<Vec<u8>>,
     /// `data` still is what PDFium holds. Set only after an edit that replaces the whole file.
     clean: bool,
+    /// Nothing has been changed since the file was opened.
+    fresh: bool,
+    /// What `light` has made of a fresh file.
+    light: OnceCell<Option<Rc<Vec<u8>>>>,
 }
 
 impl Raw {
@@ -363,9 +395,7 @@ impl Raw {
             i.FFI_ExecuteNamedAction = Some(cb_named);
             i.FFI_SetTextFieldFocus = Some(cb_focus);
             let form = p.FPDFDOC_InitFormFillEnvironment(doc, &mut info.info);
-            p.FPDF_SetFormFieldHighlightColor(form, 0, 0xFFE6D9); // Blue, green, red.
-            p.FPDF_SetFormFieldHighlightAlpha(form, 90);
-            Ok(Raw { p, doc, form, pages, _info: info, data, clean: false })
+            Ok(Raw { p, doc, form, pages, _info: info, data, clean: false, fresh: false, light: OnceCell::new() })
         }
     }
     fn page(&mut self, i: usize) -> Result<FPDF_PAGE> {
@@ -385,6 +415,16 @@ impl Raw {
             self.p.FORM_OnAfterLoadPage(h, self.form);
             Ok(h)
         }
+    }
+    /// To be called when PDFium changes something.
+    fn touch(&mut self) {
+        (self.clean, self.fresh) = (false, false);
+    }
+    fn light(&self) -> Option<&Rc<Vec<u8>>> {
+        if !self.fresh {
+            return None;
+        }
+        self.light.get_or_init(|| light::light(&self.data).map(Rc::new)).as_ref()
     }
     fn drop_pages(&mut self) {
         for (_, h) in self.pages.drain() {
@@ -493,6 +533,10 @@ pub struct Doc {
     /// The file at the beginning of the change that is being made.
     start: Option<Rc<Vec<u8>>>,
     signed: bool,
+    /// What issuers of certificates answered when they were asked whether one was withdrawn.
+    answers: Vec<Rc<withdrawn::Evidence>>,
+    /// The names of form fields that signatures lock, once somebody wanted to know.
+    locked: Option<Rc<std::collections::BTreeSet<String>>>,
     /// The file as it was opened, if it is signed. Its bytes stay in front of whatever is saved, or the signatures break.
     disk: Option<Rc<Vec<u8>>>,
     /// Something was changed that a signature does not allow, so the file is written anew.
@@ -528,6 +572,10 @@ pub struct Info {
     pub password: bool,
     /// The author does not let readers change the file without the owner's password.
     pub restricted: bool,
+    /// How many files are attached to the whole document.
+    pub files: usize,
+    /// What the pages are called, if that is not just their position.
+    pub labels: Vec<String>,
 }
 
 /// Undo keeps whole copies of the document, up to this many bytes.
@@ -557,6 +605,8 @@ impl Doc {
             signed: self.signed,
             password: self.lock.as_ref().is_some_and(|l| l.asks()),
             restricted: self.rights & lock::MODIFY == 0,
+            files: unsafe { self.p.FPDFDoc_GetAttachmentCount(self.raw.doc) }.max(0) as usize,
+            labels: self.labels(),
         }
     }
     pub fn dirty(&self) -> bool {
@@ -573,6 +623,10 @@ impl Doc {
 
     /// Renders part of a page as RGBA. `clip` is in pixels of the page scaled by `scale`.
     pub fn render(&mut self, i: usize, scale: f32, clip: Option<(i32, i32, i32, i32)>) -> Result<(u32, u32, Vec<u8>)> {
+        self.draw(i, scale, clip, true)
+    }
+    /// `tinted` shows where fields are.
+    pub(crate) fn draw(&mut self, i: usize, scale: f32, clip: Option<(i32, i32, i32, i32)>, tinted: bool) -> Result<(u32, u32, Vec<u8>)> {
         let (pw, ph) = self.geo(i)?.size();
         let (fw, fh) = (((pw * scale).round() as i32).max(1), ((ph * scale).round() as i32).max(1));
         let (x, y, w, h) = clip.unwrap_or((0, 0, fw, fh));
@@ -586,6 +640,9 @@ impl Doc {
             let bmp = self.p.FPDFBitmap_CreateEx(w, h, FPDFBitmap_BGRA as i32, buf.as_mut_ptr() as _, w * 4);
             let flags = (FPDF_ANNOT | FPDF_REVERSE_BYTE_ORDER) as i32;
             self.p.FPDF_RenderPageBitmap(bmp, page, -x, -y, fw, fh, 0, flags);
+            let tint = if tinted { fields::TINT.load(std::sync::atomic::Ordering::Relaxed) } else { fields::NO_TINT };
+            self.p.FPDF_SetFormFieldHighlightColor(self.raw.form, 0, tint as _);
+            self.p.FPDF_SetFormFieldHighlightAlpha(self.raw.form, if tint == fields::NO_TINT { 0 } else { 90 });
             self.p.FPDF_FFLDraw(self.raw.form, bmp, page, -x, -y, fw, fh, 0, flags);
             self.p.FPDFBitmap_Destroy(bmp);
         }
@@ -598,9 +655,10 @@ impl Doc {
         if self.rights & (need | lock::MODIFY) == 0 {
             bail!(RESTRICTED);
         }
+        self.lighten();
         let snap = Snap { bytes: self.bytes()?, rev: self.rev, label: label.into(), scrub: self.scrub, rewrite: self.rewrite, lock: self.lock.clone() };
         self.rewrite |= !matches!(need, lock::FILL | lock::COMMENT);
-        self.raw.clean = false;
+        self.raw.touch();
         self.start = Some(snap.bytes.clone());
         let r = f(self);
         self.start = None;
@@ -704,7 +762,19 @@ impl Doc {
     }
     /// The document as a file. Free of charge if nothing has changed since it was loaded.
     fn bytes(&self) -> Result<Rc<Vec<u8>>> {
-        if self.raw.clean { Ok(self.raw.data.clone()) } else { save_bytes(self.p, self.raw.doc).map(Rc::new) }
+        if self.raw.clean {
+            return Ok(self.raw.data.clone());
+        }
+        match self.raw.light() {
+            Some(b) => Ok(b.clone()),
+            None => save_bytes(self.p, self.raw.doc).map(Rc::new),
+        }
+    }
+    /// Gives PDFium a file that it can write quickly, before it has to.
+    fn lighten(&mut self) {
+        let Some(b) = self.raw.light().cloned() else { return };
+        self.raw.clean = self.reload(b).is_ok();
+        self.raw.fresh = false;
     }
     fn reload(&mut self, bytes: impl Into<Rc<Vec<u8>>>) -> Result<()> {
         self.raw = Raw::load(self.p, bytes.into(), None)?;
@@ -730,6 +800,7 @@ impl Doc {
 
     pub fn to_bytes(&mut self) -> Result<Vec<u8>> {
         unsafe { self.p.FORM_ForceToKillFocus(self.raw.form) };
+        self.lighten();
         if let Some(b) = self.behind_signatures()? {
             return Ok(b);
         }

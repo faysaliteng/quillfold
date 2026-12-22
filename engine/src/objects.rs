@@ -1,4 +1,5 @@
 //! Pictures and drawings on the page.
+use crate::gradient::Paint;
 use crate::graphics::{self, Change};
 use crate::shapes::Shape;
 use crate::{ffi::*, file::*, Doc, Engine, Geo, Rect};
@@ -23,8 +24,14 @@ pub struct ObjView {
     pub alpha: f32,
     /// Whether something hides a part of it: empty, `loose` if that can be taken away, or `fixed`.
     pub clip: String,
+    /// The box around its clipping, if that can be changed, and all of it without the clipping.
+    pub part: Option<Rect>,
+    pub whole: Rect,
     /// How to draw it, if it was drawn with this program.
     pub shape: Option<Shape>,
+    /// Whether it has an area whose colours can be changed, and which ones a shading has.
+    pub filled: bool,
+    pub paint: Option<Paint>,
 }
 
 impl Doc {
@@ -47,7 +54,11 @@ impl Doc {
                 over: i.texts == 0,
                 alpha: i.alpha,
                 clip: match i.clip { graphics::Clipping::No => "", graphics::Clipping::Loose => "loose", graphics::Clipping::Fixed => "fixed" }.into(),
+                part: i.hole.map(|a| geo.view_rect(a.0, a.1, a.2, a.3)),
+                whole: (|a: graphics::Area| geo.view_rect(a.0, a.1, a.2, a.3))(i.full),
                 shape: i.shape.as_ref().and_then(|s| Shape::read(s, i.ctm, &geo)),
+                filled: i.filled,
+                paint: i.paint.as_ref().and_then(|p| p.drawn(i.ctm, &geo)),
             })
             .collect())
     }
@@ -138,7 +149,7 @@ impl Doc {
             self.p.FPDFPageObj_SetMatrix(o, &m);
             self.p.FPDFPage_InsertObject(h, o);
         }
-        self.raw.clean = false;
+        self.raw.touch();
         if unsafe { self.p.FPDFPage_GenerateContent(h) } == 0 {
             bail!("The picture could not be added.");
         }

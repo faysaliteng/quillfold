@@ -5,7 +5,8 @@ import { addPanel, showSide } from '../side.js';
 import { S } from '../tools.js';
 import { ask, askForm, button, emit, h, icon, on, popupMenu, safely, toast } from '../ui.js';
 import { follow, goTo, place } from './marks/parts.js';
-import { RIGHTS, VERDICTS, intact, known, tone, trusted } from './secure.js';
+import { RIGHTS } from './secure.js';
+import { tone, trusting, verdict } from './trust.js';
 
 const run = (cmd, args) => S.doc.run(cmd, args, { pages: [] });
 /** Asks for something about the document in front. Nothing, if another one has come to the front meanwhile. */
@@ -60,13 +61,13 @@ async function fillPlaces() {
 
 const signatures = h('div', { class: 'panel' });
 async function fillSignatures() {
-  const [all, empty] = await Promise.all([tell('signatures', { trusted: trusted().map((t) => t.data) }), tell('signature_fields')]);
+  const [all, empty] = await Promise.all([tell('signatures', { trusted: trusting() }), tell('signature_fields')]);
   if (!all || !empty) return;
   const item = (name, note, at, cls, open) => h('button', { type: 'button', class: `item signed ${cls}`, disabled: !at, onclick: safely(open ?? (() => S.view.goTo(...at))) }, h('b', {}, name), h('small', {}, note));
   signatures.replaceChildren(
     h('div', { class: 'panel-bar' }, button({ icon: 'verify', text: 'Details…', disabled: !all.length, onclick: safely(() => runFeature('check-signatures')) }), button({ icon: 'certificate', text: 'Sign…', onclick: safely(() => runFeature('sign-certificate')) })),
     h('div', { class: 'list' },
-      ...all.map((s) => item(s.stamp ? `Time stamp${s.person ? ` from ${s.person.name}` : ''}` : s.person?.name ?? 'Unknown signer', `${VERDICTS[s.state]}${intact(s) && !known(s) && !s.stamp ? ', name not confirmed' : ''}${s.at ? `. Page ${s.at[0] + 1}` : '. Not on a page'}`, s.at, tone(s))),
+      ...all.map((s) => item(s.stamp ? `Time stamp${s.person ? ` from ${s.person.name}` : ''}` : s.person?.name ?? 'Unknown signer', `${verdict(s)}${s.at ? `Page ${s.at[0] + 1}` : 'Not on a page'}`, s.at, tone(s))),
       ...empty.map((f) => item(f.name, `Waits for a signature${f.at ? `. Page ${f.at[0] + 1}` : '. Not on a page'}`, f.at, 'empty')),
       !all.length && !empty.length && h('p', { class: 'small' }, 'This document has no signatures, and no field for one.')));
 }

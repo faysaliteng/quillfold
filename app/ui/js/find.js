@@ -25,14 +25,16 @@ const OPTIONS = {
   comments: ['Comments', 'Look in comments too'],
   bookmarks: ['Bookmarks', 'Look in the names of bookmarks too'],
 };
-const opts = { case: false, words: false, accents: false, wild: false, pattern: false, comments: false, bookmarks: false, ...prefs.get('find-options', {}) };
+const usual = Object.fromEntries(Object.keys(OPTIONS).map((k) => [k, false]));
+const opts = { ...usual, ...prefs.get('find-options', {}) };
+const press = () => [...options.children].forEach((b) => b.setAttribute('aria-pressed', String(opts[b.dataset.option])));
 const options = h('div', { class: 'tools', role: 'group', 'aria-label': 'Options' }, Object.entries(OPTIONS).map(([k, [text, title]]) => {
   const b = button({ text, title, pressed: opts[k], onclick: () => {
     opts[k] = !opts[k];
     // A pattern has its own wildcards.
     if (k === 'pattern' && opts.pattern) opts.wild = false;
     if (k === 'wild' && opts.wild) opts.pattern = false;
-    [...options.children].forEach((x) => x.setAttribute('aria-pressed', String(opts[x.dataset.option])));
+    press();
     prefs.set('find-options', opts);
     safely(search)(true);
   } });
@@ -214,5 +216,7 @@ async function replaceAll() {
   toast(n ? `${plural(n, 'match', 'matches')} replaced.${left}` : `Nothing was replaced.${left}`);
 }
 
+// All settings may have been put back.
+on('settings', (key) => { if (!key) { Object.assign(opts, usual, prefs.get('find-options', {})); press(); } });
 on('changed', (doc) => { if (panel.isConnected && doc === S.doc && doc.info.rev !== found.rev) safely(search)(false); });
 on('active', () => { hits = []; at = -1; found = {}; list.replaceChildren(); count.textContent = ''; if (panel.isConnected && S.doc) safely(search)(false); });

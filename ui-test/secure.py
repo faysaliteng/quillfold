@@ -6,7 +6,7 @@ if FRESH:
 def made(case_name, f): return str(folder(case_name) / f)
 def last(o): return o["see"][-1]
 FEW = [card(f) for f in ("omar", "rita", "p256")]
-NONE = {"trusted": [], "sign-last": {}, "stamp-server": "", "private-kinds": ["email", "phone", "card", "iban", "id"], "signature": None}
+NONE = {"trusted": [], "sign-last": {}, "stamp-server": "", "private-kinds": ["email", "phone", "card", "iban", "id"], "signature": None, "trusted-places": []}
 STROKES = {"w": 200, "h": 60, "strokes": [[[5, 50], [40, 5], [70, 55], [110, 10], [190, 40]]]}
 def secure(name, steps, check=None, *, file="three.pdf", ids=FEW, prefs={}, **more):
     case(name, steps, check, file=f"secure/{file}", prefs={**NONE, "ids": ids, **prefs}, **more)
@@ -79,12 +79,12 @@ def signed(f, n=1, look=None):
         assert last(o)["name"] == Path(f).name and not last(o)["dirty"], (last(o)["name"], last(o)["toast"])
         if look: look(s, o, f)
     return check
-def case_sign(name, form={}, look=None, n=1, file="three.pdf", to=None, ids=FEW, prefs={}, before=(), **more):
+def case_sign(name, form={}, look=None, n=1, file="three.pdf", to=None, ids=FEW, prefs={}, before=(), after=(), **more):
     f = to or made(name.replace(" ", "-").replace(",", ""), "signed.pdf")
     def all_valid(s, o, f):
         assert all(v for v, _ in poppler(f)), poppler(f)
         if look: look(s, o, f)
-    secure(name, [*before, *sign(f, form, **more)], signed(f, n, all_valid), file=file, ids=ids, prefs=prefs, toast="Signed and saved as")
+    secure(name, [*before, *sign(f, form, **more), *after], signed(f, n, all_valid), file=file, ids=ids, prefs=prefs, toast="Signed and saved as")
     return f
 def field(s, **want):
     for k, v in want.items(): assert s[k] == v, f"{k} is {s[k]}, not {v}"
@@ -96,10 +96,10 @@ def visible(s, o, f, page=0, *words):
     i, (x0, y0, x1, y1), a = s[-1]["at"][0]; assert i == page and x1 - x0 > 15 and y1 - y0 > 15, s[-1]["at"]
     p = reader(f).pages[i]; b = p.mediabox; assert x0 >= float(b.left) and y0 >= float(b.bottom) and x1 <= float(b.right) and y1 <= float(b.top), "off the page"
     t = " ".join(texts(f)[i].split())
-    for w in words: assert w in t, (w, t)
+    for w in (w(f) if callable(w) else w for w in words): assert w in t, (w, t)
     if not p.rotation and i == 0: return ink(f, i, (x0, 792 - y1, x1, 792 - y0))
 def hidden(s, o, f): assert s[-1]["at"][0][1] == [0, 0, 0, 0], s[-1]["at"]; same(str(D / "three.pdf"), f, "the look")
-TODAY = dt.date.today().isoformat()
+TODAY = lambda f: day(f).isoformat()
 case_sign("sign on the page", {"where": "page"}, lambda s, o, f: (visible(s, o, f, 0, "Omar Sample", TODAY), field(s[0], kind="/ETSI.CAdES.detached", Name="Omar Sample", Reason=None, Location=None, ContactInfo=None, level=None), must("smime-aa-signingCertificateV2" in s[0]["tree"] and "sha256" in s[0]["tree"], s[0]["tree"][-300:])))
 case_sign("sign with reason, place and contact", {"where": "page", "reason": "I agree", "place": "Dhaka", "contact": "desk 5"}, lambda s, o, f: (visible(s, o, f, 0, "Reason: I agree", "Place: Dhaka"), field(s[0], Reason="I agree", Location="Dhaka", ContactInfo="desk 5"), must("desk 5" not in texts(f)[0])))
 case_sign("sign in other scripts", {"where": "page", "reason": "আমি রাজি", "place": "Łódź"}, lambda s, o, f: (visible(s, o, f, 0), field(s[0], Reason="আমি রাজি", Location="Łódź")), who="Śample", ids=[card("letters")])
@@ -238,6 +238,84 @@ secure("signed file not changed after the question", [["press", "rotate-right"],
 def noted(o, p): must(Path(p).read_bytes().startswith((D / "signed.pdf").read_bytes()) and signatures(p)[0]["ok"] and any(a.get_object()["/Subtype"] == "/Square" for a in reader(p).pages[0]["/Annots"]), "the signed part is not in front")
 secure("signed file with a drawing", [["press", "mark-square"], ["drag", 0, [100, 300], [200, 360]], ["yes"]] + CHECK + [["click", "Done"]], lambda o, p: (noted(o, p), must("Added to later" in o["read"][0], o["read"])), file="signed.pdf", last=True)
 
+# ---- Certificates of issuers, and whether some were withdrawn. Each case has a certificate of its own, so that what was asked can be told apart.
+TOP = [known("top", True)]
+ASK = [["click", "Ask whether it was withdrawn…"], ["dialog", "Ask whether"], ["read"], ["click", "Ask"], ["work"], ["read"]]
+CLOCK = HERE_ONLY + "/clock"
+def question(who, on=True): return lambda o, p: must((f"/ocsp/{who}" in asked()) == on, f"{who} {'was not' if on else 'was'} asked about")
+def office_case(name, who, words, not_=(), trusted=TOP, steps=(), then=None, prefs={}, **more):
+    def check(o, p):
+        t = " ".join(o["read"][-1].split())
+        for w in words: must(w in t, f"no “{w}” in: {t[:900]}")
+        for w in not_: must(w not in t, f"“{w}” in: {t[:900]}")
+        if then: then(o, p)
+    secure(name, CHECK + [*steps, ["click", "Done"]], check, file=f"by-{who}.pdf", prefs={"trusted": trusted, "ask-withdrawn": False, **prefs}, **more)
+office_case("issuer trusted for those below it", "off", ["No problem was found, but it is not known whether a certificate was withdrawn.", "Above that stands Test Root, which is on your own list of trusted issuers", "Whether the certificate was withdrawn is not known", "As trusted counts"], ["not confirmed"], then=question("off", False))
+office_case("issuer trusted only for itself", "off", ["name not confirmed"], ["No problem was found"], trusted=[known("top")])
+office_case("withdrawn asked and not", "fine", ["No problem was found.", "Test Office said that the certificate was not withdrawn"], ["is not known", "Ask whether it was"], steps=ASK, then=lambda o, p: (question("fine")(o, p), must(f"127.0.0.1:{PORT} about the certificate of “Fiona Sample”" in o["read"][1] and "They get nothing of the document" in o["read"][1], o["read"][1])))
+office_case("withdrawn asked and yes", "revoked", ["It has a problem", "Unchanged, certificate withdrawn", "Test Office withdrew the certificate on", "Nothing proves that the signature is older"], ["No problem"], steps=ASK)
+office_case("withdrawn asked and no answer", "quiet", ["did not answer the question (status 500)", "Whether the certificate was withdrawn is not known", "Ask whether it was withdrawn"], steps=ASK)
+office_case("withdrawn not asked after all", "off", ["is not known"], steps=[ASK[0], ASK[1], ["click", "Cancel"], ["rest"], ["read"]], then=question("off", False))
+office_case("withdrawn always asked", "auto", ["said that the certificate was not withdrawn"], prefs={"ask-withdrawn": True}, then=question("auto"))
+office_case("withdrawn not asked about strangers", "strange", ["is not known", "name not confirmed"], trusted=[], prefs={"ask-withdrawn": True}, then=question("strange", False))
+office_case("withdrawn setting is remembered", "off", ["Signatures"], steps=[["set", {"always": True}], ["stored"]], then=lambda o, p: must('"ask-withdrawn":"true"' in o["stored"].replace("\\", ""), o["stored"][:300]))
+CHAIN = [["click", "Certificate…"], ["dialog", "Certificate"], ["rest"], ["read"], ["within", "Test Root", "Trust this certificate…"], ["dialog", "Trust the"], ["read"]]
+def chain(o, p): must(all(w in o["read"][1] for w in ("Fiona Sample", "Test Office (the issuer)", "Test Root (the issuer above)", f"{HERE_ONLY}/ocsp/fine", "Fingerprint")), o["read"][1])
+office_case("chain shown and its top trusted", "fine", ["No problem was found", "your own list of trusted issuers"], trusted=[], steps=CHAIN + [["set", {"issues": True}], ["click", "Trust It"], ["dialog", "Certificate"], ["rest"], ["click", "Done"], ["rest"], ["read"]], then=chain)
+office_case("chain shown and its top trusted alone", "fine", ["name not confirmed"], trusted=[], steps=CHAIN + [["click", "Trust It"], ["dialog", "Certificate"], ["rest"], ["click", "Done"], ["rest"], ["read"]], then=chain)
+q1 = made("certfile", "office.cer")
+secure("certificate saved from a signature", CHECK + [["click", "Certificate…"], ["dialog", "Certificate"], ["rest"], ["within", "Test Office (the issuer)", "Save as a file…"], ["type", q1], ["rest"], ["click", "Done"], ["click", "Done"]], lambda o, p: same_bytes(q1, D / "office.cer", "another certificate"), file="by-fine.pdf", toast="Saved as office.cer")
+secure("list of trusted ones shows details", LIST + [["read"], ["within", "Test Root", "Details…"], ["dialog", "Certificate"], ["rest"], ["read"], ["click", "Done"], ["click", "Done"]], lambda o, p: must("Certificates that it issued are trusted too" in o["read"][0] and "Only this certificate" in o["read"][0] and "Issuing certificates" in o["read"][1] and f"{x509.load_pem_x509_certificate((D / 'top.pem').read_bytes()).serial_number:X}" in o["read"][1].replace(" ", ""), o["read"]), prefs={"trusted": TOP + [known("sasha")]})
+
+# ---- Proof for checking later
+ALLOW = [["dialog", "Ask whether"], ["click", "Ask"], ["work"]]
+def held(f, who, n=1, stamps=0):
+    s = store(f); must(s and {who, "Test Office", "Test Root"} <= set(s["certs"]) and s["lists"] == ["Test Root"] and s["good"] == [who] and s["for"] == n, s)
+    x = signatures(f); must(all(y["ok"] for y in x) and sum(y["kind"] == "/ETSI.RFC3161" for y in x) == stamps, x); must(all(v for v, _ in poppler(f)[:n]), poppler(f))
+l1 = made("lasting", "s.pdf")
+secure("sign so that it lasts", sign(l1, {"where": "page", **SERVER(CLOCK), "proof": True}, who="Laura")[:-2] + ALLOW + [["rest"], ["see"]] + CHECK + [["click", "Done"]], lambda o, p: (held(l1, "Laura Sample"), must("Test Clock" in store(l1)["certs"]), says("No problem was found", "The file holds the proof that is needed to check this signature later", "Unchanged.")(o, p), must(last(o)["name"] == "s.pdf")), ids=[card("lasts")], prefs={"trusted": TOP}, toast="Signed and saved as s.pdf")
+l2 = made("lasting2", "s.pdf")
+secure("signature that lasts, proof refused", sign(l2, {"where": "none", **SERVER(CLOCK), "proof": True}, who="Laura")[:-2] + [["dialog", "Ask whether"], ["click", "Cancel"], ["rest"], ["see"]], lambda o, p: must(store(l2) is None and signatures(l2)[0]["ok"] and last(o)["name"] == "s.pdf"), ids=[card("lasts")], toast="without proof for checking it later")
+l3 = made("lasting3", "p.pdf")
+LAST = lambda f, **v: [["press", "lasting"], ["dialog", "Keep signatures"], ["set", v], ["ok"], ["type", f]]
+secure("keep a signature checkable", LAST(l3, stamp=True, server=CLOCK) + ALLOW + [["done"]] + CHECK + [["click", "Done"]] + [["press", "lasting"], ["set", {"stamp": False}], ["ok"], ["type", str(Path(l3).with_name("q.pdf"))], ["rest"]], lambda o, p: (held(l3, "Clara Sample", stamps=1), must(Path(l3).read_bytes().startswith((D / "by-chain2.pdf").read_bytes())), says("2 signatures", "A later time stamp in this document shows that the signature existed on", "No problem was found")(o, p)), file="by-chain2.pdf", prefs={"trusted": TOP})
+l4 = made("lasting4", "p.pdf")
+secure("keep checkable without all proof", LAST(l4, stamp=False) + ALLOW + [["dialog", "Not all proof"], ["read"], ["click", "Add What There Is"], ["done"]], lambda o, p: (says("“Paula Sample”", "status 500")(o, p), must(store(l4)["good"] == [] and "Paula Sample" in store(l4)["certs"] and signatures(l4)[0]["ok"])), file="by-partly.pdf", prefs={"trusted": TOP}, toast="Saved as p.pdf")
+l5 = made("lasting5", "p.pdf")
+secure("keep checkable given up", LAST(l5, stamp=False) + ALLOW + [["dialog", "Not all proof"], ["click", "Cancel"], ["rest"]], lambda o, p: must(not Path(l5).exists()), file="by-partly.pdf")
+secure("keep checkable without a signature", [["press", "lasting"], ["rest"], ["see"]], lambda o, p: must(not last(o)["dialog"]), toast="no certificate signatures")
+secure("keep checkable with half an address", [["press", "lasting"], ["set", {"stamp": True, "server": "example.org"}], ["ok"]], untouched, file="by-off.pdf", refused="address of the server")
+
+# ---- Locking fields
+def rule(f, action, names=None):
+    r = reader(f); v = r.get_fields()["Buyer"]["/V"]; t = [x.get_object() for x in v["/Reference"]]; t = [x["/TransformParams"].get_object() for x in t if x["/TransformMethod"] == "/FieldMDP"]
+    must(len(t) == 1 and t[0]["/Action"] == action and (names is None or list(t[0]["/Fields"]) == names), t); must(int(r.get_fields()["City"].get("/Ff", 0)) & 1, "the field is not marked as read-only")
+CITY = [["rest"], ["cityoff"]]
+case_sign("lock all fields", {"where": "field:0", "lock": "all"}, lambda s, o, f: (rule(f, "/All"), must(o["off"] == [True], o)), file="form.pdf", shown=False, after=CITY)
+y1 = made("locksome", "s.pdf")
+secure("lock chosen fields", [["press", "certify"], ["pick", "Omar"], ["set", {"where": "field:0", "lock": "some"}], ["ok"], ["dialog", "Which fields"], ["tick", ["City"]], ["click", "Lock Ticked"], ["type", y1], ["passw", SECRET], ["rest"], ["see"]] + CITY + CHECK + [["click", "Done"]], lambda o, p: (rule(y1, "/Include", ["City"]), signed(y1, 1)(o, p), must(o["off"] == [True], o["off"])), file="form.pdf")
+secure("lock no field after all", [["press", "sign-certificate"], ["pick", "Omar"], ["set", {"where": "field:0", "lock": "some"}], ["ok"], ["dialog", "Which fields"], ["click", "Lock Ticked"], ["rest"], ["see"]], lambda o, p: (untouched(o, p), must(not last(o)["dialog"])), file="form.pdf", toast="No field was ticked")
+secure("lock is not offered without fields", [["press", "sign-certificate"], ["pick", "Omar"], ["fields"], ["click", "Cancel"]], lambda o, p: must("lock" not in o["fields"], o["fields"]))
+
+# ---- Looks
+WORDS = {"name": True, "date": True, "reason": True, "place": True}
+LOOKS = [["press", "signature-looks"], ["dialog", "Signature looks"]]
+def new_look(fields, *more): return [["click", "Make a new one…"], ["dialog", "New signature look"], ["set", fields], *more]
+def use_look(name, title, make_it, check, **v):
+    f = made("look-" + name.replace(" ", "-"), "s.pdf")
+    secure(f"look {name}", LOOKS + make_it + [["rest"], ["click", "Done"], ["press", "sign-certificate"], ["pick", "Omar"], ["chooselook", title], ["set", {"where": "page", "reason": "I agree", "place": "Dhaka", **v}], ["ok"], ["rest"], ["hitit", ".selection-bar >> Sign here"], ["type", f], ["passw", SECRET], ["rest"], ["see"], ["stored"]], signed(f, 1, lambda s, o, p: check(s, o, f)), prefs={"signature-looks": []}, toast="Signed and saved as")
+has = lambda f, *w: [(x(f) if callable(x) else x) in " ".join(texts(f)[0].split()) for x in w]
+use_look("with words only", "Plain", new_look({"title": "Plain", "date": False, "place": False}, ["ok"]), lambda s, o, f: (visible(s, o, f), must(has(f, "Omar Sample", "I agree", "Dhaka", TODAY) == [True, True, False, False], texts(f)[0]), field(s[0], Location="Dhaka")))
+use_look("with a picture and a logo", "Firm", new_look({"title": "Firm", "kind": "picture", "logo": "file", "reason": False}, ["ok"], ["type", str(D / "red.png")], ["type", str(D / "green.jpg")]), lambda s, o, f: (red(m := visible(s, o, f, 0, "Omar Sample", "Place: Dhaka"), (200, 30, 30), True), red(m, (203, 225, 208), True), must(has(f, "I agree") == [False])))
+use_look("typed", "Pen", new_look({"title": "Pen", "kind": "typed"}, ["set", {"typed": "O. Sample", **{k: False for k in WORDS}}], ["ok"]), lambda s, o, f: (red(visible(s, o, f), (20, 30, 90), True), must(has(f, "Omar", TODAY) == [False, False])))
+use_look("drawn", "Hand", new_look({"title": "Hand", "kind": "drawn"}, ["scribble"], ["ok"]), lambda s, o, f: red(visible(s, o, f, 0, "Omar Sample"), (20, 30, 90), True))
+def kept(title, kind="none", **more): return {"id": abs(hash(title)) % 10**6 + 1, "title": title, "kind": kind, "typed": "", "show": WORDS, "picture": None, **more}
+secure("look is remembered for the next time", LOOKS + [["rest"], ["click", "Done"], ["press", "sign-certificate"], ["pick", "Omar"], ["fields"], ["click", "Cancel"]], lambda o, p: must(o["fields"]["look"] == "2" and "picture" in o["fields"], o["fields"]), prefs={"signature-looks": [{**kept("A"), "id": 1}, {**kept("B"), "id": 2}], "sign-last": {"look": 2}})
+secure("look changed", LOOKS + [["within", "Firm", "Change…"], ["dialog", "Change this look"], ["fields"], ["set", {"title": "Firm 2", "date": False}], ["ok"], ["rest"], ["read"], ["stored"], ["click", "Done"]], lambda o, p: must(o["fields"]["title"] == "Firm" and "Firm 2" in o["read"][0] and json.loads(json.loads(o["stored"])["signature-looks"])[0]["show"] == {**WORDS, "date": False}, o["read"]), prefs={"signature-looks": [kept("Firm")]})
+secure("look deleted", LOOKS + [["within", "Firm", "Delete this look"], ["rest"], ["read"], ["click", "Done"]], lambda o, p: must("Firm" not in o["read"][0] and "Other" in o["read"][0], o["read"]), prefs={"signature-looks": [kept("Firm"), kept("Other")]})
+for n, v, why in [("without a name", {"title": ""}, "Type a name"), ("with a name that is there", {"title": "Firm"}, "that name already"), ("that shows nothing", {"title": "x", **{k: False for k in WORDS}}, "something to show"), ("without a drawing", {"title": "x", "kind": "drawn"}, "Draw your signature")]:
+    secure(f"look refused {n}", LOOKS + new_look(v, ["ok"]) + [["rest"], ["click", "Done"]], untouched, refused=why, prefs={"signature-looks": [kept("Firm")]})
+
 # ---- Permissions
 RIGHTS = list(BITS)
 PAIRS = {"print_well": "print", "copy": "access", "comment": "fill", "change": "assemble"}
@@ -276,6 +354,14 @@ secure("permissions changed by the owner", OWNER + [["click", "Change…"], *box
 secure("permissions left as they are", OWNER + [["click", "Cancel"], ["rest"]], lambda o, p: must(opens(f6, "read-1") == 1))
 secure("permissions kept after a change by the owner", OWNER + [["click", "Cancel"], ["press", "rotate-right"], ["rest"]], lambda o, p: (locked(o, p), must("rot:" in (t := run("pdfinfo", "-upw", "read-1", p)) and re.search(r"rot:\s+90", t))), last=True)
 u1, u2 = made("permundo", "a.pdf"), made("permundo", "b.pdf")
+SETS = [["press", "saved-protection"], ["dialog", "Saved protection"]]
+OFFERS = {"name": "Offers", "rights": {k: k in ("print", "copy", "access") for k in BITS}, "locked": True}
+def no_word(o, *words): must(not any(w in o["stored"] for w in words), "a password was kept")
+secure("permissions kept under a name", SET + boxes(["copy"]) + [["set", {**OWN, "locked": True}], ["set", {**LOCK, "keep": "Offers"}], ["ok"], ["rest"], ["stored"], *SETS, ["read"], ["click", "Done"]], lambda o, p: (must(opens(p, "read-1") == 1 and rights(p) == {"copy", "access"}), no_word(o, "own-1", "read-1"), says("Offers", "A password is needed to open the file")(o, p), must(json.loads(json.loads(o["stored"])["protection-sets"])[0]["rights"] == {k: k in ("copy", "access") for k in BITS}, o["stored"])), free=True, prefs={"protection-sets": []})
+secure("saved protection used", SETS + [["within", "Offers", "Use…"], ["dialog", "Protect like"], ["fields"], ["set", {**OWN, "open": "read-1", "open2": "read-1"}], ["ok"], ["rest"]], lambda o, p: must(opens(p, "") == 0 and opens(p, "read-1") == 1 and opens(p, "own-1") == 2 and rights(p) == {"print", "copy", "access"} and set(o["fields"].values()) == {""}, o["fields"]), free=True, prefs={"protection-sets": [OFFERS]}, toast="Permissions set")
+secure("saved protection without a password to open", SETS + [["within", "Offers", "Use…"], ["dialog", "Protect like"], ["set", OWN], ["ok"], ["rest"]], lambda o, p: allowed({"print", "copy", "access"})(o, p), free=True, prefs={"protection-sets": [{**OFFERS, "locked": False}]})
+secure("saved protection refused without the owner’s password", SETS + [["within", "Offers", "Use…"], ["dialog", "Protect like"], ["ok"]], untouched, refused="Type an owner’s password", prefs={"protection-sets": [OFFERS]})
+secure("saved protection made and deleted", SETS + [["within", "Offers", "Delete this set"], ["click", "Make a new one…"], ["dialog", "New set"], ["set", {"name": "Drafts", "comment": True}], ["ok"], ["rest"], ["read"], ["stored"], ["click", "Done"]], lambda o, p: must("Drafts" in o["read"][0] and "Offers" not in o["read"][0] and json.loads(json.loads(o["stored"])["protection-sets"])[0]["rights"] == {k: k in ("print", "print_well", "access", "comment", "fill") for k in BITS}, o["stored"]), prefs={"protection-sets": [OFFERS]})
 secure("permissions undone and redone", SET + [["set", OWN], ["ok"], ["rest"], ["hitit", "Undo"], *SAVE(u1), ["hitit", "Redo"], *SAVE(u2)], lambda o, p: must(not pypdf.PdfReader(u1).is_encrypted and rights(u2) == {"print", "print_well", "access"}), last=True)
 secure("permissions on a signed file", SET + [["set", OWN], ["ok"], ["yes"], ["rest"]], lambda o, p: must(aes256(p)), file="signed.pdf", last=True)
 
@@ -376,5 +462,55 @@ for k, v in RISKS.items(): secure(f"safety without {k}", SAFE + [["group", "*", 
 secure("safety without anything", SAFE + [["group", "*", True], ["click", "Remove Ticked"], ["rest"], ["press", "safety-check"], ["dialog", "Nothing active"], ["shut"]], safe([w for v in RISKS.values() for w in v]), file="risky.pdf")
 secure("safety without one script", SAFE + [["group", "*", False], ["row", "SCRIPTTWO", True], ["click", "Remove Ticked"], ["rest"]], safe(["SCRIPTTWO"]), file="risky.pdf")
 secure("safety nothing ticked", SAFE + [["group", "*", False], ["click", "Remove Ticked"], ["rest"]], untouched, file="risky.pdf", toast="Nothing was ticked")
+
+# ---- Trusted files and folders
+AT = lambda p: os.path.realpath(D / "places" / p)
+trust = lambda *ps: {"trusted-places": [{"path": AT(p), "folder": not p.endswith(".pdf"), "shown": AT(p)} for p in ps]}
+def bar(*words, k=-1): return lambda o, p: must(all(w in o["see"][k]["active"] for w in words) if words else not o["see"][k]["active"], f"the bar says “{o['see'][k]['active']}”")
+def both(*checks): return lambda o, p: [c(o, p) for c in checks]
+def web(*urls): return lambda o, p: must([u for l in o["opened"] for u in l] == list(urls), o["opened"])
+LINK = [["tap", 0, [135, 132]]]
+ASKED = LINK + [["dialog", "Open this web page"], ["click", "Cancel"], ["opened"], ["see"]]
+FREE = LINK + [["rest"], ["opened"], ["see"]]
+RISKY = "places/out/risky.pdf"
+WARNS = bar("an attached program, a link or button that starts a program or opens a file and 4 scripts", "None of it runs here", "Trust this file")
+secure("places, a bar over an active file", [["see"]], both(WARNS, untouched), file=RISKY)
+secure("places, no bar over a plain file", [["see"]], bar())
+secure("places, no bar for common scripts of forms", [["see"]], bar(), file="usual.pdf")
+secure("places, the bar leads to the safety check", [["hitit", "#active >> Look at it…"], ["dialog", "What this"], ["click", "Close"], ["see"]], WARNS, file=RISKY)
+secure("places, the bar goes with what it tells of", SAFE + [["group", "*", True], ["click", "Remove Ticked"], ["rest"], ["see"]], bar(), file=RISKY)
+secure("places, the bar stays if something is left", SAFE + [["group", "*", False], ["row", "SCRIPTTWO", True], ["click", "Remove Ticked"], ["rest"], ["see"]], bar("3 scripts"), file=RISKY)
+secure("places, the bar put away stays away", [["hitit", "#active >> Put this away"], ["see"], ["open", str(D / "three.pdf")], ["rest"], ["hitit", "#tabs >> risky.pdf"], ["see"]], both(bar(k=0), bar()), file=RISKY)
+secure("places, the bar is for one document only", [["see"], ["open", str(D / "three.pdf")], ["see"]], both(lambda o, p: must(o["see"][0]["active"]), bar()), file=RISKY)
+# What is trusted, and what is not.
+secure("places, an unknown file asks", ASKED, both(web(), WARNS), file=RISKY)
+for n, f, t in [("the file itself", "in/risky.pdf", "in/risky.pdf"), ("a file in the folder", "in/risky.pdf", "in"), ("a file deeper in the folder", "in/deep/risky.pdf", "in"), ("one of several", "in2/risky.pdf", ("out", "in2"))]:
+    secure(f"places, trusts {n}", FREE, both(web("https://example.org/link"), bar(), untouched), file=f"places/{f}", prefs=trust(*([t] if isinstance(t, str) else t)))
+for n, f, t in [("a folder whose name starts the same", "in2/risky.pdf", "in"), ("another file of that name", "out/risky.pdf", "in/risky.pdf"), ("a file next to it by a way through it", "in/../out/risky.pdf", "in"), *([] if os.name == "nt" else [("what a link in it leads to", "in/link.pdf", "in")])]:
+    secure(f"places, does not trust {n}", ASKED, both(web(), WARNS), file=f"places/{f}", prefs=trust(t))
+if sys.platform in ("darwin", "win32"): secure("places, trusts in other letter case", FREE, both(web("https://example.org/link"), bar()), file="places/IN/Risky.PDF", prefs=trust("in"))
+SITE = [["tap", 0, [115, 280]]]
+secure("places, a button of a form asks", SITE + [["dialog", "Open this web page"], ["click", "Cancel"], ["opened"]], web(), file="usual.pdf")
+secure("places, a button of a form that is trusted", SITE + [["opened"]], web("https://example.org/site"), file="usual.pdf", prefs={"trusted-places": [{"path": os.path.realpath(D / "usual.pdf"), "folder": False, "shown": "usual.pdf"}]})
+SEND = [["tap", 0, [116, 280]], ["dialog", "Send this form"], ["read"], ["click", "Cancel"], ["rest"]]
+secure("places, a trusted form still asks before it sends", SEND, both(says("example.org/collect"), untouched), file=RISKY, prefs=trust("out"))
+def program(name, asked): return [["hitit", "#strip [aria-label='Attached files']"], ["hitit", ".item.file [aria-label^='Save']"], *([["until", "is a program"], ["click", "Save It Anyway"]] if asked else []), ["type", made(name, "t.exe")], ["rest"]]
+got = lambda name: lambda o, p: must(open(made(name, "t.exe"), "rb").read() == b"PAYLOAD99")
+secure("places, an attached program is warned of", program("place1", True), got("place1"), file=RISKY)
+secure("places, an attached program from a trusted file", program("place2", False), got("place2"), file=RISKY, prefs=trust("out"))
+# Making and changing the list.
+remembered = lambda o: json.loads(json.loads(o["stored"]).get("trusted-places", "[]"))
+secure("places, found in the settings", [["press", "settings"], ["hitit", ".settings-nav >> Privacy"], ["hitit", ".setting >> Show…", 1], ["dialog", "Trusted files"], ["read"], ["click", "Done"]], says("None yet"))
+def on_list(*ps): return lambda o, p: must([(x["path"], x["folder"]) for x in remembered(o)] == [(AT(q), not q.endswith(".pdf")) for q in ps], remembered(o))
+THIS = [["hitit", "#active >> Trust this file…"], ["dialog", "Trust “risky.pdf”"], ["read"]]
+secure("places, this file from the bar", THIS + [["click", "Trust This File"], ["rest"], ["stored"]] + FREE, both(on_list("out/risky.pdf"), bar(), web("https://example.org/link"), says("Scripts never run", "never sent without a question"), untouched), file=RISKY)
+secure("places, its folder from the bar", THIS + [["click", "Trust Its Folder…"], ["dialog", "Trust everything in"], ["read"], ["click", "Trust the Folder"], ["rest"], ["stored"], ["open", AT("out/risky.pdf")], ["see"]], both(on_list("out"), bar(), says(AT("out"))), file=RISKY)
+secure("places, not after all", THIS + [["click", "Cancel"], ["rest"], ["stored"], ["see"]], both(on_list(), WARNS), file=RISKY)
+PLACES = [["press", "trusted-places"], ["dialog", "Trusted files"]]
+secure("places, a folder added to the list", PLACES + [["click", "Add a folder…"], ["type", str(D / "places/out/../in")], ["rest"], ["read"], ["stored"], ["click", "Done"], ["see"]], both(on_list("in"), says("Everything in " + AT("in"), "downloads"), bar()), file="places/in/risky.pdf")
+secure("places, a file added to the list", PLACES + [["click", "Add a file…"], ["type", str(D / "places/out/risky.pdf")], ["rest"], ["read"], ["stored"], ["click", "Done"]], both(on_list("out/risky.pdf"), says("Only " + AT("out/risky.pdf"))))
+secure("places, taken off the list", PLACES + [["within", "in2", "Take off the list"], ["rest"], ["stored"], ["click", "Done"], ["see"]], both(on_list("out"), WARNS), file="places/in2/risky.pdf", prefs=trust("out", "in2"))
+secure("places, a whole disk is refused", PLACES + [["click", "Add a folder…"], ["type", os.path.abspath(os.sep)], ["rest"], ["stored"], ["click", "Done"]], on_list(), toast="whole disk")
+secure("places, a copy elsewhere is not trusted", [["see"], ["press", "save-as"], ["type", made("place3", "copy.pdf")], ["rest"], ["see"]], both(bar(k=0), WARNS), file=RISKY, prefs=trust("out"))
 secure("safety of a plain file", [["press", "safety-check"], ["dialog", "Nothing active"], ["read"], ["shut"]], says("not a virus scan"))
 main()

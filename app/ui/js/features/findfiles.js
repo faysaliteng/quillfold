@@ -8,14 +8,15 @@ import { CANCELLED, button, emit, fileName, h, on, plural, prefs, safely, size }
 
 /** How many places are listed for each file, and in all. */
 const [EACH, MOST] = [50, 2000];
-const opts = { where: 'folder', deep: true, case: false, words: false, accents: true, ...prefs.get('find-files', {}) };
+const usual = { where: 'folder', folder: null, deep: true, case: false, words: false, accents: true };
+const opts = { ...usual, ...prefs.get('find-files', {}) };
 const keep = (k, v) => { opts[k] = v; prefs.set('find-files', opts); };
 
 const input = h('input', { type: 'search', placeholder: 'Find in several files', 'aria-label': 'Find in several files', onkeydown: (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); safely(start)(); } } });
 const where = h('select', { 'aria-label': 'Where to look', onchange: () => { keep('where', where.value); shown(); } }, h('option', { value: 'folder' }, 'In a folder'), h('option', { value: 'attached' }, 'In attached documents'));
 const folderName = h('span', { class: 'name' });
 const folder = h('div', { class: 'row' }, folderName, button({ text: 'Choose…', label: 'Choose the folder', onclick: safely(async () => { const p = await pickFolder(); if (p) { keep('folder', p); shown(); } }) }));
-const tick = (k, text) => h('label', { class: 'tick-row' }, h('input', { type: 'checkbox', checked: opts[k], onchange: (e) => keep(k, e.target.checked) }), text);
+const tick = (k, text) => h('label', { class: 'tick-row' }, h('input', { type: 'checkbox', dataset: { option: k }, checked: opts[k], onchange: (e) => keep(k, e.target.checked) }), text);
 const deep = tick('deep', 'Folders inside it, too');
 const go = button({ text: 'Search', class: 'primary', onclick: () => (running ? halt() : safely(start)()) });
 const indexed = h('div', { class: 'row index' });
@@ -191,5 +192,12 @@ on('closed', () => { if (spot && !S.docs.includes(spot.doc)) spot = null; });
 
 shown();
 addPanel('findfiles', 'Find in files', panel, () => { if (!panel.contains(document.activeElement)) input.focus(); }, 'findfiles');
-on('settings', (key) => { if (key === 'index') safely(showIndex)(); });
+on('settings', (key) => {
+  if (key === 'index') safely(showIndex)();
+  if (key) return;
+  // All settings may have been put back.
+  Object.assign(opts, usual, prefs.get('find-files', {}));
+  for (const b of panel.querySelectorAll('[data-option]')) b.checked = opts[b.dataset.option];
+  shown();
+});
 feature({ id: 'find-files', group: 'View', title: 'Find in files', text: 'Finds words in attached documents, or in all PDFs of a folder.', icon: 'findfiles', run: () => showSide('findfiles') });

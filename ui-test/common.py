@@ -1,5 +1,5 @@
 """What all checks share: a sample document, and ways to look at a PDF that do not use Quillfold's own engine."""
-import functools, multiprocessing, io, json, os, re, shutil, subprocess, sys, time
+import collections, functools, multiprocessing, io, json, os, re, shutil, subprocess, sys, time
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from pathlib import Path
 from PIL import Image, ImageChops, ImageDraw
@@ -58,6 +58,10 @@ def shots(path, dpi=36, _t=0):
     return out
 
 @functools.lru_cache(1024)
+def day(path):
+    """The day on which a file was saved. Not today: a run can go on over midnight."""
+    import datetime
+    return datetime.date.fromtimestamp(os.path.getmtime(path))
 def texts(path):
     t = run("pdftotext", "-cropbox", "-layout", path, "-").split("\f")
     return t[:-1]
@@ -89,9 +93,10 @@ class Mark:
         self.count = d.histogram()[255] if d else -1
         self.color = None
         if box and d:
-            px = [p for p, m in zip(b.getdata(), d.getdata()) if m]
-            self.color, self.pixels = max(set(px), key=px.count), px
-            self.strong = max(sum(abs(x - y) for x, y in zip(p, q)) for p, q in zip(b.getdata(), a.getdata()))
+            # Only where something differs, because looking at every pixel here takes longer than all the programs that judge.
+            px = [p for p, m in zip(b.crop(box).getdata(), d.crop(box).getdata()) if m]
+            self.color, self.pixels = max(set(px), key=collections.Counter(px).__getitem__), px
+            self.strong = max(sum(c) for _, c in ImageChops.difference(a, b).getcolors(a.size[0] * a.size[1]))
     @property
     def third(self):
         x, y = (self.box[0] + self.box[2]) / 2 / self.w, (self.box[1] + self.box[3]) / 2 / self.h

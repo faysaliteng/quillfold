@@ -3,14 +3,16 @@ import { call, pickFiles } from '../host.js';
 import { linesOf, toGrid } from '../snap.js';
 import { S, addDecorator, hint, redecorate, refreshBar, setTool, tools } from '../tools.js';
 import { askForm, button, clamp, emit, h, mod, on, plural, popupMenu, prefs, progress, report, safely, toast } from '../ui.js';
+import { actionPart } from './forms-actions.js';
+import { START, barcodePart } from './forms-barcode.js';
 import { KIND_LABELS, closeAside, datePattern, fieldsOf, follow, formPages, openAside, pageViews, readPages, setRect } from './forms-kit.js';
 
-const SIZES = { text: [150, 20], date: [90, 20], check: [14, 14], radio: [14, 14], combo: [150, 20], list: [150, 60], signature: [180, 40], button: [90, 24], picture: [100, 120] };
-const ICONS = { text: 'fieldText', date: 'fieldDate', check: 'fieldTick', radio: 'fieldRadio', combo: 'fieldCombo', list: 'fieldList', signature: 'fieldSign', button: 'fieldButton', picture: 'fieldPicture' };
+const SIZES = { text: [150, 20], date: [90, 20], check: [14, 14], radio: [14, 14], combo: [150, 20], list: [150, 60], signature: [180, 40], button: [90, 24], picture: [100, 120], barcode: [100, 100] };
+const ICONS = { text: 'fieldText', date: 'fieldDate', check: 'fieldTick', radio: 'fieldRadio', combo: 'fieldCombo', list: 'fieldList', signature: 'fieldSign', button: 'fieldButton', picture: 'fieldPicture', barcode: 'fieldBarcode' };
 const TITLES = { ...KIND_LABELS, date: 'Date field' };
-const NAMES = { text: 'Text', date: 'Date', check: 'Box', radio: 'Group', combo: 'Choice', list: 'List', signature: 'Signature', button: 'Button', picture: 'Picture' };
-const LOOK = ['font', 'size', 'color', 'fill', 'border', 'width', 'dashed'];
-const look = () => prefs.get('field-look', { font: 'Helvetica', size: 11, color: [0, 0, 0], fill: null, border: [140, 140, 140], width: 1, dashed: false });
+const NAMES = { text: 'Text', date: 'Date', check: 'Box', radio: 'Group', combo: 'Choice', list: 'List', signature: 'Signature', button: 'Button', picture: 'Picture', barcode: 'Barcode' };
+const LOOK = ['font', 'size', 'color', 'fill', 'border', 'width', 'line'];
+const look = () => prefs.get('field-look', { font: 'Helvetica', size: 11, color: [0, 0, 0], fill: null, border: [140, 140, 140], width: 1, line: 'solid' });
 
 /** `chosen` holds "page:id" of the fields that are selected. `kind` is the field to draw next. `order` holds the fields clicked in tab order mode. */
 const D = { chosen: new Set(), kind: null, order: null, found: null, clip: null, list: [] };
@@ -219,6 +221,8 @@ async function add(kind, page, rect) {
   if (kind === 'text' && rect.h >= 36) spec.multiline = true;
   if (kind === 'combo' || kind === 'list') spec.options = ['First choice', 'Second choice'];
   if (kind === 'button') Object.assign(spec, { caption: 'Reset', action: { kind: 'reset' }, fill: spec.fill ?? [235, 235, 235] });
+  // On white, so that it can be read whatever is below it.
+  if (kind === 'barcode') Object.assign(spec, { barcode: { ...START }, fill: [255, 255, 255], color: [0, 0, 0] });
   if (kind === 'radio') {
     // Buttons drawn one after the other belong together. A new group starts when none is selected.
     spec.export = 'Choice';
@@ -229,7 +233,7 @@ async function add(kind, page, rect) {
       for (let n = 2; used.has(spec.name); n++) spec.name = `${NAMES.radio} ${n}`;
     }
   }
-  if (kind !== 'radio') D.kind = null;
+  if (kind !== 'radio') { D.kind = null; cursor(); }
   await change('add_fields', { fields: [{ page, rect, ...spec }] }, [page]);
 }
 
@@ -300,8 +304,10 @@ function fillPanel(body, list) {
   const about = [];
   if (one || (all('radio') && same((x) => x.name))) about.push(row(f.kind === 'radio' ? 'Group' : 'Name', text('name')));
   if (one || same((x) => x.name)) about.push(row('Tooltip', text('tip', { title: 'Shown when the mouse rests on the field, and read out by screen readers' })));
-  if (!all('button', 'picture')) about.push(tick('required', 'Has to be filled in'));
-  about.push(tick('readonly', 'Cannot be changed'));
+  if (!all('button', 'picture', 'barcode')) about.push(tick('required', 'Has to be filled in'));
+  if (!list.some((x) => x.kind === 'barcode')) about.push(tick('readonly', 'Cannot be changed'));
+  about.push(row('Is seen', choice('seen', [['visible', 'Always'], ['screen', 'On the screen only'], ['print', 'On paper only'], ['hidden', 'Never']], same((x) => x.seen) ? f.seen : null, (v) => set({ seen: v }))),
+    tick('locked', 'Locked in this designer'));
   if (one && f.places > 1 && f.kind !== 'radio') about.push(h('p', { class: 'small' }, `This field shows in ${f.places} places. They all hold the same value.`));
   body.append(part('Field', about));
 
@@ -326,32 +332,32 @@ function fillPanel(body, list) {
     if (one) inside.push(h('label', { class: 'prop check' }, h('input', { type: 'checkbox', dataset: { id: 'value' }, checked: f.value === 'true', onchange: (e) => set({ value: String(e.target.checked) }) }), h('span', {}, 'On at the start')));
     if (f.kind === 'radio') inside.push(h('p', { class: 'small' }, 'Only one button of a group can be on. While one is selected, new ones that you draw join its group. To rename a whole group, select all its buttons.'));
   }
-  if (one && f.kind === 'button') {
-    const kind = f.action.kind;
-    inside.push(row('Words', text('caption')),
-      row('When clicked', choice('action', [['none', 'Nothing'], ['reset', 'Resets the form'], ['web', 'Opens an address'], ...(kind === 'other' ? [['other', 'Something else']] : [])], kind, (v) => set({ action: v === 'web' ? { kind: 'web', url: 'https://example.com' } : { kind: v } }))));
-    if (kind === 'web') inside.push(wide('Address', h('input', { type: 'url', dataset: { id: 'url' }, value: f.action.url, onchange: (e) => set({ action: { kind: 'web', url: e.target.value } }) })));
-  }
+  if (one && f.kind === 'button') inside.push(row('Words', text('caption')));
   if (one && f.kind === 'picture') {
     inside.push(h('div', { class: 'row' }, button({ text: 'Choose picture…', onclick: safely(() => choosePicture(f)) }), button({ text: 'Take out', onclick: safely(() => change('set_picture', { page: f.page, id: f.id })) })),
       h('p', { class: 'small' }, 'People can choose the picture in Quillfold. Other programs show it, but may not let them change it.'));
   }
   if (f.kind === 'signature' && one) inside.push(h('p', { class: 'small' }, 'A place for a digital signature. Programs that sign PDFs find it by itself.'));
   if (inside.length) body.append(part('Content', inside));
+  const others = (fit) => [...new Set(D.list.filter((x) => x.name !== f.name && fit(x)).map((x) => x.name))];
+  if (one && f.kind === 'barcode') body.append(barcodePart(f, others((x) => !['button', 'picture', 'signature', 'barcode'].includes(x.kind) && !x.password), set, { part, row, wide, area, choice }));
+  if (one && all('button', 'check', 'radio')) body.append(actionPart(f, others(() => true), set, panel, { part, row, wide, choice }));
   if (all('text')) body.append(formatPart(list, same, set, { row, choice, number, text }));
   if (one && f.kind === 'text') body.append(calcPart(f, set, choice));
 
   // ---- How it looks
   const style = [];
   if (!all('signature', 'picture')) {
-    if (!all('check', 'radio')) {
+    if (!all('check', 'radio', 'barcode')) {
       style.push(row('Font', choice('font', [['Helvetica', 'Helvetica'], ['Times', 'Times'], ['Courier', 'Courier']], same((x) => x.font) ? f.font : null, (v) => set({ font: v }))),
         row('Size', number('size', same((x) => x.size) ? f.size || null : null, (v) => set({ size: v ?? 0 }), { min: 0, max: 300, step: 0.5, placeholder: same((x) => x.size) ? 'Fits by itself' : 'Different' })));
     }
-    style.push(colour('color', all('check', 'radio') ? 'Sign colour' : 'Text colour'));
+    style.push(colour('color', all('check', 'radio') ? 'Sign colour' : all('barcode') ? 'Colour' : 'Text colour'));
   }
   style.push(colour('fill', 'Background', true), colour('border', 'Frame', true),
-    row('Frame width', number('width', same((x) => x.width) ? f.width : null, (v) => set({ width: v ?? 1 }), { min: 0, max: 12, step: 0.5, placeholder: 'Different' })), tick('dashed', 'Dashed frame'));
+    row('Frame width', number('width', same((x) => x.width) ? f.width : null, (v) => set({ width: v ?? 1 }), { min: 0, max: 12, step: 0.5, placeholder: 'Different' })),
+    row('Frame style', choice('line', [['solid', 'Plain'], ['dashed', 'Dashed'], ['raised', 'Raised'], ['sunken', 'Sunken'], ['underline', 'Line below']], same((x) => x.line) ? f.line : null, (v) => set({ line: v }))),
+    row('Turned', choice('turn', [['0', 'No'], ['90', 'To the left'], ['180', 'Upside down'], ['270', 'To the right']], same((x) => x.turn) ? String(f.turn) : null, (v) => set({ turn: +v }))));
   body.append(part('Look', style));
 
   // ---- Where it is
@@ -361,33 +367,58 @@ function fillPanel(body, list) {
   }
 }
 const PATTERNS = ['dd/mm/yyyy', 'mm/dd/yyyy', 'dd.mm.yyyy', 'yyyy-mm-dd', 'd mmmm yyyy', 'mmmm d, yyyy', 'dd/mm/yy', 'mm/dd/yy'];
+const TIMES = ['HH:MM', 'h:MM tt', 'HH:MM:ss', 'h:MM:ss tt'];
 function formatPart(list, same, set, { row, choice, number }) {
   const f = list[0];
   const now = same((x) => x.format) ? f.format : null;
-  const out = [row('Kind', choice('format', [['none', 'Plain text'], ['number', 'Number'], ['date', 'Date'], ...(now?.kind === 'other' ? [['other', 'Set by another program']] : [])], now?.kind ?? null,
-    (v) => set({ format: { none: { kind: 'none' }, number: { kind: 'number', decimals: 2, style: 0, symbol: '', before: true }, date: { kind: 'date', pattern: datePattern() } }[v] })))];
+  const out = [row('Kind', choice('format', [['none', 'Plain text'], ['number', 'Number'], ['percent', 'Percentage'], ['date', 'Date'], ['time', 'Time'], ['special', 'US number'], ['mask', 'Own pattern'], ...(now?.kind === 'other' ? [['other', 'Set by another program']] : [])], now?.kind ?? null,
+    (v) => set({ format: { none: { kind: 'none' }, number: { kind: 'number', decimals: 2, style: 0, symbol: '', before: true, below: 0 }, percent: { kind: 'percent', decimals: 0, style: 0 }, date: { kind: 'date', pattern: datePattern() }, time: { kind: 'time', pattern: 'HH:MM' }, special: { kind: 'special', what: 'zip' }, mask: { kind: 'mask', pattern: 'AA-999' } }[v] })))];
   if (now?.kind === 'number') {
     const with_ = (x) => set({ format: { ...now, ...x } });
     out.push(row('Written as', choice('style', [['0', '1,234.56'], ['1', '1234.56'], ['2', '1.234,56'], ['3', '1234,56']], String(now.style), (v) => with_({ style: +v }))),
       row('Decimals', number('decimals', now.decimals, (v) => with_({ decimals: clamp(Math.round(v ?? 0), 0, 10) }), { min: 0, max: 10 })),
       row('Currency or unit', h('input', { type: 'text', dataset: { id: 'symbol' }, value: now.symbol, maxLength: 12, onchange: (e) => with_({ symbol: e.target.value }) })),
-      now.symbol && row('It stands', choice('before', [['true', 'In front'], ['false', 'Behind']], String(now.before), (v) => with_({ before: v === 'true' }))));
+      now.symbol && row('It stands', choice('before', [['true', 'In front'], ['false', 'Behind']], String(now.before), (v) => with_({ before: v === 'true' }))),
+      row('Below zero', choice('below', [['0', '-5'], ['1', '5 in red'], ['2', '(5)'], ['3', '(5) in red']], String(now.below ?? 0), (v) => with_({ below: +v }))));
   }
-  if (now?.kind === 'date') {
-    const all = PATTERNS.includes(now.pattern) ? PATTERNS : [now.pattern, ...PATTERNS];
-    out.push(row('Written as', choice('pattern', all.map((p) => [p, p]), now.pattern, (v) => set({ format: { kind: 'date', pattern: v } }))));
+  if (now?.kind === 'percent') {
+    const with_ = (x) => set({ format: { ...now, ...x } });
+    out.push(row('Written as', choice('style', [['0', '1,234.56%'], ['1', '1234.56%'], ['2', '1.234,56%'], ['3', '1234,56%']], String(now.style), (v) => with_({ style: +v }))),
+      row('Decimals', number('decimals', now.decimals, (v) => with_({ decimals: clamp(Math.round(v ?? 0), 0, 10) }), { min: 0, max: 10 })),
+      h('p', { class: 'small' }, 'Type 50% or 0.5 for a half.'));
+  }
+  if (now?.kind === 'date' || now?.kind === 'time') {
+    const known = now.kind === 'date' ? PATTERNS : TIMES;
+    const all = known.includes(now.pattern) ? known : [now.pattern, ...known];
+    out.push(row('Written as', choice('pattern', all.map((p) => [p, p]), now.pattern, (v) => set({ format: { ...now, pattern: v } }))),
+      row('Or your own', h('input', { type: 'text', dataset: { id: 'pattern-own' }, value: now.pattern, title: now.kind === 'date' ? 'd, m and y, then H or h, MM, ss and tt for a time' : 'H for 24 hours or h for 12, MM, ss, and tt for am and pm', onchange: (e) => set({ format: { ...now, pattern: e.target.value.trim() } }) })));
+  }
+  if (now?.kind === 'special') out.push(row('Which', choice('what', [['zip', 'Zip code'], ['zip4', 'Zip code + 4'], ['phone', 'Phone number'], ['ssn', 'Social security']], now.what, (v) => set({ format: { kind: 'special', what: v } }))));
+  if (now?.kind === 'mask') {
+    out.push(row('Pattern', h('input', { type: 'text', dataset: { id: 'mask' }, value: now.pattern, onchange: (e) => set({ format: { kind: 'mask', pattern: e.target.value } }) })),
+      h('p', { class: 'small' }, '9 is a digit, A a letter, O either and X anything. Other signs stand for themselves.'));
+  }
+  if (['none', 'number', 'percent'].includes(now?.kind) && same((x) => x.allowed)) {
+    // A percentage is a part of one, which people think of as a hundred.
+    const k = now.kind === 'percent' ? 100 : 1;
+    const a = f.allowed ?? { least: null, most: null };
+    const end = (id, label, key) => row(label, number(id, a[key] == null ? null : +(a[key] * k).toPrecision(12), (v) => set({ allowed: { ...a, [key]: v == null ? null : v / k } }), { step: 'any', placeholder: 'No limit' }));
+    out.push(end('least', k === 1 ? 'Smallest number' : 'Smallest, in %', 'least'), end('most', k === 1 ? 'Largest number' : 'Largest, in %', 'most'));
   }
   return part('Format', out.filter(Boolean));
 }
 function calcPart(f, set, choice) {
   const c = f.calc;
   const usable = [...new Set(D.list.filter((x) => ['text', 'combo'].includes(x.kind) && x.name !== f.name && !x.password && x.format.kind !== 'date').map((x) => x.name))];
-  const kind = c?.op ?? draft.get(f.name) ?? 'none';
-  const out = [row('Work out', choice('calc', [['none', 'Nothing'], ['sum', 'The sum'], ['product', 'The product'], ['average', 'The average'], ['difference', 'The difference'], ['min', 'The smallest'], ['max', 'The largest'], ...(c?.op === 'other' ? [['other', 'Set by another program']] : [])], kind, (v) => {
+  const kind = draft.get(f.name) ?? c?.op ?? 'none';
+  const out = [row('Work out', choice('calc', [['none', 'Nothing'], ['sum', 'The sum'], ['product', 'The product'], ['average', 'The average'], ['difference', 'The difference'], ['min', 'The smallest'], ['max', 'The largest'], ['formula', 'A formula'], ...(c?.op === 'other' ? [['other', 'Set by another program']] : [])], kind, (v) => {
     // Until fields are chosen there is nothing to calculate, so the choice is only remembered.
-    if (v === 'none') { draft.delete(f.name); if (c) set({ calc: null }); else panel(); } else if (c?.of.length) set({ calc: { op: v, of: c.of } }); else { draft.set(f.name, v); panel(); }
+    if (v === 'none') { draft.delete(f.name); if (c) set({ calc: null }); else panel(); } else if (c?.of.length && v !== 'formula' && c.op !== 'formula') set({ calc: { op: v, of: c.of } }); else { draft.set(f.name, v); panel(); }
   }))];
-  if (kind !== 'none' && kind !== 'other') {
+  if (kind === 'formula') {
+    out.push(h('label', { class: 'prop tall' }, h('span', {}, 'Formula'), h('textarea', { rows: 3, dataset: { id: 'formula' }, value: c?.op === 'formula' ? c.formula : '', placeholder: 'Price * Amount * 1.2', onchange: (e) => { if (e.target.value.trim()) set({ calc: { op: 'formula', of: [], formula: e.target.value } }); } })),
+      h('p', { class: 'small' }, `Use the names of fields with + - * / and brackets, and round, min, max, abs, floor or ceil, such as round(Price / 3, 2). Names with spaces go in square brackets, like [Unit price]. ${usable.length ? `Here: ${usable.slice(0, 12).map((n) => (/^[\p{L}_][\p{L}\d_.]*$/u.test(n) ? n : `[${n}]`)).join(', ')}${usable.length > 12 ? ' …' : ''}` : ''}`));
+  } else if (kind !== 'none' && kind !== 'other') {
     const of = c?.of ?? [];
     const save = (list) => { draft.set(f.name, kind); set({ calc: list.length ? { op: kind, of: list } : null }); };
     if (!usable.length) out.push(h('p', { class: 'small' }, 'There are no other text fields to calculate with yet.'));
