@@ -271,7 +271,7 @@ KINDS = ["line", "arrow", "rect", "rounded", "ellipse", "polygon", "polyline", "
 CLOSED = ["rect", "rounded", "ellipse", "polygon"]
 def base_look(k): return ([button("Fill: Red"), ["hitit", '#props [aria-label="One colour only"]'], button("Border: Black")] if k in CLOSED else [button("Line: Black")]) + [field("Thickness", 2), ["setit", "#props select", "solid"], field("Opacity", 100)]
 def shape(name, k, steps, check, files=("report.pdf",), then=(), least=40, **more):
-    for f in files: case(f"{k} {name} [{f[:-4]}]", [["press", f"shape-{k}"], ["rest"], *base_look(k), *steps, *draw(k, *SPOT[f]), ["chosen"], *then], lambda o, p, f=f: (outside(o, p, AREA(f), least=least), must(o["chosen"][0] and o["chosen"][0][0][5], "not chosen as a shape"), check(o, p, SPOT[f], f)), file=f, **more)
+    for f in files: case(f"{k} {name} [{f[:-4]}]", [["press", f"shape-{k}"], ["rest"], *base_look(k), *steps, *draw(k, *SPOT[f]), ["chosen"], *then], lambda o, p, f=f: (outside(o, p, AREA(f), least=least), must(o["chosen"][0] and o["chosen"][0][0][5], f"not chosen as a shape: {o['chosen']}"), check(o, p, SPOT[f], f)), file=f, **more)
 def cut(o, p, s): return pages_(o, p)[1].crop([int(s[0]) - 6, int(s[1]) - 6, int(s[0]) + 126, int(s[1]) + 92])
 def has(c, least, by=30):
     """At least so many points of this colour."""

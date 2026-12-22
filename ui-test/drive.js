@@ -45,18 +45,27 @@ window.setTimeout = (fn, ms = 0, ...a) => {
   return id;
 };
 window.clearTimeout = (id) => { timers.delete(id); never(id); };
+// What the window wants to do in its next picture. On a busy computer that can take longer than anything else here.
+const frames = new Set();
+const [nextFrame, noFrame] = [window.requestAnimationFrame.bind(window), window.cancelAnimationFrame.bind(window)];
+window.requestAnimationFrame = (fn) => {
+  const id = nextFrame((t) => { frames.delete(id); moved++; fn(t); });
+  frames.add(id);
+  return id;
+};
+window.cancelAnimationFrame = (id) => { frames.delete(id); noFrame(id); };
 // A panel that is filled anew may move a button away while the mouse is on its way.
 new MutationObserver(() => { moved++; }).observe(document, { subtree: true, childList: true, characterData: true, attributes: true });
 // So may the panel that follows the caret: it is filled one picture after the caret has moved.
 document.addEventListener('selectionchange', () => { moved++; }, true);
 /** Two pictures of the window: a panel that opens moves the page only in the second one. */
-const drawn = () => Promise.race([new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))), sleep(500)]);
+const drawn = () => Promise.race([new Promise((r) => nextFrame(() => nextFrame(() => r()))), sleep(500)]);
 const idle = () => !asked && !timers.size && document.fonts.status === 'loaded' && [...document.images].every((i) => i.complete) && !document.querySelector('dialog:not([open])');
 async function rest() {
   const end = performance.now() + 60000;
   // What scrolls by itself never stops changing, so changes alone are waited for only so long.
   let quiet = performance.now();
-  for (let [before, last] = [-1, -1]; before !== begun || !idle() || (last !== moved && performance.now() < quiet + 1000);) {
+  for (let [before, last] = [-1, -1]; before !== begun || !idle() || ((last !== moved || frames.size) && performance.now() < quiet + 2000);) {
     if (performance.now() > end) throw new Error('waited in vain for the window to come to rest');
     if (before !== begun || !idle()) quiet = performance.now();
     [before, last] = [begun, moved];
