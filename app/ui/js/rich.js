@@ -272,7 +272,8 @@ export class Editor {
   }
   get changed() {
     const a = this.saved;
-    return JSON.stringify([a.layout.lines(), a.layout.fixed && a.layout.w]) !== JSON.stringify([this.layout.lines(), this.layout.fixed && this.layout.w]) || !!(this.shift.x || this.shift.y || this.turn);
+    // Several boxes that become one are a change, whatever they say.
+    return this.ids.length > 1 || JSON.stringify([a.layout.lines(), a.layout.fixed && a.layout.w]) !== JSON.stringify([this.layout.lines(), this.layout.fixed && this.layout.w]) || !!(this.shift.x || this.shift.y || this.turn);
   }
 
   #typed(text, pos) {

@@ -409,7 +409,7 @@ tools.text = {
   panel() {
     if (editor) return [editing(), ...liveText(editor.now), boxSection()];
     const s = newStyle();
-    return [fontSection(s, (c) => { prefs.set('text-style', { ...s, ...c }); refreshBar(); }), said('Click where the text should start, or drag a frame for it.')];
+    return [fontSection(s, (c) => { prefs.set('text-style', { ...s, ...(typeof c === 'function' ? c(s) : c) }); refreshBar(); }), said('Click where the text should start, or drag a frame for it.')];
   },
   press(pv, e, { x, y }) {
     if (editor) return;
