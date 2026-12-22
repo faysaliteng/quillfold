@@ -3,7 +3,7 @@ import './forms.js';
 import { addPicture } from './edit.js';
 import { call, connect, fileList, inApp, pickFiles, pickSave, quit, setTitle } from './host.js';
 import { Doc, needsPassword, withPassword } from './doc.js';
-import { allTools } from './features.js';
+import { allTools, runFeature } from './features.js';
 import './features/pages.js';
 import './features/edit.js';
 import './features/outside.js';
@@ -211,7 +211,7 @@ const DOC_COMMANDS = {
   'save-as': () => save(true),
   close: () => close(S.doc),
   'export-png': () => exportAs('png', 'export_png', ` page ${(S.view.current ?? 0) + 1}.png`),
-  'export-text': () => exportAs('text', 'export_text', '.txt'),
+  'export-text': () => runFeature('to-text'),
   password,
   print: async () => { if (!(await settle())) return; await call('print', { doc: S.doc.id }); toast(`A copy opens in ${isMac ? 'Preview' : 'Microsoft Edge'}. Print it from there.`); },
   undo: history('undo'), redo: history('redo'),
@@ -262,7 +262,6 @@ addCommands({
   combine: { icon: 'combine', label: 'Combine PDFs', title: 'Make one PDF from several', off: () => false },
   pictures: { icon: 'pictures2pdf', label: 'Pictures to PDF', off: () => false },
   'export-png': { icon: 'pages2picture', label: 'Page as picture', title: 'Save this page as a PNG picture' },
-  'export-text': { icon: 'txt', label: 'Text', title: 'Save the text of the document' },
   password: { icon: 'lock', label: 'Password', title: 'Protect the file with a password' },
   picture: { icon: 'picture', label: 'Picture', title: 'Add a PNG or JPEG picture' },
   find: { icon: 'find', label: 'Find', title: 'Find and replace' },

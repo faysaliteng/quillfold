@@ -22,7 +22,7 @@ case("open", [["see"]], lambda o, p: must(see(o)["tabs"] == ["Start", "sample.pd
 case("open two and the same again", [["open", str(SAMPLES / "report.pdf")], ["see"], ["open", S0], ["see"]], lambda o, p: must(see(o, 0)["tabs"] == ["Start", "sample.pdf", "report.pdf*"] and see(o)["tabs"] == ["Start", "sample.pdf*", "report.pdf"], [s["tabs"] for s in o["see"]]))
 case("open by its button", [["press", "open"], ["type", str(SAMPLES / "report.pdf")], ["rest"], ["see"]], lambda o, p: must(see(o)["name"] == "report.pdf"))
 case("open a missing file", [["open", str(OUT / "gone.pdf")], ["see"]], lambda o, p: must("gone.pdf" in see(o)["toast"] and see(o)["name"] == "sample.pdf", see(o)["toast"]))
-case("open what is no pdf", [["open", str(OUT / "green.jpg")], ["see"]], lambda o, p: must("Only PDF" in see(o)["toast"], see(o)["toast"]))
+case("open what is no pdf", [["open", str(OUT / "green.jpg")], ["read"], ["key", "Escape"], ["see"]], lambda o, p: must(o["read"][0].startswith("Files to PDF") and see(o)["name"] == "sample.pdf", o["read"]))
 def saved_as(o, p):
     f = made("a1", "New name.pdf"); s = see(o)
     must(s["name"] == "New name.pdf" and not s["dirty"] and see(o, 0)["dirty"], (s["name"], s["dirty"]))
@@ -71,7 +71,6 @@ case("pictures to pdf", [["press", "pictures"], ["type", f"{OUT / 'oval.png'}, {
 case("pictures to pdf turned round", [["press", "pictures"], ["type", f"{OUT / 'green.jpg'}, {OUT / 'oval.png'}"], ["dialog", "Pictures"], ["hitit", "[aria-label='Move up']", 1], ["click", "Make PDF"], ["rest"]], two_pictures, last=True)
 
 # ---- Saving in another form
-case("text", [["press", "export-text"], ["type", made("x1", "t.txt")], ["rest"]], lambda o, p: must(re.findall(r"Sheet (\d)", t := open(made("x1", "t.txt"), encoding="utf-8").read()) == list("12345678") and t.count(LINE) == 8, t[:80]), toast="Saved as t.txt")
 def page_png(o, p):
     i = Image.open(made("x2", "p.png")).convert("RGB"); assert abs(i.width / i.height - 792 / 612) < .01, i.size
     assert i.getpixel((int(i.width * 300 / 792), int(i.height * 306 / 612))) == (217, 217, 217), i.getpixel((int(i.width * 300 / 792), int(i.height * 306 / 612)))

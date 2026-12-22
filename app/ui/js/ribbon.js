@@ -36,10 +36,10 @@ const TABS = [
   ['edit', 'Edit', [
     ['Use', 'hand select', ''],
     ['Change', 'edit-text edit-objects edit-join spelling find', ''],
-    ['Chosen object', '', 'object-order object-align object-turn object-clip object-outside'],
     ['Add', 'text picture shapes article-draw', ''],
     ['Links and bookmarks', 'web-links link-add bookmark-add link-cross bookmark-headings', ''],
     ['Insert', 'insert', ''],
+    ['Chosen object', '', 'object-order object-align object-turn object-clip object-outside'],
   ], 'Edit'],
   ['pages', 'Organise', [
     ['Use', 'hand select', ''],
@@ -163,7 +163,8 @@ function fit() {
   if (!box.clientWidth) return;
   const over = () => box.scrollWidth > box.clientWidth + 1;
   const groups = [...box.children];
-  for (const g of groups.toReversed()) { if (!over()) return; shrink(g); }
+  // The group that a tab is about, its second one, keeps its large buttons the longest.
+  for (const g of [...groups.slice(2).toReversed(), groups[0], groups[1]].filter(Boolean)) { if (!over()) return; shrink(g); }
   if (!over()) return;
   const pop = h('div', { class: 'menu ribbon-rest', popover: 'auto', id: 'ribbon-rest' });
   const more = h('button', { type: 'button', class: 'ribbon-more', title: 'More tools', popoverTargetElement: pop }, icon('down'), h('span', {}, 'More'));

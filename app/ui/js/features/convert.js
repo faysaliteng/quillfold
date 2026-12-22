@@ -422,7 +422,7 @@ async function checkFile() {
     title: 'Check file', wide: true,
     body: [
       bad ? `${plural(bad, 'thing')} may cause trouble when this file is printed or sent.` : 'Nothing here is likely to cause trouble.',
-      h('ul', { class: 'findings' }, found.map((f) => h('li', { class: f.grade }, icon({ problem: 'warn', note: 'info', good: 'check' }[f.grade]), h('div', {},
+      h('ul', { class: 'faults' }, found.map((f) => h('li', { class: f.grade }, icon({ problem: 'warn', note: 'info', good: 'check' }[f.grade]), h('div', {},
         h('span', { class: 'sr' }, { problem: 'Problem: ', note: 'Note: ', good: 'Good: ' }[f.grade]), f.text,
         f.pages.length > 0 && h('div', { class: 'on-pages' }, f.pages.length > 1 ? 'Pages' : 'Page', f.pages.slice(0, 24).map(link), f.pages.length > 24 && `and ${f.pages.length - 24} more`)),
       f.pages === scans && button({ text: 'Recognise Text', onclick: () => { then = 'ocr'; box.close(); } })))),

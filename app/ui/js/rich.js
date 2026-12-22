@@ -63,7 +63,7 @@ export class Editor {
     this.marks = h('div', { class: 'ed-marks', 'aria-hidden': 'true' });
     this.frame = h('div', { class: 'ed-frame' },
       ['n', 'e', 's', 'w'].map((s) => h('i', { class: `grip ${s}`, dataset: { drag: 'move' } })),
-      [['west', 'Drag to change the width'], ['east', 'Drag to change the width'], ['turn', 'Drag to turn the text']].map(([k, title]) => h('b', { class: `knob ${k}`, title, dataset: { drag: k } })));
+      [['west', 'Drag to change the width'], ['east', 'Drag to change the width'], ['turn', 'Drag to turn the text']].map(([k, title]) => h('b', { class: `handle ${k}`, title, dataset: { drag: k } })));
     this.box = h('div', { class: 'editor' }, this.marks, this.ed, this.frame);
     this.under = under && [h('canvas', { class: 'under' }), h('canvas', { class: 'under', hidden: true })];
     if (under) { paint(this.under[0], under); this.underScale = scale; }
