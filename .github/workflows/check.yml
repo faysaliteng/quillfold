@@ -44,7 +44,7 @@ jobs:
           Expand-Archive $zip "$env:RUNNER_TEMP\poppler"
           (Get-ChildItem "$env:RUNNER_TEMP\poppler" -Recurse -Filter pdftotext.exe)[0].DirectoryName >> $env:GITHUB_PATH
       - name: Test
-        run: cargo test --profile checks --workspace --locked
+        run: cargo test --profile checks --workspace --locked --no-fail-fast
 
   # Every option of every tool, pressed in a real browser and checked in the saved file. See ui-test/README.md.
   click:

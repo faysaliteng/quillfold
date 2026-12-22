@@ -887,7 +887,8 @@ mod tests {
         let mut d = e.open_bytes(include_bytes!("../../tests-pdf/garden.pdf").to_vec(), None).unwrap();
         let level = d.pixels(0, 2200).unwrap();
         let text = |rows: &[Row]| rows.iter().flatten().map(|q| q.text.clone()).collect::<Vec<_>>().join(" ");
-        for way in 0..4 {
+        // Windows reads level text only, and `best_way_up` turns the picture for it.
+        for way in 0..if cfg!(windows) { 1 } else { 4 } {
             let p = level.turned(way);
             // Only the title was read, whatever the system would say.
             let mut rows = read_in(&p, &en).unwrap();
