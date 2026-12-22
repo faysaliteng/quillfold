@@ -48,6 +48,8 @@ const problems = [];
 socket.onmessage = ({ data }) => {
   const m = JSON.parse(data);
   if (m.id) { waiting.get(m.id)(m); waiting.delete(m.id); }
+  if (m.method === 'Tracing.dataCollected') traced.push(...m.params.value);
+  if (m.method === 'Tracing.tracingComplete') ended();
   if (m.method === 'Runtime.bindingCalled') act(m.sessionId, JSON.parse(m.params.payload)).catch((e) => problems.push(e.message));
   if (m.method === 'Runtime.exceptionThrown') problems.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text);
   if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') problems.push(m.params.args.map((a) => a.description ?? a.value).join(' '));
@@ -57,12 +59,54 @@ const send = (method, params = {}, sessionId) => new Promise((done, fail) => {
   socket.send(JSON.stringify({ id: ticket, method, params, sessionId }));
 });
 
+// ---- How long the window was busy for each picture that it drew
+
+let traced = [];
+let ended = null;
+async function trace(session, on) {
+  if (on) {
+    traced = [];
+    await send('Tracing.start', { transferMode: 'ReportEvents', traceConfig: { includedCategories: ['devtools.timeline', 'disabled-by-default-devtools.timeline', 'blink.user_timing'] } });
+    return null;
+  }
+  const end = new Promise((r) => { ended = r; });
+  await send('Tracing.end');
+  await end;
+  const { targetInfo } = await send('Target.getTargetInfo', {}, session);
+  return frames(traced, new URL(targetInfo.url).origin);
+}
+/** Work of the main thread up to each picture, in ms, with what took most of it, and the marks that the page has set. */
+function frames(all, origin) {
+  const home = all.filter((e) => e.name === 'TracingStartedInBrowser').flatMap((e) => e.args.data.frames ?? []).find((f) => f.url?.startsWith(origin))?.processId;
+  const main = all.find((e) => e.name === 'thread_name' && e.pid === home && e.args.name === 'CrRendererMain')?.tid;
+  const mine = all.filter((e) => e.pid === home && e.tid === main && e.ts).sort((a, b) => a.ts - b.ts);
+  const drawn = mine.filter((e) => e.name === 'Commit').map((e) => e.ts);
+  const out = [];
+  let now = { ms: 0, at: 0, parts: {} };
+  let next = 0;
+  const inside = mine.filter((e) => e.ph === 'X' && e.dur && !/RunTask|ThreadControllerImpl/.test(e.name));
+  let k = 0;
+  for (const t of mine.filter((e) => e.name === 'RunTask' && e.ph === 'X')) {
+    now.ms += t.dur / 1000;
+    now.at = t.ts / 1000;
+    for (; k < inside.length && inside[k].ts <= t.ts + t.dur; k++) now.parts[inside[k].name] = (now.parts[inside[k].name] ?? 0) + inside[k].dur / 1000;
+    while (next < drawn.length && drawn[next] < t.ts) next++;
+    if (drawn[next] === undefined || drawn[next] > t.ts + t.dur) continue;
+    out.push(now);
+    now = { ms: 0, at: 0, parts: {} };
+  }
+  const slim = (f) => ({ ms: +f.ms.toFixed(2), at: +f.at.toFixed(1), parts: Object.fromEntries(Object.entries(f.parts).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([n, v]) => [n, +v.toFixed(1)])) });
+  return { frames: out.map(slim), marks: mine.filter((e) => /blink.user_timing/.test(e.cat) && e.name.startsWith('q-')).map((e) => [e.name, +(e.ts / 1000).toFixed(1)]) };
+}
+
 // Mouse and keyboard as the browser gets them from a person: selecting, dragging, shortcuts all behave as usual.
 const HOLD = { Alt: 1, Control: 2, Meta: 4, Shift: 8 };
 const CODES = { Enter: 13, Escape: 27, Tab: 9, Backspace: 8, Delete: 46, ' ': 32, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, PageUp: 33, PageDown: 34, F5: 116, '=': 187, '+': 187, '-': 189 };
 async function act(session, { id, list }) {
+  let said;
   for (const [what, ...a] of list) {
-    if (what === 'wait') await new Promise((r) => { setTimeout(r, a[0]); });
+    if (what === 'trace') said = await trace(session, a[0]);
+    else if (what === 'wait') await new Promise((r) => { setTimeout(r, a[0]); });
     else if (what === 'text') await send('Input.insertText', { text: a[0] }, session);
     else if (what === 'compose') await send('Input.imeSetComposition', { text: a[0], selectionStart: a[0].length, selectionEnd: a[0].length }, session);
     else if (what === 'wheel') await send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: a[0], y: a[1], deltaX: 0, deltaY: a[2], modifiers: a[3] ?? 0 }, session);
@@ -80,7 +124,7 @@ async function act(session, { id, list }) {
       await send('Input.dispatchMouseEvent', { type: { move: 'mouseMoved', press: 'mousePressed', release: 'mouseReleased' }[what], x, y, button: button === 'held' ? 'left' : what === 'move' ? 'none' : button, buttons: pressed && what !== 'release' ? (button === 'right' ? 2 : 1) : 0, clickCount: clicks, modifiers: held.reduce((n, k) => n | HOLD[k], 0) }, session);
     }
   }
-  await send('Runtime.evaluate', { expression: `window.robotDone(${id})` }, session);
+  await send('Runtime.evaluate', { expression: `window.robotDone(${id}, ${JSON.stringify(said ?? null)})` }, session);
 }
 
 /** Loads the page, without what it remembers. */

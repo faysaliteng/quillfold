@@ -98,7 +98,7 @@ const called = (el) => el && `${el.localName}${el.id ? `#${el.id}` : ''}${typeof
 for (const t of ['pointerdown', 'click', 'change']) addEventListener(t, (e) => { if (e.isTrusted) hits.push(`${t} ${called(e.target)}${t === 'change' ? '' : ` at ${Math.round(e.clientX)},${Math.round(e.clientY)}`}`); }, true);
 
 const works = new Map();
-window.robotDone = (id) => { works.get(id)(); works.delete(id); };
+window.robotDone = (id, said) => { works.get(id)(said); works.delete(id); };
 const robot = (list) => Promise.race([new Promise((r) => { works.set(++ticket, r); window.robot(JSON.stringify({ id: ticket, list })); }), sleep(30000).then(() => { throw new Error('the mouse does not answer'); })]);
 const MOD = /Mac/.test(navigator.platform) ? 'Meta' : 'Control';
 const hold = (held) => (held ?? []).map((k) => (k === 'Mod' ? MOD : k));
@@ -308,6 +308,43 @@ const STEPS = {
       while (S.doc.info.undo) await S.doc.run('undo');
       await rest();
     }
+  },
+  /**
+   * Types letters one by one, as fast as a quick person, and keeps how long the window was busy for each picture.
+   * The first letters are not counted: fonts and code are still being made ready then.
+   */
+  speedtype: async (o, text) => {
+    await robot([...'warm up '].flatMap((c) => [['text', c], ['wait', 40]]));
+    await robot([['trace', true]]);
+    await robot([...text].flatMap((c) => [['text', c], ['wait', 45]]));
+    (o.speed ??= []).push(await robot([['trace', false]])); await rest();
+  },
+  /** Drags from one place on the screen by some pixels in many small moves. Only the way there is measured, not what the engine does at the end. */
+  speeddrag: async (o, sel, by, held) => {
+    const a = middle(await until(sel, () => document.querySelector(sel)));
+    const n = 60;
+    const to = (k) => [a[0] + (by[0] * k) / n, a[1] + (by[1] * k) / n];
+    await robot([['move', ...a], ['press', ...a], ['move', ...to(4), { button: 'held' }], ['wait', 60], ['trace', true]]);
+    await robot(Array.from({ length: n - 4 }, (_, k) => ['move', ...to(k + 5), { button: 'held' }]).flatMap((m) => [m, ['wait', 12]]));
+    (o.speed ??= []).push(await robot([['trace', false]]));
+    await robot([['release', ...to(n)]]); await sleep(60); await rest();
+  },
+  /** Clicks into a paragraph and keeps the time from letting go of the button until the caret can be seen there. */
+  speedopen: async (o, i, at, times = 5) => {
+    const all = [];
+    for (let n = 0; n < times; n++) {
+      const [p] = await pageOf(i, at);
+      await robot([['move', p[0] - 2, p[1]], ['move', ...p]]); await rest();
+      const seen = new Promise((r) => addEventListener('pointerup', (e) => {
+        const look = () => (document.querySelector('.ed') === document.activeElement && getSelection().rangeCount ? requestAnimationFrame(() => r(performance.now() - e.timeStamp)) : setTimeout(look, 1));
+        look();
+      }, { capture: true, once: true }));
+      await robot([['press', ...p], ['release', ...p]]);
+      all.push(await Promise.race([seen, sleep(8000).then(() => { throw new Error('waited in vain for the caret'); })]));
+      await rest();
+      if (n < times - 1) { await robot([['down', 'Escape'], ['up', 'Escape']]); await rest(); }
+    }
+    (o.opened ??= []).push(all);
   },
   values: async (o) => { await rest(); (o.values ??= []).push(Object.fromEntries([...document.querySelectorAll('#props :is(input, button, select)[aria-label]')].map((e) => [e.ariaLabel, e.value !== undefined && e.tagName !== 'BUTTON' ? e.value : e.disabled ? 'off' : e.ariaPressed]))); },
   typed: async (o) => { (o.typed ??= []).push(document.querySelector('.ed')?.innerText ?? null); },
