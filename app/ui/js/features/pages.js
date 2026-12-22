@@ -1,11 +1,13 @@
 // Tools for whole pages and whole files: marks on every page, cropping, sizes, order, splitting, saving as pictures,
 // smaller files, properties, hidden information, and all of that for many files at once.
 import { makeBox } from '../box.js';
+import { PDFA, archiveJob, askLevel as askArchive, levelField } from './archive.js';
 import { feature } from '../features.js';
 import { call, pickFiles, pickFolder } from '../host.js';
 import { pagesToUse } from '../pages.js';
 import { selection } from '../text.js';
 import { S, addDecorator, hint, numberBox, redecorate, refreshBar, setTool, tools } from '../tools.js';
+import { datePattern } from './forms-kit.js';
 import { CANCELLED, ask, askForm, button, clamp, dialog, fileName, h, icon, plural, prefs, progress, safely, toast } from '../ui.js';
 
 const tell = (cmd, args) => call(cmd, { doc: S.doc.id, ...args });
@@ -410,6 +412,48 @@ async function duplicate() {
   await S.doc.run('duplicate_pages', { pages, at: to }, { order });
   toast(`${plural(pages.length, 'page')} copied.`);
 }
+/** The kinds of numbers that pages can have, and how they are written. */
+const NUMERALS = {
+  digits: ['1, 2, 3', String],
+  romanSmall: ['i, ii, iii', (n) => roman(n).toLowerCase()], romanLarge: ['I, II, III', (n) => roman(n)],
+  lettersSmall: ['a, b, c', (n) => letters(n).toLowerCase()], lettersLarge: ['A, B, C', (n) => letters(n)],
+  nothing: ['No number, only the text in front', () => ''],
+};
+function roman(n) {
+  let out = '';
+  for (const [v, s] of [[1000, 'M'], [900, 'CM'], [500, 'D'], [400, 'CD'], [100, 'C'], [90, 'XC'], [50, 'L'], [40, 'XL'], [10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I']]) for (; n >= v; n -= v) out += s;
+  return out;
+}
+/** After Z comes AA, then BB, as PDF files count. */
+const letters = (n) => String.fromCharCode(65 + ((n - 1) % 26)).repeat(Math.ceil(n / 26));
+async function numberPages() {
+  const at = place();
+  const say = h('p', { class: 'note', role: 'status' });
+  const wrong = complaint((x) => {
+    pagesOf(x, at);
+    if (x.style === 'nothing' && !x.prefix.trim()) throw new Error('Type what stands in front, or choose a kind of number.');
+    if (x.style !== 'nothing' && !x.start) throw new Error('Type the number to begin with.');
+  });
+  const v = await askForm({
+    title: 'Number pages', ok: 'Number', extra: say, check: wrong,
+    note: 'Gives pages numbers of their own, such as i, ii, iii or A-1, as they are printed in a book. They stand under the small pictures and in the box below, where you can type them to go to a page. Nothing is printed on the pages. To take them away, number all pages 1, 2, 3 from 1.',
+    fields: [
+      ...pageFields(at),
+      { id: 'style', label: 'Kind of number', type: 'select', options: Object.entries(NUMERALS).map(([k, [t]]) => [k, t]), value: 'digits' },
+      { id: 'prefix', label: 'Text in front', value: '', placeholder: 'A-' },
+      { id: 'start', label: 'Begin with number', type: 'number', min: 1, max: 1000000, step: 1, value: 1, when: (x) => x.style !== 'nothing' },
+    ],
+    change: (x) => {
+      if (wrong(x)) { say.textContent = ''; return; }
+      const n = pagesOf(x, at).length;
+      const one = (k) => `${x.prefix}${NUMERALS[x.style][1](x.start + k)}`;
+      say.textContent = `The ${plural(n, 'page')} will be called ${[...new Set(n > 4 ? [one(0), one(1), '…', one(n - 1)] : all(n).map(one))].join(', ')}.`;
+    },
+  });
+  const pages = pagesOf(v, at);
+  await S.doc.run('number_pages', { pages, style: v.style, prefix: v.prefix, start: v.start || 1 }, { pages: [] });
+  toast(`${plural(pages.length, 'page')} numbered.`);
+}
 async function reverse() {
   const at = place();
   if (at.n < 2) { toast('There is only one page.', 'error'); return; }
@@ -526,12 +570,33 @@ async function split() {
 }
 
 const pictureFields = (v) => [
-  { id: 'type', label: 'Kind of picture', type: 'select', options: [['png', 'PNG, exact'], ['jpeg', 'JPEG, smaller']], value: v?.type },
+  { id: 'type', label: 'Kind of picture', type: 'select', options: [['png', 'PNG, exact'], ['jpeg', 'JPEG, smaller'], ['tiff', 'TIFF, exact, can hold many pages'], ['bmp', 'BMP, exact and very large']], value: v?.type },
+  { id: 'one', label: 'All pages in one file', type: 'check', value: v?.one ?? true, when: (x) => x.type === 'tiff' },
   { id: 'dpi', label: 'Dots per inch', type: 'number', min: 10, max: 1200, step: 1, value: v?.dpi ?? 150 },
   { id: 'quality', label: 'Quality of the JPEG', type: 'range', min: 30, max: 100, step: 5, value: v?.quality ?? 85, when: (x) => x.type === 'jpeg' },
 ];
 const pictureArgs = (v) => ({ dpi: v.dpi ?? 150, quality: v.type === 'jpeg' ? v.quality : null });
 const numbered = (i, n) => String(i + 1).padStart(String(n).length, '0');
+/** Writes one page as a picture into a folder. */
+async function savePage(doc, page, v, folder, name) {
+  if (v.type === 'tiff') return saveTiff(doc, [page], v, folder, name);
+  if (v.type === 'bmp') return call('save_page_bitmap', { doc, page, dpi: v.dpi, folder, name });
+  return call('save_page_picture', { doc, page, ...pictureArgs(v), folder, name });
+}
+/** Writes pages into one TIFF. If it fails or is stopped, no half file stays behind. */
+async function saveTiff(doc, pages, v, folder, name, step = () => {}, stopped = () => false) {
+  await call('tiff_start', { folder, name: `${name}.tif` });
+  let done = false;
+  try {
+    for (const [k, page] of pages.entries()) {
+      if (stopped()) throw CANCELLED;
+      step(k, pages.length, `Page ${k + 1} of ${pages.length}`);
+      await call('tiff_add', { doc, page, dpi: v.dpi });
+    }
+    done = true;
+  } finally { if (!done) await call('tiff_end', { keep: false }); }
+  return call('tiff_end', { keep: true });
+}
 async function exportPages() {
   const at = place();
   const say = h('p', { class: 'small', role: 'status' });
@@ -539,11 +604,18 @@ async function exportPages() {
     title: 'Save pages as pictures', ok: 'Save…', extra: say, fields: [...pictureFields(prefs.get('page-pictures')), ...pageFields(at)], check: complaint((x) => { if (!x.dpi) throw new Error('Type the dots per inch.'); pagesOf(x, at); }),
     change: (x) => { const p = S.doc.pages[at.now]; say.textContent = x.dpi ? `This page becomes ${Math.round((p.w / 72) * x.dpi)} × ${Math.round((p.h / 72) * x.dpi)} dots. 150 is good for screens, 300 for print.` : ''; },
   });
-  const { type, dpi, quality } = v;
-  prefs.set('page-pictures', { type, dpi, quality });
+  const { type, dpi, quality, one } = v;
+  prefs.set('page-pictures', { type, dpi, quality, one });
   const pages = pagesOf(v, at);
   const name = bare(S.doc.info.name);
-  await writeAll('Saving pages as pictures', pages.length, (k, folder) => tell('save_page_picture', { page: pages[k], ...pictureArgs(v), folder, name: `${name} page ${numbered(pages[k], at.n)}` }));
+  if (type === 'tiff' && one && pages.length > 1) {
+    const folder = await pickFolder();
+    if (!folder) return;
+    const path = await progress('Saving pages as pictures', (step, stopped) => saveTiff(S.doc.id, pages, v, folder, name, step, stopped));
+    toast(`Saved as ${fileName(path)}.`);
+    return;
+  }
+  await writeAll('Saving pages as pictures', pages.length, (k, folder) => savePage(S.doc.id, pages[k], v, folder, `${name} page ${numbered(pages[k], at.n)}`));
 }
 const LEAST = { id: 'least', label: 'Leave out small ones', type: 'select', options: [['32', 'Below 32 dots, such as lines and icons'], ['100', 'Below 100 dots'], ['1', 'None, save everything']] };
 async function exportPictures() {
@@ -561,15 +633,30 @@ const LEVELS = {
   print: ['Good for printing', 'Large pictures keep 220 dots per inch. Hardly any difference, also on paper.'],
   screen: ['Good for reading on a screen', 'Large pictures keep 150 dots per inch. Text in scans stays easy to read.'],
   email: ['As small as possible', 'Large pictures keep 100 dots per inch and lose detail. Small print in scans can become hard to read, so look at the result.'],
+  own: ['My own numbers', 'Pictures with more dots than this are made coarser. Those with fewer keep their dots. Pictures in pure black and white, and those in printing inks, stay as they are.'],
 };
-const levelFields = (v) => [{ id: 'level', label: 'Pictures', type: 'select', options: Object.entries(LEVELS).map(([k, [t]]) => [k, t]), value: v?.level ?? 'screen' }];
+const ownKind = (id, title, v) => [
+  { id: `${id}On`, label: `Make ${title} smaller`, type: 'check', value: v?.[`${id}On`] ?? true, when: (x) => x.level === 'own' },
+  { id: `${id}Dpi`, label: `Dots per inch of ${title}`, type: 'number', min: 20, max: 2400, step: 1, value: v?.[`${id}Dpi`] ?? 150, when: (x) => x.level === 'own' && x[`${id}On`] },
+  { id: `${id}Quality`, label: `Quality of ${title}`, type: 'range', min: 10, max: 100, step: 5, value: v?.[`${id}Quality`] ?? 75, when: (x) => x.level === 'own' && x[`${id}On`] },
+];
+const levelFields = (v) => [
+  { id: 'level', label: 'Pictures', type: 'select', options: Object.entries(LEVELS).map(([k, [t]]) => [k, t]), value: v?.level ?? 'screen' },
+  ...ownKind('color', 'colour pictures', v), ...ownKind('gray', 'grey pictures', v),
+];
+const levelCheck = (v) => (v.level === 'own' && ['color', 'gray'].some((k) => v[`${k}On`] && !v[`${k}Dpi`]) ? 'Type the dots per inch.' : null);
+/** What the engine is told: a level, or numbers for each kind of picture. */
+const levelArgs = (v) => {
+  const kind = (k) => (v[`${k}On`] ? { dpi: v[`${k}Dpi`], quality: v[`${k}Quality`] } : null);
+  return v.level === 'own' ? { own: { color: kind('color'), gray: kind('gray') } } : { level: v.level };
+};
 async function askLevel(first, ok, note) {
   const say = h('p', { class: 'small level', role: 'status' });
-  return askForm({ title: 'Make the file smaller', ok, note, fields: levelFields(first), extra: say, change: (x) => { [, say.textContent] = LEVELS[x.level]; } });
+  return askForm({ title: 'Make the file smaller', ok, note, fields: levelFields(first), extra: say, check: levelCheck, change: (x) => { [, say.textContent] = LEVELS[x.level]; } });
 }
 /** Does the work up to the last step, which changes the document. Returns false if it was stopped. */
-async function shrinkWork(doc, level, step, stopped) {
-  const n = await call('shrink_start', { doc, level });
+async function shrinkWork(doc, v, step, stopped) {
+  const n = await call('shrink_start', { doc, ...levelArgs(v) });
   for (let k = 0; k < n;) {
     if (stopped()) { await call('shrink_stop', { doc }); return false; }
     k = await call('shrink_step', { doc });
@@ -579,9 +666,11 @@ async function shrinkWork(doc, level, step, stopped) {
 }
 async function smaller() {
   const { doc } = S;
-  const { level } = await askLevel(null, 'Make Smaller', 'Text and drawings stay exactly as they are. You see the result before you save.');
+  const v = await askLevel({ ...prefs.get('smaller', {}), level: null }, 'Make Smaller', 'Text and drawings stay exactly as they are. You see the result before you save.');
+  // The numbers are remembered, but not the choice, as some choices cost quality.
+  if (v.level === 'own') prefs.set('smaller', v);
   const info = await progress('Making the file smaller', async (step, stopped) => {
-    if (!(await shrinkWork(doc.id, level, (k, n) => step(k, n, `${Math.round((100 * k) / n)}% done`), stopped))) throw CANCELLED;
+    if (!(await shrinkWork(doc.id, v, (k, n) => step(k, n, `${Math.round((100 * k) / n)}% done`), stopped))) throw CANCELLED;
     step(1, 1, 'Putting it together…');
     return doc.run('shrink_end');
   });
@@ -593,6 +682,26 @@ async function smaller() {
     actions: [{ text: 'Undo', value: 'undo', apart: true }, { text: 'Keep', value: 'keep', primary: true }],
   });
   if (keep === 'undo') await doc.run('undo');
+}
+
+/** What takes the space, so that somebody knows where it is worth saving. */
+const KINDS = { pictures: 'Pictures', fonts: 'Fonts', pages: 'Text and drawings', comments: 'Looks of comments and fields', files: 'Attached files', other: 'Descriptions and other data', structure: 'How the file is put together' };
+async function spaceReport() {
+  const r = await tell('space');
+  const share = (n) => (100 * n) / r.total;
+  const bar = (label, bytes) => h('div', { class: 'measure' }, h('span', {}, label), h('i', { style: { width: `${Math.max(1, share(bytes))}%` } }), h('b', {}, `${size(bytes)}, ${share(bytes) < 1 ? 'below 1' : Math.round(share(bytes))}%`));
+  const what = (l) => (l.kind === 'fonts' ? `Font ${l.name || 'without a name'}` : `Picture, ${l.size[0]} × ${l.size[1]} dots${l.page == null ? '' : `, page ${l.page + 1}`}`);
+  const go = await dialog({
+    title: 'What takes the space', wide: true,
+    body: [
+      `The file has ${size(r.total)}${S.doc.info.dirty ? ', as it would be saved now' : ''}.`,
+      h('div', { class: 'measures space' }, r.parts.map((p) => bar(`${KINDS[p.kind]}${p.count > 1 ? ` (${p.count})` : ''}`, p.bytes))),
+      r.large.length ? h('h3', {}, 'The largest pictures and fonts') : '',
+      r.large.length ? h('ol', { class: 'largest' }, r.large.map((l) => h('li', {}, `${what(l)}: ${size(l.bytes)}`))) : '',
+    ],
+    actions: [{ text: 'Close', value: '' }, { text: 'Make Smaller…', value: 'ok', primary: true }],
+  });
+  if (go) await smaller();
 }
 
 // ---- Properties and word count
@@ -740,6 +849,9 @@ const markStep = (kind) => ({
     if (r.tight.length) d.notes.push(`${m1(kind)} does not fit on every page`);
   },
 });
+const wordsOf = (v) => v.words.split('\n').map((t) => t.trim()).filter(Boolean);
+/** Places for a stamp: across and down, from 0 to 1. */
+const CORNERS = { tr: ['Top right', [1, 0]], tl: ['Top left', [0, 0]], br: ['Bottom right', [1, 1]], bl: ['Bottom left', [0, 1]], mid: ['In the middle', [0.5, 0.5]] };
 /** Steps: title, ask(v) for settings, say(v), run(d, v). `d` is the file at work: {id, name, pages, notes, run}. `extra` steps only write other files. */
 const STEPS = {
   watermark: markStep('watermark'), header: markStep('header'), bates: markStep('bates'), background: markStep('background'),
@@ -766,9 +878,95 @@ const STEPS = {
   shrink: {
     title: 'Make smaller', say: (v) => LEVELS[v.level][0].toLowerCase(), ask: (v) => askLevel(v, 'OK'),
     async run(d, v, step, stopped) {
-      if (!(await shrinkWork(d.id, v.level, () => {}, stopped))) throw CANCELLED;
+      if (!(await shrinkWork(d.id, v, () => {}, stopped))) throw CANCELLED;
       const r = await call('shrink_end', { doc: d.id });
       d.notes.push(r.after < r.before ? `${size(r.before)} to ${size(r.after)}` : 'was as small as it gets');
+    },
+  },
+  recognise: {
+    title: 'Recognise text', say: (v) => `${v.straighten ? 'straightened, ' : ''}only pages without text`,
+    async ask(v) {
+      const tags = await call('ocr_languages');
+      if (!tags.length) throw new Error('No language for recognising text is installed on this computer.');
+      const names = new Intl.DisplayNames(undefined, { type: 'language' });
+      const list = tags.map((t) => { try { return [t, names.of(t)]; } catch { return [t, t]; } }).sort((a, b) => a[1].localeCompare(b[1]));
+      return askForm({ title: 'Recognise text', note: 'Puts text that can be searched over pages that are only pictures. Pages that have text already are left out.', fields: [{ id: 'main', label: 'Language', type: 'select', options: [['', 'Find out by itself'], ...list], value: v?.main }, { id: 'straighten', label: 'Straighten pages', type: 'check', value: v?.straighten ?? true }] });
+    },
+    async run(d, v, step, stopped) {
+      let words = 0;
+      for (const page of all(d.pages)) {
+        if (stopped()) throw CANCELLED;
+        if ((await call('page_kind', { doc: d.id, page })) !== 'scan') continue;
+        words += (await call('ocr_read', { doc: d.id, page, languages: v.main ? [v.main] : [] })).words;
+      }
+      if (words) await call('ocr_add', { doc: d.id, straighten: v.straighten });
+      d.notes.push(words ? `${plural(words, 'word')} recognised` : 'nothing to recognise');
+    },
+  },
+  findFields: {
+    title: 'Find form fields', say: () => 'lines and boxes to fill in',
+    ask: () => askForm({ title: 'Find form fields', note: 'Looks for lines and boxes to fill in, and turns them into fields. Names, kinds and places are only good guesses, so look over the new files.', fields: [] }),
+    async run(d, v, step, stopped) {
+      const fields = [];
+      for (const page of all(d.pages)) {
+        if (stopped()) throw CANCELLED;
+        fields.push(...(await call('guess_fields', { doc: d.id, page, date: datePattern() })));
+      }
+      if (fields.length) await call('add_fields', { doc: d.id, fields: fields.map((f) => ({ ...f, border: null })) });
+      d.notes.push(fields.length ? `${plural(fields.length, 'field')} added` : 'no places to fill in');
+    },
+  },
+  redactWords: {
+    title: 'Remove words for good', say: (v) => plural(wordsOf(v).length, 'word or phrase', 'words or phrases'),
+    ask: (v) => askForm({
+      title: 'Remove words for good', note: 'Every place where these stand in the text of the pages is taken out and covered by a black box, large and small letters alike, also inside of longer words. Pictures of words, bookmarks and attached files are not searched.',
+      fields: [{ id: 'words', label: 'Words or phrases, one on each line', type: 'area', value: v?.words }], check: (x) => (wordsOf(x).length ? null : 'Type at least one word.'),
+    }),
+    async run(d, v, step, stopped) {
+      const find = async () => {
+        const marks = {};
+        let n = 0;
+        for (const text of wordsOf(v)) {
+          for (let from = 0; from < d.pages; from += 10) {
+            if (stopped()) throw CANCELLED;
+            for (const hit of await call('search', { doc: d.id, from, to: Math.min(from + 10, d.pages), text })) { (marks[hit.page] ??= []).push(...hit.rects); n++; }
+          }
+        }
+        return [marks, n];
+      };
+      const [marks, n] = await find();
+      if (n) {
+        await call('redact', { doc: d.id, marks });
+        // Nobody should have to trust that it worked.
+        const [, left] = await find();
+        if (left) throw new Error(`${plural(left, 'place')} could not be removed, so no new file was written.`);
+      }
+      d.notes.push(n ? `${plural(n, 'place')} removed` : 'none of the words is in it');
+    },
+  },
+  seal: {
+    title: 'Stamp', say: (v) => `${v.title}, ${CORNERS[v.place][0].toLowerCase()}, ${sayPages(v)}`,
+    ask: (v) => askForm({
+      title: 'Stamp', check: complaint((x) => { if (!x.title.trim()) throw new Error('Type the words of the stamp.'); pagesOf(x, { n: 1e6, loose: true }); }),
+      fields: [
+        { id: 'title', label: 'Words', value: v?.title ?? 'APPROVED' }, { id: 'look', label: 'Look', type: 'select', options: [['frame', 'Frame'], ['double', 'Double frame'], ['solid', 'Filled']], value: v?.look },
+        { id: 'color', label: 'Colour', type: 'color', value: v?.color ?? '#22783c' }, { id: 'dated', label: 'Today’s date', type: 'check', value: v?.dated ?? true },
+        { id: 'place', label: 'Place', type: 'select', options: Object.entries(CORNERS).map(([k, [t]]) => [k, t]), value: v?.place }, ...pageFields(null, v ?? { which: 'first' }),
+      ],
+    }),
+    async run(d, v) {
+      const pages = pagesOf(v, loose(d));
+      if (pages.length) await call('stamp_pages', { doc: d.id, pages, place: CORNERS[v.place][1], stamp: { title: v.title.trim(), line: v.dated ? new Date().toLocaleDateString(undefined, { dateStyle: 'medium' }) : '', color: rgb(v.color), look: v.look } });
+    },
+  },
+  archive: {
+    title: 'Save a copy for archiving', extra: true, say: (v) => `${PDFA[v.level][0]}${v.pictures ? ', difficult pages as pictures' : ''}`,
+    ask: (v) => askArchive({ title: 'Save a copy for archiving', note: 'Files that cannot follow the standard are named at the end, and get no copy.', fields: [levelField(v?.level), { id: 'pictures', label: 'Pages that cannot be kept as they are become pictures', type: 'check', value: v?.pictures ?? true }] }),
+    async run(d, v, step, stopped) {
+      const [name] = PDFA[v.level];
+      const copy = await archiveJob(d.id, d.pages, v.level, () => v.pictures, () => {}, stopped);
+      if (!copy.good) { await call('archive_stop', { doc: d.id }); d.notes.push(`no copy for archiving: ${(copy.faults[0]?.text ?? 'a page would look different').replace(/\.$/, '')}`); return; }
+      d.notes.push(`saved as ${fileName(await call('archive_into', { doc: d.id, folder: d.run.folder, name: `${d.name} ${name.replace('/', '')}` }))}`);
     },
   },
   password: {
@@ -781,9 +979,12 @@ const STEPS = {
     ask: (v) => askForm({ title: 'Save pages as pictures', fields: [...pictureFields(v), ...pageFields(null, v)], check: complaint((x) => { if (!x.dpi) throw new Error('Type the dots per inch.'); pagesOf(x, { n: 1e6, loose: true }); }) }),
     async run(d, v, step, stopped) {
       const pages = pagesOf(v, loose(d));
-      for (const page of pages) {
-        if (stopped()) throw CANCELLED;
-        await call('save_page_picture', { doc: d.id, page, ...pictureArgs(v), folder: d.run.folder, name: `${d.name} page ${numbered(page, d.pages)}` });
+      if (v.type === 'tiff' && v.one && pages.length > 1) await saveTiff(d.id, pages, v, d.run.folder, d.name, () => {}, stopped);
+      else {
+        for (const page of pages) {
+          if (stopped()) throw CANCELLED;
+          await savePage(d.id, page, v, d.run.folder, `${d.name} page ${numbered(page, d.pages)}`);
+        }
       }
       d.notes.push(plural(pages.length, 'page picture'));
     },
@@ -914,6 +1115,7 @@ tool('Pages', 'background', 'Background', 'background', 'A colour or picture beh
 tool('Pages', 'crop', 'Crop', 'crop', 'Cut the edges off one page, some or all.', () => setTool('crop'));
 tool('Pages', 'resize', 'Resize', 'resize', 'Change pages to A4, Letter or your own size.', resizePages);
 tool('Pages', 'split', 'Split', 'split', 'Make several files, by pages, bookmarks or size.', split);
+tool('Pages', 'number-pages', 'Number pages', 'numbers', 'Give pages their own numbers, such as i, ii, iii or A-1.', numberPages);
 tool('Pages', 'duplicate', 'Duplicate', 'duplicate', 'Copy pages within the document.', duplicate);
 tool('Pages', 'replace-pages', 'Replace', 'swapfile', 'Exchange pages for those of another PDF.', replacePages);
 tool('Pages', 'swap', 'Swap', 'swap', 'Let two pages change places.', swap);
@@ -921,9 +1123,10 @@ tool('Pages', 'reverse', 'Reverse', 'reverse', 'Put the last page first.', rever
 tool('Pages', 'interleave', 'Interleave', 'interleave', 'Mix the pages of two files, such as fronts and backs of a scan.', interleave);
 tool('Pages', 'flatten', 'Flatten', 'flatten', 'Make comments and form fields part of the page.', flatten);
 tool('Pages', 'unmark', 'Remove marks', 'unmark', 'Take off watermarks, headers, numbers and backgrounds added here.', removeMarks);
-tool('Convert', 'page-pictures', 'Pages as pictures', 'pagepictures', 'Save some or all pages as PNG or JPEG.', exportPages);
+tool('Convert', 'page-pictures', 'Pages as pictures', 'pagepictures', 'Save some or all pages as PNG, JPEG, TIFF or BMP.', exportPages);
 tool('Convert', 'all-pictures', 'All pictures', 'allpictures', 'Save every picture in the document as a file.', exportPictures);
 tool('Convert', 'smaller', 'Make smaller', 'smaller', 'Shrink the file for sending or storing, and see how much it saves.', smaller);
+tool('Check', 'space', 'Space', 'space', 'See what makes the file large: pictures, fonts, attached files and more.', spaceReport);
 tool('Convert', 'batch', 'Batch', 'batch', 'Do the same steps with many files.', batch, true);
 tool('Protect and sign', 'clean-up', 'Hidden data', 'cleanup', 'See and remove names, scripts, attachments, layers and more.', cleanUp);
 tool('Check', 'properties', 'Properties', 'info', 'Title, author, fonts, page sizes and how the file opens.', properties);

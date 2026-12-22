@@ -27,7 +27,11 @@ pub(crate) fn string(d: &Document, x: &Dictionary, key: &str) -> String {
 
 /// The time in the way PDF files write it, in UTC.
 pub(crate) fn now() -> String {
-    let s = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    stamp(SystemTime::now())
+}
+/// A time as PDF writes it.
+pub(crate) fn stamp(t: SystemTime) -> String {
+    let s = t.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
     // Howard Hinnant's way from days to a date.
     let z = (s / 86400) as i64 + 719468;
     let era = z / 146097;

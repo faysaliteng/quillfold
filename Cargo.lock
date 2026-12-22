@@ -1337,6 +1337,7 @@ dependencies = [
  "flate2",
  "fontdb",
  "getrandom 0.4.4",
+ "glyph-names",
  "image",
  "libloading 0.8.9",
  "lopdf",
@@ -1364,6 +1365,7 @@ dependencies = [
  "similar",
  "stringprep",
  "subsetter",
+ "tiff",
  "ttf-parser",
  "unicode-bidi",
  "unicode-linebreak",
@@ -1922,6 +1924,12 @@ name = "glob"
 version = "0.3.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e4eba85ea1d0a966a983acd07deee566e67395d2d96b6fb39e62b5a833f1eb0b"
+
+[[package]]
+name = "glyph-names"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c3531d702d6c1a3ba92a5fb55a404c7b8c476c8e7ca249951077afcbe4bc807f"
 
 [[package]]
 name = "gobject-sys"
@@ -3685,12 +3693,14 @@ dependencies = [
  "image",
  "keyring-core",
  "objc2",
+ "objc2-foundation",
  "serde",
  "serde_json",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
  "tauri-plugin-single-instance",
+ "webview2-com",
  "windows",
  "windows-native-keyring-store",
  "zeroize",

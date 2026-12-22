@@ -2,9 +2,12 @@
 //! Both front doors use it: the Tauri window (main.rs) and the test server (bin/devserver.rs).
 mod features;
 pub mod keys;
+pub mod mail;
 pub mod outside;
+mod printer;
 pub mod recovery;
 mod spelling;
+pub mod webpage;
 
 use anyhow::{anyhow, bail, Context, Result};
 use base64::{prelude::BASE64_STANDARD, Engine as _};
@@ -255,7 +258,7 @@ impl Session {
                 return json(self.shelf.as_mut().unwrap().keep(id, d)?);
             }
             _ => {
-                for alone in [features::secure::alone, features::window::alone] {
+                for alone in [features::secure::alone, features::window::alone, features::places::alone] {
                     if let Some(v) = alone(cmd, &a)? {
                         return json(v);
                     }
@@ -362,6 +365,7 @@ impl Session {
             _ => match features::run(&self.engine, d, cmd, &a)? {
                 Some(features::Done::Told(v)) => return json(v),
                 Some(features::Done::File(b)) => return Ok(Reply::Bytes(b)),
+                Some(features::Done::Doc(d)) => return self.add(d),
                 Some(features::Done::Changed(v)) => extra = v,
                 None => bail!("unknown command: {cmd}"),
             },

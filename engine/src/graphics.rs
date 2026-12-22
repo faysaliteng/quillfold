@@ -36,6 +36,9 @@ pub(crate) struct Item {
     pub paint: Option<Rc<Known>>,
     /// The box around the clipping that can be changed.
     pub hole: Option<Area>,
+    /// The group that it is drawn in, 0 for the page itself, and the operator of the page that draws it.
+    pub home: usize,
+    pub top: usize,
 }
 
 /// Whether a clipping hides a part of an object, and whether that can be taken away without touching anything else.
@@ -138,8 +141,10 @@ pub(crate) enum Change {
     Lift,
     /// Draws another object instead, this solid.
     Put(Loose, f32),
-    /// Leaves it there, and draws others right after it.
-    Follow(Vec<Loose>),
+    /// Leaves it there, and draws others right behind it (`true`) or in front of it.
+    Beside(Vec<Loose>, bool),
+    /// The same, but behind or in front of the whole group of the page that it is in.
+    Around(Vec<Loose>, bool),
 }
 
 pub(crate) fn meet(a: Area, b: Area) -> Area {
@@ -217,11 +222,19 @@ struct Walk<'a, 'c> {
     outer: Vec<Edge>,
     /// The pieces of text so far.
     texts: usize,
+    /// How many streams were read, which of them this is, and the operator of the page that it belongs to.
+    homes: usize,
+    home: usize,
+    top: usize,
+    /// Whether the stream belongs to a group that is see-through as a whole.
+    faint: bool,
+    /// What has to be drawn behind or in front of that operator.
+    wait: Option<(Vec<Loose>, bool)>,
 }
 
 impl<'a, 'c> Walk<'a, 'c> {
     fn new(d: &'a mut Document, decide: &'a mut dyn FnMut(&Item) -> Result<Change>, page: ObjectId, cut: Option<Cut<'c>>) -> Self {
-        Walk { d, decide, names: 0, whole: cut.is_none(), cut, page, alpha: 1.0, lifted: vec![], outer: vec![], texts: 0 }
+        Walk { d, decide, names: 0, whole: cut.is_none(), cut, page, alpha: 1.0, lifted: vec![], outer: vec![], texts: 0, homes: 0, home: 0, top: 0, faint: false, wait: None }
     }
 }
 impl Walk<'_, '_> {
@@ -259,6 +272,27 @@ impl Walk<'_, '_> {
             o.dict.set("BBox", [a.0 - 1.0, a.1 - 1.0, a.2 + 1.0, a.3 + 1.0].map(Object::from).to_vec());
         }
         Ok(surgery::copy_form(self.d, &o, new.unwrap_or(inside), r))
+    }
+
+    /// Draws others between two operators, outside of all levels. Returns whether the stream has to become a level of its own.
+    fn between(&mut self, list: Vec<Loose>, levels: &[Level], base: Mat, stray: bool, x: &mut Dictionary, out: &mut Vec<u8>) -> Result<bool> {
+        // A clipping on the lowest level is only left behind if that level is one that can be closed.
+        let wrap = list.iter().any(|l| levels[0].clips.iter().any(|e| cuts(e, l.full)));
+        if wrap && stray {
+            bail!("A clipping belongs to the page as a whole, so the order cannot be changed here.");
+        }
+        let low = !wrap as usize;
+        let inv = invert(if wrap { base } else { levels[0].ctm }).ok_or_else(|| anyhow!("This page uses a scale that cannot be edited."))?;
+        out.extend(b"\nQ".repeat(levels.len() - low));
+        for l in list {
+            let id = l.unpack(self.d);
+            out.extend(format!("\nq {} cm /{} Do Q\n", inv.map(num).join(" "), self.add(x, id)).bytes());
+        }
+        for l in &levels[low..] {
+            out.extend(b"q\n");
+            out.extend(&l.log);
+        }
+        Ok(wrap)
     }
 
     /// A name for a setting of how solid things are.
@@ -311,7 +345,7 @@ impl Walk<'_, '_> {
     fn item(&self, l: &Level, image: bool, full: Area) -> Item {
         let has = |list: &[Edge]| list.iter().any(|e| cuts(e, full));
         let clip = if has(&l.clips) { Clipping::Loose } else if has(&self.outer) { Clipping::Fixed } else { Clipping::No };
-        Item { image, shading: false, ctm: l.ctm, seen: meet(full, l.clip), full, alpha: l.alpha, clip, texts: self.texts, shape: None, filled: false, paint: None, hole: None }
+        Item { image, shading: false, ctm: l.ctm, seen: meet(full, l.clip), full, alpha: l.alpha, clip, texts: self.texts, shape: None, filled: false, paint: None, hole: None, home: 0, top: 0 }
     }
     /// Returns the new content, or nothing if it stays as it was.
     fn stream(&mut self, s: &[u8], res: &mut Dictionary, base: Mat, clip: Area, depth: usize, owner: ObjectId) -> Result<Option<Vec<u8>>> {
@@ -337,7 +371,10 @@ impl Walk<'_, '_> {
         let mut shapes: Vec<(Range<usize>, Vec<(f32, f32)>)> = vec![];
         let mut clips: Option<&[u8]> = None;
 
-        for op in &ops {
+        for (k, op) in ops.iter().enumerate() {
+            if depth == 0 {
+                self.top = k;
+            }
             let name = op.name.as_slice();
             let top = levels.last_mut().unwrap();
             let v = floats(s, op);
@@ -492,7 +529,12 @@ impl Walk<'_, '_> {
                             } else if let Some(data) = {
                                 let n = self.outer.len();
                                 self.outer.extend(top.clips.iter().copied().chain(frame));
+                                self.homes += 1;
+                                let home = std::mem::replace(&mut self.home, self.homes);
+                                let faint = self.faint;
+                                self.faint |= o.dict.has(b"Group") && top.alpha < 1.0;
                                 let data = self.stream(&inside, &mut r, m, edge, depth + 1, was);
+                                (self.home, self.faint) = (home, faint);
                                 self.outer.truncate(n);
                                 data?
                             } {
@@ -521,6 +563,11 @@ impl Walk<'_, '_> {
                     out.extend(b" n ");
                 }
             };
+            if let Some((l, _)) = self.wait.take_if(|w| depth == 0 && w.1) {
+                out.extend(&s[copied..op.all.start]);
+                (copied, changed) = (op.all.start, true);
+                wrap |= self.between(l, &levels, base, stray, &mut x, &mut out)?;
+            }
             if let Some((at, new)) = less {
                 out.extend(&s[copied..at.start]);
                 copied = at.end;
@@ -538,10 +585,22 @@ impl Walk<'_, '_> {
                 if !deep && item.clip == Clipping::Loose && !item.shading {
                     item.hole = hole(&levels, item.full).map(|h| h.1);
                 }
-                let change = (self.decide)(&item)?;
+                (item.home, item.top) = (self.home, self.top);
+                let change = match (self.decide)(&item)? {
+                    // The operator of the page does it when it is its turn.
+                    Change::Around(l, behind) if depth > 0 => {
+                        self.wait = Some((l, behind));
+                        Change::Keep
+                    }
+                    Change::Around(l, behind) => Change::Beside(l, behind),
+                    c => c,
+                };
                 if let Change::Lift = change {
                     let l = self.lift((base, clip), &levels, &s[at.clone()], res, &x, item.full);
                     self.lifted.push(l);
+                }
+                if self.faint && matches!(change, Change::Beside(..)) {
+                    bail!("This belongs to a see-through group in the file, so its order has to stay.");
                 }
                 let acted = !matches!(change, Change::Keep | Change::Lift);
                 if acted {
@@ -684,29 +743,36 @@ impl Walk<'_, '_> {
                             res.set("Shading", all);
                         }
                     }
-                    Change::Put(..) | Change::Follow(_) => {
-                        let (list, alpha) = match change {
-                            Change::Put(l, a) => (vec![l], a),
-                            Change::Follow(l) => {
-                                out.extend(&s[at]);
-                                (l, 1.0)
+                    Change::Beside(l, true) => {
+                        wrap |= self.between(l, &levels, base, stray, &mut x, &mut out)?;
+                        out.extend(&s[at]);
+                    }
+                    Change::Beside(l, false) => {
+                        // A drawing that also clips does so only after the others.
+                        match (clips, shapes.last()) {
+                            (Some(_), Some(q)) => {
+                                out.extend(&s[start..q.0.end]);
+                                out.push(b' ');
+                                out.extend(name);
                             }
-                            _ => unreachable!(),
-                        };
+                            _ => out.extend(&s[at]),
+                        }
+                        wrap |= self.between(l, &levels, base, stray, &mut x, &mut out)?;
+                    }
+                    Change::Around(..) => unreachable!(),
+                    Change::Put(l, alpha) => {
                         clip_on(&mut out);
                         let inv = invert(levels[0].ctm).ok_or_else(|| anyhow!("This page uses a scale that cannot be edited."))?;
                         out.extend(b"\nQ".repeat(levels.len() - 1));
                         // What a person has clipped stays clipped, whatever it looks like now.
                         let kept: Vec<u8> = if item.clip == Clipping::Loose { levels[1..].iter().flat_map(|l| l.only.clone()).collect() } else { vec![] };
                         let inv = if kept.is_empty() { inv } else { invert(levels.last().unwrap().ctm).ok_or_else(|| anyhow!("This object uses a scale that cannot be edited."))? };
-                        for l in list {
-                            let id = l.unpack(self.d);
-                            let n = self.add(&mut x, id);
-                            let g = if alpha < 1.0 { format!("/{} gs ", self.solid(res, alpha)) } else { String::new() };
-                            out.extend(b"\nq ");
-                            out.extend(&kept);
-                            out.extend(format!("{} cm {g}/{n} Do Q\n", inv.map(num).join(" ")).bytes());
-                        }
+                        let id = l.unpack(self.d);
+                        let n = self.add(&mut x, id);
+                        let g = if alpha < 1.0 { format!("/{} gs ", self.solid(res, alpha)) } else { String::new() };
+                        out.extend(b"\nq ");
+                        out.extend(&kept);
+                        out.extend(format!("{} cm {g}/{n} Do Q\n", inv.map(num).join(" ")).bytes());
                         Level::enter(&levels, &mut out);
                         end_path(&mut shapes, &mut clips);
                         continue;
@@ -760,6 +826,11 @@ impl Walk<'_, '_> {
                     }
                 }
                 end_path(&mut shapes, &mut clips);
+            }
+            if let Some((l, _)) = self.wait.take_if(|_| depth == 0) {
+                out.extend(&s[copied..op.all.end]);
+                (copied, changed) = (op.all.end, true);
+                wrap |= self.between(l, &levels, base, stray, &mut x, &mut out)?;
             }
         }
         if !changed {

@@ -14,11 +14,13 @@ rustybuzz = "0.20"
 subsetter = "0.2"
 ttf-parser = "0.25"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "bmp", "webp", "tiff"] }
+tiff = "0.11"
 lopdf = "0.48"
 anyhow = "1"
 similar = "2"
 getrandom = { version = "0.4", features = ["sys_rng"] }
 flate2 = "1"
+glyph-names = "0.2"
 der = { version = "0.8", features = ["std", "derive", "oid", "ber", "pem"] }
 cms = "=0.3.0-rc.2"
 x509-cert = { version = "0.3", features = ["builder", "hazmat"] }

@@ -58,6 +58,9 @@ window.cancelAnimationFrame = (id) => { frames.delete(id); noFrame(id); };
 new MutationObserver(() => { moved++; }).observe(document, { subtree: true, childList: true, characterData: true, attributes: true });
 // So may the panel that follows the caret: it is filled one picture after the caret has moved.
 document.addEventListener('selectionchange', () => { moved++; }, true);
+/** Pages that the browser would have opened. */
+const opened = [];
+window.open = (url) => { opened.push(url); return null; };
 /** Two pictures of the window: a panel that opens moves the page only in the second one. */
 const drawn = () => Promise.race([new Promise((r) => nextFrame(() => nextFrame(() => r()))), sleep(500)]);
 const idle = () => !asked && document.fonts.status === 'loaded' && [...document.images].every((i) => i.complete) && !document.querySelector('dialog:not([open])');
@@ -180,6 +183,7 @@ const state = () => {
     tabs: [...document.querySelectorAll('#tabs .tab')].map((t) => t.innerText.trim() + (t.dataset.active === 'true' ? '*' : '') + (t.querySelector('.dirty') ? '!' : '') + (t.querySelector('.locked-file') ? '#' : '')),
     side: document.getElementById('side').hidden ? null : document.getElementById('side').innerText, title: document.title, toast: document.getElementById('toast').textContent,
     body: document.body.className, paper: document.body.dataset.paper, scheme: document.documentElement.style.colorScheme, rulers: document.querySelectorAll('.ruler').length,
+    active: document.getElementById('active')?.hidden === false ? document.getElementById('active').innerText : '',
     notice: document.getElementById('notice').hidden ? '' : document.getElementById('notice').innerText, dialog: top()?.innerText ?? '', glass: !!document.querySelector('.glass:not([hidden])'),
     chosen: [...document.querySelectorAll('#grid .chosen')].map((t) => +t.innerText.trim()), selected: getSelection().toString(), full: !!document.fullscreenElement, back: getComputedStyle(document.body).backgroundColor,
     labels: [...document.querySelectorAll('#props:not([hidden]) [aria-label]')].map((e) => e.ariaLabel), status_hint: document.getElementById('hint').textContent, undo: S.doc?.info.undo, redo: S.doc?.info.redo, bar: document.querySelector('.selection-bar')?.innerText ?? '', props: document.getElementById('props')?.innerText ?? '',
@@ -242,6 +246,27 @@ const STEPS = {
   passw: async (o, text) => { const d = await until('the password', () => top()?.querySelector('input[type=password]') && top()); put(d.querySelector('input'), text); await hit(d, main(d)); await rest(); },
   open2: async (o, path, words) => { const old = S.doc; emit('open-files', [path]); for (const w of words) { await STEPS.passw(o, w); } await until('the file', () => S.doc !== old); },
   scribble: async () => { const r = (await until('the pad', () => document.querySelector('.pad'))).getBoundingClientRect(); await pull([r.left + r.width * 0.2, r.top + r.height * 0.7], [r.left + r.width * 0.7, r.top + r.height * 0.3]); await sleep(20); },
+  /** What the pages are called: in the box below, beside it, and under the small pictures. */
+  called: async (o) => { await rest(); const box = document.querySelector('.page-number'); (o.called ??= []).push([box.value, box.nextElementSibling.textContent, [...document.querySelectorAll('.thumbs:not(.arrange) .thumb span')].map((x) => x.textContent).join(' ')]); },
+  choicesof: async (o, label) => { o.choicesof = [...top().querySelector(`[aria-label="${label}"]`).options].map((x) => x.text); },
+  // Printing, mail and pages of the web: the test server keeps what would have left the computer.
+  printers: async (o, names) => { await call('play_printers', { names }); },
+  sent: async (o, to = []) => { await rest(); (o.sent ??= []).push(...await call('play_sent', { to })); },
+  drafted: async (o, to) => { await rest(); await call('play_mail', { to }); },
+  here: async (o, path) => { put((await until('the address', () => top()?.querySelector('#f-url'))), location.origin + path); },
+  preview: async (o) => {
+    await sleep(260); await rest();
+    const c = top().querySelector('.sheets canvas'); const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+    let dark = 0; for (let k = 0; k < d.length; k += 4) if (d[k] + d[k + 1] + d[k + 2] < 600) dark++;
+    (o.previews ??= []).push({ w: c.width, h: c.height, dark: dark / (d.length / 4), name: top().querySelector('.preview .row span').textContent, say: top().querySelector('.preview-say').textContent });
+  },
+  folio: async (o) => {
+    await rest(); await sleep(120); await rest();
+    const f = document.querySelector('#folio:not([hidden])');
+    (o.folio ??= []).push(f && { title: f.querySelector('h2').textContent, rows: [...f.querySelectorAll('tbody tr')].map((r) => [...r.cells].slice(0, 4).map((c) => c.innerText.trim())), peek: f.querySelector('.peek').innerText, canvas: !!f.querySelector('.peek canvas'), img: f.querySelector('.peek img')?.naturalWidth });
+  },
+  answer: async (o, text) => { const d = await until('the question', top); put(d.querySelector('input'), text); await hit(d, main(d)); },
+  tabs: async (o) => { await rest(); (o.tabs ??= []).push(S.docs.map((d) => d.info.name)); },
   boxdrag: async (o, cls, corner, by) => {
     const el = document.querySelector(`.box.${cls}`);
     const from = middle(corner ? el.querySelector(`[data-corner=${corner}]`) : el);
@@ -352,6 +377,7 @@ const STEPS = {
   boxshift: async (o, cls, corner, by) => { const c = middle(document.querySelector(`.box.${cls} [data-corner=${corner}]`)); await pull(c, [c[0] + by[0] * S.view.scale, c[1] + by[1] * S.view.scale], ['Shift']); await rest(); },
   yes: async (o) => { const d = await until('the question', () => top()?.getAttribute('aria-label').startsWith('This PDF is digitally signed') && top()); await hit(d, main(d)); await rest(); },
   fields: async (o) => { await rest(); o.fields = Object.fromEntries([...top().querySelectorAll('[id^=f-]')].map((e) => [e.id.slice(2), e.type === 'checkbox' ? e.checked : e.value])); },
+  opened: async (o) => { await rest(); (o.opened ??= []).push(opened.splice(0)); },
   stored: async (o) => { o.stored = JSON.stringify(localStorage); },
   // For annotate.py. Fields are found by their name, wherever they are on the screen.
   field: async (o, label, value) => { put(await until(label, () => [...(top() ?? document).querySelectorAll('input, select, textarea')].find((e) => (e.ariaLabel === label || e.closest('label')?.innerText.trim() === label) && (e.closest('label') ?? e).getClientRects().length)), value); await sleep(30); await rest(); },
@@ -401,11 +427,15 @@ const STEPS = {
     const place = (word, end) => { const w = document.createTreeWalker(document.querySelector('.ed'), NodeFilter.SHOW_TEXT); let all = ''; const nodes = []; while (w.nextNode()) { nodes.push([w.currentNode, all.length]); all += w.currentNode.data; } const k = all.indexOf(word) + (end ? word.length - 1 : 0); if (!all.includes(word)) throw new Error(`the open text has no ${word}`); const [n, at] = nodes.findLast((x) => x[1] <= k); const r = document.createRange(); r.setStart(n, k - at); r.setEnd(n, k - at + 1); const b = r.getBoundingClientRect(); /* Hebrew and Arabic words begin at their right end. */ const last = !!end !== /[\u0590-\u08ff]/.test(word[0]); return [last ? b.right - b.width * 0.1 : b.left + b.width * 0.1, b.top + b.height / 2]; };
     await pull(place(from), place(to, true)); await sleep(200); await rest();
   },
-  /** Types, and at once presses a control for so long that the panel would follow in the meantime. */
-  writepress: async (o, text, sel) => {
+  /** Types, moves the caret if a key for that is given, and at once presses a control for so long that the panel would follow in the meantime. */
+  writepress: async (o, text, sel, key) => {
     const at = middle(await until(sel, () => document.querySelector(sel)));
-    await robot([['move', ...at], ['text', text], ['press', ...at], ['wait', 250], ['release', ...at]]); await sleep(60); await rest();
+    await robot([['move', ...at], ['text', text], ...(key ? [['down', key], ['up', key]] : []), ['press', ...at], ['wait', 250], ['release', ...at]]); await sleep(60); await rest();
   },
+  /** Scrolls the panel on the right by the wheel. */
+  panelwheel: async (o, dy) => { const r = document.querySelector('.props-list').getBoundingClientRect(); await robot([['wheel', r.left + 6, r.top + r.height / 2, dy], ['wait', 150]]); await rest(); },
+  /** How far the panel is scrolled, and how far it could be. */
+  panelat: async (o) => { await sleep(150); await rest(); const e = document.querySelector('.props-list'); (o.panel ??= []).push([Math.round(e.scrollTop), e.scrollHeight - e.clientHeight]); },
   /** Types into a field of the panel, whatever it may say to that. */
   edfield: async (o, label, text) => {
     const el = await until(label, () => document.querySelector(`#props :is(input, select, textarea)[aria-label="${label}"]`));
@@ -482,7 +512,7 @@ const STEPS = {
   values: async (o) => { await rest(); if (document.querySelector('.ed')) await sleep(120); (o.values ??= []).push(Object.fromEntries([...document.querySelectorAll('#props :is(input, button, select)[aria-label]')].map((e) => [e.ariaLabel, e.value !== undefined && e.tagName !== 'BUTTON' ? e.value : e.disabled ? 'off' : e.ariaPressed]))); },
   typed: async (o) => { (o.typed ??= []).push(document.querySelector('.ed')?.innerText ?? null); },
   cutclip: async () => { const e = new ClipboardEvent('cut', { clipboardData: new DataTransfer(), bubbles: true, cancelable: true }); document.activeElement.dispatchEvent(e); clip = new Blob([e.clipboardData.getData('text/plain')], { type: 'text/plain' }); await rest(); },
-  pasteclip: async (o, text) => { const d = new DataTransfer(); d.setData('text/plain', text ?? (await clip.text())); (document.activeElement ?? document.body).dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); await sleep(50); await rest(); },
+  pasteclip: async (o, text, windows) => { const d = new DataTransfer(); const t = text ?? (await clip.text()); d.setData('text/plain', windows ? t.replaceAll('\n', '\r\n') : t); (document.activeElement ?? document.body).dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); await sleep(50); await rest(); },
   pastepicture: async (o, kind) => {
     const c = new OffscreenCanvas(80, 40); const g = c.getContext('2d'); g.fillStyle = '#c81e1e'; g.fillRect(0, 0, 80, 40);
     const d = new DataTransfer(); d.items.add(new File([await c.convertToBlob({ type: `image/${kind}` })], `a.${kind}`, { type: `image/${kind}` }));
@@ -553,7 +583,7 @@ async function run(c, out, o, half) {
   if (half) return rest_of(c, out, o, half.step);
   const old = S.doc;
   for (const k of Object.keys(localStorage)) if (/^(mark-|page-pictures|batch-|text-style|list-signs|fonts-used|find-options|places$|session$|guide-lines$|find-files$)/.test(k)) localStorage.removeItem(k);
-  for (const k of Object.keys(localStorage)) if (/^(mark-|page-pictures|batch-|ocr$|paper$|blank$)/.test(k)) localStorage.removeItem(k);
+  for (const k of Object.keys(localStorage)) if (/^(mark-|page-pictures|batch-|ocr$|paper$|blank$|standard$|archive-level$)/.test(k)) localStorage.removeItem(k);
   for (const k of Object.keys(localStorage)) if (/^(mark-|page-pictures|batch-|field-look)/.test(k)) localStorage.removeItem(k);
   for (const [k, v] of Object.entries(c.prefs ?? {})) prefs.set(k, v);
   // Nor may one case find the unsaved work of another.
@@ -608,7 +638,7 @@ async function rest_of(c, out, o, first) {
   if (document.querySelector('.glass')) press('loupe');
   if (localStorage.getItem('props-folded') === 'true') document.getElementById('props-handle').click();
   if (document.body.classList.contains('present')) await robot([['down', 'Escape'], ['up', 'Escape']]);
-  for (const k of ['effect', 'layout', 'paper', 'theme', 'ruler', 'gridlines', 'signature', 'comment-colors', 'pen-width', 'text-style', 'stamp-date', 'stamp-name', 'speech-rate', 'stamp-server', 'keep-every', 'reopen', 'remember-places', 'keys', 'open-fit', 'form-tint', 'form-hello', 'recent-count', 'snap-grid', 'grid-step', 'guides', 'guide-lines', 'heed-opening', 'heed-turns', 'advance', 'advance-loop', 'find-files', 'glide', 'author', 'keep-tool']) if (!(c.keep ?? []).includes(k)) prefs.set(k, undefined);
+  for (const k of ['effect', 'layout', 'paper', 'theme', 'ruler', 'gridlines', 'signature', 'comment-colors', 'pen-width', 'text-style', 'stamp-date', 'stamp-name', 'speech-rate', 'stamp-server', 'keep-every', 'reopen', 'remember-places', 'keys', 'open-fit', 'form-tint', 'form-hello', 'recent-count', 'snap-grid', 'grid-step', 'guides', 'guide-lines', 'heed-opening', 'heed-turns', 'advance', 'advance-loop', 'find-files', 'glide', 'author', 'keep-tool', 'print', 'print-sets', 'web', 'smaller', 'page-pictures']) if (!(c.keep ?? []).includes(k)) prefs.set(k, undefined);
   // Every part of the app reads them again.
   emit('settings', '');
   if (S.doc) await STEPS.sidepages();

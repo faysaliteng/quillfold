@@ -47,6 +47,20 @@ jobs:
           (Get-ChildItem "$env:RUNNER_TEMP\poppler" -Recurse -Filter pdftotext.exe)[0].DirectoryName >> $env:GITHUB_PATH
       - name: Test
         run: cargo test --profile checks --workspace --locked --no-fail-fast
+      # The key store of the system itself. Only here, because this computer is thrown away afterwards: on a Mac that
+      # somebody uses, these lines would put another Keychain in the place of theirs.
+      - name: Make a Keychain of our own (Mac)
+        if: runner.os == 'macOS'
+        run: |
+          security create-keychain -p thrown-away "$RUNNER_TEMP/test.keychain-db"
+          security set-keychain-settings "$RUNNER_TEMP/test.keychain-db"
+          security unlock-keychain -p thrown-away "$RUNNER_TEMP/test.keychain-db"
+          security list-keychains -d user -s "$RUNNER_TEMP/test.keychain-db"
+          security default-keychain -d user -s "$RUNNER_TEMP/test.keychain-db"
+      - name: Test the key store of the system
+        run: cargo test --profile checks --workspace --locked --test keys -- --ignored
+        env:
+          QUILLFOLD_REAL_KEYS: 1
 
   # Every option of every tool, pressed in a real browser and checked in the saved file. See ui-test/README.md.
   click:
@@ -55,7 +69,7 @@ jobs:
       matrix:
         os: [macos-15, windows-2025]
         # About the same work in each. The slowest share decides how long everything takes.
-        sets: [forms marks order files batch core view, window, annotate edit, objects, secure convert]
+        sets: [forms marks order files batch core view archive, window, annotate edit, objects output, secure convert]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:
@@ -110,4 +124,54 @@ jobs:
           path: |
             ui-test/out/*/results-*.json
             ui-test/out/*/files-*/**
+          if-no-files-found: ignore
+
+  # Files saved for archiving, judged by veraPDF, the reference checker for PDF/A. It shares no code with Quillfold.
+  archive:
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      VERSION: 1.30.4
+      # The key that veraPDF signs its releases with, see https://software.verapdf.org/keys/
+      SIGNER: 13DD102B4DD69354D12DE5A83184863278B17FE7
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-on-failure: true
+      - name: Get PDFium
+        run: node scripts/get-pdfium.mjs
+      - name: Get poppler and GnuPG
+        run: brew install poppler gnupg
+      # veraPDF publishes no checksum, but a signature. Only a file that this one key has signed is run.
+      - name: Get veraPDF
+        run: |
+          set -euo pipefail
+          java -version
+          mkdir "$RUNNER_TEMP/vera" && cd "$RUNNER_TEMP/vera"
+          zip="verapdf-greenfield-$VERSION-installer.zip"
+          for f in "$zip" "$zip.asc"; do curl -fsSLO --retry 3 "https://software.verapdf.org/releases/${VERSION%.*}/$f"; done
+          export GNUPGHOME="$PWD/keys" && mkdir -m 700 keys
+          curl -fsSL --retry 3 https://software.verapdf.org/keys/KEY | gpg --batch --import
+          gpg --batch --status-fd 1 --verify "$zip.asc" "$zip" | grep -E "^\[GNUPG:\] VALIDSIG .*$SIGNER"
+          shasum -a 256 "$zip"
+          unzip -q "$zip"
+          sed "s|INSTALL_PATH|$HOME/verapdf|" "$GITHUB_WORKSPACE/ui-test/verapdf-install.xml" > answers.xml
+          ./verapdf-greenfield-*/verapdf-install "$PWD/answers.xml"
+          "$HOME/verapdf/verapdf" --version | grep -F "$VERSION"
+      - name: Save files for archiving
+        run: cargo test --profile checks --workspace --locked --test archive
+        env:
+          ARCHIVE_SAMPLES: ${{ runner.temp }}/judge
+      - name: Judge them
+        run: python3 ui-test/verapdf.py "$RUNNER_TEMP/judge"
+      - name: Keep the files if something failed
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: archive
+          path: ${{ runner.temp }}/judge
           if-no-files-found: ignore

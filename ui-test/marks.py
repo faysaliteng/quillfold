@@ -1,6 +1,5 @@
 """Watermark, header and footer, Bates numbers, background, and taking them off again."""
 from common import *
-import datetime
 ALL = list(range(1, 9)); S0 = str(OUT / 'sample.pdf')
 CELL = 'tl tc tr bl bc br'.split()
 
@@ -96,15 +95,14 @@ def lines(want):
     """Each sheet has all of these texts, made for its number."""
     def f(o, p, ms):
         for i in ms:
-            for w in (want(i) if callable(want) else want): assert w in T(p, i - 1), f"page {i} has no “{w}”: {T(p, i-1)[:90]} … {T(p, i-1)[-60:]}"
+            for w in (w(day(p, window=True)) if callable(w) else w for w in (want(i) if callable(want) else want)): assert w in T(p, i - 1), f"page {i} has no “{w}”: {T(p, i-1)[:90]} … {T(p, i-1)[-60:]}"
     return f
-d = datetime.date.today()
 case("hf default", H({}), on(ALL, lines(lambda i: [f"Page {i} of 8"])), undo="Add header and footer")
 case("hf layout page", H({"layout": "page"}), on(ALL, lambda o, p, ms: [must(m.third == "bc", f"{i}: {m.third}") for i, m in ms.items()]))
 case("hf layout file", H({"layout": "file"}), on(ALL, lines(lambda i: ["sample"])))
-case("hf layout date", H({"layout": "date"}), on(ALL, lines(lambda i: [str(d.year), f"Page {i} of 8"])))
+case("hf layout date", H({"layout": "date"}), on(ALL, lines(lambda i: [lambda d: str(d.year), f"Page {i} of 8"])))
 own = {c: "" for c in CELL}
-for k, w in {"iso": d.isoformat(), "short": rf"{d.year % 100}", "medium": str(d.year), "long": d.strftime("%B")}.items():
+for k, w in {"iso": lambda d: d.isoformat(), "short": lambda d: f"{d.year % 100}", "medium": lambda d: str(d.year), "long": lambda d: d.strftime("%B")}.items():
     case(f"hf date {k}", H({"layout": "date", "date": k}), on(ALL, lines([w])))
 for c in CELL:
     case(f"hf place {c}", H({**own, c: "Mark"}), on(ALL, lambda o, p, ms, c=c: [must(m.third == c, f"{i}: {m.third}") for i, m in ms.items()]))
@@ -113,8 +111,8 @@ case("hf empty", H(own), refused="Type a text")
 for n in [0, 5, 1000000]: case(f"hf first {n}", H({"first": n}), on(ALL, lines(lambda i, n=n: [f"Page {n+i-1} of"])))
 for n in [-1, 1.5]: case(f"hf first {n}", H({"first": n}), refused="First number")
 case("hf some pages count from one", H({"which": "some", "some": "3-5"}), on([3, 4, 5]))
-for b, w in {"Page number": "3", "Last number": "8", "Date": str(d.year), "File name": "sample"}.items():
-    case(f"hf insert {b}", H({**own, "tr": "§"}, ["click", b]), on(ALL, lambda o, p, ms, w=w: must(re.search("§ ?.*" + w + "|" + w + ".*§", T(p, 2)), T(p, 2)[:80])))
+for b, w in {"Page number": "3", "Last number": "8", "Date": lambda d: str(d.year), "File name": "sample"}.items():
+    case(f"hf insert {b}", H({**own, "tr": "§"}, ["click", b]), on(ALL, lambda o, p, ms, w=w: (w := w(day(p, window=True)) if callable(w) else w, must(re.search("§ ?.*" + w + "|" + w + ".*§", T(p, 2)), T(p, 2)[:80]))))
 case("hf font", H({"family": "Georgia"}), on(ALL, lambda o, p, ms: must("Georgia" in fonts(p), fonts(p))))
 case("hf size 4", H({"size": 4}), on(ALL)); case("hf size 20", H({**own, "bc": "HI", "size": 20}), on(ALL, height(14.4, 4)))
 case("hf size 144", H({"size": 144}), on(ALL), toast="over the edge")

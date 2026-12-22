@@ -1,6 +1,6 @@
 //! Serves the user interface to a browser on this computer, for testing only. Never shipped.
 //! Usage: devserver [PORT] [FOLDER FOR ITS DATA]
-use editor::{pdfium_path, Reply, Worker};
+use editor::{pdfium_path, webpage, Reply, Worker};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -9,6 +9,12 @@ use std::sync::mpsc;
 const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src blob:; connect-src 'self'; form-action 'none'; base-uri 'none'";
 
 fn main() -> std::io::Result<()> {
+    if let [_, what, ask] = &std::env::args().collect::<Vec<_>>()[..] {
+        if what == "web" {
+            webpage::alone::main(ask);
+            return Ok(());
+        }
+    }
     let port: u16 = std::env::args().nth(1).and_then(|p| p.parse().ok()).unwrap_or(4817);
     let data = std::env::args_os().nth(2).map_or_else(|| std::env::temp_dir().join(format!("quillfold-devserver-{port}")), PathBuf::from);
     let _ = editor::recovery::DATA.set(data);
@@ -64,6 +70,23 @@ fn serve(stream: &TcpStream, r: &mut BufReader<TcpStream>, worker: &Worker, port
     if let ("POST", Some(cmd), true) = (method, url.strip_prefix("/api/"), json) {
         let mut body = vec![0; len.min(100 << 20)];
         r.read_exact(&mut body)?;
+        // What the window asks of the app itself, not of the engine.
+        let text = |s: &str| serde_json::from_slice::<serde_json::Value>(&body).ok().and_then(|v| v.get(s).cloned()).unwrap_or_default();
+        let web = match cmd {
+            "web_place" => Some(webpage::place(text("url").as_str().unwrap_or("")).map(|p| serde_json::json!(p))),
+            "web_page" => Some(webpage::alone::start(&text("ask").to_string())),
+            "web_stop" => {
+                webpage::alone::stop();
+                Some(Ok(serde_json::Value::Null))
+            }
+            _ => None,
+        };
+        if let Some(r) = web {
+            return match r {
+                Ok(v) => answer(stream, "200 OK", "application/json", v.to_string().as_bytes()),
+                Err(e) => answer(stream, "400 Bad Request", "text/plain; charset=utf-8", format!("{e:#}").as_bytes()),
+            };
+        }
         let (tx, rx) = mpsc::channel();
         worker.send(cmd.into(), serde_json::from_slice(&body).unwrap_or_default(), move |v| drop(tx.send(v)));
         return match rx.recv() {

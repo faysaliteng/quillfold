@@ -66,17 +66,26 @@ def pasted(dx, dy, left=True):
         was = places(B(o["name"])); w = letters(x for x in was if within(x, BOX[f][2])); w += Counter("fi" if f == "quartz.pdf" else ""); old, new = letters(was), letters(places(p)); must(len(w) > 8 and new == old + (w if left else Counter()), (new - old, old - new))
         a, b = o["chosen"][0], o["chosen"][-1]; must(len(b) == 1 and b[0][0] == "text" and near(b[0][1] - a[0][1], dx, 1) and near(b[0][2] - a[0][2], dy, 1) and near(b[0][3], a[0][3], 1.5), (a, b)); must({r[5:10] for r in runs(p)} == {r[5:10] for r in runs(B(o["name"]))}, "other fonts, sizes or colours")
     return g
-box("box copied and pasted", [["chosen"], button("Copy ("), button("Paste ("), ["pause", 200], ["chosen"]], pasted(12, 12)); box("box duplicated by key", [["chosen"], ["key", "d", ["Mod"]], ["pause", 200], ["chosen"]], pasted(12, 12))
-box("box from the menu, Copy and Paste", lambda f: [["chosen"], ["context", 0, BOX[f][0], "Copy"], ["context", 0, BOX[f][0], "Paste"], ["pause", 200], ["chosen"]], pasted(12, 12), files=["report.pdf"])
+box("box copied and pasted", [["chosen"], button("Copy ("), button("Paste what was copied"), ["pause", 200], ["chosen"]], pasted(12, 12)); box("box duplicated by key", [["chosen"], ["key", "d", ["Mod"]], ["pause", 200], ["chosen"]], pasted(12, 12))
+box("box from the menu, Copy and Paste", lambda f: [["chosen"], ["context", 0, BOX[f][0], "Copy"], ["context", 0, BOX[f][0], "Paste what was copied in Quillfold"], ["pause", 200], ["chosen"]], pasted(12, 12), files=["report.pdf"])
 def unmoved(o, p, f): pasted(0, 0, False)(o, p, f); d = ImageChops.difference(*pages_(o, p)).convert("L").point(lambda v: 255 if v > 60 else 0); must(d.histogram()[255] < 40, f"{d.histogram()[255]} points differ")
-box("box cut and pasted in the same place", [["chosen"], button("Cut ("), button("Paste in the same place"), ["pause", 200], ["chosen"]], unmoved, changes=2)
+box("box cut and pasted in the same place", [["chosen"], button("Cut ("), button("Paste it in the same place"), ["pause", 200], ["chosen"]], unmoved, changes=2)
 # Poppler counts letters that lie exactly on the same ones only once, so it is moved away afterwards.
 box("box pasted in the same place by key", [["chosen"], button("Copy ("), ["key", "v", ["Mod", "Shift"]], ["pause", 200], ["key", "ArrowDown", ["Shift"], 3], ["pause", 650], ["chosen"]], pasted(0, 30), changes=2)
 box("box cut", [button("Cut ("), ["pause", 100], ["chosen"]], lambda o, p, f: must(o["chosen"][-1] == [] and letters(x for x in places(B(o["name"])) if not within(x, BOX[f][2])) == letters(places(p)) + Counter("fi" if f == "quartz.pdf" else ""), o["chosen"]))
 if FRESH and not (OUT / "flow.pdf").exists(): E.flow_file(OUT / "flow.pdf")
 def a_missing(a, b): return Counter(a) - Counter(b)
-case("text pasted in the same place on another page", EDIT + [["menu", "edit-objects", "Text"], ["rest"], ["tap", 1, E.BEANS], button("Copy ("), ["goto", 2], button("Paste in the same place"), ["pause", 200], ["chosen"]], lambda o, p: (lambda a, b: (must(a and not a_missing(a, b), (a, b)), must(len(o["chosen"][-1]) == 1)))([(x[0], round(x[1]), round(x[2])) for x in places(p, 1) if 70 < x[2] < 100], [(x[0], round(x[1]), round(x[2])) for x in places(p, 2) if 70 < x[2] < 100]), file="flow.pdf", before=[["goto", 1]])
-case("a text box and a picture pasted together", [["menu", "edit-objects", "All"], ["rest"], ["tap", 0, [100, 107]], ["tap", 0, [320, 270], {"held": ["Shift"]}], ["chosen"], button("Copy ("), button("Paste ("), ["pause", 250], ["chosen"]], lambda o, p: (lambda a, b: must(len(a) == len(b) == 2 and all(near(y[1] - x[1], 12, 1) and near(y[2] - x[2], 12, 1) for x, y in zip(sorted(a, key=str), sorted(b, key=str))), (a, b)))([c[:5] for c in o["chosen"][0]], [c[:5] for c in o["chosen"][1]]), file="pictures.pdf")
+# The newest copy is the one that is pasted, wherever it was made. The clipboard is one of the driver's own.
+box("box copied and pasted by key", [["chosen"], ["key", "c", ["Mod"]], ["pasteclip"], ["pause", 200], ["chosen"]], pasted(12, 12))
+box("box copied by button and pasted by key", [["chosen"], button("Copy ("), ["pasteclip", None, True], ["pause", 200], ["chosen"]], pasted(12, 12))
+ELSEWHERE = [["pasteclip", "Words from elsewhere"], ["dialog", "From clipboard"], ["read"], ["click", "Cancel"], ["pause", 60]]
+def asked(o, p, *a): must("Words from elsewhere" in o["read"][0], o["read"]); must(not o["changed"])
+box("words copied elsewhere after a box", [["key", "c", ["Mod"]], *ELSEWHERE], asked, files=["report.pdf"])
+box("a box copied again after words from elsewhere", [["chosen"], ["key", "c", ["Mod"]], *ELSEWHERE, ["key", "c", ["Mod"]], ["pasteclip"], ["pause", 200], ["chosen"]], pasted(12, 12), files=["report.pdf"])
+def first_again(o, p): a, b = o["chosen"][0], o["chosen"][-1]; must(len(a) == len(b) == 1 and near(a[0][3], b[0][3], 1) and near(a[0][4], b[0][4], 1) and near(b[0][1] - a[0][1], 12, 1), (a, b))
+case("duplicating leaves alone what was copied", EDIT + [["tap", 0, [100, 200]], ["chosen"], ["key", "c", ["Mod"]], ["tap", 0, [410, 150]], ["key", "d", ["Mod"]], ["pause", 100], ["pasteclip"], ["pause", 150], ["chosen"]], first_again, file="pictures.pdf", changes=2)
+case("text pasted in the same place on another page", EDIT + [["menu", "edit-objects", "Text"], ["rest"], ["tap", 1, E.BEANS], button("Copy ("), ["goto", 2], button("Paste it in the same place"), ["pause", 200], ["chosen"]], lambda o, p: (lambda a, b: (must(a and not a_missing(a, b), (a, b)), must(len(o["chosen"][-1]) == 1)))([(x[0], round(x[1]), round(x[2])) for x in places(p, 1) if 70 < x[2] < 100], [(x[0], round(x[1]), round(x[2])) for x in places(p, 2) if 70 < x[2] < 100]), file="flow.pdf", before=[["goto", 1]])
+case("a text box and a picture pasted together", [["menu", "edit-objects", "All"], ["rest"], ["tap", 0, [100, 107]], ["tap", 0, [320, 270], {"held": ["Shift"]}], ["chosen"], button("Copy ("), button("Paste what was copied"), ["pause", 250], ["chosen"]], lambda o, p: (lambda a, b: must(len(a) == len(b) == 2 and all(near(y[1] - x[1], 12, 1) and near(y[2] - x[2], 12, 1) for x, y in zip(sorted(a, key=str), sorted(b, key=str))), (a, b)))([c[:5] for c in o["chosen"][0]], [c[:5] for c in o["chosen"][1]]), file="pictures.pdf")
 def turned(deg):
     def g(o, p, f):
         E.others(o, p, BOX[f][2], loose=True, tall=600)
@@ -226,8 +235,10 @@ obj("delete button", [["hitit", '#props [aria-label="Delete"]']], one_less)
 def twice(o, p, r, n): a, b = rect(o, 0), rect(o); must(near(b[0] - a[0], 12, 0.5) and near(b[1] - a[1], 12, 0.5) and near(b[2], a[2], 1), (a, b)); outside(o, p, r, b)
 obj("duplicate button", [button("Duplicate")], twice); obj("duplicate by key", [["key", "d", ["Mod"]]], twice)
 obj("copied and pasted by key", [["key", "c", ["Mod"]], ["pasteclip", ""], ["pause", 100]], twice); obj("cut and pasted by key", [["cutclip"], ["pasteclip", ""], ["pause", 100]], lambda o, p, r, n: outside(o, p, r, rect(o)), changes=2)
+obj("copied by button and pasted by key", [button("Copy ("), ["pasteclip"], ["pause", 100]], twice)
+obj("words copied elsewhere after it", [["key", "c", ["Mod"]], *ELSEWHERE], asked, only=["picture", "drawing"])
 obj("menu Duplicate", lambda r: [["context", 0, [r[0] + r[2] / 2, r[1] + r[3] / 2], "Duplicate"]], twice, only=["picture", "form box"]); obj("menu Delete", lambda r: [["context", 0, [r[0] + r[2] / 2, r[1] + r[3] / 2], "Delete"]], one_less, only=["picture", "drawing"]); obj("menu Cut", lambda r: [["context", 0, [r[0] + r[2] / 2, r[1] + r[3] / 2], "Cut"]], one_less, only=["picture"])
-obj("menu Copy and Paste", lambda r: [["context", 0, [r[0] + r[2] / 2, r[1] + r[3] / 2], "Copy"], ["context", 0, [r[0] + r[2] / 2, r[1] + r[3] / 2], "Paste"], ["pause", 100]], twice, only=["picture"])
+obj("menu Copy and Paste", lambda r: [["context", 0, [r[0] + r[2] / 2, r[1] + r[3] / 2], "Copy"], ["context", 0, [r[0] + r[2] / 2, r[1] + r[3] / 2], "Paste what was copied in Quillfold"], ["pause", 100]], twice, only=["picture"])
 EDGES = {"left edges": lambda P, x, y, w, h: (0, y, w, h), "centres, side to side": lambda P, x, y, w, h: (P[0] / 2 - w / 2, y, w, h), "right edges": lambda P, x, y, w, h: (P[0] - w, y, w, h), "top edges": lambda P, x, y, w, h: (x, 0, w, h), "middles, up and down": lambda P, x, y, w, h: (x, P[1] / 2 - h / 2, w, h), "bottom edges": lambda P, x, y, w, h: (x, P[1] - h, w, h)}
 for e, fn in EDGES.items(): obj(f"to the page, {e}", [button(f"To the page: {e}")], lambda o, p, r, n, fn=fn: now(lambda *a: fn(PW[OBJ[n][0]], *a), 0.8)(o, p, r, n))
 CENTRES = {"side to side": (1, 0), "up and down": (0, 1), "both ways": (1, 1)}

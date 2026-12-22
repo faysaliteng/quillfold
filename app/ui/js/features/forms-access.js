@@ -121,7 +121,7 @@ function drawFindings() {
     f.fixes.length > 0 && h('div', { class: 'row' }, f.fixes.map((x) => button({ text: x.text, onclick: safely(async () => { const { rev } = S.doc.info; await x.run(); if (asideIs('access') && S.tool !== 'reading' && S.doc.info.rev !== rev) await checkAccess(); }) }))));
   const body = h('div', { class: 'props report' },
     h('p', { class: count('bad') ? 'small' : 'fine' }, count('bad') ? `${plural(count('bad'), 'thing')} to fix, ${count('look')} to look at yourself.` : 'Nothing to fix was found.'),
-    old && h('div', { class: 'stale' }, h('span', {}, 'The document has changed since this check.'), button({ text: 'Check again', onclick: safely(checkAccess) })),
+    old && h('div', { class: 'stale' }, h('span', {}, 'The document has changed since this check.'), button({ text: 'Check again', onclick: safely(() => checkAccess()) })),
     ['bad', 'look', 'good'].map((s) => count(s) > 0 && h('section', {}, h('h3', {}, HEADS[s]), h('ul', { class: 'findings' }, seen.list.filter((f) => f.state === s).map(item)))),
     h('p', { class: 'small' }, 'This check covers the basics. It is not a certificate for PDF/UA or any law: for that, a person has to test the document with a screen reader and a full checker.'));
   openAside('access', 'Accessibility check', body, undefined, [button({ text: 'Save report…', onclick: safely(saveReport) }), button({ text: 'Set up step by step', onclick: safely(startSetup) })]);
@@ -139,10 +139,12 @@ async function saveReport() {
     groups: ['bad', 'look', 'good'].map((s) => [HEADS[s], list.filter((f) => f.state === s).map((f) => [f.title, words(f)])]) });
   toast(`Saved as ${fileName(path)}.`);
 }
-export async function checkAccess() {
+/** `more` holds findings of other checks. */
+export async function checkAccess(more = []) {
   const { doc } = S;
   const { rev } = doc.info;
   const list = await findings();
+  list?.push(...more);
   if (!list || doc !== S.doc) return;
   seen = { doc, rev, list };
   drawFindings();
