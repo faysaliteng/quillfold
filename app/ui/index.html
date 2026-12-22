@@ -9,14 +9,25 @@
 <script type="module" src="js/main.js"></script>
 </head>
 <body>
-<header id="tools" role="toolbar" aria-label="Tools"></header>
+<header id="top" data-tauri-drag-region>
+  <div id="quick" role="toolbar" aria-label="Often used"></div>
+  <div id="name" data-tauri-drag-region></div>
+  <div id="seek" role="search"></div>
+  <div id="ends" role="toolbar" aria-label="Window" data-tauri-drag-region></div>
+</header>
+<nav id="ribbon-tabs" role="tablist" aria-label="Tools"></nav>
+<div id="ribbon" role="tabpanel"></div>
 <div id="tabs" role="tablist" aria-label="Open documents"></div>
-<div id="bar" role="toolbar" aria-label="Tool options"></div>
 <div id="notice" role="note" hidden></div>
 <main id="stage">
+  <nav id="strip" role="tablist" aria-orientation="vertical" aria-label="Sidebar"></nav>
   <aside id="side" aria-label="Sidebar" hidden></aside>
+  <button type="button" class="handle" id="side-handle"></button>
   <section id="views" aria-label="Document"></section>
+  <button type="button" class="handle" id="props-handle"></button>
+  <aside id="props" aria-label="Format" hidden></aside>
 </main>
+<footer id="status" role="toolbar" aria-label="Page and zoom"></footer>
 <div id="floats"></div>
 <div id="toast" role="status" aria-live="polite"></div>
 </body>

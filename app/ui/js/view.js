@@ -1,8 +1,10 @@
 // The scrolling page view. Only pages near the visible part exist, and pictures come from the engine by priority.
 import { call } from './host.js';
-import { clamp, emit, h } from './ui.js';
+import { clamp, emit, h, mod, prefs } from './ui.js';
 
 const GAP = 14;
+/** The space between two pages side by side. */
+const BETWEEN = 6;
 const PAD = 24;
 /** Larger pages are drawn coarser, with a sharp picture of the visible part on top. */
 const MAX_PIXELS = 16e6;
@@ -186,11 +188,18 @@ export class View {
     this.doc = doc;
     this.scale = FULL_SIZE;
     this.fit = 'width';
+    Object.assign(this, { spread: 'one', paged: false }, prefs.get('layout', {}));
     this.mounted = new Map();
     this.body = h('div', { class: 'body' });
     this.el = h('div', { class: 'view', tabIndex: 0, 'aria-label': 'Pages' }, this.body);
     this.el.addEventListener('scroll', () => this.queue(), { passive: true });
     this.el.addEventListener('wheel', (e) => this.#wheel(e), { passive: false });
+    this.el.addEventListener('keydown', (e) => {
+      const by = { ArrowRight: 1, PageDown: 1, ArrowLeft: -1, PageUp: -1 }[e.key];
+      if (!by || !this.paged || e.target !== this.el || mod(e)) return;
+      e.preventDefault();
+      this.turn(by);
+    });
     // WebKit reports a trackpad pinch this way, other browsers as a wheel with ctrl.
     this.el.addEventListener('gesturestart', (e) => { e.preventDefault(); this.pinch = this.scale; });
     this.el.addEventListener('gesturechange', (e) => { e.preventDefault(); this.zoomTo(this.pinch * e.scale, e.clientX, e.clientY); });
@@ -198,23 +207,63 @@ export class View {
     new ResizeObserver(() => this.el.clientWidth && (this.fit ? this.applyFit() : this.layout())).observe(this.el);
   }
   #wheel(e) {
-    if (!e.ctrlKey) return;
+    if (!e.ctrlKey) {
+      // One page at a time: scrolling past the end turns the page, once for each push.
+      const { scrollTop, clientHeight, scrollHeight } = this.el;
+      const past = e.deltaY > 0 ? scrollTop + clientHeight >= scrollHeight - 1 : scrollTop <= 0;
+      const still = e.timeStamp - (this.pushed ?? 0) > 250;
+      this.pushed = e.timeStamp;
+      if (!this.paged || !past || !still || Math.abs(e.deltaY) < 4) return;
+      e.preventDefault();
+      if (this.turn(Math.sign(e.deltaY)) && e.deltaY < 0) this.el.scrollTop = this.el.scrollHeight;
+      return;
+    }
     e.preventDefault();
     this.zoomTo(this.scale * Math.exp(-clamp(e.deltaY, -25, 25) * 0.01), e.clientX, e.clientY);
+  }
+
+  /** The pages in rows of one or two, as lists of page numbers. */
+  #rows() {
+    const rows = [];
+    const n = this.doc.pages.length;
+    for (let i = 0; i < n; i += rows.at(-1).length) rows.push(this.spread === 'one' || i + 1 === n || (this.spread === 'cover' && !i) ? [i] : [i, i + 1]);
+    return rows;
+  }
+  #width(row) { return row.reduce((n, i) => n + this.doc.pages[i].w, 0); }
+  /** Changes how pages are laid out: `spread` is one, two or cover, `paged` shows one row at a time. */
+  arrange({ spread = this.spread, paged = this.paged }) {
+    const now = this.current ?? 0;
+    Object.assign(this, { spread, paged });
+    this.layout();
+    if (this.fit) this.applyFit();
+    this.goTo(now);
   }
 
   layout() {
     const s = this.scale;
     const { pages } = this.doc;
-    const width = Math.max(this.el.clientWidth, Math.max(...pages.map((p) => p.w)) * s + 2 * PAD);
-    let y = GAP;
-    this.tops = pages.map((p) => { const top = y; y += p.h * s + GAP; return top; });
-    this.lefts = pages.map((p) => (width - p.w * s) / 2);
+    this.rows = this.#rows();
+    if (this.paged) this.rows = [this.rows.find((r) => r.includes(clamp(this.current ?? 0, 0, pages.length - 1)))];
+    const wide = (r) => this.#width(r) * s + (r.length - 1) * BETWEEN;
+    const tall = (r) => Math.max(...r.map((i) => pages[i].h)) * s;
+    const width = Math.max(this.el.clientWidth, Math.max(...this.rows.map(wide)) + 2 * PAD);
+    let y = this.paged ? Math.max(GAP, (this.el.clientHeight - tall(this.rows[0])) / 2) : GAP;
+    this.tops = [];
+    this.lefts = [];
+    this.rowTops = this.rows.map((r) => {
+      let x = (width - wide(r)) / 2;
+      // A cover stands on the right, where it opens.
+      if (this.spread === 'cover' && r[0] === 0) x = Math.max(PAD, (width + BETWEEN) / 2);
+      for (const i of r) { this.tops[i] = y; this.lefts[i] = x; x += pages[i].w * s + BETWEEN; }
+      const top = y;
+      y += tall(r) + GAP;
+      return top;
+    });
     Object.assign(this.body.style, { width: `${width}px`, height: `${y}px` });
     this.el.style.setProperty('--s', s);
     for (const [page, pv] of this.mounted) {
       const i = pages.indexOf(page);
-      if (i < 0) this.#unmount(page, pv);
+      if (this.tops[i] == null) this.#unmount(page, pv);
       else pv.place(this.lefts[i], this.tops[i]);
     }
     this.queue();
@@ -224,14 +273,19 @@ export class View {
     pv.waiting.splice(0).forEach((f) => f());
     this.mounted.delete(page);
   }
-  /** The last page that starts above `y`. */
-  pageAt(y) {
-    let [lo, hi] = [0, this.tops.length - 1];
+  /** The number of the last row that starts above `y`. */
+  #rowAt(y) {
+    let [lo, hi] = [0, this.rowTops.length - 1];
     while (lo < hi) {
       const mid = (lo + hi + 1) >> 1;
-      if (this.tops[mid] <= y) lo = mid; else hi = mid - 1;
+      if (this.rowTops[mid] <= y) lo = mid; else hi = mid - 1;
     }
     return lo;
+  }
+  /** The page at a place of the scrolling area. */
+  pageAt(y, x = 0) {
+    const row = this.rows[this.#rowAt(y)];
+    return row.findLast((i) => this.lefts[i] <= x) ?? row[0];
   }
 
   queue() {
@@ -241,7 +295,7 @@ export class View {
     const { scrollTop: top, clientHeight: height } = this.el;
     if (!height || !this.tops) return;
     const { pages } = this.doc;
-    const [first, last] = [this.pageAt(top - height), this.pageAt(top + 2 * height)];
+    const [first, last] = [this.rows[this.#rowAt(top - height)][0], this.rows[this.#rowAt(top + 2 * height)].at(-1)];
     const sel = getSelection();
     const inUse = (pv) => pv.live.childElementCount || pv.el.contains(document.activeElement) || (!sel.isCollapsed && sel.containsNode(pv.el, true));
     for (const [page, pv] of this.mounted) {
@@ -256,7 +310,9 @@ export class View {
       pv.place(this.lefts[i], this.tops[i]);
       this.body.append(pv.el);
     }
-    const now = this.pageAt(top + height / 3);
+    // Of two pages side by side, the one that was asked for counts.
+    const row = this.rows[this.#rowAt(top + height / 3)];
+    const now = row.includes(this.asked) ? this.asked : row[0];
     if (now !== this.current) { this.current = now; emit('page', this); }
     emit('scrolled');
     pump();
@@ -279,7 +335,7 @@ export class View {
     const [ox, oy] = [x - r.left, y - r.top];
     const total = this.doc.pages.reduce((n, p) => n + p.h, 0);
     const old = this.scale;
-    const i = this.tops ? this.pageAt(this.el.scrollTop + oy) : 0;
+    const i = this.tops ? this.pageAt(this.el.scrollTop + oy, this.el.scrollLeft + ox) : 0;
     const at = this.tops && { x: (this.el.scrollLeft + ox - this.lefts[i]) / old, y: (this.el.scrollTop + oy - this.tops[i]) / old };
     this.fit = fit;
     this.scale = clamp(scale, 0.1 * FULL_SIZE, Math.min(64 * FULL_SIZE, MAX_HEIGHT / total));
@@ -295,9 +351,11 @@ export class View {
   }
   applyFit(fit = this.fit) {
     const { pages } = this.doc;
-    const byWidth = (this.el.clientWidth - 2 * PAD) / Math.max(...pages.map((p) => p.w));
-    const p = pages[this.current ?? 0] ?? pages[0];
-    const scale = fit === 'width' ? Math.min(byWidth, 2.5 * FULL_SIZE) : Math.min((this.el.clientHeight - 2 * GAP) / p.h, (this.el.clientWidth - 2 * PAD) / p.w);
+    const rows = this.#rows();
+    const room = this.el.clientWidth - 2 * PAD - (this.spread === 'one' ? 0 : BETWEEN);
+    const row = rows.find((r) => r.includes(this.current ?? 0)) ?? rows[0];
+    const byWidth = room / Math.max(...rows.map((r) => this.#width(r)));
+    const scale = fit === 'width' ? Math.min(byWidth, 2.5 * FULL_SIZE) : Math.min((this.el.clientHeight - 2 * GAP) / Math.max(...row.map((i) => pages[i].h)), room / this.#width(row));
     const top = this.tops && this.el.scrollTop < 2 * GAP;
     this.zoomTo(scale, undefined, undefined, fit);
     if (top) this.el.scrollTop = 0;
@@ -308,16 +366,27 @@ export class View {
   goTo(i, rect) {
     const s = this.scale;
     const { el } = this;
+    this.asked = i;
+    if (this.tops[i] == null) { this.current = i; this.layout(); el.scrollTop = 0; emit('page', this); }
     if (!rect) { el.scrollTop = this.tops[i] - GAP; return this.update(); }
     const [x, y] = [this.lefts[i] + rect.x * s, this.tops[i] + rect.y * s];
     if (y < el.scrollTop + 60 || y + rect.h * s > el.scrollTop + el.clientHeight - 60) el.scrollTop = y - el.clientHeight / 3;
     if (x < el.scrollLeft + 20 || x + rect.w * s > el.scrollLeft + el.clientWidth - 20) el.scrollLeft = x - el.clientWidth / 3;
     this.update();
   }
+  /** Goes to the next or the previous row of pages. */
+  turn(by) {
+    // Unfinished work would be lost with its page.
+    if (this.paged && [...this.mounted.values()].some((pv) => pv.live.childElementCount)) return false;
+    const rows = this.#rows();
+    const to = rows[rows.findIndex((r) => r.includes(this.current ?? 0)) + by];
+    if (to) this.goTo(to[0]);
+    return !!to;
+  }
   /** The page in the middle of the screen, and the point of it that is in the middle. */
   middle() {
     const r = this.el.getBoundingClientRect();
-    const i = this.pageAt(this.el.scrollTop + r.height / 2);
+    const i = this.pageAt(this.el.scrollTop + r.height / 2, this.el.scrollLeft + r.width / 2);
     const pv = this.mounted.get(this.doc.pages[i]);
     const { x, y } = pv.toPoint(r.left + r.width / 2, r.top + r.height / 2);
     return { pv, x: clamp(x, 0, pv.page.w), y: clamp(y, 0, pv.page.h) };

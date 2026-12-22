@@ -1,7 +1,7 @@
 // Puts the window together: toolbar, tabs, commands, keyboard, opening, saving and closing.
 import './forms.js';
 import { addPicture } from './edit.js';
-import { call, connect, inApp, pickFiles, pickSave, quit } from './host.js';
+import { call, connect, inApp, pickFiles, pickSave, quit, setTitle } from './host.js';
 import { Doc, needsPassword, withPassword } from './doc.js';
 import { allTools } from './features.js';
 import './features/pages.js';
@@ -9,8 +9,11 @@ import './features/marks.js';
 import './features/forms.js';
 import './features/convert.js';
 import './features/secure.js';
-import { step } from './find.js';
-import { grid } from './pages.js';
+import { addCommands, everything, find, refreshRibbon } from './ribbon.js';
+import { kindButtons } from './comment.js';
+import { VIEW_COMMANDS, layoutButtons } from './viewtools.js';
+import { findText, step } from './find.js';
+import { grid, pageButtons } from './pages.js';
 import './redact.js';
 import './sign.js';
 import { showSide, toggleSide } from './side.js';
@@ -195,7 +198,7 @@ const zoom = (to) => () => S.view.zoomTo(to(S.view.scale));
 const turnTab = (by) => () => activate(docs[(docs.indexOf(S.doc) + by + docs.length) % docs.length]);
 
 const COMMANDS = {
-  tools: allTools,
+  tools: allTools, shortcuts, about,
   open: async () => openPaths(await pickFiles('pdf', true)),
   combine, pictures,
   quit: async () => {
@@ -218,6 +221,8 @@ const DOC_COMMANDS = {
   'zoom-in': zoom((s) => s * 1.25), 'zoom-out': zoom((s) => s / 1.25), 'zoom-100': zoom(() => FULL_SIZE),
   'fit-width': () => S.view.applyFit('width'), 'fit-page': () => S.view.applyFit('page'),
   sidebar: toggleSide,
+  picture: addPicture,
+  ...VIEW_COMMANDS,
   'next-tab': turnTab(1), 'prev-tab': turnTab(-1),
 };
 const command = safely(async (name) => {
@@ -235,67 +240,138 @@ on('open-files', safely(async (paths) => {
 const KEYS = {
   o: 'open', s: 'save', 'shift s': 'save-as', w: 'close', p: 'print', q: 'quit', z: 'undo', 'shift z': 'redo', y: 'redo',
   f: 'find', g: 'find-next', 'shift g': 'find-prev', '=': 'zoom-in', '+': 'zoom-in', 'shift +': 'zoom-in', '-': 'zoom-out',
-  0: 'zoom-100', 1: 'fit-width', 2: 'fit-page', b: 'sidebar', 'shift a': 'tools', tab: 'next-tab', 'shift tab': 'prev-tab',
+  0: 'zoom-100', 1: 'fit-width', 2: 'fit-page', b: 'sidebar', 'shift a': 'tools', 'shift p': 'present', tab: 'next-tab', 'shift tab': 'prev-tab',
 };
 document.addEventListener('keydown', (e) => {
   // In the Mac app the menu bar owns the shortcuts.
   const name = !(inApp && isMac) && mod(e) && !e.altKey && KEYS[(e.shiftKey ? 'shift ' : '') + e.key.toLowerCase()];
   if (name) { e.preventDefault(); command(name); return; }
+  if (e.key === 'F5') { e.preventDefault(); command('present'); return; }
   if (e.key === 'Escape' && S.doc && !editable() && !e.defaultPrevented && !document.querySelector(':popover-open, dialog[open]')) setTool('select');
 });
 
-// ---- Toolbar, tabs and the right end of the options bar
+// ---- Quick buttons, ribbon, tabs and status bar
 
-const pageBox = h('input', { type: 'text', inputMode: 'numeric', class: 'page-number', 'aria-label': 'Page number', onfocus: (e) => e.target.select(), onchange: (e) => {
+addCommands({
+  open: { icon: 'open', label: 'Open', title: 'Open a PDF', off: () => false },
+  save: { icon: 'save', label: 'Save', off: () => !S.doc || (!S.doc.info.dirty && !!S.doc.info.path) },
+  'save-as': { icon: 'copy', label: 'Save as', title: 'Save under another name' },
+  close: { icon: 'close', label: 'Close', title: 'Close this document' },
+  print: { icon: 'print', label: 'Print', title: `Opens a copy in ${isMac ? 'Preview' : 'Microsoft Edge'} to print it` },
+  combine: { icon: 'combine', label: 'Combine PDFs', title: 'Make one PDF from several', off: () => false },
+  pictures: { icon: 'pictures2pdf', label: 'Pictures to PDF', off: () => false },
+  'export-png': { icon: 'pages2picture', label: 'Page as picture', title: 'Save this page as a PNG picture' },
+  'export-text': { icon: 'txt', label: 'Text', title: 'Save the text of the document' },
+  password: { icon: 'lock', label: 'Password', title: 'Protect the file with a password' },
+  picture: { icon: 'picture', label: 'Picture', title: 'Add a PNG or JPEG picture' },
+  find: { icon: 'find', label: 'Find', title: 'Find and replace' },
+  'fit-width': { icon: 'fitwidth', label: 'Fit width', on: () => S.view?.fit === 'width' },
+  'fit-page': { icon: 'fitpage', label: 'Fit page', on: () => S.view?.fit === 'page' },
+  'zoom-100': { icon: 'find', label: 'Actual size' }, 'zoom-in': { icon: 'plus', label: 'Zoom in' }, 'zoom-out': { icon: 'minus', label: 'Zoom out' },
+  zoom: { icon: 'loupe', label: 'Zoom', title: 'Choose how large the page is shown', menu: (el) => zoomMenu(el) },
+  tools: { icon: 'tools', label: 'All tools', title: 'A list of everything this editor can do', off: () => false },
+  shortcuts: { icon: 'keyboard', label: 'Shortcuts', title: 'Keyboard shortcuts', off: () => false },
+  about: { icon: 'info', label: `About ${APP}`, off: () => false },
+  format: { icon: 'sidebar', label: 'Format panel', title: 'Show or hide the Format panel', off: () => !S.doc || !!tools[S.tool].quiet, run: () => $('props-handle').click() },
+  ...kindButtons, ...pageButtons,
+  sidebar: { icon: 'sidebar', label: 'Sidebar', title: 'Show or hide the sidebar' },
+});
+
+const pageBox = h('input', { type: 'text', inputMode: 'numeric', class: 'page-number', 'aria-label': 'Page number', onfocus: (e) => e.target.select(), onchange: safely(async (e) => {
   const n = parseInt(e.target.value, 10);
-  if (n) S.view.goTo(clamp(n, 1, S.doc.pages.length) - 1);
+  if (n && (await settle())) S.view.goTo(clamp(n, 1, S.doc.pages.length) - 1);
   showPage();
-} });
+}) });
 const pageCount = h('span');
-const zoomBox = button({ text: '100%', title: 'Zoom', class: 'zoom', onclick: (e) => popupMenu(e.currentTarget, [
+const turn = (to) => safely(async () => { if (await settle()) to(S.view); });
+const zoomMenu = (el) => popupMenu(el, [
   { text: 'Fit width', run: () => command('fit-width') }, { text: 'Fit page', run: () => command('fit-page') }, null,
   ...[50, 75, 100, 125, 150, 200, 400, 800].map((p) => ({ text: `${p}%`, run: () => S.view.zoomTo((p / 100) * FULL_SIZE) })),
-]) });
+]);
+const zoomBox = button({ text: '100%', title: 'Zoom', class: 'zoom', onclick: (e) => zoomMenu(e.currentTarget) });
+// The slider goes from 10% to 1000%, each step the same factor.
+const slider = h('input', { type: 'range', class: 'zoom-slider', min: 0, max: 100, step: 0.5, 'aria-label': 'Zoom', oninput: (e) => S.view.zoomTo(0.1 * FULL_SIZE * 100 ** (e.target.value / 100)) });
+const layouts = h('div', { class: 'group', role: 'group', 'aria-label': 'Page layout' });
+$('status').append(
+  button({ icon: 'first', label: 'First page', onclick: turn((v) => v.goTo(0)) }), button({ icon: 'back', label: 'Previous page', onclick: turn((v) => v.turn(-1)) }),
+  pageBox, pageCount,
+  button({ icon: 'forward', label: 'Next page', onclick: turn((v) => v.turn(1)) }), button({ icon: 'last', label: 'Last page', onclick: turn((v) => v.goTo(S.doc.pages.length - 1)) }),
+  h('span', { id: 'hint' }), layouts, separator(),
+  button({ icon: 'minus', label: 'Zoom out', onclick: () => command('zoom-out') }), slider, button({ icon: 'plus', label: 'Zoom in', onclick: () => command('zoom-in') }), zoomBox);
 function showPage() {
   if (!S.doc) return;
   pageBox.value = (S.view.current ?? 0) + 1;
   pageCount.textContent = `of ${S.doc.pages.length}`;
-  zoomBox.firstChild.textContent = `${Math.round((S.view.scale / FULL_SIZE) * 100)}%`;
+  const zoomed = S.view.scale / FULL_SIZE;
+  zoomBox.firstChild.textContent = `${Math.round(zoomed * 100)}%`;
+  slider.value = Math.log(zoomed / 0.1) / Math.log(100) * 100;
+  layouts.replaceChildren(...layoutButtons());
 }
-for (const name of ['page', 'zoom', 'active', 'changed']) on(name, showPage);
-$('bar').append(h('div', { id: 'options' }), h('div', { id: 'where' },
-  pageBox, pageCount, separator(),
-  button({ icon: 'minus', label: 'Zoom out', onclick: () => command('zoom-out') }), zoomBox, button({ icon: 'plus', label: 'Zoom in', onclick: () => command('zoom-in') })));
+for (const name of ['page', 'zoom', 'active', 'changed', 'view']) on(name, showPage);
+on('zoom', refreshRibbon);
 
 function toolbar() {
   const doc = S.doc?.info;
-  const cmd = (name, ic, label, disabled = !doc, title = label) => button({ icon: ic, text: label, title, disabled, onclick: () => command(name) });
-  const tool = (id) => button({ icon: tools[id].icon, text: tools[id].label, title: tools[id].title, pressed: !!doc && S.tool === id, disabled: !doc, onclick: safely(() => setTool(id)) });
-  $('tools').replaceChildren(
-    cmd('sidebar', 'sidebar', 'Sidebar'), cmd('open', 'open', 'Open', false), cmd('save', 'save', 'Save', !doc?.dirty && !!doc?.path || !doc),
-    separator(),
+  const cmd = (name, ic, label, disabled, title = label) => button({ icon: ic, label, title, disabled, onclick: () => command(name) });
+  $('quick').replaceChildren(
+    cmd('open', 'open', 'Open', false), cmd('save', 'save', 'Save', !doc || (!doc.dirty && !!doc.path)),
+    cmd('print', 'print', 'Print', !doc),
     cmd('undo', 'undo', 'Undo', !doc?.undo, doc?.undo ? `Undo ${doc.undo}` : 'Nothing to undo'), cmd('redo', 'redo', 'Redo', !doc?.redo, doc?.redo ? `Redo ${doc.redo}` : 'Nothing to redo'),
-    separator(),
-    tool('select'), tool('edit'), tool('text'),
-    button({ icon: 'picture', text: 'Picture', title: 'Add a PNG or JPEG picture', disabled: !doc, onclick: safely(addPicture) }),
-    tool('comment'), tool('sign'), tool('redact'), tool('pages'),
-    h('span', { class: 'space' }),
-    cmd('tools', 'tools', 'All tools', false),
-    cmd('find', 'find', 'Find', !doc, 'Find and replace'),
-    button({ icon: 'more', text: 'More', title: 'More commands', onclick: (e) => popupMenu(e.currentTarget, [
-      { text: 'Save as…', run: () => command('save-as'), disabled: !doc },
-      { text: 'Password…', run: () => command('password'), disabled: !doc },
-      { text: isMac ? 'Print with Preview…' : 'Print with Edge…', run: () => command('print'), disabled: !doc },
-      { text: 'Export this page as PNG…', run: () => command('export-png'), disabled: !doc },
-      { text: 'Export text…', run: () => command('export-text'), disabled: !doc }, null,
-      { text: 'Combine PDFs…', run: () => command('combine') },
-      { text: 'Pictures to PDF…', run: () => command('pictures') },
-    ]) }),
   );
+  $('name').textContent = doc ? doc.name : '';
+  refreshRibbon();
 }
+$('ends').append(
+  button({ icon: 'theme', label: 'Light or dark', onclick: (e) => find('theme').menu(e.currentTarget) }),
+);
+
+// ---- The search field in the top row: finds tools by name, or words in the document
+
+const seekList = h('div', { class: 'menu seek-list', popover: 'manual', role: 'listbox', id: 'seek-list' });
+const seek = h('input', { type: 'search', placeholder: 'Search tools or the document', 'aria-label': 'Search tools or the document', autocomplete: 'off', oninput: seekNow, onfocus: seekNow, onblur: () => setTimeout(() => seekList.hidePopover(), 150), onkeydown: (e) => {
+  const rows = [...seekList.querySelectorAll('button:enabled')];
+  const at = rows.findIndex((r) => r.getAttribute('aria-selected') === 'true');
+  const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+  if (step && rows.length) rows.forEach((r, i) => r.setAttribute('aria-selected', String(i === (at + step + rows.length) % rows.length)));
+  else if (e.key === 'Enter') (rows[at] ?? rows[0])?.click();
+  else if (e.key === 'Escape') seek.blur();
+  else return;
+  e.preventDefault();
+  e.stopPropagation();
+} });
+$('seek').append(icon('find'), seek, seekList);
+function seekNow() {
+  const text = seek.value.trim();
+  if (!text) return seekList.hidePopover();
+  const words = text.toLowerCase().split(/\s+/);
+  const has = (t) => words.every((w) => t.toLowerCase().includes(w));
+  // Names count more than descriptions.
+  const found = everything().filter((c) => has(`${c.label} ${c.title ?? ''} ${c.tab}`)).sort((a, b) => has(b.label) - has(a.label)).slice(0, 9);
+  const row = (face, run, off, tab) => h('button', { type: 'button', role: 'option', 'aria-selected': 'false', disabled: off, onclick: () => { seekList.hidePopover(); seek.value = ''; seek.blur(); run(); } }, icon(face[0]), h('span', {}, face[1]), tab && h('small', {}, tab));
+  seekList.replaceChildren(
+    ...found.map((c) => row([c.icon, c.label], c.run, c.off, c.tab)),
+    ...(S.doc ? [row(['find', `Find “${text}” in the document`], () => { showSide('find'); findText(text); })] : []),
+  );
+  if (!seekList.childElementCount) seekList.append(h('p', { class: 'small' }, 'No tool has that name.'));
+  seekList.querySelector('button:enabled')?.setAttribute('aria-selected', 'true');
+  seekList.showPopover();
+  const r = $('seek').getBoundingClientRect();
+  Object.assign(seekList.style, { left: `${r.left}px`, top: `${r.bottom + 4}px`, width: `${Math.max(r.width, 280)}px` });
+}
+
+// ---- Help
+
+async function shortcuts() {
+  const key = isMac ? '⌘' : 'Ctrl+';
+  const list = [['Open', 'O'], ['Save', 'S'], ['Print', 'P'], ['Undo', 'Z'], ['Redo', isMac ? '⇧⌘Z' : 'Ctrl+Y'], ['Find', 'F'], ['Next match', 'G'], ['All tools', isMac ? '⇧⌘A' : 'Ctrl+Shift+A'], ['Zoom in and out', `${key}+  ${key}−`], ['Actual size', '0'], ['Fit width', '1'], ['Fit page', '2'], ['Full screen', isMac ? '⇧⌘P' : 'F5'], ['Move the page', 'Hold the space bar'], ['Stop using a tool', 'Esc'], ['Close', 'W']];
+  await dialog({ title: 'Keyboard shortcuts', body: h('dl', { class: 'keys' }, list.map(([what, k]) => [h('dt', {}, what), h('dd', {}, k.length === 1 ? key + k : k)])), actions: [{ text: 'Close', value: '', primary: true }] });
+}
+async function about() {
+  await dialog({ title: `About ${APP}`, body: [h('img', { src: 'icon.svg', alt: '', class: 'logo' }), h('p', {}, 'A free, open-source PDF editor. Everything stays on your computer: no account, no upload, no subscription.')], actions: [{ text: 'Close', value: '', primary: true }] });
+}
+
 function tabs() {
-  $('tabs').hidden = !docs.length;
-  $('tabs').replaceChildren(...docs.map((d) => h('div', { class: 'tab', dataset: { active: d === S.doc } },
+  $('tabs').replaceChildren(h('div', { class: 'tab start', dataset: { active: !S.doc } }, h('button', { type: 'button', role: 'tab', 'aria-selected': String(!S.doc), onclick: safely(() => activate(null)) }, 'Start')), ...docs.map((d) => h('div', { class: 'tab', dataset: { active: d === S.doc } },
     h('button', { type: 'button', role: 'tab', 'aria-selected': String(d === S.doc), title: d.info.path ?? 'Not saved yet', onclick: safely(() => activate(d)) }, d.info.dirty && h('i', { class: 'dirty', title: 'Not saved' }), d.info.password && h('span', { class: 'locked-file', role: 'img', 'aria-label': 'Protected with a password', title: 'Protected with a password' }, icon('lock')), d.info.name),
     button({ icon: 'close', label: `Close ${d.info.name}`, onclick: safely(() => close(d)) }))));
 }
@@ -304,7 +380,7 @@ function refresh() {
   tabs();
   notice();
   document.body.classList.toggle('empty', !S.doc);
-  document.title = S.doc ? `${S.doc.info.name} – ${APP}` : APP;
+  setTitle(S.doc ? `${S.doc.info.name} – ${APP}` : APP);
   if (S.view) {
     S.view.el.dataset.tool = S.tool;
     S.view.el.style.setProperty('--cursor', tools[S.tool].cursor ?? '');

@@ -1,7 +1,7 @@
 // The form designer: draws, arranges and sets up form fields, reviews found ones, and changes the tab order.
 import { call, pickFiles } from '../host.js';
-import { S, addDecorator, hint, redecorate, refreshBar, separator, setTool, tools } from '../tools.js';
-import { askForm, button, clamp, h, mod, on, plural, popupMenu, prefs, progress, report, safely, toast } from '../ui.js';
+import { S, addDecorator, hint, redecorate, refreshBar, setTool, tools } from '../tools.js';
+import { askForm, button, clamp, emit, h, mod, on, plural, popupMenu, prefs, progress, report, safely, toast } from '../ui.js';
 import { KIND_LABELS, asideIs, closeAside, datePattern, fieldsOf, follow, formPages, openAside, pageViews, readPages, setRect } from './forms-kit.js';
 
 const SIZES = { text: [150, 20], date: [90, 20], check: [14, 14], radio: [14, 14], combo: [150, 20], list: [150, 60], signature: [180, 40], button: [90, 24], picture: [100, 120] };
@@ -32,14 +32,19 @@ async function change(cmd, args, more = []) {
     const r = await S.doc.run(cmd, args, await formPages(S.doc, more));
     if (r.made) D.chosen = new Set(r.made.map(([p, i]) => `${p}:${i}`));
     await load();
-  } finally { refreshBar(); panel(); redecorate(); }
+  } finally { refresh(); redecorate(); }
+}
+/** The hint, the panel and the ribbon, which shows the kind of field to draw. */
+function refresh() {
+  if (S.tool === 'fields') refreshBar();
+  panel();
+  emit('view');
 }
 function choose(list, add = false) {
   if (!add) D.chosen.clear();
   for (const f of list) D.chosen.add(keyOf(f));
   mark();
-  refreshBar();
-  panel();
+  refresh();
 }
 /** Shows which boxes are selected, without making them again. */
 function mark() {
@@ -88,7 +93,7 @@ function fieldBox(pv, f) {
     e.preventDefault();
     const { c } = e.target.dataset;
     const add = e.shiftKey || mod(e);
-    if (add && D.chosen.has(keyOf(f))) { D.chosen.delete(keyOf(f)); mark(); refreshBar(); panel(); return; }
+    if (add && D.chosen.has(keyOf(f))) { D.chosen.delete(keyOf(f)); mark(); refresh(); return; }
     if (add || !D.chosen.has(keyOf(f))) choose([f], add);
     el.focus({ preventScroll: true });
     if (c) resize(pv, f, c, e); else drag(pv, e, () => { if (!add && D.chosen.size > 1) choose([f]); });
@@ -232,17 +237,24 @@ const hex = (c) => '#' + (c ?? [255, 255, 255]).map((v) => v.toString(16).padSta
 const rgb = (s) => [1, 3, 5].map((i) => parseInt(s.slice(i, i + 2), 16));
 
 function panel() {
-  if (S.tool !== 'fields' || D.found || D.order) return closeAside('fields');
+  if (S.tool !== 'fields') return closeAside('fields');
   const list = chosen();
   const body = h('div', { class: 'props' });
   const focus = document.activeElement?.closest('.inspector') ? document.activeElement.dataset.id : null;
   // The panel is made again after every change, so it goes back to where it was.
   const scrolled = ['.props', '.picks'].map((q) => document.querySelector(`.inspector ${q}`)?.scrollTop ?? 0);
-  if (!list.length) {
-    body.append(h('p', { class: 'small' }, D.list.length ? `${plural(D.list.length, 'field')} in this document. Click one to change it, or drag a frame around several.` : 'This document has no form fields yet. Choose a kind above and draw it on the page.'),
+  if (D.found) {
+    const kinds = Object.entries(TITLES).map(([k, t]) => [t, D.found.filter((f) => !f.off && (f.format?.kind === 'date' ? 'date' : f.kind) === k).length]).filter(([, n]) => n);
+    body.append(h('p', {}, `${plural(D.found.length, 'place')} found. Click one on the page to leave it out.`), kinds.length ? h('ul', { class: 'plain' }, kinds.map(([t, n]) => h('li', {}, `${t}: ${n}`))) : '',
+      h('p', { class: 'small' }, 'Names, kinds and places are only good guesses. You can change everything afterwards.'));
+  } else if (D.order) {
+    body.append(h('p', {}, 'Click the fields in the order in which the Tab key should reach them. Fields that are not clicked come after the others.'), h('p', { class: 'small' }, 'Each page has an order of its own. The two buttons above order the page on the screen at once.'));
+  } else if (!list.length) {
+    body.append(h('div', { class: 'palette' }, Object.keys(SIZES).map((k) => button({ icon: ICONS[k], text: TITLES[k], pressed: D.kind === k, onclick: () => drawKind(k) }))),
+      h('p', { class: 'small' }, D.list.length ? `${plural(D.list.length, 'field')} in this document. Click one to change it, or drag a frame around several.` : 'This document has no form fields yet. Choose a kind and draw it on the page.'),
       h('p', { class: 'small' }, 'Arrow keys move the chosen fields, Delete removes them. Hold Alt while dragging to ignore the lines of other fields.'));
   } else fillPanel(body, list);
-  openAside('fields', list.length > 1 ? `${list.length} fields` : list.length ? KIND_LABELS[list[0].kind] : 'Form fields', body, () => { if (S.tool === 'fields') setTool('select'); });
+  openAside('fields', D.found ? 'Found places' : D.order ? 'Tab order' : list.length > 1 ? `${list.length} fields` : list.length ? KIND_LABELS[list[0].kind] : 'Form fields', body, () => { if (S.tool === 'fields') setTool('select'); }, controls());
   [body.scrollTop] = scrolled;
   if (list.length && body.querySelector('.picks')) [, body.querySelector('.picks').scrollTop] = scrolled;
   if (focus) body.querySelector(`[data-id="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true });
@@ -447,7 +459,7 @@ function orderBox(pv, f, i) {
   const rest = D.list.filter((x) => x.page === f.page && !D.order.includes(keyOf(x)));
   const mine = D.order.filter((k) => k.startsWith(`${f.page}:`));
   const n = at >= 0 ? mine.indexOf(keyOf(f)) + 1 : D.order.length ? mine.length + rest.indexOf(f) + 1 : i + 1;
-  const el = h('button', { type: 'button', class: `box fbox order${at >= 0 ? ' set' : ''}`, title: f.name, 'aria-label': `${f.name}, number ${n}`, onclick: () => { if (at < 0) D.order.push(keyOf(f)); else D.order.splice(at, 1); refreshBar(); redecorate(); } }, h('span', { class: 'number-badge' }, String(n)));
+  const el = h('button', { type: 'button', class: `box fbox order${at >= 0 ? ' set' : ''}`, title: f.name, 'aria-label': `${f.name}, number ${n}`, onclick: () => { if (at < 0) D.order.push(keyOf(f)); else D.order.splice(at, 1); refresh(); redecorate(); } }, h('span', { class: 'number-badge' }, String(n)));
   setRect(el, f.rect);
   return el;
 }
@@ -464,8 +476,7 @@ const saveOrder = safely(async () => {
 function endOrder() {
   D.order = null;
   D.chosen.clear();
-  refreshBar();
-  panel();
+  refresh();
   redecorate();
 }
 /** Starts showing the numbers in which the Tab key goes through the fields. */
@@ -475,15 +486,14 @@ export async function startOrder() {
   if (!D.list.length) return toast('This document has no form fields yet.');
   Object.assign(D, { order: [], found: null, kind: null });
   D.chosen.clear();
-  refreshBar();
-  panel();
+  refresh();
   redecorate();
 }
 
 // ---- Found fields
 
 function foundBox(pv, f) {
-  const el = h('button', { type: 'button', class: `box fbox found${f.off ? ' off' : ''}`, 'aria-pressed': String(!f.off), title: `${f.format?.kind === 'date' ? 'Date field' : KIND_LABELS[f.kind]}: ${f.name}. Click to ${f.off ? 'add it, too' : 'leave it out'}.`, onclick: () => { f.off = !f.off; refreshBar(); redecorate(); } }, h('span', { class: 'tag' }, f.name));
+  const el = h('button', { type: 'button', class: `box fbox found${f.off ? ' off' : ''}`, 'aria-pressed': String(!f.off), title: `${f.format?.kind === 'date' ? 'Date field' : KIND_LABELS[f.kind]}: ${f.name}. Click to ${f.off ? 'add it, too' : 'leave it out'}.`, onclick: () => { f.off = !f.off; refresh(); redecorate(); } }, h('span', { class: 'tag' }, f.name));
   setRect(el, f.rect);
   return el;
 }
@@ -501,8 +511,7 @@ export async function findFields() {
   if (S.doc !== doc || (S.tool !== 'fields' && !(await setTool('fields')))) return;
   Object.assign(D, { found, order: null, kind: null });
   D.chosen.clear();
-  closeAside('fields');
-  refreshBar();
+  refresh();
   redecorate();
   doc.view.goTo(found[0].page, found[0].rect);
 }
@@ -517,39 +526,50 @@ const addFound = safely(async () => {
 });
 function dropFound() {
   D.found = null;
-  refreshBar();
-  panel();
+  refresh();
   redecorate();
 }
 
 // ---- The tool
 
+/** Picks the kind of field to draw next, or puts it back. Starts the tool if needed. */
+export async function drawKind(kind) {
+  if (S.tool !== 'fields' && !(await setTool('fields'))) return;
+  Object.assign(D, { kind: D.kind === kind ? null : kind, found: null, order: null });
+  if (kind !== 'radio') D.chosen.clear();
+  cursor();
+  mark();
+  refresh();
+  redecorate();
+}
+/** The kinds of fields, as buttons for the ribbon. */
+export const kindButtons = Object.fromEntries(Object.keys(SIZES).map((k) => [`field-${k}`, { icon: ICONS[k], label: TITLES[k], title: `Draw: ${TITLES[k].toLowerCase()}`, on: () => S.tool === 'fields' && D.kind === k, run: safely(() => drawKind(k)) }]));
+
+/** The buttons on top of the panel. */
+function controls() {
+  if (D.found) {
+    const n = D.found.filter((f) => !f.off).length;
+    return [button({ text: `Add ${plural(n, 'field')}`, class: 'primary', disabled: !n, onclick: addFound }), button({ text: 'Discard', onclick: dropFound })];
+  }
+  if (D.order) {
+    return [button({ text: 'Save order', class: 'primary', disabled: !D.order.length, onclick: saveOrder }), button({ text: 'Start over', disabled: !D.order.length, onclick: () => { D.order = []; refresh(); redecorate(); } }), button({ text: 'Done', onclick: endOrder }),
+      button({ text: 'Row by row', title: 'Orders this page from left to right and from top to bottom', onclick: byRule('rows') }), button({ text: 'Column by column', title: 'Orders this page from top to bottom and from left to right', onclick: byRule('columns') })];
+  }
+  if (!chosen().length) return [];
+  return [button({ text: 'Align', class: 'more', onclick: alignMenu }), button({ icon: 'copy', label: 'Duplicate', onclick: safely(() => again()) }), button({ text: 'To other pages…', disabled: S.doc.pages.length < 2, onclick: safely(overPages) }), button({ icon: 'trash', label: 'Delete', onclick: safely(remove) })];
+}
+
 tools.fields = {
-  label: 'Form fields', icon: 'fieldText', title: 'Draw and change form fields',
-  bar() {
-    if (D.found) {
-      const n = D.found.filter((f) => !f.off).length;
-      return [button({ text: `Add ${plural(n, 'field')}`, class: 'primary', disabled: !n, onclick: addFound }), button({ text: 'Discard', onclick: dropFound }), hint(`${plural(D.found.length, 'place')} found. Click one to leave it out. You can change everything afterwards.`)];
-    }
-    if (D.order) {
-      return [button({ text: 'Save order', class: 'primary', disabled: !D.order.length, onclick: saveOrder }), button({ text: 'Start over', disabled: !D.order.length, onclick: () => { D.order = []; refreshBar(); redecorate(); } }), separator(),
-        button({ text: 'Row by row', title: 'Orders this page from left to right and from top to bottom', onclick: byRule('rows') }), button({ text: 'Column by column', title: 'Orders this page from top to bottom and from left to right', onclick: byRule('columns') }), separator(),
-        button({ text: 'Done', onclick: endOrder }), hint('Click the fields in the order in which the Tab key should reach them.')];
-    }
-    const n = chosen().length;
-    return [h('span', { class: 'group' }, Object.keys(SIZES).map((k) => button({ icon: ICONS[k], label: TITLES[k], pressed: D.kind === k, onclick: () => { D.kind = D.kind === k ? null : k; if (D.kind !== 'radio') D.chosen.clear(); cursor(); mark(); panel(); refreshBar(); } }))), separator(),
-      button({ text: 'Align', disabled: !n, onclick: alignMenu }), button({ icon: 'copy', label: 'Duplicate', disabled: !n, onclick: safely(() => again()) }), button({ text: 'To other pages…', disabled: !n || S.doc.pages.length < 2, onclick: safely(overPages) }), button({ icon: 'trash', label: 'Delete', disabled: !n, onclick: safely(remove) }), separator(),
-      button({ text: 'Find fields', title: 'Look for places to fill in', onclick: safely(findFields) }), button({ text: 'Tab order', disabled: !D.list.length, onclick: safely(startOrder) }),
-      D.kind && hint(D.kind === 'radio' && chosen().some((f) => f.kind === 'radio') ? 'Escape ends the group.' : `Click on the page, or drag a size.`)].filter(Boolean);
-  },
-  enter() { D.chosen.clear(); D.kind = null; load().then((ok) => { if (ok && S.tool === 'fields') { refreshBar(); panel(); } }).catch(report); },
-  leave() { Object.assign(D, { kind: null, order: null, found: null }); D.chosen.clear(); closeAside('fields'); cursor(); },
+  label: 'Form fields', icon: 'formDesign', title: 'Draw and change form fields', quiet: true,
+  bar: () => [hint(D.found ? 'Click a place to leave it out.' : D.order ? 'Click the fields in their order.' : !D.kind ? 'Click a field to change it. Drag a frame around several.' : D.kind === 'radio' && chosen().some((f) => f.kind === 'radio') ? 'Draw the next button of the group. Escape ends the group.' : 'Click on the page, or drag a size.')],
+  enter() { D.chosen.clear(); D.kind = null; load().then((ok) => { if (ok && S.tool === 'fields') refresh(); }).catch(report); },
+  leave() { Object.assign(D, { kind: null, order: null, found: null }); D.chosen.clear(); closeAside('fields'); cursor(); emit('view'); },
   press,
 };
 function cursor() { S.view?.el.classList.toggle('placing', S.tool === 'fields' && !!D.kind); }
 on('tool', cursor);
 on('active', () => { if (S.tool === 'fields' && S.doc) tools.fields.enter(); });
-on('changed', (doc) => { if (doc === S.doc && S.tool === 'fields' && !D.found) load().then((ok) => { if (ok) { refreshBar(); if (asideIs('fields')) panel(); } }).catch(report); });
+on('changed', (doc) => { if (doc === S.doc && S.tool === 'fields' && !D.found) load().then((ok) => { if (ok) refresh(); }).catch(report); });
 
 let nudge = null;
 document.addEventListener('keydown', (e) => {

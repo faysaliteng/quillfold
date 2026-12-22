@@ -1,13 +1,13 @@
 // Shared by the form and accessibility tools: the panel on the right, page ranges, and the list of all form fields.
 import { call } from '../host.js';
-import { S } from '../tools.js';
+import { S, tools } from '../tools.js';
 import { $, button, h, on } from '../ui.js';
 
 // ---- The panel on the right
 
 let now = null;
-/** Shows a panel right of the pages. `close()` runs when the person closes it or another panel takes its place. */
-export function openAside(id, title, node, close) {
+/** Shows a panel right of the pages, with buttons on top. `close()` runs when the person closes it or another panel takes its place. */
+export function openAside(id, title, node, close, controls = []) {
   if (now && now.id !== id) leave();
   if (!now) {
     now = { id, el: h('aside', { class: 'inspector' }) };
@@ -15,7 +15,7 @@ export function openAside(id, title, node, close) {
   }
   now.close = close;
   now.el.setAttribute('aria-label', title);
-  now.el.replaceChildren(h('header', {}, h('h2', {}, title), button({ icon: 'close', label: 'Close', onclick: () => leave() })), node);
+  now.el.replaceChildren(h('header', {}, h('h2', {}, title), button({ icon: 'close', label: 'Close', onclick: () => leave() })), controls.length ? h('div', { class: 'controls' }, controls) : '', node);
 }
 /** Closes the panel, or only the one with this name, without calling its `close()`. */
 export function closeAside(id) {
@@ -28,6 +28,8 @@ export function closeAside(id) {
 const leave = () => closeAside()?.close?.();
 export const asideIs = (id) => now?.id === id;
 on('active', () => closeAside());
+// Tools with settings of their own need the room.
+on('tool', () => { if (!tools[S.tool].quiet) closeAside(); });
 
 // ---- Fields
 

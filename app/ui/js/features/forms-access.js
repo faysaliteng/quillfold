@@ -1,6 +1,6 @@
 // Accessibility: the check with its fixes, descriptions of pictures, tags and the reading order.
 import { call } from '../host.js';
-import { S, addDecorator, hint, redecorate, refreshBar, separator, setTool, tools } from '../tools.js';
+import { S, addDecorator, hint, redecorate, refreshBar, setTool, tools } from '../tools.js';
 import { ask, askForm, button, dialog, h, on, plural, popupMenu, progress, report, safely, toast } from '../ui.js';
 import { paint, picture } from '../view.js';
 import { asideIs, closeAside, openAside, setRect } from './forms-kit.js';
@@ -221,7 +221,7 @@ function drawOrder() {
       h('span', { class: 'number-badge' }, String(i + 1)),
       h('div', {}, h('small', {}, KINDS[u.kind] ?? u.kind), h('span', {}, u.text.trim().slice(0, 90) || (u.kind === 'Figure' ? 'No description' : 'No text'))),
       h('span', { class: 'group' }, button({ icon: 'up', label: 'Earlier', disabled: !i, onclick: safely((e) => { e.stopPropagation(); return shift(i, -1); }) }), button({ icon: 'down', label: 'Later', disabled: i + 1 === R.units.length, onclick: safely((e) => { e.stopPropagation(); return shift(i, 1); }) }))))));
-  openAside('reading', 'Reading order', body, () => { if (S.tool === 'reading') setTool('select'); });
+  openAside('reading', 'Reading order', body, () => { if (S.tool === 'reading') setTool('select'); }, orderButtons());
   body.scrollTop = top;
   refreshBar();
   redecorate();
@@ -251,26 +251,26 @@ addDecorator((pv) => {
     const el = h('button', { type: 'button', class: `box unit${u.id === R.on ? ' on' : ''}${at >= 0 ? ' set' : ''}`, 'aria-label': `${n}: ${KINDS[u.kind] ?? u.kind}`, title: KINDS[u.kind] ?? u.kind, onclick: () => {
       if (!R.set) return pick(u.id);
       if (at >= 0) R.set.splice(at, 1); else R.set.push(u.id);
-      refreshBar();
-      redecorate();
+      drawOrder();
     } }, h('span', { class: 'number-badge' }, String(n)));
     setRect(el, u.rect);
     return el;
   }).filter(Boolean));
 });
 const turn = (kind) => S.doc.run('set_reading_kind', { id: R.on, kind }, NOTHING);
+function orderButtons() {
+  if (R.set) {
+    return [button({ text: 'Save order', class: 'primary', disabled: !R.set.length, onclick: safely(async () => { const ids = [...R.set, ...R.units.map((u) => u.id).filter((id) => !R.set.includes(id))]; R.set = null; await saveUnits(ids); drawOrder(); }) }), button({ text: 'Cancel', onclick: () => { R.set = null; drawOrder(); } })];
+  }
+  const u = R.units.find((x) => x.id === R.on);
+  const text = u && (u.kind === 'P' || /^H[1-6]$/.test(u.kind));
+  return [button({ text: 'Set a new order', disabled: R.units.length < 2, onclick: () => { R.set = []; R.on = null; drawOrder(); } }),
+    button({ text: text ? `Kind: ${KINDS[u.kind]}` : 'Kind', class: 'more', disabled: !text, title: 'Paragraphs can be turned into headings, and back', onclick: (e) => popupMenu(e.currentTarget, ['P', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6'].map((k) => ({ text: KINDS[k], disabled: k === u.kind, run: safely(() => turn(k)) }))) }),
+    button({ text: 'Describe pictures…', onclick: safely(describePictures) })];
+}
 tools.reading = {
-  label: 'Reading order', icon: 'accessOrder', title: 'Show and change the order in which a page is read out',
-  bar() {
-    if (R.set) {
-      return [button({ text: 'Save order', class: 'primary', disabled: !R.set.length, onclick: safely(async () => { const ids = [...R.set, ...R.units.map((u) => u.id).filter((id) => !R.set.includes(id))]; R.set = null; await saveUnits(ids); drawOrder(); }) }), button({ text: 'Cancel', onclick: () => { R.set = null; drawOrder(); } }), hint('Click the parts in the order in which they should be read. The others follow.')];
-    }
-    const u = R.units.find((x) => x.id === R.on);
-    const text = u && (u.kind === 'P' || /^H[1-6]$/.test(u.kind));
-    return [button({ text: 'Set a new order', disabled: R.units.length < 2, onclick: () => { R.set = []; R.on = null; drawOrder(); } }), separator(),
-      button({ text: text ? `Kind: ${KINDS[u.kind]}` : 'Kind', disabled: !text, onclick: (e) => popupMenu(e.currentTarget, ['P', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6'].map((k) => ({ text: KINDS[k], disabled: k === u.kind, run: safely(() => turn(k)) }))) }),
-      button({ text: 'Describe pictures…', onclick: safely(describePictures) }), hint('Click a part to choose it. Paragraphs can be turned into headings, and back.')];
-  },
+  label: 'Reading order', icon: 'accessOrder', title: 'Show and change the order in which a page is read out', quiet: true,
+  bar: () => [hint(R.set ? 'Click the parts in the order in which they should be read. The others follow.' : 'Click a part to choose it. Paragraphs can be turned into headings, and back.')],
   enter() { Object.assign(R, { units: [], set: null, on: null }); loadOrder().catch(report); },
   leave() { loading++; closeAside('reading'); },
 };

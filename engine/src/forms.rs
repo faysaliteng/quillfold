@@ -158,3 +158,15 @@ impl Doc {
         })
     }
 }
+
+pub(crate) fn inherited(d: &lopdf::Document, a: &lopdf::Dictionary, key: &[u8]) -> Option<lopdf::Object> {
+    let mut at = a;
+    for _ in 0..32 {
+        if let Ok(v) = at.get(key) {
+            return Some(v.clone());
+        }
+        at = d.get_dictionary(at.get(b"Parent").ok()?.as_reference().ok()?).ok()?;
+    }
+    let form = d.dereference(d.catalog().ok()?.get(b"AcroForm").ok()?).ok()?.1.as_dict().ok()?;
+    form.get(key).ok().cloned()
+}

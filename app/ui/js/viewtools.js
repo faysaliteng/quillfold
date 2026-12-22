@@ -1,0 +1,296 @@
+// Ways of looking at a document: layout, paper colour, ruler, grid, hand, magnifier, area zoom, snapshot, slow scrolling and full screen.
+import { fullScreen } from './host.js';
+import { addCommands } from './ribbon.js';
+import { S, hint, setTool, settle, tools } from './tools.js';
+import { $, button, clamp, emit, h, on, popupMenu, prefs, safely, toast } from './ui.js';
+import { picture } from './view.js';
+
+// ---- Layout
+
+const layout = () => ({ spread: 'one', paged: false, ...prefs.get('layout', {}) });
+const arrange = (change) => async () => {
+  if (!(await settle())) return;
+  prefs.set('layout', { ...layout(), ...change });
+  // Other documents take it on when they are shown.
+  S.view?.arrange(layout());
+  emit('view');
+};
+on('active', () => {
+  const l = layout();
+  if (S.view?.tops && (S.view.spread !== l.spread || S.view.paged !== l.paged)) S.view.arrange(l);
+});
+const spread = (name) => ({ on: () => !!S.doc && layout().spread === name });
+const LAYOUTS = {
+  'one-page': [{ paged: true }, { icon: 'onepage', label: 'One at a time', title: 'Shows one page at a time instead of a long strip', on: () => !!S.doc && layout().paged }],
+  scrolled: [{ paged: false }, { icon: 'scrolled', label: 'Scrolling', title: 'Shows the pages as a long strip', on: () => !!S.doc && !layout().paged }],
+  'two-pages': [() => ({ spread: layout().spread === 'two' ? 'one' : 'two' }), { icon: 'twopages', label: 'Two pages', title: 'Puts two pages side by side', ...spread('two') }],
+  cover: [() => ({ spread: layout().spread === 'cover' ? 'one' : 'cover' }), { icon: 'cover', label: 'Book', title: 'Two pages side by side, with the first page alone like a cover', ...spread('cover') }],
+};
+
+// ---- Paper colour, ruler and grid
+
+const PAPERS = [['', 'As it is'], ['cream', 'Cream'], ['green', 'Soft green'], ['grey', 'Grey'], ['night', 'Night']];
+const look = () => {
+  document.body.dataset.paper = prefs.get('paper', '');
+  document.body.classList.toggle('gridded', prefs.get('gridlines', false));
+  document.body.classList.toggle('ruled', prefs.get('ruler', false) && !!S.doc && S.tool !== 'pages');
+  document.documentElement.style.colorScheme = prefs.get('theme', '') || '';
+  rulers();
+};
+const flip = (name) => () => { prefs.set(name, !prefs.get(name, false)); look(); emit('view'); };
+const choice = (name, list) => (el) => popupMenu(el, list.map(([v, text]) => ({ text: `${prefs.get(name, '') === v ? '✓ ' : '    '}${text}`, run: () => { prefs.set(name, v); look(); emit('view'); } })));
+
+const metric = !/-(US|LR|MM)$/i.test(navigator.language);
+/** Marks along an edge: points for each mark, marks for each number. */
+const TICKS = metric ? { step: 72 / 2.54 / 10, big: 10, middle: 5 } : { step: 72 / 16, big: 16, middle: 8 };
+const [across, down] = ['across', 'down'].map((c) => h('canvas', { class: `ruler ${c}`, 'aria-hidden': 'true' }));
+function ruler(c, wide, start, scale, size) {
+  const k = devicePixelRatio;
+  const long = wide ? $('views').clientWidth : $('views').clientHeight;
+  [c.width, c.height] = (wide ? [long, 18] : [18, long]).map((v) => Math.round(v * k));
+  const g = c.getContext('2d');
+  const style = getComputedStyle(c);
+  g.scale(k, k);
+  if (!wide) { g.rotate(Math.PI / 2); g.translate(0, -18); }
+  g.fillStyle = style.backgroundColor;
+  g.fillRect(start, 0, size * scale, 18);
+  g.fillStyle = g.strokeStyle = style.color;
+  g.font = '9px system-ui';
+  const gap = TICKS.step * scale;
+  const every = [1, TICKS.middle, TICKS.big].find((n) => gap * n >= 4) ?? TICKS.big;
+  g.beginPath();
+  for (let n = 0; n * TICKS.step <= size; n += every) {
+    const at = start + n * gap;
+    if (at < 18 || at > long) continue;
+    const big = n % TICKS.big === 0;
+    g.moveTo(at, 18);
+    g.lineTo(at, big ? 8 : n % TICKS.middle ? 14 : 11);
+    if (big && gap * TICKS.big > 16) g.fillText(n / TICKS.big, at + 2, 9);
+  }
+  g.stroke();
+}
+function rulers() {
+  const v = S.view;
+  if (!document.body.classList.contains('ruled') || !v?.tops) { across.remove(); down.remove(); return; }
+  if (!across.isConnected) $('views').append(across, down);
+  const i = v.current ?? 0;
+  const p = S.doc.pages[i];
+  if (!p || v.tops[i] == null) return;
+  ruler(across, true, v.lefts[i] - v.el.scrollLeft, v.scale, p.w);
+  ruler(down, false, v.tops[i] - v.el.scrollTop, v.scale, p.h);
+}
+let drawing = 0;
+const soon = () => { cancelAnimationFrame(drawing); drawing = requestAnimationFrame(rulers); };
+for (const name of ['scrolled', 'zoom', 'page', 'changed']) on(name, soon);
+for (const name of ['tool', 'active']) on(name, look);
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', soon);
+
+// ---- Hand, area zoom and snapshot
+
+/** Follows the pointer until it is let go. */
+function follow(e, move, done) {
+  e.preventDefault();
+  const stop = (up) => { removeEventListener('pointermove', move); removeEventListener('pointerup', stop); removeEventListener('pointercancel', stop); done?.(up); };
+  addEventListener('pointermove', move);
+  addEventListener('pointerup', stop);
+  addEventListener('pointercancel', stop);
+}
+function grab(e) {
+  const { el } = S.view;
+  const from = [el.scrollLeft + e.clientX, el.scrollTop + e.clientY];
+  document.body.classList.add('grabbing');
+  follow(e, (m) => { [el.scrollLeft, el.scrollTop] = [from[0] - m.clientX, from[1] - m.clientY]; }, () => document.body.classList.remove('grabbing'));
+}
+tools.hand = {
+  quiet: true,
+  label: 'Hand', icon: 'hand', title: 'Drag the page to move it. Holding the space bar does the same in every tool.', cursor: 'grab',
+  bar: () => hint('Drag the page to move it.'),
+  press: (pv, e) => grab(e),
+};
+let spaced = false;
+const free = () => S.doc && !document.activeElement?.closest('input, textarea, select, button, [contenteditable]') && !document.querySelector('dialog[open], :popover-open');
+addEventListener('keydown', (e) => {
+  if (e.key !== ' ' || !free() || document.body.classList.contains('present')) return;
+  e.preventDefault();
+  spaced = true;
+  document.body.classList.add('spaced');
+});
+const unspace = () => { spaced = false; document.body.classList.remove('spaced'); };
+addEventListener('keyup', (e) => { if (e.key === ' ') unspace(); });
+addEventListener('blur', unspace);
+// Before any tool sees the press.
+document.addEventListener('pointerdown', (e) => { if (spaced && !e.button && S.view?.el.contains(e.target)) { e.stopPropagation(); grab(e); } }, true);
+
+/** Lets the person draw a frame on a page. Calls done(pv, frame in points). */
+const frame = (done) => (pv, e, from) => {
+  const el = h('div', { class: 'frame' });
+  pv.over.append(el);
+  let r = null;
+  follow(e, (m) => {
+    const to = pv.toPoint(m.clientX, m.clientY);
+    const [x, y] = [clamp(to.x, 0, pv.page.w), clamp(to.y, 0, pv.page.h)];
+    r = { x: Math.min(x, from.x), y: Math.min(y, from.y), w: Math.abs(x - from.x), h: Math.abs(y - from.y) };
+    Object.assign(el.style, { left: `${r.x}px`, top: `${r.y}px`, width: `${r.w}px`, height: `${r.h}px` });
+  }, (up) => { el.remove(); if (up.type === 'pointerup' && r?.w > 3 && r.h > 3) done(pv, r); });
+};
+tools.marquee = {
+  quiet: true,
+  label: 'Zoom to area', icon: 'marquee', title: 'Draw a frame around what you want to see large', cursor: 'zoom-in',
+  bar: () => hint('Draw a frame around what you want to see large.'),
+  press: frame((pv, r) => {
+    const { view } = pv;
+    view.zoomTo(Math.min(view.el.clientWidth / r.w, view.el.clientHeight / r.h) * 0.95);
+    const i = pv.i;
+    view.el.scrollLeft = view.lefts[i] + (r.x + r.w / 2) * view.scale - view.el.clientWidth / 2;
+    view.el.scrollTop = view.tops[i] + (r.y + r.h / 2) * view.scale - view.el.clientHeight / 2;
+  }),
+};
+tools.snapshot = {
+  quiet: true,
+  label: 'Snapshot', icon: 'snapshot', title: 'Copies a part of the page as a picture', cursor: 'crosshair',
+  bar: () => hint('Draw a frame. What is inside is copied as a picture.'),
+  press: frame(safely(async (pv, r) => {
+    const scale = Math.min(300 / 72, Math.sqrt(16e6 / (r.w * r.h)));
+    const make = async () => {
+      const img = await picture(pv.view.doc, pv.i, scale, [r.x, r.y, r.w, r.h].map((v) => Math.round(v * scale)));
+      const c = h('canvas', { width: img.width, height: img.height });
+      c.getContext('2d').putImageData(img, 0, 0);
+      return new Promise((f) => c.toBlob(f, 'image/png'));
+    };
+    // The promise goes in as it is: WebKit only allows copying right after the click.
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': make() })]);
+    toast('Copied as a picture. Paste it where you need it.');
+  })),
+};
+
+// ---- Magnifier
+
+const glass = h('canvas', { class: 'glass', 'aria-hidden': 'true' });
+const GLASS = { w: 300, h: 190, times: 2.5 };
+let magnify = false;
+let crisp = 0;
+function peer(e) {
+  const pv = S.view && [...S.view.mounted.values()].find((p) => p.el.contains(e.target));
+  glass.hidden = !pv;
+  if (!pv) return;
+  const k = devicePixelRatio;
+  const at = pv.toPoint(e.clientX, e.clientY);
+  const [w, hh] = [GLASS.w * k, GLASS.h * k];
+  if (glass.width !== w) [glass.width, glass.height] = [w, hh];
+  const g = glass.getContext('2d');
+  const scale = pv.view.scale * GLASS.times * k;
+  const from = [at.x * scale - w / 2, at.y * scale - hh / 2];
+  g.fillStyle = '#888';
+  g.fillRect(0, 0, w, hh);
+  g.drawImage(pv.base, -from[0], -from[1], pv.page.w * scale, pv.page.h * scale);
+  const [x, y] = [e.clientX + 24, e.clientY + 24];
+  glass.style.left = `${x + GLASS.w > innerWidth ? e.clientX - 24 - GLASS.w : x}px`;
+  glass.style.top = `${y + GLASS.h > innerHeight ? e.clientY - 24 - GLASS.h : y}px`;
+  // A sharp picture follows as soon as the pointer rests.
+  clearTimeout(crisp);
+  const { ver } = pv.page;
+  crisp = setTimeout(async () => {
+    const mine = crisp;
+    const img = await picture(pv.view.doc, pv.i, scale, [...from.map(Math.round), w, hh]).catch(() => null);
+    if (img && mine === crisp && ver === pv.page.ver) g.drawImage(await createImageBitmap(img), 0, 0);
+  }, 90);
+}
+function setGlass(yes) {
+  magnify = yes;
+  clearTimeout(crisp);
+  document[yes ? 'addEventListener' : 'removeEventListener']('pointermove', peer);
+  if (yes) { glass.hidden = true; document.body.append(glass); } else glass.remove();
+  emit('view');
+}
+on('active', () => { if (magnify && !S.doc) setGlass(false); });
+
+// ---- Slow scrolling
+
+let gliding = 0;
+function glide(yes) {
+  cancelAnimationFrame(gliding);
+  gliding = 0;
+  if (yes) {
+    const { el } = S.view;
+    let y = el.scrollTop;
+    let before = performance.now();
+    const go = (now) => {
+      if (Math.abs(el.scrollTop - y) > 3) y = el.scrollTop; // The person scrolled.
+      y += ((now - before) / 1000) * prefs.get('glide', 40);
+      before = now;
+      el.scrollTop = y;
+      if (S.view?.el !== el || y > el.scrollHeight - el.clientHeight + 1) return glide(false);
+      gliding = requestAnimationFrame(go);
+    };
+    gliding = requestAnimationFrame(go);
+  }
+  emit('view');
+}
+
+// ---- Full screen
+
+let before = null;
+async function present(yes) {
+  if (yes === !!before || !(await settle())) return;
+  const v = S.view;
+  if (yes) {
+    if (S.tool !== 'select') await setTool('select');
+    before = { view: v, spread: v.spread, paged: v.paged, fit: v.fit, scale: v.scale };
+    document.body.classList.add('present');
+    v.arrange({ spread: 'one', paged: true });
+    await fullScreen(true);
+    v.applyFit('page');
+    v.el.focus();
+    toast('Click or use the arrow keys to turn the page. Esc ends it.');
+  } else {
+    const b = before;
+    before = null;
+    document.body.classList.remove('present');
+    await fullScreen(false);
+    const at = b.view.current;
+    $('toast').className = 'off';
+    b.view.arrange({ spread: b.spread, paged: b.paged });
+    if (b.fit) b.view.applyFit(b.fit); else b.view.zoomTo(b.scale);
+    b.view.goTo(at);
+  }
+}
+addEventListener('keydown', (e) => {
+  if (!before) return;
+  const by = { ArrowRight: 1, ArrowDown: 1, PageDown: 1, ' ': 1, Enter: 1, ArrowLeft: -1, ArrowUp: -1, PageUp: -1 }[e.key];
+  if (e.key === 'Escape') safely(present)(false); else if (by) before.view.turn(by); else return;
+  e.preventDefault();
+  e.stopPropagation();
+}, true);
+document.addEventListener('pointerdown', (e) => {
+  if (!before || !before.view.el.contains(e.target)) return;
+  e.preventDefault();
+  e.stopPropagation();
+  before.view.turn(e.button ? -1 : 1);
+}, true);
+document.addEventListener('contextmenu', (e) => { if (before) e.preventDefault(); });
+document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && before) safely(present)(false); });
+
+// ---- Commands and buttons
+
+export const VIEW_COMMANDS = {
+  ...Object.fromEntries(Object.entries(LAYOUTS).map(([id, [change]]) => [id, () => arrange(typeof change === 'function' ? change() : change)()])),
+  ruler: flip('ruler'), gridlines: flip('gridlines'),
+  loupe: () => setGlass(!magnify),
+  autoscroll: () => glide(!gliding),
+  present: () => present(true),
+};
+addCommands({
+  ...Object.fromEntries(Object.entries(LAYOUTS).map(([id, [, face]]) => [id, face])),
+  shade: { icon: 'shade', label: 'Paper colour', title: 'Colours the paper on screen only. The file stays as it is.', menu: choice('paper', PAPERS) },
+  theme: { icon: 'theme', label: 'Light or dark', title: 'How the window looks', off: () => false, menu: choice('theme', [['', 'Like the computer'], ['light', 'Light'], ['dark', 'Dark']]) },
+  ruler: { icon: 'ruler', label: 'Ruler', title: `Shows a ruler in ${metric ? 'centimetres' : 'inches'}`, on: () => prefs.get('ruler', false) },
+  gridlines: { icon: 'gridlines', label: 'Grid', title: `Lays a grid of ${metric ? '1 centimetre' : 'half an inch'} over the pages on screen`, on: () => prefs.get('gridlines', false) },
+  loupe: { icon: 'loupe', label: 'Magnifier', title: 'Shows what is under the pointer larger', on: () => magnify },
+  autoscroll: { icon: 'autoscroll', label: 'Auto scroll', title: 'Scrolls slowly by itself. Click again to stop.', on: () => !!gliding },
+  present: { icon: 'present', label: 'Full screen', title: 'Shows one page after the other on the whole screen' },
+});
+document.body.style.setProperty('--grid', metric ? '28.3465px' : '36px');
+look();
+
+/** The buttons for the status bar. */
+export const layoutButtons = () => Object.entries(LAYOUTS).map(([id, [, face]]) => button({ icon: face.icon, label: face.label, title: face.label, pressed: face.on(), disabled: !S.doc, onclick: () => emit('command', id) }));
