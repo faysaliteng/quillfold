@@ -1,7 +1,7 @@
 // Puts the window together: toolbar, tabs, commands, keyboard, opening, saving and closing.
 import './forms.js';
 import { addPicture } from './edit.js';
-import { call, connect, inApp, pickFiles, pickSave, quit } from './host.js';
+import { call, connect, inApp, pickFiles, pickSave, quit, setTitle } from './host.js';
 import { Doc, needsPassword, withPassword } from './doc.js';
 import { allTools } from './features.js';
 import './features/pages.js';
@@ -304,7 +304,7 @@ function refresh() {
   tabs();
   notice();
   document.body.classList.toggle('empty', !S.doc);
-  document.title = S.doc ? `${S.doc.info.name} – ${APP}` : APP;
+  setTitle(S.doc ? `${S.doc.info.name} – ${APP}` : APP);
   if (S.view) {
     S.view.el.dataset.tool = S.tool;
     S.view.el.style.setProperty('--cursor', tools[S.tool].cursor ?? '');
