@@ -109,6 +109,25 @@ fn a_digital_id_is_a_file_that_openssl_reads() {
 }
 
 #[test]
+fn a_certificate_is_read_from_both_kinds_of_file() {
+    let t = dir();
+    std::fs::write(t.join("id.p12"), rsa().to_p12("secret1").unwrap()).unwrap();
+    let make = |args: &str| { let (ok, out) = run("openssl", &args.split(' ').collect::<Vec<_>>(), &t); assert!(ok, "{out}") };
+    make("pkcs12 -in id.p12 -passin pass:secret1 -nodes -out all.pem");
+    make("x509 -in all.pem -out c.pem");
+    make("x509 -in all.pem -outform DER -out c.cer");
+    let file = |n: &str| std::fs::read(t.join(n)).unwrap();
+    let (a, b) = (read_certificate(&file("c.pem")).unwrap(), read_certificate(&file("c.cer")).unwrap());
+    assert!(a.0 == b.0 && a.0 == file("c.cer") && a.1 == rsa().person());
+    let print = run("openssl", &["x509", "-in", "c.pem", "-noout", "-fingerprint", "-sha256"], &t).1;
+    assert!(print.replace(':', " ").contains(&fingerprint(&a.0)), "{print}");
+    // A file with the key in it does not belong on a list of certificates.
+    assert!(read_certificate(&file("all.pem")).unwrap_err().to_string().contains("private key"));
+    assert!(read_certificate(b"-----BEGIN CERTIFICATE-----\nAAAA").is_err() && read_certificate(b"").is_err());
+    std::fs::remove_dir_all(t).unwrap();
+}
+
+#[test]
 fn ids_made_by_openssl_sign_and_their_chain_goes_along() {
     let t = dir();
     for (alg, n) in [("rsa:2048", "r"), ("ec", "p")] {
@@ -286,6 +305,15 @@ fn a_filled_field_is_reported_and_the_form_still_works() {
     let v = &views(&t)[0];
     assert_eq!(v.state, State::Later, "{:?}", v.facts);
     assert!(v.facts.iter().any(|f| f.contains("Form entries")));
+    // So does the form tool here, and everything that was signed is still there.
+    let mut d = open(&s);
+    let at = d.fields(0).unwrap().into_iter().find(|f| f.kind == "text" && !f.readonly).unwrap().id;
+    d.set_field(0, at, "Filled here").unwrap();
+    let u = d.to_bytes().unwrap();
+    assert!(u.starts_with(&s));
+    let v = &views(&u)[0];
+    assert_eq!(v.state, State::Later, "{:?}", v.facts);
+    assert!(pdfsig(&u).contains("Signature is Valid"));
     // A comment is more than this certification allows.
     let mut d = open(&s);
     d.add_annot(0, &NewAnnot::Note { x: 20.0, y: 20.0, text: "Hm".into(), color: [255, 200, 0] }).unwrap();

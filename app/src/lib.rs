@@ -144,7 +144,11 @@ impl Session {
                 self.docs.remove(&arg(&a, "doc")?);
                 return json(());
             }
-            _ => {}
+            _ => {
+                if let Some(v) = features::secure::alone(cmd, &a)? {
+                    return json(v);
+                }
+            }
         }
 
         let d = self.docs.get_mut(&arg(&a, "doc")?).context("This document is no longer open.")?;

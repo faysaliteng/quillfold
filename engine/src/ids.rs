@@ -165,6 +165,29 @@ impl DigitalId {
     }
 }
 
+/// Reads a certificate file, as text (PEM) or bytes (DER). Returns it in bytes, and whose it is.
+pub fn read_certificate(data: &[u8]) -> Result<(Vec<u8>, Person)> {
+    const WHY: &str = "This file is not a certificate that can be read here. It has to be a .cer, .crt or .pem file.";
+    if data.windows(11).any(|w| w == b"PRIVATE KEY") {
+        bail!("This file holds a private key. Choose the file with the certificate only.");
+    }
+    let der = match data.windows(27).position(|w| w == b"-----BEGIN CERTIFICATE-----") {
+        Some(i) => {
+            const END: &[u8] = b"-----END CERTIFICATE-----";
+            let end = data[i..].windows(END.len()).position(|w| w == END).context(WHY)?;
+            der::pem::decode_vec(&data[i..i + end + END.len()]).ok().context(WHY)?.1
+        }
+        None => data.to_vec(),
+    };
+    let c = Cert::from_der(&der).context(WHY)?;
+    Ok((der, person(&c)))
+}
+/// The digest that tells certificates apart, as other programs show it.
+pub fn fingerprint(der: &[u8]) -> String {
+    use sha2::Digest;
+    Sha256::digest(der).iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(" ")
+}
+
 fn failed(e: x509_cert::builder::Error) -> anyhow::Error {
     anyhow!("The certificate could not be made ({e}).")
 }

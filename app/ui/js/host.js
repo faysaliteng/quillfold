@@ -17,6 +17,9 @@ const KINDS = {
   pdf: { name: 'PDF', extensions: ['pdf'] },
   picture: { name: 'Pictures', extensions: ['png', 'jpg', 'jpeg'] },
   png: { name: 'PNG picture', extensions: ['png'] },
+  id: { name: 'Digital ID', extensions: ['p12', 'pfx'] },
+  newid: { name: 'Digital ID', extensions: ['p12'] },
+  certificate: { name: 'Certificate', extensions: ['cer', 'crt', 'pem', 'der'] },
   text: { name: 'Text', extensions: ['txt'] },
 };
 

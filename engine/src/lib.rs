@@ -14,7 +14,9 @@ mod ids;
 mod lock;
 mod objects;
 mod pages;
+mod private;
 mod redact;
+mod safety;
 mod sign;
 mod surgery;
 mod text;
@@ -24,9 +26,11 @@ pub use annots::*;
 pub use check::*;
 pub use fonts::FontStore;
 pub use forms::*;
-pub use ids::{DigitalId, NewId, Person};
+pub use ids::{fingerprint, read_certificate, DigitalId, NewId, Person};
 pub use lock::{Protection, Rights};
 pub use objects::*;
+pub use private::*;
+pub use safety::*;
 pub use sign::*;
 pub use text::*;
 
@@ -146,7 +150,7 @@ impl Engine {
         let file = raw.data.clone();
         let (mut lock, mut rights) = (None, u32::MAX);
         if unsafe { self.p.FPDF_GetSecurityHandlerRevision(raw.doc) } >= 0 {
-            // 0xFFFFFFFF for the owner's password.
+            // The bits of all rights are set for the owner's password.
             rights = unsafe { self.p.FPDF_GetDocPermissions(raw.doc) } as u32;
             let password = password.unwrap_or_default();
             // The owner's password also opens files that everybody can open.

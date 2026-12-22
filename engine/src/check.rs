@@ -282,7 +282,7 @@ fn range(bytes: &[u8], d: &Document, sig: &Dictionary) -> Result<(usize, usize, 
     let hex = hole.strip_prefix(b"<").and_then(|h| h.strip_suffix(b">")).filter(|h| h.iter().all(u8::is_ascii_hexdigit));
     let read: Option<Vec<u8>> = hex.map(|h| h.chunks(2).map(|c| c.iter().fold(0, |v, &d| v << 4 | (d as char).to_digit(16).unwrap_or(0) as u8) << (4 * (2 - c.len()))).collect());
     if read.is_none_or(|r| r != held) {
-        return Err(bad("Parts of the file besides the signature itself are left out of what was signed."));
+        return Err(bad("What was signed is no longer in the file as it was. Either the document was changed and saved anew after signing, or somebody tampered with the signature."));
     }
     let tail = &bytes[b..stop];
     let last = tail.iter().rposition(|c| !c.is_ascii_whitespace()).map_or(0, |i| i + 1);

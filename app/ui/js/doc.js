@@ -51,7 +51,7 @@ export class Doc {
   }
   async #run(cmd, args, change) {
     if (this.info.signed && !this.warned) {
-      const r = await dialog({ title: 'This PDF is digitally signed', body: 'Any change makes its signature invalid. The original file stays as it is until you save.', actions: [{ text: 'Cancel', value: '' }, { text: 'Change It Anyway', value: 'ok', primary: true }] });
+      const r = await dialog({ title: 'This PDF is digitally signed', body: 'Comments and form entries are added behind the signed part, which the signer may have allowed or not. Any other change makes the signature invalid. The original file stays as it is until you save.', actions: [{ text: 'Cancel', value: '' }, { text: 'Change It Anyway', value: 'ok', primary: true }] });
       if (!r) throw CANCELLED;
       this.warned = true;
     }
@@ -81,6 +81,19 @@ export class Doc {
     this.info = info;
     emit('changed', this);
     return info;
+  }
+  /** Signs or stamps, and saves. This is the signed file afterwards, with nothing to undo. */
+  seal(cmd, args) {
+    const job = this.last.then(async () => {
+      const info = await call(cmd, { doc: this.id, ...args });
+      this.touched.clear();
+      this.warned = false;
+      this.#apply(info, null);
+      emit('saved-as', info.path);
+      return this.#set(info);
+    });
+    this.last = job.catch(() => {});
+    return job;
   }
   async save(path) {
     await this.last;

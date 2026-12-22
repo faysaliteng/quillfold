@@ -131,8 +131,12 @@ impl Lock {
 const NOT_OWNER: &str = "Only the owner's password allows changing the protection of this file. Open it with that password first.";
 
 impl Doc {
+    /// Whoever may do everything may also change the protection.
+    fn owner(&self) -> bool {
+        Rights::of(self.rights) == Rights::of(u32::MAX)
+    }
     fn owns(&self) -> Result<()> {
-        if self.rights != u32::MAX {
+        if !self.owner() {
             bail!(if self.rights & MODIFY == 0 { RESTRICTED } else { NOT_OWNER });
         }
         Ok(())
@@ -155,7 +159,7 @@ impl Doc {
     }
     pub fn protection(&self) -> Protection {
         let Some(l) = &self.lock else { return Protection { method: String::new(), password: false, rights: Rights::of(u32::MAX), owner: true } };
-        Protection { method: l.method(), password: l.asks, rights: Rights::of(l.bits()), owner: self.rights == u32::MAX }
+        Protection { method: l.method(), password: l.asks, rights: Rights::of(l.bits()), owner: self.owner() }
     }
     /// Limits what readers may do who do not know the owner's password. With `open`, they also need that one to open the file.
     pub fn protect(&mut self, open: Option<&str>, owner: &str, rights: Rights) -> Result<()> {

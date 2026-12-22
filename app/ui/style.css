@@ -256,3 +256,34 @@ dialog.gallery-box { width: min(860px, 94vw); }
 .complaint { color: var(--danger) !important; margin-top: 8px !important; }
 progress { width: 100%; accent-color: var(--accent); }
 .fields input:is([type=checkbox], [type=range]) { accent-color: var(--accent); }
+
+/* Signatures, digital IDs, private data and the safety check */
+:root { --good: light-dark(#2c6e2f, #8fd18c); --warn: light-dark(#8a5a00, #f0bd62); }
+.report { max-height: min(60vh, 560px); overflow: auto; margin: 0 -10px 10px -4px; padding: 0 10px 0 4px; user-select: text; -webkit-user-select: text; }
+/* Always shows that there is more below, also where scroll bars hide by themselves. */
+.report::-webkit-scrollbar, .choices::-webkit-scrollbar { width: 6px; }
+.report::-webkit-scrollbar-thumb, .choices::-webkit-scrollbar-thumb { border-radius: 3px; background: var(--soft); }
+.report h3 { display: flex; align-items: center; gap: 7px; margin: 14px 0 4px; font-size: 12px; color: var(--soft); }
+.report h3:first-child { margin-top: 2px; }
+.report article { padding: 10px 12px; margin-bottom: 8px; border: 1px solid var(--line); border-radius: 8px; border-left: 4px solid var(--soft); background: var(--raised); }
+.report article.good { border-left-color: var(--good); }
+.report article.warn { border-left-color: var(--warn); }
+.report article.bad { border-left-color: var(--danger); }
+.report article h4 { margin: 0; font-size: 14px; font-weight: 600; }
+.report article ul { margin: 6px 0 8px; padding-left: 17px; }
+.report article .row { flex-wrap: wrap; }
+.report .row button { border-color: var(--line); }
+.verdict { font-weight: 600; }
+.good .verdict { color: var(--good); }
+.warn .verdict { color: var(--warn); }
+.bad .verdict { color: var(--danger); }
+.find-row { display: grid; grid-template-columns: auto 1fr auto; gap: 1px 9px; padding: 6px 4px; border-bottom: 1px solid var(--line); }
+.find-row > input, .report h3 input { align-self: start; min-height: 0; margin: 3px 0 0; accent-color: var(--accent); }
+.find-row > div { min-width: 0; overflow-wrap: anywhere; }
+.find-row mark { padding: 0 2px; border-radius: 2px; color: inherit; background: light-dark(#ffe08a, #6b5314); }
+.find-row pre { max-height: 180px; overflow: auto; margin: 4px 0 2px; padding: 7px 9px; border-radius: 6px; background: var(--chrome-2); font: 12px/1.45 ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.find-row small { white-space: nowrap; }
+.choices { display: grid; gap: 4px; max-height: 40vh; overflow: auto; margin-bottom: 10px; }
+.choices > button { justify-content: flex-start; padding: 8px 10px; border-color: var(--line); background: var(--raised); text-align: left; white-space: normal; }
+.choices span { display: grid; min-width: 0; overflow-wrap: anywhere; }
+.fingerprint { font: 11px/1.5 ui-monospace, Menlo, Consolas, monospace; color: var(--soft); overflow-wrap: anywhere; }

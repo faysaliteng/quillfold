@@ -33,6 +33,7 @@ function show(info) {
 function remember(path) {
   prefs.set('recent', [path, ...prefs.get('recent', []).filter((p) => p !== path)].slice(0, RECENT));
 }
+on('saved-as', remember);
 async function openPaths(paths) {
   let last;
   for (const path of paths) {

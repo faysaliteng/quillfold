@@ -36,7 +36,10 @@ impl Doc {
         let d = self;
         let geo = d.geo(page)?;
         let before = d.render(page, 1.0, None)?;
-        let boxes: Vec<Area> = areas.iter().map(|a| geo.page_rect(*a)).collect();
+        // Whoever takes away a whole page also means what is cropped out of sight.
+        let all = |a: &Rect| a.x <= 0.5 && a.y <= 0.5 && a.x + a.w >= before.0 as f32 - 1.0 && a.y + a.h >= before.1 as f32 - 1.0;
+        let wide = Rect { x: -20_000.0, y: -20_000.0, w: 40_000.0, h: 40_000.0 };
+        let boxes: Vec<Area> = areas.iter().map(|a| geo.page_rect(if all(a) { wide } else { *a })).collect();
         let e = Engine { p: d.p, fonts: d.fonts.clone() };
         let widths = RefCell::new(HashMap::new());
         let standard = |font: &str, code: u8| *widths.borrow_mut().entry((font.to_owned(), code)).or_insert_with(|| e.standard_width(font, code));
