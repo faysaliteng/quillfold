@@ -13,6 +13,7 @@ mod pages;
 mod redact;
 mod surgery;
 mod text;
+mod webfont;
 
 pub use annots::*;
 pub use fonts::FontStore;

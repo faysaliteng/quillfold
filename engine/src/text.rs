@@ -8,6 +8,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
+#[path = "rich.rs"]
+mod rich;
+pub use rich::*;
+
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Ch {
     u: char,
@@ -49,6 +53,8 @@ pub(crate) struct Obj {
     mates: Vec<FPDF_PAGEOBJECT>,
     chars: Vec<Ch>,
     rect: (f32, f32, f32, f32),
+    /// What the window noted about the paragraph when it wrote this, and whether this is only its bullet or number.
+    note: Option<Note>,
 }
 
 impl Obj {
@@ -63,6 +69,13 @@ impl Obj {
         let l = self.xscale().max(1e-6);
         (self.m[0] / l, self.m[1] / l)
     }
+    /// How wide the letters are drawn, compared to their height.
+    fn wide(&self) -> f32 {
+        self.xscale() / self.m[2].hypot(self.m[3]).max(1e-6)
+    }
+    fn is_mark(&self) -> bool {
+        self.note.as_ref().is_some_and(|n| n.mark)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -73,6 +86,9 @@ struct Line {
     right: f32,
     base: f32,
     size: f32,
+    note: Option<Note>,
+    /// The objects of the bullet or number in front of it.
+    marks: Vec<usize>,
 }
 
 #[derive(Clone, Debug)]
@@ -147,6 +163,30 @@ struct Style {
     rise: f32,
     /// Uses the font of `obj` if none.
     face: Option<ID>,
+    /// Width of the letters compared to their height.
+    wide: f32,
+    /// What was chosen to be added after every letter, and to spaces.
+    track: Option<f32>,
+    space: Option<f32>,
+    /// The same as measured on the page, for letters that get new neighbours.
+    loose: (f32, f32),
+    under: Option<Rule>,
+    strike: Option<Rule>,
+}
+
+/// A line under or through letters: its middle above the baseline and its height in parts of the font size.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct Rule {
+    pub off: f32,
+    pub thick: f32,
+    pub color: [u32; 4],
+}
+
+impl Style {
+    /// As the object draws it.
+    fn of(at: usize, o: &Obj) -> Style {
+        Style { obj: at, size: o.eff(), color: o.color, look: o.look.clone(), rise: 0.0, face: None, wide: o.wide(), track: None, space: None, loose: (0.0, 0.0), under: None, strike: None }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -163,13 +203,19 @@ fn median(mut v: Vec<f32>) -> f32 {
 }
 
 fn dummy_obj(look: Look, size: f32, color: [u32; 4], m: [f32; 4]) -> Obj {
-    Obj { h: std::ptr::null_mut(), font: std::ptr::null_mut(), size, m, color, mode: 0, look, type3: false, mates: vec![], chars: vec![], rect: (0.0, 0.0, 0.0, 0.0) }
+    Obj { h: std::ptr::null_mut(), font: std::ptr::null_mut(), size, m, color, mode: 0, look, type3: false, mates: vec![], chars: vec![], rect: (0.0, 0.0, 0.0, 0.0), note: None }
 }
 
 /// The box of what a character draws, relative to its origin.
 unsafe fn ink(p: P, tp: FPDF_TEXTPAGE, k: i32, x: f32, y: f32, size: f32) -> Ink {
     let (mut l, mut r, mut b, mut t) = (0.0, 0.0, 0.0, 0.0);
     (p.FPDFText_GetCharBox(tp, k, &mut l, &mut r, &mut b, &mut t) != 0 && size > 0.0).then(|| [l as f32 - x, b as f32 - y, r as f32 - x, t as f32 - y].map(|v| v / size))
+}
+
+/// Width of a letter for font size 1.
+fn glyph_width(p: P, font: FPDF_FONT, u: char) -> Option<f32> {
+    let mut w = 0.0;
+    (unsafe { p.FPDFFont_GetGlyphWidth(font, u as u32, 1.0, &mut w) } != 0 && w > 0.0).then_some(w)
 }
 
 pub(crate) fn font_look(p: P, font: FPDF_FONT) -> Look {
@@ -259,7 +305,7 @@ impl Doc {
                                 (font_look(p, font), ok == 0 || n == 0)
                             })
                             .clone();
-                        objs.push(Obj { h, font, size, m: [m.a, m.b, m.c, m.d], color: c, mode: p.FPDFTextObj_GetTextRenderMode(h), look, type3, mates: vec![], chars: vec![], rect: (f32::MAX, f32::MAX, f32::MIN, f32::MIN) });
+                        objs.push(Obj { h, font, size, m: [m.a, m.b, m.c, m.d], color: c, mode: p.FPDFTextObj_GetTextRenderMode(h), look, type3, mates: vec![], chars: vec![], rect: (f32::MAX, f32::MAX, f32::MIN, f32::MIN), note: Note::of(p, h) });
                         index.insert(h as usize, objs.len() - 1);
                         objs.len() - 1
                     }
@@ -274,7 +320,7 @@ impl Doc {
                 // All characters of one glyph can report the whole glyph as their box. Count it once.
                 let again = last == (o, r.left, r.bottom, x, y);
                 last = (o, r.left, r.bottom, x, y);
-                let adv = if again { 0.0 } else if dx.abs() > 0.99 { r.right - r.left } else if dy.abs() > 0.99 { r.top - r.bottom } else { ob.eff() * 0.5 };
+                let adv = if again { 0.0 } else if dx.abs() > 0.99 { r.right - r.left } else if dy.abs() > 0.99 { r.top - r.bottom } else { glyph_width(p, ob.font, u).unwrap_or(0.5) * ob.size * ob.xscale() };
                 ob.chars.push(Ch { u, s: x * dx + y * dy, t: -x * dy + y * dx, adv, obj: o, gap: false, seq: k, apart, ink: if dy == 0.0 && dx > 0.0 { ink(p, tp, k, x, y, ob.eff()) } else { None } });
                 apart = false;
                 ob.rect = (ob.rect.0.min(r.left), ob.rect.1.min(r.bottom), ob.rect.2.max(r.right), ob.rect.3.max(r.top));
@@ -479,7 +525,7 @@ impl Doc {
             let obj = dummy_obj(look.clone(), size, [c[0] as u32, c[1] as u32, c[2] as u32, 255], [dir.0, dir.1, -dir.1, dir.0]);
             let (s0, t0) = (o.0 * dir.0 + o.1 * dir.1, -o.0 * dir.1 + o.1 * dir.0);
             let mut w = Setter::new(d, vec![obj.clone()], dir);
-            let style = Style { obj: 0, size, color: obj.color, look: look.clone(), rise: 0.0, face: Some(d.fonts.pick(&look)?) };
+            let style = Style { obj: 0, size, color: obj.color, look: look.clone(), rise: 0.0, face: Some(d.fonts.pick(&look)?), ..Style::of(0, &obj) };
             let mut base = t0 - size;
             for para in text.split('\n') {
                 let chars: Vec<NewCh> = para.chars().map(|u| NewCh { u, old: None, style: style.clone() }).collect();
@@ -602,17 +648,21 @@ impl Doc {
             return Ok(area);
         }
         self.exchange(page, &t, &gone, made)?;
-        // Read the page again: every letter has to be there, and none more.
         let mut want = t.count();
         b.text().chars().for_each(|c| *want.entry(c).or_default() -= 1);
         text.chars().for_each(|c| *want.entry(c).or_default() += 1);
+        self.expect(page, want)?;
+        Ok(area)
+    }
+    /// Reads the page again: every letter has to be there, and none more.
+    fn expect(&mut self, page: usize, mut want: HashMap<char, i32>) -> Result<()> {
         for (c, n) in self.page_text(page)?.count() {
             *want.entry(c).or_default() -= n;
         }
         if let Some((c, _)) = want.iter().find(|(c, n)| **n != 0 && !c.is_whitespace()) {
             bail!("The character \u{201c}{c}\u{201d} would not come out right in this document, so nothing was changed.");
         }
-        Ok(area)
+        Ok(())
     }
 
     /// Matches the new text to the old, so that every kept character keeps its look.
@@ -639,7 +689,7 @@ impl Doc {
             let c = l.chars[k];
             let o = &objs[c.obj];
             let r = c.t - l.base;
-            Style { obj: c.obj, size: o.eff(), color: o.color, look: o.look.clone(), rise: if r.abs() > 0.02 * l.size { r } else { 0.0 }, face: None }
+            Style { rise: if r.abs() > 0.02 * l.size { r } else { 0.0 }, ..Style::of(c.obj, o) }
         };
         let solid = |f: &Option<(usize, usize)>| f.filter(|&(i, k)| k != usize::MAX && !b.lines[i].chars[k].gap);
         let first = from.iter().find_map(solid).unwrap_or_else(|| (0, b.lines[0].chars.iter().position(|c| !c.gap).unwrap_or(0)));
@@ -699,7 +749,8 @@ impl Span {
 
 /// Groups text objects into lines, and lines into paragraphs.
 fn group(objs: &[Obj]) -> Vec<Block> {
-    let mut used: Vec<usize> = (0..objs.len()).filter(|&o| !objs[o].chars.is_empty() && objs[o].eff() > 0.1).collect();
+    let mut used: Vec<usize> = (0..objs.len()).filter(|&o| !objs[o].chars.is_empty() && objs[o].eff() > 0.1 && !objs[o].is_mark()).collect();
+    let boxed = |o: usize| objs[o].note.as_ref().map(|n| n.id);
     let key = |o: usize| {
         let d = objs[o].dir();
         (d.1.atan2(d.0).to_degrees().round() as i32).rem_euclid(360)
@@ -735,7 +786,8 @@ fn group(objs: &[Obj]) -> Vec<Block> {
         };
         for o in os {
             let blank = objs[o].chars.iter().all(|c| c.u == ' ');
-            if !cur.is_empty() && start(o) - right > 1.1 * objs[o].eff().max(objs[cur[0]].eff()) {
+            let apart = cur.last().is_some_and(|&c| boxed(c) != boxed(o) || boxed(o).is_none() && start(o) - right > 1.1 * objs[o].eff().max(objs[cur[0]].eff()));
+            if apart {
                 flush(&mut cur);
                 right = f32::MIN;
             }
@@ -749,6 +801,10 @@ fn group(objs: &[Obj]) -> Vec<Block> {
     let mut open: Vec<(i32, bool, Vec<Line>)> = vec![];
     for (k, hidden, l) in lines {
         let fits = |ls: &Vec<Line>| {
+            // What was written as one box stays one, however it is spaced.
+            if ls[0].box_id().is_some() || l.box_id().is_some() {
+                return ls[0].box_id() == l.box_id();
+            }
             let p = &ls[ls.len() - 1];
             let gap = p.base - l.base;
             let same = ls.len() < 2 || (gap - (ls[ls.len() - 2].base - p.base)).abs() < 0.15 * l.size;
@@ -761,6 +817,13 @@ fn group(objs: &[Obj]) -> Vec<Block> {
         match open.iter_mut().filter(|b| b.0 == k && b.1 == hidden && fits(&b.2)).min_by(|a, b| (a.2[0].left - l.left).abs().total_cmp(&(b.2[0].left - l.left).abs())) {
             Some(b) => b.2.push(l),
             None => open.push((k, hidden, vec![l])),
+        }
+    }
+    // A bullet belongs to the first line of its own paragraph.
+    for (o, ob) in objs.iter().enumerate().filter(|(_, o)| o.is_mark() && !o.chars.is_empty()) {
+        let lines = open.iter_mut().flat_map(|b| &mut b.2).filter(|l| l.note.as_ref().is_some_and(|n| Some(&n.text) == ob.note.as_ref().map(|n| &n.text)));
+        if let Some(l) = lines.min_by(|a, b| (a.base - ob.chars[0].t).abs().total_cmp(&(b.base - ob.chars[0].t).abs())) {
+            l.marks.push(o);
         }
     }
     open.into_iter().map(|(_, _, lines)| Block { dir: objs[lines[0].objs[0]].dir(), lines }).collect()
@@ -789,10 +852,14 @@ impl Line {
             chars.push(c);
         }
         let (left, right) = (chars.first()?.s, chars.iter().map(|c| c.s + c.adv).fold(f32::MIN, f32::max));
-        Some(Line { objs: os, chars, left, right, base, size })
+        let note = os.iter().find_map(|&o| objs[o].note.clone());
+        Some(Line { objs: os, chars, left, right, base, size, note, marks: vec![] })
     }
     fn text(&self) -> String {
         self.chars.iter().map(|c| c.u).collect()
+    }
+    fn box_id(&self) -> Option<u32> {
+        self.note.as_ref().map(|n| n.id)
     }
     fn look_bold(&self, objs: &[Obj]) -> bool {
         let n = self.chars.iter().filter(|c| objs[c.obj].look.bold).count();
@@ -970,6 +1037,7 @@ struct Run {
     /// Code or character, its text, and its place along the line.
     items: Vec<(Code, char, f32)>,
     base: f32,
+    note: Option<Note>,
 }
 
 /// Measures characters and builds text objects.
@@ -987,6 +1055,16 @@ struct Setter {
     /// Exact distance from each old character to the next, by line and index.
     gaps: HashMap<(usize, usize), f32>,
     runs: Vec<Run>,
+    /// Lines under and through text: from, to, baseline, look, font size.
+    rules: Vec<(f32, f32, f32, Rule, f32)>,
+    /// Width of a space in fonts that have none.
+    blank: HashMap<usize, f32>,
+    /// All spaces of the line get the same width.
+    even: bool,
+    /// What to note about the text that is placed next.
+    note: Option<Note>,
+    /// A last change to everything: turning and moving on the page.
+    after: Option<crate::surgery::Mat>,
 }
 
 enum Unit {
@@ -996,7 +1074,7 @@ enum Unit {
 
 impl Setter {
     fn new(d: &Doc, objs: Vec<Obj>, dir: (f32, f32)) -> Self {
-        Setter { p: d.p, doc: d.raw.doc, fonts: d.fonts.clone(), objs, dir, known: HashMap::new(), codes: HashMap::new(), subsets: HashMap::new(), shaped: HashMap::new(), gaps: HashMap::new(), runs: vec![] }
+        Setter { p: d.p, doc: d.raw.doc, fonts: d.fonts.clone(), objs, dir, known: HashMap::new(), codes: HashMap::new(), subsets: HashMap::new(), shaped: HashMap::new(), gaps: HashMap::new(), runs: vec![], rules: vec![], blank: HashMap::new(), even: false, note: None, after: None }
     }
 
     /// Finds out which characters the document's own fonts can draw, and how wide those are.
@@ -1173,11 +1251,12 @@ impl Setter {
             let Some(face) = c.style.face else {
                 let o = &self.objs[c.style.obj];
                 let k = c.style.size / (o.size * o.m[2].hypot(o.m[3]));
-                let plain = self.known.get(&(o.font as usize, c.u)).map_or(0.25 * c.style.size, |w| w * o.size * o.xscale() * k);
+                let plain = self.known.get(&(o.font as usize, c.u)).or_else(|| self.blank.get(&(o.font as usize))).map_or(0.25, |w| *w) * c.style.size * c.style.wide;
+                let k = if (c.style.wide / o.wide().max(1e-6) - 1.0).abs() < 1e-3 { k } else { 0.0 };
                 // Neighbours that stay neighbours keep their exact distance, and so their kerning.
                 let adv = match (c.old, part.get(i + 1).and_then(|n| n.old)) {
-                    (Some((l, a)), Some((m, b))) if l == m && a != usize::MAX && b == a + 1 && (k - 1.0).abs() < 1e-3 => self.gaps.get(&(l, a)).copied().unwrap_or(plain),
-                    _ => plain,
+                    (Some((l, a)), Some((m, b))) if l == m && a != usize::MAX && b == a + 1 && k > 0.0 && c.style.track.is_none() && !(c.u == ' ' && (self.even || c.style.space.is_some())) => self.gaps.get(&(l, a)).map_or(plain, |g| g * k),
+                    _ => plain + self.extra(c),
                 };
                 out.push(Unit::Own(i, adv));
                 i += 1;
@@ -1196,10 +1275,25 @@ impl Setter {
                     g
                 }
             };
+            let g = g.into_iter().map(|g| self.spaced(g, c)).collect();
             out.push(Unit::Sys(i..j, g));
             i = j;
         }
         Ok(out)
+    }
+
+    /// The room after a letter beyond its own width.
+    fn extra(&self, c: &NewCh) -> f32 {
+        let st = &c.style;
+        st.track.unwrap_or(st.loose.0) + if c.u == ' ' && !self.even { st.space.unwrap_or(st.loose.1) } else { 0.0 }
+    }
+    /// Widens a glyph of a system font as its style asks. Letters that join must not be pulled apart.
+    fn spaced(&self, mut g: Glyph, c: &NewCh) -> Glyph {
+        let st = &c.style;
+        let joined = g.text.chars().next().is_none_or(|c| (0x590..0x1D00).contains(&(c as u32)));
+        g.adv = g.adv * st.wide + if joined { 0.0 } else { self.extra(c) / st.size };
+        g.dx *= st.wide;
+        g
     }
 
     fn width(&mut self, part: &[NewCh]) -> Result<f32> {
@@ -1255,6 +1349,7 @@ impl Setter {
         };
         let mut at = s;
         for u in self.units(part)? {
+            let (from, first) = (at, match &u { Unit::Own(i, _) => *i, Unit::Sys(r, _) => r.start });
             match u {
                 Unit::Own(i, adv) => {
                     let c = &part[i];
@@ -1273,6 +1368,13 @@ impl Setter {
                     }
                 }
             }
+            let st = &part[first].style;
+            for rule in [st.under, st.strike].into_iter().flatten() {
+                match self.rules.iter_mut().rev().take(2).find(|r| r.3 == rule && r.4 == st.size && (r.1 - from).abs() < 0.01 && r.2 == base + st.rise) {
+                    Some(r) => r.1 = at,
+                    None => self.rules.push((from, at, base + st.rise, rule, st.size)),
+                }
+            }
         }
         Ok(())
     }
@@ -1280,7 +1382,7 @@ impl Setter {
     fn push(&mut self, style: &Style, base: f32, item: (Code, char, f32)) {
         let font = |s: &Style, o: &[Obj]| s.face.is_none().then(|| o[s.obj].font as usize);
         if let Some(r) = self.runs.last_mut() {
-            let same = r.style.face == style.face && r.style.size == style.size && r.style.color == style.color && font(&r.style, &self.objs) == font(style, &self.objs) && self.objs[r.style.obj].mode == self.objs[style.obj].mode && self.objs[r.style.obj].m == self.objs[style.obj].m;
+            let same = r.style.face == style.face && r.style.size == style.size && r.style.color == style.color && r.style.wide == style.wide && r.note == self.note && font(&r.style, &self.objs) == font(style, &self.objs) && self.objs[r.style.obj].mode == self.objs[style.obj].mode && self.objs[r.style.obj].m == self.objs[style.obj].m;
             let last = r.items.last().map_or(0.0, |i| i.2);
             let kind = matches!(r.items[0].0, Code::Number(_)) == matches!(item.0, Code::Number(_));
             if same && kind && (r.base - base).abs() < 1e-3 && item.2 >= last && item.2 - last < 6.0 * style.size {
@@ -1288,7 +1390,7 @@ impl Setter {
                 return;
             }
         }
-        self.runs.push(Run { style: style.clone(), items: vec![item], base });
+        self.runs.push(Run { style: style.clone(), items: vec![item], base, note: self.note.clone() });
     }
 
     fn finish(mut self) -> Result<Vec<FPDF_PAGEOBJECT>> {
@@ -1303,10 +1405,11 @@ impl Setter {
             }
             let o = &self.objs[r.style.obj];
             let (font, size, m) = match r.style.face {
-                Some(f) => (fonts[&f], r.style.size, [self.dir.0, self.dir.1, -self.dir.1, self.dir.0]),
+                Some(f) => (fonts[&f], r.style.size, [self.dir.0 * r.style.wide, self.dir.1 * r.style.wide, -self.dir.1, self.dir.0]),
                 None => {
                     let k = r.style.size / o.eff();
-                    (o.font, o.size, o.m.map(|v| v * k))
+                    let w = k * r.style.wide / o.wide().max(1e-6);
+                    (o.font, o.size, [o.m[0] * w, o.m[1] * w, o.m[2] * k, o.m[3] * k])
                 }
             };
             unsafe {
@@ -1336,14 +1439,19 @@ impl Setter {
                     self.p.FPDFPageObj_SetStrokeColor(t, c[0], c[1], c[2], c[3]);
                 }
                 let (s, b) = (r.items[0].2, r.base);
-                let fm = FS_MATRIX { a: m[0], b: m[1], c: m[2], d: m[3], e: s * self.dir.0 - b * self.dir.1, f: s * self.dir.1 + b * self.dir.0 };
-                self.p.FPDFPageObj_SetMatrix(t, &fm);
+                let full = [m[0], m[1], m[2], m[3], s * self.dir.0 - b * self.dir.1, s * self.dir.1 + b * self.dir.0];
+                let [a, b, c, d, e, f] = self.after.map_or(full, |x| crate::surgery::mul(full, x));
+                self.p.FPDFPageObj_SetMatrix(t, &FS_MATRIX { a, b, c, d, e, f });
+                if let Some(n) = &r.note {
+                    n.write(self.p, self.doc, t);
+                }
                 out.push(t);
             }
         }
         for (_, f) in fonts {
             unsafe { self.p.FPDFFont_Close(f) };
         }
+        out.extend(self.rules.iter().map(|r| self.rule(r)));
         Ok(out)
     }
 }
@@ -1388,7 +1496,7 @@ impl Doc {
             let ob = t.objs[o].clone();
             let left: Vec<Ch> = ob.chars.iter().filter(|c| rest && !ob.covered(c, r)).copied().collect();
             let mut w = Setter::new(self, t.objs.clone(), ob.dir());
-            let style = Style { obj: o, size: ob.eff(), color: ob.color, look: ob.look.clone(), rise: 0.0, face: None };
+            let style = Style::of(o, &ob);
             let new: Vec<NewCh> = left.iter().map(|c| NewCh { u: c.u, old: None, style: style.clone() }).collect();
             w.learn(self, &new)?;
             let new = w.resolve(self, new)?;
