@@ -142,7 +142,10 @@ class Thumbs {
       const box = this.el.getBoundingClientRect();
       if (m.clientY < box.top + 40) this.el.scrollTop -= 14;
       if (m.clientY > box.bottom - 40) this.el.scrollTop += 14;
-      const over = document.elementFromPoint(m.clientX, m.clientY)?.closest('.arrange .thumb');
+      const under = document.elementFromPoint(m.clientX, m.clientY);
+      // Outside the grid there is no place to put them. In a space between two pages the last place counts.
+      if (!under?.closest('.arrange')) return mark(null);
+      const over = under.closest('.thumb');
       if (!over) return;
       const r = over.getBoundingClientRect();
       mark([...this.el.children].indexOf(over) + (m.clientX > r.left + r.width / 2 ? 1 : 0));
@@ -155,7 +158,10 @@ class Thumbs {
       const to = gap;
       mark(null);
       // The click that ends a drag must not change the choice.
-      this.el.addEventListener('click', (c) => c.stopPropagation(), { capture: true, once: true });
+      const ignore = (c) => c.stopPropagation();
+      this.el.addEventListener('click', ignore, { capture: true, once: true });
+      // A drag that ends outside has no such click, and the next real one must count.
+      setTimeout(() => this.el.removeEventListener('click', ignore, { capture: true }));
       const at = this.indexes();
       if (to != null) movePages(at, to - at.filter((i) => i < to).length);
     };
