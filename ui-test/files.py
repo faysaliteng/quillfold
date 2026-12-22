@@ -103,6 +103,29 @@ def takes(o, p):
 case("what takes the space", [["press", "space"], ["dialog", "What takes the space"], ["read"], ["shut"]], takes, file="photo.pdf")
 case("smaller lossless", Z("lossless"), lambda o, p: must(os.path.getsize(p) < os.path.getsize(A0) and not any(ImageChops.difference(a, b).getbbox() for a, b in zip(shots(A0), shots(p)))), file="all.pdf")
 for level, dots, share in [("print", 220, .6), ("screen", 150, .4), ("email", 100, .25)]: case(f"smaller {level}", Z(level), small(dots, share), file="photo.pdf")
+def whole_font(path):
+    """A page with a font that lies in the file as a whole, as some programs write it."""
+    src = next(f for f in ["/System/Library/Fonts/Supplemental/Arial.ttf", "C:/Windows/Fonts/arial.ttf"] if Path(f).exists())
+    w = pypdf.PdfWriter(); p = w.add_blank_page(612, 792)
+    f = DecodedStreamObject(); f.set_data(Path(src).read_bytes()); f = w._add_object(f.flate_encode())
+    nums = lambda *v: ArrayObject([NumberObject(x) for x in v])
+    about = w._add_object(DictionaryObject({N("/Type"): N("/FontDescriptor"), N("/FontName"): N("/ArialMT"), N("/Flags"): NumberObject(32), N("/FontFile2"): f, N("/Ascent"): NumberObject(905), N("/Descent"): NumberObject(-212), N("/CapHeight"): NumberObject(716), N("/ItalicAngle"): NumberObject(0), N("/StemV"): NumberObject(80), N("/FontBBox"): nums(-665, -325, 2000, 1006)}))
+    from reportlab.pdfbase.pdfmetrics import stringWidth, registerFont
+    from reportlab.pdfbase.ttfonts import TTFont
+    registerFont(TTFont("Whole", src)); widths = nums(*[round(stringWidth(chr(c), "Whole", 1000)) for c in range(32, 127)])
+    font = w._add_object(DictionaryObject({N("/Type"): N("/Font"), N("/Subtype"): N("/TrueType"), N("/BaseFont"): N("/ArialMT"), N("/Encoding"): N("/WinAnsiEncoding"), N("/FirstChar"): NumberObject(32), N("/LastChar"): NumberObject(126), N("/Widths"): widths, N("/FontDescriptor"): about}))
+    p[N("/Resources")] = DictionaryObject({N("/Font"): DictionaryObject({N("/F1"): font})})
+    s = DecodedStreamObject(); s.set_data(b"BT /F1 24 Tf 72 700 Td (Garden tea at noon) Tj 0 -40 Td (Bring a chair) Tj ET"); p[N("/Contents")] = w._add_object(s); w.write(path)
+whole_font(OUT / "whole.pdf"); W0 = str(OUT / "whole.pdf")
+def thinner(o, p):
+    a, b = os.path.getsize(W0), os.path.getsize(p); assert b < a / 5, (a, b)
+    assert not any(ImageChops.difference(x, y).getbbox() for x, y in zip(shots(W0), shots(p))), "looks different"
+    assert raw(p, 0).split() == raw(W0, 0).split() and "+ArialMT" in run("pdffonts", p), run("pdffonts", p)
+    return f"{a} to {b}"
+def fonts(end): return Z("lossless", end)[:2] + [["set", {"level": "lossless", "fonts": True}]] + Z("lossless", end)[3:]
+case("smaller fonts", fonts("Keep"), lambda o, p: (thinner(o, p), must("1 font without unused letters" in " ".join(o["read"][0].split()), o["read"]))[0], file="whole.pdf")
+case("smaller fonts undone", fonts("Undo"), lambda o, p: same(W0, p, "undone") if o["changed"] else None, file="whole.pdf")
+case("smaller fonts only when asked", Z("lossless")[:4] + [["until", "as small as it gets|Keep"], ["read"], ["shut"], ["done"]], lambda o, p: must("+Arial" not in run("pdffonts", p)), file="whole.pdf")
 case("smaller undone", Z("email", "Undo"), lambda o, p: same(P0, p, "undone") if o["changed"] else None, file="photo.pdf")
 def tight(want): return [["press", "smaller"], ["dialog", "Make the file smaller"], ["set", {"level": "lossless"}], ["ok"], ["until", want], ["read"], ["shut"], ["done"]]
 _l = pypdf.PdfWriter(clone_from=str(OUT / "photo.pdf")); [pg.compress_content_streams(9) for pg in _l.pages]; _l.write(OUT / "tight.pdf")

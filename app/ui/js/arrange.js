@@ -242,23 +242,51 @@ export async function removePick() {
 }
 const objects = () => chosen().filter((i) => i.kind !== 'text');
 let pasted = 0;
+const those = (list) => ({ ids: list.filter((i) => i.kind !== 'text').map((i) => i.id), texts: list.filter((i) => i.kind === 'text').map((i) => i.id) });
+/** Other programs get the words. A picture has none, but a blank says that whatever was copied before is not the newest any more. */
+const wordsOf = (list) => list.filter((i) => i.kind === 'text').flatMap((i) => i.block.lines.map((l) => l.text)).join('\n') || ' ';
+const plain = (s) => s.replace(/\s+/g, ' ').trim();
 /** Copies what is chosen, text boxes too. They are kept in here with their fonts and their look, to be pasted into any document. */
-export async function copyPick(cut) {
+async function keep(cut) {
   const list = chosen();
   if (!list.length) return;
   if (list.some((i) => i.locked)) return toast('This text cannot be copied as a box.');
   const pv = viewOf(pick.page);
   await S.doc.last;
   const { call } = await import('./host.js');
-  await call('copy_objects', { doc: S.doc.id, page: pv.i, ids: list.filter((i) => i.kind !== 'text').map((i) => i.id), texts: list.filter((i) => i.kind === 'text').map((i) => i.id) });
+  await call('copy_objects', { doc: S.doc.id, page: pv.i, ...those(list) });
   copyPick.has = list.map((i) => i.kind);
+  copyPick.words = plain(wordsOf(list));
   copyPick.rect = union(list.map((i) => i.rect));
   copyPick.from = pick.page;
   pasted = 0;
   emit('copied');
   if (cut) await removePick();
 }
+/** Copying from a button or a menu. The clipboard learns of it as it does from the keys. */
+export function copyPick(cut) {
+  if (!chosen().length) return;
+  const put = (e) => { e.preventDefault(); e.stopImmediatePropagation(); e.clipboardData.setData('text/plain', wordsOf(chosen())); };
+  // Without marked words, WebKit only copies for those who say beforehand that they have something.
+  const ready = (e) => e.preventDefault();
+  document.addEventListener('copy', put, true);
+  document.addEventListener('beforecopy', ready, true);
+  try { document.execCommand('copy'); } finally {
+    document.removeEventListener('copy', put, true);
+    document.removeEventListener('beforecopy', ready, true);
+  }
+  return keep(cut);
+}
 copyPick.has = null;
+/** Runs a change that puts new things on a page, and chooses them. */
+async function added(pv, cmd, args) {
+  const before = (await S.doc.get('objects', pv.i)).length;
+  const old = new Set((await S.doc.get('blocks', pv.i)).map((b) => b.own));
+  await S.doc.run(cmd, { page: pv.i, ...args }, { pages: [pv.i] });
+  const now = await S.doc.get('objects', pv.i);
+  chooseLater(pv.page, [...now.slice(before).map((o) => ({ kind: o.kind, rect: o.rect })), ...(await S.doc.get('blocks', pv.i)).filter((b) => b.own != null && !old.has(b.own)).map((b) => ({ kind: 'text', id: b.id, rect: b.rect }))]);
+  await pv.painted();
+}
 /** `same`: exactly where the original is, also on another page. */
 export async function pastePick(same = false) {
   if (!copyPick.has) return;
@@ -268,24 +296,23 @@ export async function pastePick(same = false) {
   if (!same) pasted++;
   const near = pv.page === copyPick.from;
   const [dx, dy] = same ? [0, 0] : near ? [12 * pasted, 12 * pasted] : [clamp(x - r.w / 2, 0, Math.max(0, pv.page.w - r.w)) - r.x, clamp(y - r.h / 2, 0, Math.max(0, pv.page.h - r.h)) - r.y];
-  const before = (await S.doc.get('objects', pv.i)).length;
-  const old = new Set((await S.doc.get('blocks', pv.i)).map((b) => b.own));
-  await S.doc.run('paste', { page: pv.i, dx, dy }, { pages: [pv.i] });
-  const now = await S.doc.get('objects', pv.i);
-  chooseLater(pv.page, [...now.slice(before).map((o) => ({ kind: o.kind, rect: o.rect })), ...(await S.doc.get('blocks', pv.i)).filter((b) => b.own != null && !old.has(b.own)).map((b) => ({ kind: 'text', id: b.id, rect: b.rect }))]);
-  await pv.painted();
+  await added(pv, 'paste', { dx, dy });
 }
 export async function duplicate() {
-  if (!chosen().length || chosen().some((i) => i.locked)) return copyPick();
-  await copyPick();
-  await pastePick();
+  const list = chosen();
+  if (!list.length) return;
+  if (list.some((i) => i.locked)) return toast('This text cannot be copied as a box.');
+  await S.doc.last;
+  await added(viewOf(pick.page), 'duplicate', { ...those(list), dx: 12, dy: 12 });
 }
-export async function reorder(front) {
+/** To the front or back of everything, or only past the next thing that overlaps. */
+export async function reorder(front, step = false) {
   const list = objects();
   const pv = viewOf(pick.page);
   if (!list.length) return toast('Text always stays where it is. Choose a picture or a drawing.');
-  chooseLater(pick.page, pick.items.map((i) => ({ kind: i.kind, rect: i.rect })));
-  await S.doc.run('order', { page: pv.i, ids: list.map((i) => i.id), front }, { pages: [pv.i] });
+  const { items, page } = pick;
+  const { ids } = await S.doc.run(step ? 'step_order' : 'order', { page: pv.i, ids: list.map((i) => i.id), front }, { pages: [pv.i] });
+  chooseLater(page, items.map((i) => ({ kind: i.kind, rect: i.rect, id: i.kind === 'text' ? i.id : ids?.[list.indexOf(i)] })));
 }
 
 // ---- Keys
@@ -336,16 +363,16 @@ document.addEventListener('keydown', (e) => {
 for (const type of ['copy', 'cut']) document.addEventListener(type, (e) => {
   if (!free(e) || !pick) return;
   e.preventDefault();
-  // Other programs get the words.
-  const words = chosen('text').flatMap((i) => i.block.lines.map((l) => l.text)).join('\n');
-  if (words) e.clipboardData.setData('text/plain', words);
-  copyPick(type === 'cut').catch(report);
+  e.clipboardData.setData('text/plain', wordsOf(chosen()));
+  keep(type === 'cut').catch(report);
 });
 document.addEventListener('paste', (e) => {
   if (!free(e)) return;
-  const file = [...(e.clipboardData?.files ?? [])].find((f) => /^image\/(png|jpeg)$/.test(f.type));
-  // Words of other programs are for whoever asks what to do with them.
-  if (!file && !copyPick.has) return;
+  const files = [...(e.clipboardData?.files ?? [])];
+  const file = files.find((f) => /^image\/(png|jpeg)$/.test(f.type));
+  const words = plain(e.clipboardData?.getData('text/plain') ?? '');
+  // Other words than those of the copy in here are newer. They are for whoever asks what to do with them.
+  if (!file && (!copyPick.has || files.length || (words && words !== copyPick.words))) return;
   e.preventDefault();
   if (file) hooks.pasteFile(file).catch(report); else pastePick().catch(report);
 });

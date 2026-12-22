@@ -1,6 +1,7 @@
 // Tools for whole pages and whole files: marks on every page, cropping, sizes, order, splitting, saving as pictures,
 // smaller files, properties, hidden information, and all of that for many files at once.
 import { makeBox } from '../box.js';
+import { PDFA, archiveJob, askLevel as askArchive, levelField } from './archive.js';
 import { feature } from '../features.js';
 import { call, pickFiles, pickFolder } from '../host.js';
 import { pagesToUse } from '../pages.js';
@@ -928,6 +929,25 @@ const STEPS = {
       d.notes.push(fields.length ? `${plural(fields.length, 'field')} added` : 'no places to fill in');
     },
   },
+  tag: {
+    title: 'Tag for screen readers', say: (v) => `language ${v.lang}, only files without tags`,
+    ask: (v) => askForm({
+      title: 'Tag for screen readers', note: 'Marks headings, paragraphs, lists, tables and pictures, so that screen readers can follow. Files that have tags are left as they are. Descriptions of pictures are not written, and pages with many columns or tables without lines need a look afterwards.',
+      fields: [{ id: 'lang', label: 'Language, where a file does not say it', value: v?.lang ?? navigator.language, note: 'A short code, for example en, de or bn-BD.' }],
+      check: (x) => (/^[a-z]{2,3}(-[a-z0-9]{1,8})*$/i.test(x.lang.trim()) ? null : 'Give the language as a short code, for example en.'),
+    }),
+    async run(d, v, step, stopped) {
+      const { tagged, lang } = await call('access', { doc: d.id });
+      if (tagged) { d.notes.push('has tags already'); return; }
+      const plans = [];
+      for (const page of all(d.pages)) {
+        if (stopped()) throw CANCELLED;
+        plans.push(await call('tag_plan', { doc: d.id, page }));
+      }
+      const { tagged: t } = await call('tag_document', { doc: d.id, plans, lang: lang || v.lang.trim() });
+      d.notes.push(`tagged: ${plural(t.headings, 'heading')}, ${plural(t.paragraphs, 'paragraph')}`);
+    },
+  },
   redactWords: {
     title: 'Remove words for good', say: (v) => plural(wordsOf(v).length, 'word or phrase', 'words or phrases'),
     ask: (v) => askForm({
@@ -969,6 +989,16 @@ const STEPS = {
     async run(d, v) {
       const pages = pagesOf(v, loose(d));
       if (pages.length) await call('stamp_pages', { doc: d.id, pages, place: CORNERS[v.place][1], stamp: { title: v.title.trim(), line: v.dated ? new Date().toLocaleDateString(undefined, { dateStyle: 'medium' }) : '', color: rgb(v.color), look: v.look } });
+    },
+  },
+  archive: {
+    title: 'Save a copy for archiving', extra: true, say: (v) => `${PDFA[v.level][0]}${v.pictures ? ', difficult pages as pictures' : ''}`,
+    ask: (v) => askArchive({ title: 'Save a copy for archiving', note: 'Files that cannot follow the standard are named at the end, and get no copy.', fields: [levelField(v?.level), { id: 'pictures', label: 'Pages that cannot be kept as they are become pictures', type: 'check', value: v?.pictures ?? true }] }),
+    async run(d, v, step, stopped) {
+      const [name] = PDFA[v.level];
+      const copy = await archiveJob(d.id, d.pages, v.level, () => v.pictures, () => {}, stopped);
+      if (!copy.good) { await call('archive_stop', { doc: d.id }); d.notes.push(`no copy for archiving: ${(copy.faults[0]?.text ?? 'a page would look different').replace(/\.$/, '')}`); return; }
+      d.notes.push(`saved as ${fileName(await call('archive_into', { doc: d.id, folder: d.run.folder, name: `${d.name} ${name.replace('/', '')}` }))}`);
     },
   },
   password: {

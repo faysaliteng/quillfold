@@ -12,6 +12,7 @@ import './features/forms.js';
 import { filesToPdf } from './features/convert.js';
 import './features/output.js';
 import './features/portfolio.js';
+import './features/archive.js';
 import './features/secure.js';
 import './features/places.js';
 import './features/layers.js';

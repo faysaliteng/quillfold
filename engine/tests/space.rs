@@ -193,11 +193,11 @@ fn unused_letters_go_out_of_fonts() {
     let (old, whole) = (ttf_parser::Face::parse(&data, 0).unwrap(), whole_font());
     let whole = ttf_parser::Face::parse(&whole, 0).unwrap();
     assert_eq!((old.number_of_glyphs(), old.glyph_index('Q')), (whole.number_of_glyphs(), whole.glyph_index('Q')));
-    for c in "Gardenteahig\u{e9}\u{df}\u{c5}\u{17e}ur()".chars() {
+    for c in "GardenteaHig\u{e9}\u{df}\u{c5}\u{17e}ur()".chars() {
         let g = whole.glyph_index(c).unwrap();
         assert_eq!(old.glyph_bounding_box(g), whole.glyph_bounding_box(g), "{c}");
     }
-    assert!("QXZ".chars().all(|c| old.glyph_bounding_box(old.glyph_index(c).unwrap()).is_none()));
+    assert!("QXZh".chars().all(|c| old.glyph_bounding_box(old.glyph_index(c).unwrap()).is_none()));
     // Taken back in one step.
     assert!(d.undo().unwrap() && !d.undo().unwrap());
 }
@@ -212,11 +212,14 @@ fn fonts_that_are_not_sure_stay_whole() {
     let kept = |b: &[u8], why: &str| {
         let (s, mut d) = thinned(b);
         assert_eq!(s.fonts, 0, "{why}");
-        assert!(poppler(b, 0).px == poppler(&d.to_bytes().unwrap(), 0).px, "{why}");
+        let out = d.to_bytes().unwrap();
+        assert!(open(b).render(0, 2.0, None).unwrap() == open(&out).render(0, 2.0, None).unwrap(), "{why}");
+        // Poppler does not draw pages that name a font which is not there.
+        assert!(why.contains("not known") || poppler(b, 0).px == poppler(&out, 0).px, "{why}");
     };
     kept(&lettered(true, "", ""), "a form types with it");
     kept(&lettered(false, "<x:xmpmeta><rdf:RDF><rdf:Description pdfaid:part=\"2\"/></rdf:RDF></x:xmpmeta>", ""), "a file for archives");
-    kept(&lettered(false, "", "BT 72 600 Td (no font) Tj ET"), "text in a font that is not known");
+    kept(&lettered(false, "", "BT /None 12 Tf 72 600 Td (no font) Tj ET"), "text in a font that is not known");
     kept(&lettered(false, "", "BT /F2 12 Tf 72 600 Td <001> Tj <00> Tj ET"), "half a letter");
     kept(&lettered(false, "", "BT /F1 12 Tf 72 600 Td (\\005) Tj ET"), "a letter that leads nowhere");
 }
