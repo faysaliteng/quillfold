@@ -423,7 +423,7 @@ progress { width: 100%; accent-color: var(--accent); }
 .bead.mine { background: #7a4fb01f; }
 .bead.now { box-shadow: 0 0 0 calc(2 * var(--px)) #7a4fb0; }
 .bead:hover .corner { display: block; }
-.bead em { position: absolute; left: 0; top: 0; max-width: 100%; overflow: hidden; padding: 0 calc(4 * var(--px)); background: #7a4fb0; color: #fff; font: normal 600 calc(11 * var(--px)) / 1.5 system-ui, sans-serif; white-space: nowrap; text-overflow: ellipsis; pointer-events: none; }
+.bead em { position: absolute; left: calc(-1 * var(--px)); bottom: 100%; max-width: 100%; overflow: hidden; padding: 0 calc(4 * var(--px)); background: #7a4fb0; color: #fff; font: normal 600 calc(11 * var(--px)) / 1.5 system-ui, sans-serif; white-space: nowrap; text-overflow: ellipsis; pointer-events: none; }
 .bead-read { position: absolute; box-shadow: 0 0 0 calc(2 * var(--px)) #7a4fb088; border-radius: calc(2 * var(--px)); pointer-events: none; }
 .bead-row { padding-left: 14px; }
 .bead-row[aria-current=true] { background: var(--tint); }
