@@ -62,10 +62,6 @@ fn serve(stream: &TcpStream, r: &mut BufReader<TcpStream>, worker: &Worker, port
     if let ("POST", Some(cmd), true) = (method, url.strip_prefix("/api/"), json) {
         let mut body = vec![0; len.min(100 << 20)];
         r.read_exact(&mut body)?;
-        if let Some(name) = cmd.strip_prefix("test-results-").filter(|n| n.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')) {
-            std::fs::write(tests().join(format!("out/results-{name}.json")), &body)?;
-            return answer(stream, "200 OK", "application/json", b"null");
-        }
         let (tx, rx) = mpsc::channel();
         worker.send(cmd.into(), serde_json::from_slice(&body).unwrap_or_default(), move |v| drop(tx.send(v)));
         return match rx.recv() {

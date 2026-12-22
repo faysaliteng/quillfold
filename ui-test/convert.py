@@ -6,7 +6,7 @@ import base64, difflib, html, random, tempfile, unicodedata, xml.etree.ElementTr
 from PIL import ImageFilter, ImageFont
 Image.init()
 NEW = OUT / "convert"; NEW.mkdir(parents=True, exist_ok=True)
-if sys.argv[1:] == []: sample(OUT / "sample.pdf"); pictures()
+with_everything(OUT / "all.pdf")
 OFFICE = shutil.which("soffice")
 MAC = sys.platform == "darwin"
 # The reader of macOS 15 knows fewer languages, reads blurred pages worse and doubts more words.
@@ -480,7 +480,7 @@ case("template letter can be edited", T_({"size": "a4"}, "Letter") + [["press", 
 # ---- The clipboard
 CB = [["press", "from-clipboard"], ["dialog", "From clipboard"]]; PIC = {"file": "green.jpeg"}; TXT = {"text": "Copied words\n\tset in\nand a last line"}
 HTML = {"text": "Big title\nrow", "html": "<h1>Big title</h1><h1>More</h1><p>Some <b>strong</b> words</p><table><tr><td>x</td><td>7</td></tr></table><script>1</script>"}
-shutil.copy(OUT / "green.jpg", OUT / "green.jpeg") if (OUT / "green.jpg").exists() else Image.new("RGB", (100, 200), (0, 160, 0)).save(OUT / "green.jpeg")
+shutil.copy(OUT / "green.jpg", OUT / "green.jpeg")
 for f in ("png", "gif", "bmp", "webp", "tiff"): Image.new("RGB", (100, 200), (0, 160, 0)).save(OUT / f"copied.{f}")
 def green(p, i=0): im = shots(p)[i]; n = sum(1 for c in im.get_flattened_data() if near(c[0], 0, 8) and near(c[1], 160, 8) and near(c[2], 0, 8)); return n
 def made_of(check, name): return lambda o, p: (must(o["see"][-1]["name"] == name and o["see"][-1]["dirty"] and len(o["see"][-1]["tabs"]) == 3, o["see"][-1]["tabs"]), check(p))
@@ -506,7 +506,7 @@ def says(*want, no=()):
         for w in no: must(not re.search(w, t), f"says {w!r}: {t}")
     return f
 case("check plain sample", CF(["shut"]), says("Helvetica.* is not inside the file", "no scripts", "Not all pages have the same size", "no title", "marks for screen readers", "does not prove"))
-if (OUT / "all.pdf").exists(): case("check file with hidden things", CF(["shut"]), says("contains scripts", "Other files are attached", "comments or drawings", "form that can still"), file="all.pdf")
+case("check file with hidden things", CF(["shut"]), says("contains scripts", "Other files are attached", "comments or drawings", "form that can still"), file="all.pdf")
 @once("coarse.pdf")
 def _(p):
     im = scan().resize((425, 550)); w = pypdf.PdfWriter(); im.save(NEW / "c.pdf", resolution=50); w.append(NEW / "c.pdf"); w.add_blank_page(612, 792); w.append(NEW / "s.pdf", pages=(0, 1)); w.add_metadata({"/Title": "Coarse"}); w.write(p)

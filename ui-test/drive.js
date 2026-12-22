@@ -23,7 +23,7 @@ async function until(what, get, ms = 8000) {
 }
 // The window is at rest when the engine has answered everything, no picture is still being read, no short timer runs, and
 // two frames later nothing new has begun and nothing in the window has changed. Long timers wait for the person, not for the window.
-let [asked, begun] = [0, 0];
+let [asked, begun, moved] = [0, 0, 0];
 const ask = window.fetch.bind(window);
 window.fetch = async (...a) => {
   asked++;
@@ -46,17 +46,20 @@ window.setTimeout = (fn, ms = 0, ...a) => {
 };
 window.clearTimeout = (id) => { timers.delete(id); never(id); };
 // A panel that is filled anew may move a button away while the mouse is on its way.
-new MutationObserver(() => { begun++; }).observe(document, { subtree: true, childList: true, characterData: true, attributes: true });
+new MutationObserver(() => { moved++; }).observe(document, { subtree: true, childList: true, characterData: true, attributes: true });
 // So may the panel that follows the caret: it is filled one picture after the caret has moved.
-document.addEventListener('selectionchange', () => { begun++; }, true);
+document.addEventListener('selectionchange', () => { moved++; }, true);
 /** Two pictures of the window: a panel that opens moves the page only in the second one. */
 const drawn = () => Promise.race([new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))), sleep(500)]);
 const idle = () => !asked && !timers.size && document.fonts.status === 'loaded' && [...document.images].every((i) => i.complete) && !document.querySelector('dialog:not([open])');
 async function rest() {
   const end = performance.now() + 60000;
-  for (let before = -1; before !== begun || !idle();) {
+  // What scrolls by itself never stops changing, so changes alone are waited for only so long.
+  let quiet = performance.now();
+  for (let [before, last] = [-1, -1]; before !== begun || !idle() || (last !== moved && performance.now() < quiet + 1000);) {
     if (performance.now() > end) throw new Error('waited in vain for the window to come to rest');
-    before = begun;
+    if (before !== begun || !idle()) quiet = performance.now();
+    [before, last] = [begun, moved];
     await drawn();
     if (!idle()) await sleep(4);
   }
@@ -388,10 +391,12 @@ const STEPS = {
   halt: async (o, words) => { const d = await until(words, () => dialogs().find((x) => x.querySelector('progress') && x.innerText.includes(words)), 60000); named(d, 'Stop').click(); },
   /** A paste of our own making. The clipboard of the computer is left alone. */
   paste: async (o, { text, html, file }) => {
+    // The set has its samples beside the folder for what comes out.
+    const samples = `/test/out/${folder.split(/[\\/]/).at(-2)}`;
     const data = new DataTransfer();
     if (text) data.setData('text/plain', text);
     if (html) data.setData('text/html', html);
-    if (file) { const b = await (await ask(`/test/out/${file}`)).arrayBuffer(); data.items.add(new File([b], file, { type: `image/${file.split('.').pop()}` })); }
+    if (file) { const b = await (await ask(`${samples}/${file}`)).arrayBuffer(); data.items.add(new File([b], file, { type: `image/${file.split('.').pop()}` })); }
     (document.activeElement ?? document.body).dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
     await sleep(80); await rest();
   },
@@ -400,6 +405,8 @@ const STEPS = {
 };
 const fieldBoxes = (name) => [...document.querySelectorAll('.fbox')].filter((b) => (b.querySelector('.tag')?.textContent ?? b.title) === name);
 
+/** Where the case that runs saves its files. */
+let folder = '';
 /** Runs one case. `out` is the folder for what it saves. */
 export async function one(c, out) {
   hits.length = 0;
@@ -407,6 +414,7 @@ export async function one(c, out) {
   try { return await run(c, out, o); } finally { o.hits = hits.slice(-24); }
 }
 async function run(c, out, o) {
+  folder = out;
   clip = null;
   const old = S.doc;
   for (const k of Object.keys(localStorage)) if (/^(mark-|page-pictures|batch-|text-style|fonts-used|find-options)/.test(k)) localStorage.removeItem(k);

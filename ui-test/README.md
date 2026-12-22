@@ -32,7 +32,7 @@ node ui-test/run.mjs --only='^redact' core                 # only cases whose na
 
 A case is a list of steps for `drive.js` and a check for the saved file. `run.mjs` starts the test servers and a Chrome
 without a window and with an empty profile, and passes mouse and keyboard on to it (`chrome.mjs`). Results are written to
-`out/`.
+`out/`, with a folder for every set.
 
 With `--parts=4`, four windows work side by side, each with a server of its own. Every window takes the next case that
 nobody has begun, and a set is judged while the next one runs. `--times` lists the slowest cases. After each step

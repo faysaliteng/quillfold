@@ -1,6 +1,6 @@
 """Invented identities and documents for secure.py, and the ways it looks at signatures and protection. Nothing of our own engine is used."""
 from common import *
-import base64, datetime as dt, hashlib, tempfile, unicodedata, zlib
+import base64, datetime as dt, hashlib, socket, tempfile, unicodedata, zlib
 from cryptography import x509
 from cryptography.x509.oid import NameOID, ExtendedKeyUsageOID
 from cryptography.hazmat.primitives import hashes, serialization as ser
@@ -13,7 +13,10 @@ from pypdf.generic import ByteStringObject, IndirectObject
 FRESH = sys.argv[1:] == []
 D = OUT / "secure"; D.mkdir(parents=True, exist_ok=True)
 SECRET = "test-only-2"
-PORT = 4889
+# Another copy of the project may be tested at the same time, so the time stamp server takes a port that is free.
+if FRESH:
+    with socket.create_server(("127.0.0.1", 0)) as s: (D / "port").write_text(str(s.getsockname()[1]))
+PORT = int((D / "port").read_text())
 # Apple's own openssl is an old one that knows neither newer names nor passwords with accents.
 OPENSSL = next((str(p) for p in map(Path, ("/opt/homebrew/opt/openssl@3/bin/openssl", "/usr/local/opt/openssl@3/bin/openssl")) if p.exists()), "openssl")
 STAMPS = f"http://127.0.0.1:{PORT}/"

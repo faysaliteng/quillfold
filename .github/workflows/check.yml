@@ -108,6 +108,6 @@ jobs:
         with:
           name: ui-test-${{ matrix.os }}-${{ strategy.job-index }}
           path: |
-            ui-test/out/results-*.json
-            ui-test/out/files-*/**
+            ui-test/out/*/results-*.json
+            ui-test/out/*/files-*/**
           if-no-files-found: ignore

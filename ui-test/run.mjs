@@ -31,14 +31,14 @@ const prepare = (s) => (s.ready ??= (async () => {
   const [ok, said] = await judge(`${s.name}.py`);
   process.stdout.write(`${s.name}: ${said}`);
   if (!ok) process.exit(1);
-  const { cases, out, id } = JSON.parse(readFileSync(join(here, 'out', `cases-${s.name}.json`)));
+  const { cases, out, id } = JSON.parse(readFileSync(join(here, 'out', s.name, `cases-${s.name}.json`)));
   const list = cases.filter((c) => only.test(c.name));
   Object.assign(s, { out, id, list, left: list.length });
   if (!s.left) finish(s);
 })());
 /** Judges a set whose cases have all run, while the others go on. */
 async function finish(s) {
-  writeFileSync(join(here, 'out', `results-${s.name}-0.json`), JSON.stringify({ id: s.id, parts: 1, results: s.results }));
+  writeFileSync(join(here, 'out', s.name, `results-${s.name}-0.json`), JSON.stringify({ id: s.id, parts: 1, results: s.results }));
   const spent = s.results.reduce((n, o) => n + o.ms, 0) / 1000;
   const [ok, said] = await judge(`${s.name}.py`, 'check');
   s.done([ok, `${s.name}: ${s.results.length} cases, ${s.results.filter((o) => o.error).length} with an error, ${Math.round(spent)} s in the window\n${said}`]);

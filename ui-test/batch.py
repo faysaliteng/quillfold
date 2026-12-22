@@ -1,6 +1,7 @@
 """The same steps for many files."""
 from common import *
 S0 = str(OUT / "sample.pdf"); O3 = str(OUT / "other3.pdf"); LOCK = str(SAMPLES / "locked-aes256.pdf"); PH = str(OUT / "photo.pdf")
+other(OUT / "other3.pdf", 3); with_everything(OUT / "all.pdf"); photo(OUT / "photo.pdf")
 def go(name, files, steps, *more, ends="done"):
     """Opens the window, takes out what is there, adds files and steps, and runs."""
     out = [["press", "batch"], ["dialog", "Batch"], ["emptyplan"], ["click", "Add files…"], ["type", ", ".join(files)]]
