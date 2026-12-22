@@ -142,6 +142,7 @@ def judge(o):
     path = str(FILES / f"{o['name']}.pdf")
     try:
         assert not o.get("error"), o["error"]
+        assert "bad argument" not in (o.get("toast") or ""), o["toast"]
         if c["refused"] is not None:
             assert o.get("refused"), "was not refused"
             assert re.search(c["refused"], o["refused"]), f"refused with: {o['refused']}"

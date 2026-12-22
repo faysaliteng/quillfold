@@ -13,7 +13,7 @@ fontdb = "0.24"
 rustybuzz = "0.20"
 subsetter = "0.2"
 ttf-parser = "0.25"
-image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "bmp", "webp", "tiff"] }
 lopdf = "0.48"
 anyhow = "1"
 similar = "2"
@@ -39,9 +39,20 @@ roxmltree = "0.21"
 base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 ureq = { version = "3", default-features = false, features = ["native-tls"] }
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
+scraper = { version = "0.29", default-features = false }
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
+csv = "1"
+unicode-bidi = "0.3"
+unicode-linebreak = "0.1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "3"
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSData", "NSDictionary", "NSEnumerator", "NSError", "NSObject", "NSRange", "NSString"] }
+objc2-vision = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "VNObservation", "VNRecognizeTextRequest", "VNRequest", "VNRequestHandler", "VNTypes"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFCGTypes"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }
+windows = { version = "0.62", features = ["Foundation", "Foundation_Collections", "Globalization", "Graphics_Imaging", "Media_Ocr", "Storage_Streams"] }

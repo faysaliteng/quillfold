@@ -1,5 +1,5 @@
 // The way to the engine and to the system: Tauri in the app, plain HTTP in the test server.
-import { ask, emit } from './ui.js';
+import { ask, button, emit, fileName, h, isMac, safely } from './ui.js';
 
 const tauri = window.__TAURI__;
 export const inApp = !!tauri;
@@ -13,10 +13,14 @@ export async function call(cmd, args = {}) {
   return r.headers.get('content-type') === 'application/json' ? r.json() : r.arrayBuffer();
 }
 
+// Only the Mac can read the pictures of phones by itself.
+const PICTURES = ['png', 'jpg', 'jpeg', 'gif', 'bmp', 'webp', 'tif', 'tiff', ...(isMac ? ['heic', 'heif'] : [])];
+export const WRITTEN = ['txt', 'text', 'log', 'md', 'markdown', 'html', 'htm', 'xhtml', 'csv', 'tsv'];
+const OFFICE = ['doc', 'docx', 'docm', 'dot', 'dotx', 'rtf', 'odt', 'xls', 'xlsx', 'xlsm', 'ods', 'ppt', 'pptx', 'pptm', 'ppsx', 'odp', 'odg'];
 /** The kind `any` is not listed: it has no filter. */
 const KINDS = {
   pdf: { name: 'PDF', extensions: ['pdf'] },
-  picture: { name: 'Pictures', extensions: ['png', 'jpg', 'jpeg'] },
+  picture: { name: 'Pictures', extensions: PICTURES },
   png: { name: 'PNG picture', extensions: ['png'] },
   id: { name: 'Digital ID', extensions: ['p12', 'pfx'] },
   newid: { name: 'Digital ID', extensions: ['p12'] },
@@ -30,6 +34,12 @@ const KINDS = {
   xfdf: { name: 'Comments (XFDF)', extensions: ['xfdf'] },
   media: { name: 'Sound and video', extensions: ['mp4', 'm4v', 'mov', 'webm', 'mpg', 'mpeg', 'avi', 'wmv', 'mkv', 'mp3', 'm4a', 'aac', 'wav', 'aif', 'aiff', 'ogg', 'oga', 'opus', 'flac', 'wma'] },
   remarks: { name: 'Comments', extensions: ['fdf', 'xfdf'] },
+  mixed: { name: 'Files', extensions: ['pdf', ...PICTURES, ...WRITTEN, ...OFFICE] },
+  word: { name: 'Word document', extensions: ['docx'] },
+  excel: { name: 'Excel workbook', extensions: ['xlsx'] },
+  slides: { name: 'PowerPoint presentation', extensions: ['pptx'] },
+  html: { name: 'Web page', extensions: ['html'] },
+  rtf: { name: 'Rich text', extensions: ['rtf'] },
 };
 
 const filters = (kind) => (KINDS[kind] ? [KINDS[kind]] : []);
@@ -46,6 +56,20 @@ export function pickApp() {
   const mac = /Mac/.test(navigator.platform);
   if (tauri) return tauri.dialog.open({ filters: [{ name: 'Apps', extensions: [mac ? 'app' : 'exe'] }], defaultPath: mac ? '/Applications' : 'C:\\Program Files' });
   return ask({ title: 'Choose an app', label: 'Path of the app' });
+}
+
+/** A list of files that can be put in order. `files` is changed in place, and `changed` runs after that. */
+export function fileList(files, kind, changed = () => {}) {
+  const list = h('ol', { class: 'files' });
+  const fill = () => {
+    const act = (name, label, run, disabled) => button({ icon: name, label, disabled, onclick: () => { run(); fill(); changed(); } });
+    list.replaceChildren(...files.map((f, i) => h('li', {}, h('span', {}, fileName(f)),
+      act('up', 'Move up', () => files.splice(i - 1, 2, f, files[i - 1]), i === 0),
+      act('down', 'Move down', () => files.splice(i, 2, files[i + 1], f), i === files.length - 1),
+      act('close', 'Leave out', () => files.splice(i, 1), files.length === 1))));
+  };
+  fill();
+  return [list, button({ icon: 'plus', text: 'Add more…', onclick: safely(async () => { files.push(...await pickFiles(kind, true)); fill(); changed(); }) })];
 }
 
 /** Lets the person choose a folder. Returns its path, or null. */

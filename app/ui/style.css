@@ -673,3 +673,32 @@ dialog.batch { width: min(820px, 94vw); }
 .guesses { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 10px; }
 .guesses button { border-color: var(--line); }
 .guesses button[aria-selected=true] { background: var(--tint); color: var(--accent); }
+
+/* Converting, recognising text, checking a file */
+.soft { color: var(--soft); }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.word-picture { display: grid; place-items: center; min-height: 120px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+.word-picture canvas { max-width: 100%; max-height: 220px; }
+.to-pdf { margin-top: 10px; }
+.to-pdf .files { max-height: 34vh; overflow: auto; }
+.templates { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-top: 12px; }
+.templates button { display: grid; justify-items: center; gap: 6px; padding: 10px 4px; white-space: normal; border-color: var(--line); background: var(--raised); }
+.templates button[aria-checked=true] { border-color: var(--accent); background: var(--tint); font-weight: 600; }
+.templates svg { width: 60px; height: 80px; border: 1px solid #0003; border-radius: 2px; background: #fff; }
+.templates path { fill: none; stroke: #7d93ad; stroke-width: 1; stroke-linecap: round; }
+.paste-box { display: grid; place-items: center; min-height: 180px; max-height: 44vh; overflow: auto; padding: 12px; border: 1.5px dashed var(--line); border-radius: 8px; background: var(--raised); }
+.paste-box + .tick { margin-top: 12px; }
+.paste-box + .tick input { accent-color: var(--accent); }
+.paste-box:focus { border-color: var(--accent); }
+.paste-box p { display: grid; justify-items: center; gap: 8px; margin: 0; color: var(--soft); }
+.paste-box .icon { width: 32px; height: 32px; }
+.paste-box img { max-width: 100%; max-height: 38vh; background: #fff; }
+.paste-box pre { justify-self: stretch; margin: 0; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
+.findings { display: grid; gap: 2px; max-height: 56vh; margin: 0 0 12px; padding: 0; overflow: auto; list-style: none; }
+.findings li { display: flex; align-items: flex-start; gap: 10px; padding: 8px 2px; border-bottom: 1px solid var(--line); }
+.findings li > div { flex: 1; min-width: 0; position: relative; }
+.findings .icon { flex: none; margin-top: 1px; color: var(--soft); }
+.findings .problem > .icon { color: var(--danger); }
+.findings .good > .icon { color: var(--accent); }
+.on-pages { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; margin-top: 3px; color: var(--soft); }
+.to-page { min-width: 24px; min-height: 22px; padding: 0 5px; color: var(--accent); }

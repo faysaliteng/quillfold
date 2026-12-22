@@ -11,8 +11,8 @@ const MARKS = ['mark-highlight mark-underline mark-strikeout', 'mark-note', 'mar
 const TABS = [
   ['file', 'File', [
     ['Document', 'open save save-as', 'print close'],
-    ['Make a PDF', 'combine pictures', ''],
-    ['Save in another form', 'export-text export-png', ''],
+    ['Make a PDF', 'from-files new-blank', 'combine pictures from-clipboard'],
+    ['Save in another form', 'to-word export-png', ''],
     ['Protect', 'password', ''],
     ['About the file', 'properties', 'word-count smaller'],
     ['Many files', 'batch', ''],
@@ -27,8 +27,10 @@ const TABS = [
     ['Look for', 'find', ''],
   ]],
   ['convert', 'Convert', [
-    ['Make a PDF', 'combine pictures', ''],
-    ['Save in another form', 'export-text page-pictures all-pictures', ''],
+    ['Scans', 'ocr ocr-quick ocr-check', ''],
+    ['Save in another form', 'to-word to-excel to-slides', 'to-html to-markdown to-rtf to-text page-pictures all-pictures'],
+    ['Make a PDF', 'from-files from-clipboard', 'combine pictures'],
+    ['New', 'new-blank new-template', ''],
     ['Files', 'smaller batch', ''],
   ], 'Convert'],
   ['edit', 'Edit', [
@@ -74,7 +76,7 @@ const TABS = [
     ['Sign', 'sign sign-certificate certify', 'time-stamp digital-ids'],
     ['Check', 'check-signatures', ''],
   ], 'Protect and sign'],
-  ['check', 'Accessibility', [['Document', 'properties word-count', '']], 'Check'],
+  ['check', 'Accessibility', [['Document', 'check-file properties word-count', '']], 'Check'],
   ['help', 'Help', [['Help', 'tools shortcuts about', '']]],
 ];
 

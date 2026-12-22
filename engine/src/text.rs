@@ -168,6 +168,35 @@ pub(crate) struct Para {
     pub gap: f32,
     pub style: Restyle,
 }
+/// A piece of a line as it is seen, without wide gaps, for turning pages into other kinds of files.
+#[derive(Clone, Debug)]
+pub(crate) struct Seg {
+    pub x0: f32,
+    pub x1: f32,
+    /// Height of the baseline below the top of the page.
+    pub base: f32,
+    pub size: f32,
+    /// Clockwise, in degrees. For text that is not level, `x0`, `x1` and `base` are the box and its lower edge.
+    pub angle: f32,
+    pub rect: Rect,
+    pub chars: Vec<SegCh>,
+}
+#[derive(Clone, Debug)]
+pub(crate) struct SegCh {
+    pub u: char,
+    pub x: f32,
+    pub w: f32,
+    /// How far it is raised above the line.
+    pub rise: f32,
+    pub face: usize,
+}
+/// How text looks.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Face {
+    pub look: Look,
+    pub size: f32,
+    pub color: [u8; 3],
+}
 
 /// How one character of the new text is drawn.
 #[derive(Clone, Debug, PartialEq)]
@@ -1539,7 +1568,7 @@ impl Setter {
                 }
                 let c = r.style.color;
                 self.p.FPDFPageObj_SetFillColor(t, c[0], c[1], c[2], c[3]);
-                if o.mode > 0 && o.mode < 3 {
+                if o.mode > 0 && o.mode <= 3 {
                     self.p.FPDFTextObj_SetTextRenderMode(t, o.mode);
                     self.p.FPDFPageObj_SetStrokeColor(t, c[0], c[1], c[2], c[3]);
                 }
@@ -1566,6 +1595,53 @@ impl PageText {
         let mut n = HashMap::new();
         self.objs.iter().flat_map(|o| &o.chars).for_each(|c| *n.entry(c.u).or_default() += 1);
         n
+    }
+    /// The visible or the hidden lines of the page, and the looks that their letters refer to.
+    pub(crate) fn segs(&self, geo: &Geo, hidden: bool) -> (Vec<Seg>, Vec<Face>) {
+        let faces = self.objs.iter().map(|o| Face { look: o.look.clone(), size: o.eff(), color: [o.color[0] as u8, o.color[1] as u8, o.color[2] as u8] }).collect();
+        let mut out = vec![];
+        for b in &self.blocks {
+            let v = b.view(0, &self.objs, geo);
+            let angle = if v.angle.abs() < 1.0 { 0.0 } else { v.angle };
+            for (l, lv) in b.lines.iter().zip(&v.lines).filter(|(l, _)| (self.objs[l.objs[0]].mode == 3) == hidden) {
+                let d = b.dir;
+                let at = |s: f32| geo.view(s * d.0 - l.base * d.1, s * d.1 + l.base * d.0);
+                let ch = |c: &Ch| SegCh { u: c.u, x: if angle == 0.0 { at(c.s).0 } else { lv.rect.x }, w: c.adv, rise: c.t - l.base, face: c.obj };
+                if angle != 0.0 {
+                    out.push(Seg { x0: lv.rect.x, x1: lv.rect.x + lv.rect.w, base: lv.rect.y + lv.rect.h, size: l.size, angle, rect: lv.rect, chars: l.chars.iter().map(ch).collect() });
+                    continue;
+                }
+                // Wide gaps may stand between two columns.
+                let mut from = 0;
+                let mut last: Option<&Ch> = None;
+                for i in 0..=l.chars.len() {
+                    let c = l.chars.get(i);
+                    if c.is_some_and(|c| c.u.is_whitespace()) {
+                        continue;
+                    }
+                    if let Some(p) = last.filter(|p| c.is_none_or(|c| c.s - p.s - p.adv > 0.5 * l.size)) {
+                        let part = &l.chars[from..i];
+                        let part = &part[..part.iter().rposition(|c| !c.u.is_whitespace()).map_or(0, |k| k + 1)];
+                        let (x0, x1) = (at(part[0].s).0, at(p.s + p.adv).0);
+                        out.push(Seg { x0, x1, base: at(l.left).1, size: l.size, angle, rect: Rect { x: x0, w: x1 - x0, ..lv.rect }, chars: part.iter().map(ch).collect() });
+                        from = i;
+                    }
+                    if last.is_none() {
+                        from = i;
+                    }
+                    last = c;
+                }
+            }
+        }
+        (out, faces)
+    }
+    /// The number of letters in the fonts that are asked for by name.
+    pub(crate) fn count_of(&self, font: impl Fn(&str) -> bool) -> usize {
+        self.objs.iter().filter(|o| font(&o.look.family)).map(|o| o.chars.iter().filter(|c| c.u != ' ').count()).sum()
+    }
+    /// Where the letters in those fonts are.
+    pub(crate) fn boxes(&self, font: impl Fn(&str) -> bool) -> Vec<(f32, f32, f32, f32)> {
+        self.objs.iter().filter(|o| font(&o.look.family)).flat_map(|o| o.chars.iter().filter(|c| c.u != ' ').map(|c| o.space(c, -0.25, 0.85))).collect()
     }
     pub(crate) fn chars_in(&self, r: (f32, f32, f32, f32)) -> String {
         self.objs.iter().flat_map(|o| o.chars.iter().filter(|c| c.u != ' ' && o.covered(c, r)).map(|c| c.u)).collect()

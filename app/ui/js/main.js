@@ -1,7 +1,7 @@
 // Puts the window together: toolbar, tabs, commands, keyboard, opening, saving and closing.
 import './forms.js';
 import { addPicture } from './edit.js';
-import { call, connect, inApp, pickFiles, pickSave, quit, setTitle } from './host.js';
+import { call, connect, fileList, inApp, pickFiles, pickSave, quit, setTitle } from './host.js';
 import { Doc, needsPassword, withPassword } from './doc.js';
 import { allTools } from './features.js';
 import './features/pages.js';
@@ -9,7 +9,7 @@ import './features/edit.js';
 import './features/outside.js';
 import './features/marks.js';
 import './features/forms.js';
-import './features/convert.js';
+import { filesToPdf } from './features/convert.js';
 import './features/secure.js';
 import { addCommands, checkIds, everything, find, refreshRibbon } from './ribbon.js';
 import { kindButtons } from './comment.js';
@@ -109,19 +109,9 @@ async function close(doc) {
 
 /** Lets the person put files in order. Returns their paths. */
 async function arrangeFiles(kind, title, ok) {
-  let files = await pickFiles(kind, true);
+  const files = await pickFiles(kind, true);
   if (!files.length) throw CANCELLED;
-  const list = h('ol', { class: 'files' });
-  const fill = () => {
-    const act = (name, label, run, disabled) => button({ icon: name, label, disabled, onclick: () => { run(); fill(); } });
-    list.replaceChildren(...files.map((f, i) => h('li', {}, h('span', {}, fileName(f)),
-      act('up', 'Move up', () => files.splice(i - 1, 2, f, files[i - 1]), i === 0),
-      act('down', 'Move down', () => files.splice(i, 2, files[i + 1], f), i === files.length - 1),
-      act('close', 'Leave out', () => files.splice(i, 1), files.length === 1))));
-  };
-  fill();
-  const more = button({ icon: 'plus', text: 'Add more…', onclick: safely(async () => { files = files.concat(await pickFiles(kind, true)); fill(); }) });
-  if ((await dialog({ title, wide: true, body: [list, more], actions: [{ text: 'Cancel', value: '' }, { text: ok, value: 'ok', primary: true }] })) !== 'ok') throw CANCELLED;
+  if ((await dialog({ title, wide: true, body: fileList(files, kind), actions: [{ text: 'Cancel', value: '' }, { text: ok, value: 'ok', primary: true }] })) !== 'ok') throw CANCELLED;
   return files;
 }
 async function combine() {
@@ -243,8 +233,10 @@ on('command', command);
 on('open-files', safely(async (paths) => {
   const pdfs = paths.filter((p) => /\.pdf$/i.test(p));
   if (pdfs.length) await openPaths(pdfs);
-  else if (paths.length) toast('Only PDF files can be opened here. Use “Pictures to PDF” for pictures.', 'error');
+  else if (paths.length) await filesToPdf(paths);
 }));
+// Documents that a tool has made.
+on('new-doc', safely((info) => activate(show(info))));
 
 const KEYS = {
   o: 'open', s: 'save', 'shift s': 'save-as', w: 'close', p: 'print', q: 'quit', z: 'undo', 'shift z': 'redo', y: 'redo',

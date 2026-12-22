@@ -8,12 +8,15 @@ mod articles;
 mod attach;
 mod bookmarks;
 mod check;
+mod filecheck;
 mod clean;
 mod cms;
 mod compare;
 mod cut;
 mod drawn;
 mod exchange;
+mod compose;
+mod export;
 mod file;
 mod flatten;
 mod fonts;
@@ -23,16 +26,22 @@ mod graphics;
 mod ids;
 mod layers;
 mod links;
+mod helper;
+mod incoming;
+mod layout;
 mod lock;
 mod media;
 mod objects;
 mod outlines;
+mod ocr;
+mod office;
 mod pages;
 mod people;
 mod pictures;
 mod private;
 mod proof;
 mod props;
+mod recognise;
 mod redact;
 mod report;
 mod safety;
@@ -56,6 +65,7 @@ pub use articles::*;
 pub use attach::*;
 pub use bookmarks::*;
 pub use check::*;
+pub use filecheck::*;
 pub use clean::{Hidden, HIDDEN_KINDS};
 pub use compare::*;
 pub use exchange::*;
@@ -69,6 +79,12 @@ pub use objects::*;
 pub use people::{cannot_receive, NEED_ID};
 pub use media::*;
 pub use outlines::*;
+pub use compose::{read_text, Paper, Source};
+pub use export::*;
+pub use helper::Helper;
+pub use incoming::*;
+pub use layout::*;
+pub use ocr::*;
 pub use pictures::PictureInfo;
 pub use private::*;
 pub use proof::*;
@@ -223,6 +239,7 @@ impl Engine {
             fonts: self.fonts.clone(),
             raw,
             path: None,
+            name: None,
             lock,
             rights,
             undo: vec![],
@@ -433,6 +450,8 @@ pub struct Doc {
     fonts: Rc<FontStore>,
     raw: Raw,
     pub path: Option<PathBuf>,
+    /// What it is called until it is saved.
+    name: Option<String>,
     lock: Option<Rc<lock::Lock>>,
     /// What the author lets readers do.
     rights: u32,
@@ -503,7 +522,7 @@ impl Doc {
             undo: self.undo.last().map(|s| s.label.clone()),
             redo: self.redo.last().map(|s| s.label.clone()),
             path: self.path.as_ref().map(|p| p.display().to_string()),
-            name: self.path.as_ref().and_then(|p| p.file_name()).map_or("Untitled.pdf".into(), |s| s.to_string_lossy().into()),
+            name: self.path.as_ref().and_then(|p| p.file_name()).map_or(self.name.clone().unwrap_or("Untitled.pdf".into()), |s| s.to_string_lossy().into()),
             has_form: unsafe { self.p.FPDF_GetFormType(self.raw.doc) } != 0,
             signed: self.signed,
             password: self.lock.as_ref().is_some_and(|l| l.asks()),

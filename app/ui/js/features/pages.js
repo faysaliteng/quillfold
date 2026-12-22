@@ -17,11 +17,11 @@ const cancel = { text: 'Cancel', value: '' };
 
 // Lengths are typed in the unit of the country, and kept in points. Many people elsewhere use American English,
 // so the time zone has a say too.
-const INCH = /-(US|CA)\b/i.test(navigator.language) && /^(America|US|Canada)\/|Honolulu/.test(Intl.DateTimeFormat().resolvedOptions().timeZone ?? '');
-const UNIT = INCH ? 'inches' : 'mm';
+export const INCH = /-(US|CA)\b/i.test(navigator.language) && /^(America|US|Canada)\/|Honolulu/.test(Intl.DateTimeFormat().resolvedOptions().timeZone ?? '');
+export const UNIT = INCH ? 'inches' : 'mm';
 const PER = INCH ? 72 : 72 / 25.4;
-const toUnit = (pt) => +(pt / PER).toFixed(INCH ? 2 : 1);
-const toPt = (v) => (v ?? 0) * PER;
+export const toUnit = (pt) => +(pt / PER).toFixed(INCH ? 2 : 1);
+export const toPt = (v) => (v ?? 0) * PER;
 const STEP = INCH ? 0.05 : 1;
 
 const size = (bytes) => (bytes < 1000 ? `${bytes} bytes` : bytes < 1e6 ? `${(bytes / 1e3).toFixed(0)} KB` : `${(bytes / 1e6).toFixed(bytes < 1e7 ? 2 : 1)} MB`);
@@ -44,8 +44,8 @@ export function readPages(text, n, strict = true) {
   return [...out].sort((a, b) => a - b);
 }
 /** What the form for a choice of pages needs to know about the document. `many` is for several files. */
-const place = () => ({ n: S.doc.pages.length, now: S.view.current ?? 0, chosen: S.tool === 'pages' ? pagesToUse() : [] });
-function pageFields(at, first) {
+export const place = () => ({ n: S.doc.pages.length, now: S.view.current ?? 0, chosen: S.tool === 'pages' ? pagesToUse() : [] });
+export function pageFields(at, first) {
   const which = [['all', at?.n > 1 ? `All ${plural(at.n, 'page')}` : 'All pages']];
   if (at?.chosen.length) which.push(['chosen', `The chosen ${plural(at.chosen.length, 'page')}`]);
   if (at) which.push(['now', `This page (${at.now + 1})`]);
@@ -57,7 +57,7 @@ function pageFields(at, first) {
     { id: 'some', label: 'Which pages', placeholder: '1-3, 5, 8-', value: first?.some ?? '', when: (v) => v.which === 'some' },
   ];
 }
-function pagesOf(v, { n, now, chosen, loose }) {
+export function pagesOf(v, { n, now, chosen, loose }) {
   let out = { all: () => all(n), chosen: () => chosen, now: () => [now], first: () => [0], rest: () => all(n).slice(1), some: () => readPages(v.some, n, !loose) }[v.which]();
   if (v.parity && !['now', 'first'].includes(v.which)) out = out.filter((i) => i % 2 === (v.parity === 'odd' ? 0 : 1));
   if (!out.length && !loose) throw new Error('No page fits this choice.');
@@ -65,7 +65,7 @@ function pagesOf(v, { n, now, chosen, loose }) {
 }
 const sayPages = (v) => ({ all: 'all pages', now: 'one page', first: 'first page', rest: 'all but the first page', some: `pages ${v.some}` })[v.which] + (v.parity && v.which !== 'first' ? `, only ${v.parity}` : '');
 /** Turns something that throws into a complaint for a form. */
-const complaint = (fn) => (v) => { try { fn(v); } catch (e) { return e.message; } };
+export const complaint = (fn) => (v) => { try { fn(v); } catch (e) { return e.message; } };
 
 // ---- Marks on pages: watermark, header and footer, Bates numbers, background
 

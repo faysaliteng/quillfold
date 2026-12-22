@@ -6,7 +6,7 @@ mod spelling;
 
 use anyhow::{anyhow, bail, Context, Result};
 use base64::{prelude::BASE64_STANDARD, Engine as _};
-use engine::{Doc, Engine, NewAnnot, Rect, Restyle};
+use engine::{read_pictures, Doc, Engine, NewAnnot, Rect, Restyle};
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
@@ -144,11 +144,15 @@ impl Session {
                 return self.add(d);
             }
             "from_images" => {
-                let files = arg::<Vec<PathBuf>>(&a, "paths")?.iter().map(|p| std::fs::read(p).with_context(|| format!("Could not read {}", p.display()))).collect::<Result<Vec<_>>>()?;
+                let files = arg::<Vec<PathBuf>>(&a, "paths")?.iter().map(|p| read_pictures(p)).collect::<Result<Vec<_>>>()?.concat();
                 let d = self.engine.from_images(&files)?;
                 return self.add(d);
             }
-            "picture_size" => return json(image::image_dimensions(arg::<PathBuf>(&a, "path")?).context("This picture could not be read. Use a PNG or JPEG file.")?),
+            "picture_size" => {
+                let data = read_pictures(&arg::<PathBuf>(&a, "path")?)?.swap_remove(0);
+                let r = image::ImageReader::new(std::io::Cursor::new(&data)).with_guessed_format()?;
+                return json(r.into_dimensions().context("This picture could not be read. Use a PNG, JPEG, WebP, GIF, BMP or TIFF file.")?);
+            }
             "close" => {
                 self.docs.remove(&arg(&a, "doc")?);
                 return json(());
@@ -156,6 +160,11 @@ impl Session {
             _ => {
                 if let Some(v) = features::secure::alone(cmd, &a)? {
                     return json(v);
+                }
+                match features::make(&self.engine, cmd, &a)? {
+                    Some(features::Made::Doc(d)) => return self.add(d),
+                    Some(features::Made::Told(v)) => return json(v),
+                    None => {}
                 }
             }
         }
@@ -233,7 +242,7 @@ impl Session {
             "add_image" => {
                 let data = match arg::<Option<String>>(&a, "data")? {
                     Some(b64) => BASE64_STANDARD.decode(b64)?,
-                    None => std::fs::read(path()?).context("Could not read the picture")?,
+                    None => read_pictures(&path()?)?.swap_remove(0),
                 };
                 d.add_image(page()?, &data, arg(&a, "at")?)?;
             }
