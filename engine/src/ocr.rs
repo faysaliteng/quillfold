@@ -202,28 +202,31 @@ impl Doc {
         let s = f.get_object(form)?.as_stream()?.get_plain_content()?;
         Ok(entries(&s).iter().map(|e| e.word(&geo)).collect())
     }
-    /// Corrects recognised words by their numbers. A word without text is taken away. The rest stays as it is.
-    pub fn fix_words(&mut self, page: usize, fixes: &BTreeMap<usize, String>) -> Result<()> {
+    /// Corrects recognised words by page and number. A word without text is taken away. The rest stays as it is.
+    pub fn fix_words(&mut self, fixes: &BTreeMap<usize, BTreeMap<usize, String>>) -> Result<()> {
         self.change("Correct words", crate::lock::MODIFY, |d| {
             d.surgery(|f| {
-                let id = f.page_iter().nth(page).context("That page is not there.")?;
-                let (_, form) = layer(f, id).context("This page has no recognised text.")?;
-                let s = f.get_object(form)?.as_stream()?.get_plain_content()?;
-                let all = entries(&s);
-                let (mut out, mut at) = (Vec::with_capacity(s.len()), 0);
-                for (&n, text) in fixes {
-                    let e = all.get(n).context("That word is no longer there.")?;
-                    out.extend(&s[at..e.all.start]);
-                    let text: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
-                    if !text.is_empty() {
-                        out.extend(entry(&text, e.blank, e.at, e.size, e.wide, 100).bytes());
+                let pages: Vec<_> = f.page_iter().collect();
+                for (&page, fixes) in fixes {
+                    let id = *pages.get(page).context("That page is not there.")?;
+                    let (_, form) = layer(f, id).context("This page has no recognised text.")?;
+                    let s = f.get_object(form)?.as_stream()?.get_plain_content()?;
+                    let all = entries(&s);
+                    let (mut out, mut at) = (Vec::with_capacity(s.len()), 0);
+                    for (&n, text) in fixes {
+                        let e = all.get(n).context("That word is no longer there.")?;
+                        out.extend(&s[at..e.all.start]);
+                        let text: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                        if !text.is_empty() {
+                            out.extend(entry(&text, e.blank, e.at, e.size, e.wide, 100).bytes());
+                        }
+                        at = e.all.end;
                     }
-                    at = e.all.end;
+                    out.extend(&s[at..]);
+                    let x = f.get_object_mut(form)?.as_stream_mut()?;
+                    x.set_plain_content(out);
+                    let _ = x.compress();
                 }
-                out.extend(&s[at..]);
-                let x = f.get_object_mut(form)?.as_stream_mut()?;
-                x.set_plain_content(out);
-                let _ = x.compress();
                 Ok(())
             })
         })

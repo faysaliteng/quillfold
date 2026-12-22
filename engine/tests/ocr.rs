@@ -183,7 +183,7 @@ fn recognised_words_can_be_corrected() {
     let all = d.read_words(0).unwrap();
     let n = all.iter().position(|w| w.text == "Leeds.").unwrap();
     let k = all.iter().position(|w| w.text == "nine").unwrap();
-    d.fix_words(0, &[(n, "Łódź.".to_string()), (k, String::new())].into()).unwrap();
+    d.fix_words(&[(0, [(n, "Łódź.".to_string()), (k, String::new())].into())].into()).unwrap();
     let mut d = round(&mut d);
     let new = d.read_words(0).unwrap();
     assert_eq!(new.len(), all.len() - 1);

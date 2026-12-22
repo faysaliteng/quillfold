@@ -71,11 +71,12 @@ pub fn make(engine: &Engine, cmd: &str, a: &Value) -> Result<Option<Made>> {
             Ok(Some(Made::Doc(d.as_new(&arg::<String>(a, "name")?, false))))
         }
         "new_from_text" => {
-            let d = engine.typeset(Source::Text, &arg::<String>(a, "text")?, None, &arg::<Paper>(a, "paper")?)?;
+            let kind = if arg::<bool>(a, "html")? { Source::Html } else { Source::Text };
+            let d = engine.typeset(kind, &arg::<String>(a, "text")?, None, &arg::<Paper>(a, "paper")?)?;
             Ok(Some(Made::Doc(d.as_new("Pasted text.pdf", true))))
         }
         "new_from_picture" => {
-            let d = engine.from_picture(BASE64_STANDARD.decode(arg::<String>(a, "data")?)?, &arg::<Paper>(a, "paper")?)?;
+            let d = engine.from_pictures(&[BASE64_STANDARD.decode(arg::<String>(a, "data")?)?], &arg::<Paper>(a, "paper")?)?;
             Ok(Some(Made::Doc(d.as_new("Pasted picture.pdf", true))))
         }
         _ => Ok(None),
@@ -104,7 +105,7 @@ pub fn run(_engine: &Engine, d: &mut Doc, cmd: &str, a: &Value) -> Result<Option
             told(words.iter().enumerate().filter(|(_, w)| w.doubtful()).map(|(i, w)| json!({ "id": i, "text": w.text, "rect": w.rect() })).collect())
         }
         "ocr_fix" => {
-            d.fix_words(page()?, &arg::<BTreeMap<usize, String>>(a, "words")?)?;
+            d.fix_words(&arg::<BTreeMap<usize, BTreeMap<usize, String>>>(a, "words")?)?;
             Ok(Some(Done::Changed(json!(null))))
         }
         "convert_page" => {
@@ -117,6 +118,11 @@ pub fn run(_engine: &Engine, d: &mut Doc, cmd: &str, a: &Value) -> Result<Option
             let title = d.info().name;
             let title = title.strip_suffix(".pdf").unwrap_or(&title);
             told(json!(export_write(WORK.take().leaves, target(a)?, &path, title)?))
+        }
+        // Text that was copied elsewhere, broken into lines of this width.
+        "paste_text" => {
+            d.add_text(page()?, arg(a, "x")?, arg(a, "y")?, Some(arg(a, "width")?), &arg::<String>(a, "text")?, &arg(a, "style")?)?;
+            Ok(Some(Done::Changed(json!(null))))
         }
         "check_file" => told(json!(d.check_file()?)),
         "check_page" => told(json!(d.check_page(page()?)?)),

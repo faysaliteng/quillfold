@@ -63,7 +63,7 @@ impl Doc {
         let mut missing: BTreeMap<String, BTreeSet<usize>> = BTreeMap::new();
         for (i, p) in pages.iter().enumerate() {
             let mut seen = HashSet::new();
-            fonts(&f, &resources(&f, *p), &mut seen, 0, &mut |n| drop(missing.entry(n).or_default().insert(i)));
+            fonts(&f, &resources(&f, *p), &mut seen, 0, &mut |n| { missing.entry(n).or_default().insert(i); });
         }
         if missing.is_empty() {
             say(Grade::Good, "All fonts are inside the file, so the text looks the same everywhere.".into(), vec![]);

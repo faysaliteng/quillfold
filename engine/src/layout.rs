@@ -285,7 +285,7 @@ impl Doc {
             segs.retain(|s| !inside(s));
             leaning.retain(|s| !inside(s));
             art.level.retain(|l| !r.overlaps(Rect { x: l.1, y: l.0, w: l.2 - l.1, h: HOLE }));
-            things.push(Thing::Box(Part::Picture(self.piece(page, r)?)));
+            things.push(Thing::Box(Part::Picture(self.cutout(page, r)?)));
         }
         for i in if pictures { self.images(page, &geo)? } else { vec![] } {
             let all = i.rect.w * i.rect.h > 0.6 * w * h;
@@ -436,7 +436,7 @@ impl Doc {
     }
 
     /// A part of the page as a picture.
-    pub(crate) fn piece(&mut self, page: usize, r: Rect) -> Result<Image> {
+    pub(crate) fn cutout(&mut self, page: usize, r: Rect) -> Result<Image> {
         const K: f32 = 200.0 / 72.0;
         let (x, y) = ((r.x * K).floor() as i32, (r.y * K).floor() as i32);
         let clip = (x, y, ((r.x + r.w) * K).ceil() as i32 - x, ((r.y + r.h) * K).ceil() as i32 - y);

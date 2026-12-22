@@ -72,6 +72,10 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         .items(&[&item("zoom-in", "Zoom In", "Cmd+=", "Ctrl++")?, &item("zoom-out", "Zoom Out", "Cmd+-", "Ctrl+-")?, &item("zoom-100", "Actual Size", "Cmd+0", "Ctrl+0")?])
         .items(&[&item("fit-width", "Fit Width", "Cmd+1", "Ctrl+1")?, &item("fit-page", "Fit Page", "Cmd+2", "Ctrl+2")?])
         .separator()
+        .items(&[&item("one-page", "One Page at a Time", "", "")?, &item("scrolled", "Scrolling Pages", "", "")?, &item("two-pages", "Two Pages", "", "")?, &item("cover", "Book", "", "")?])
+        .separator()
+        .items(&[&item("present", "Show Pages Full Screen", "Cmd+Shift+P", "F5")?, &item("autoscroll", "Auto Scroll", "", "")?, &item("ruler", "Ruler", "", "")?, &item("gridlines", "Grid", "", "")?])
+        .separator()
         .items(&[&item("tools", "All Tools…", "Cmd+Shift+A", "Ctrl+Shift+A")?, &item("sidebar", "Show or Hide Sidebar", "Cmd+Alt+S", "Ctrl+B")?]);
     if mac {
         view = view.fullscreen();

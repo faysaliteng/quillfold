@@ -72,25 +72,31 @@ fn picture_pages(data: Vec<u8>) -> Vec<Vec<u8>> {
     }).collect()
 }
 
+/// Reads a file with a picture, or with several pages of pictures.
+pub fn read_pictures(path: &Path) -> Result<Vec<Vec<u8>>> {
+    let ending = path.extension().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
+    let data = if matches!(ending.as_str(), "heic" | "heif") { system_picture(path)? } else { std::fs::read(path).with_context(|| format!("Could not read {}", path.display()))? };
+    Ok(picture_pages(data))
+}
+
 impl Engine {
     /// Makes a document of a file that needs no help from other programs.
     pub fn read_file(&self, path: &Path, password: Option<&str>, paper: &Paper) -> Result<Doc> {
-        let bytes = || std::fs::read(path).with_context(|| format!("Could not read {}", path.display()));
         match Way::of(path) {
             Some(Way::Pdf) => self.open(path, password),
-            Some(Way::Set(kind)) => self.typeset(kind, &crate::read_text(&bytes()?), path.parent(), paper),
-            Some(Way::Picture) => {
-                let ending = path.extension().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
-                self.from_picture(if matches!(ending.as_str(), "heic" | "heif") { system_picture(path)? } else { bytes()? }, paper)
+            Some(Way::Set(kind)) => {
+                let data = std::fs::read(path).with_context(|| format!("Could not read {}", path.display()))?;
+                self.typeset(kind, &crate::read_text(&data), path.parent(), paper)
             }
+            Some(Way::Picture) => self.from_pictures(&read_pictures(path)?, paper),
             _ => bail!("Files of this kind cannot be turned into a PDF."),
         }
     }
-    /// Each page of the picture gets a page of its own. The paper is turned to the shape of the picture.
-    pub fn from_picture(&self, data: Vec<u8>, paper: &Paper) -> Result<Doc> {
+    /// Each picture gets a page of its own. The paper is turned to the shape of the picture.
+    pub fn from_pictures(&self, pictures: &[Vec<u8>], paper: &Paper) -> Result<Doc> {
         let mut out: Option<Doc> = None;
-        for data in picture_pages(data) {
-            let f = Picture::read(&data)?;
+        for data in pictures {
+            let f = Picture::read(data)?;
             let (a, b) = (paper.w.min(paper.h), paper.w.max(paper.h));
             let (w, h) = if f.w > f.h { (b, a) } else { (a, b) };
             let m = paper.edge.clamp(0.0, a / 3.0);

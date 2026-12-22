@@ -1,4 +1,21 @@
 {
+  "app": {
+    "windows": [
+      {
+        "title": "Quillfold",
+        "width": 1280,
+        "height": 860,
+        "minWidth": 760,
+        "minHeight": 480,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "trafficLightPosition": {
+          "x": 14,
+          "y": 21
+        }
+      }
+    ]
+  },
   "bundle": {
     "targets": [
       "app",
@@ -11,6 +28,7 @@
       "minimumSystemVersion": "13.0",
       "signingIdentity": "-",
       "hardenedRuntime": false
-    }
+    },
+    "licenseFile": null
   }
 }
