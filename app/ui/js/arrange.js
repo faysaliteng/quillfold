@@ -50,8 +50,12 @@ const around = (r, x, y, d) => x >= r.x - d && y >= r.y - d && x <= r.x + r.w + 
 function hit(pv, { x, y }) {
   const d = 3 / pv.view.scale;
   const size = (i) => (i.rect.w + 4) * (i.rect.h + 4) * (i.kind === 'text' ? 0.5 : 1);
-  return (pv.things ?? []).filter((i) => (filter.now === 'all' || filter.now === i.kind) && around(i.rect, x, y, d)).sort((a, b) => size(a) - size(b))[0];
+  return (pv.things ?? []).filter((i) => reach(pv, i) && around(i.rect, x, y, d)).sort((a, b) => size(a) - size(b))[0];
 }
+
+const large = (pv, i) => i.rect.w * i.rect.h > 0.8 * pv.page.w * pv.page.h;
+/** Whether a click can choose something. The paper itself is often a white rectangle, which is only reached when shapes are asked for. */
+const reach = (pv, i) => (filter.now === 'all' ? i.kind !== 'path' || !large(pv, i) : filter.now === i.kind);
 
 // ---- Frames
 
@@ -258,7 +262,7 @@ function keys(pv, e) {
   else if (e.key === 'Escape') clearPick();
   else if (e.key === 'Enter' && pick.items.length === 1 && pick.items[0].kind === 'text' && !pick.items[0].locked) hooks.openText(pv, pick.items[0].block, null);
   else if (mod(e) && e.key.toLowerCase() === 'd') run(duplicate);
-  else if (mod(e) && e.key.toLowerCase() === 'a') choose(pv, pv.things.filter((i) => filter.now === 'all' || i.kind === filter.now));
+  else if (mod(e) && e.key.toLowerCase() === 'a') choose(pv, pv.things.filter((i) => reach(pv, i)));
   else return;
   e.preventDefault();
   e.stopPropagation();
@@ -379,7 +383,7 @@ export async function setShape(change, alpha) {
 }
 
 /** Drags a frame open and chooses everything in it. */
-function rubber(pv, e, keep) {
+function rubber(pv, e, keep, click) {
   const a = pv.toPoint(e.clientX, e.clientY);
   const el = h('div', { class: 'frame' });
   let r = null;
@@ -390,16 +394,17 @@ function rubber(pv, e, keep) {
     pv.live.append(el);
   }, () => {
     el.remove();
-    const inside = pv.things.filter((i) => (filter.now === 'all' || filter.now === i.kind) && i.rect.x >= r.x && i.rect.y >= r.y && i.rect.x + i.rect.w <= r.x + r.w && i.rect.y + i.rect.h <= r.y + r.h);
+    const inside = pv.things.filter((i) => reach(pv, i) && i.rect.x >= r.x && i.rect.y >= r.y && i.rect.x + i.rect.w <= r.x + r.w && i.rect.y + i.rect.h <= r.y + r.h);
     choose(pv, [...keep, ...inside.filter((i) => !keep.some((k) => key(k) === key(i)))]);
-  }, () => { if (!keep.length) clearPick(); });
+  }, click ?? (() => { if (!keep.length) clearPick(); }));
 }
 
 document.addEventListener('pointerdown', (e) => {
-  if (S.tool !== 'edit' || e.button || editor || hooks.busy?.()) return;
+  if (S.tool !== 'edit' || e.button || hooks.busy?.()) return;
   const el = e.target.closest?.('.page');
   const pv = el && [...S.view.mounted.values()].find((p) => p.el === el);
   if (!pv?.things || e.target.closest('.live > *')) return;
+  if (editor) return after(pv, e);
   e.preventDefault();
   e.stopPropagation();
   const { grab: how } = e.target.dataset;
@@ -422,10 +427,20 @@ document.addEventListener('pointerdown', (e) => {
     choose(pv, [item]);
     return dragPick(pv, e, border ? null : open);
   }
+  // A picture of the whole page is only dragged once it is chosen, so that a frame can be drawn on it.
+  if (large(pv, item) && !has) return rubber(pv, e, [], () => choose(pv, [item]));
   choose(pv, [item]);
   if (!item.locked) dragPick(pv, e);
   else toast('This text cannot be edited: its font has no usable letters, or it is drawn as part of a graphic.');
 }, true);
+/** A click next to an open text applies that, and then opens what was clicked. */
+async function after(pv, e) {
+  e.preventDefault();
+  if (!(await editor.finish())) return;
+  pv.things = await things(pv);
+  const i = hit(pv, pv.toPoint(e.clientX, e.clientY));
+  if (i?.kind === 'text' && !i.locked) hooks.openText(pv, i.block, e);
+}
 document.addEventListener('pointermove', (e) => {
   if (S.tool !== 'edit' || editor || e.buttons) return;
   const el = e.target.closest?.('.page');

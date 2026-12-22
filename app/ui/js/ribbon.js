@@ -33,8 +33,11 @@ const TABS = [
   ], 'Convert'],
   ['edit', 'Edit', [
     ['Use', 'hand select', ''],
-    ['Change', 'edit find', ''],
+    ['Change', 'edit', ''],
     ['Add', 'text picture', ''],
+    ['Shapes', 'shape-rect shape-ellipse shape-line', 'shape-arrow shape-rounded shape-polygon shape-polyline shape-curve'],
+    ['Cover', 'whiteout', ''],
+    ['Words', 'find spelling', ''],
   ], 'Edit'],
   ['pages', 'Organise', [
     ['Use', 'hand select', ''],
@@ -62,7 +65,7 @@ const TABS = [
   ['forms', 'Form', [['Use', 'hand select', '']], 'Forms'],
   ['protect', 'Protect', [
     ['Use', 'hand select', ''],
-    ['Remove', 'redact clean-up flatten', ''],
+    ['Remove', 'redact whiteout clean-up flatten', ''],
     ['Lock', 'password', ''],
     ['Sign', 'sign', ''],
   ], 'Protect and sign'],

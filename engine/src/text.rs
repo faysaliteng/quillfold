@@ -920,7 +920,7 @@ impl Block {
         let inner = self.lines[..n - 1].iter().filter(|l| (l.right - edge).abs() < 2.0 * tol).count();
         let mids = spread(self.lines.iter().map(|l| (l.left + l.right) / 2.0).collect());
         let all_left = spread(self.lines.iter().map(|l| l.left).collect());
-        if n > 2 && lefts < tol && inner * 10 >= (n - 1) * 9 {
+        if n > 2 && lefts < tol && inner * 10 >= (n - 1) * 9 && self.stretched() {
             Align::Both
         } else if all_left > tol && mids < 2.0 * tol {
             Align::Center
@@ -929,6 +929,21 @@ impl Block {
         } else {
             Align::Left
         }
+    }
+    /// Whether the room between words differs from line to line, as it does when both edges are straight.
+    /// A few lines can also end at the same place by chance.
+    fn stretched(&self) -> bool {
+        let gaps: Vec<f32> = self.lines[..self.lines.len() - 1]
+            .iter()
+            .filter_map(|l| {
+                let gaps: Vec<f32> = l.chars.windows(2).enumerate().filter(|(_, w)| w[1].u == ' ' && w[0].u != ' ').filter_map(|(i, w)| {
+                    let next = l.chars[i + 1..].iter().find(|c| c.u != ' ')?;
+                    Some((next.s - w[0].s - w[0].adv) / l.size)
+                }).collect();
+                (!gaps.is_empty()).then(|| median(gaps))
+            })
+            .collect();
+        gaps.len() < 2 || gaps.iter().any(|g| (g - gaps[0]).abs() > 0.008)
     }
     /// The common right edge of all lines but the last.
     fn flush_right(&self) -> f32 {

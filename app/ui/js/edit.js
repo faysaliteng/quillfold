@@ -1,291 +1,449 @@
-// The Edit tool (paragraphs and pictures already on the page) and the tools that add text and pictures.
+// The Edit tool: opening paragraphs, the Format panel for text and objects, and the tools that add text and pictures.
+import { align, apply, choose, chooseLater, chosen, clearPick, copyPick, distribute, duplicate, filter, follow, hooks, pastePick, pick, removePick, reorder, rotation, setRect, setShape, slide, turnAll, union, viewOf } from './arrange.js';
 import { makeBox } from './box.js';
-import { call, pickFiles } from './host.js';
-import { cssFamily, lineBox, measure } from './text.js';
-import { S, addDecorator, css, hint, numberBox, refreshBar, separator, setTool, setUnfinished, settle, swatch, tools } from './tools.js';
-import { CANCELLED, button, clamp, h, isMac, mod, prefs, report, safely } from './ui.js';
+import { call, pickFiles, pickSave } from './host.js';
+import { Editor, editor, newStyle, prepare, read } from './rich.js';
+import { S, hint, refreshBar, setTool, setUnfinished, settle, tools } from './tools.js';
+import { $, button, clamp, h, icon, isMac, on, popupMenu, prefs, report, safely, toast } from './ui.js';
 
-/** Scripts whose letters join up. Spacing the letters would tear them apart, so such lines are stretched. */
-const JOINED = /[\u0590-\u1cff]/;
-const near = (list, r) => list.reduce((best, b) => { const d = Math.hypot(b.rect.x - r.x, b.rect.y - r.y); return !best || d < best.d ? { b, d } : best; }, null)?.b;
-const newStyle = () => prefs.get('text-style', { family: 'Helvetica', size: 12, color: [0, 0, 0], bold: false, italic: false });
+// ---- Small controls of the panel
 
-let editor = null;
-
-class Editor {
-  /** Edits `block`, or writes new text at the point `at`. `click` puts the caret under the mouse. */
-  constructor(pv, block, at, click) {
-    Object.assign(this, { pv, block, at, changed: {}, shift: { dx: 0, dy: 0 } });
-    this.style = block ? { family: block.family, size: block.size, color: block.color, bold: block.bold, italic: block.italic } : newStyle();
-    this.ed = h('div', { class: 'ed', contentEditable: 'true', spellcheck: false, role: 'textbox', 'aria-multiline': 'true', 'aria-label': block ? 'Paragraph text' : 'New text', style: { color: css(this.style.color) } });
-    const rect = block ? this.#layBlock() : this.#layNew();
-    this.box = makeBox(pv, rect, { class: 'editor', label: 'Text being edited', border: true, move: async (_, d) => {
-      this.shift = { dx: this.shift.dx + d.dx, dy: this.shift.dy + d.dy };
-      // New text only comes into the document at the end, so until then only the frame moves.
-      if (block && !(await this.finish())) throw CANCELLED;
-    } });
-    this.box.append(this.ed);
-    pv.live.append(this.box);
-    this.before = this.text();
-    this.ed.addEventListener('keydown', (e) => this.#key(e));
-    this.ed.addEventListener('beforeinput', (e) => { if (e.inputType.startsWith('format')) e.preventDefault(); });
-    this.ed.addEventListener('paste', (e) => {
-      e.preventDefault();
-      document.execCommand('insertText', false, e.clipboardData.getData('text/plain').replace(/\r\n?/g, '\n'));
-    });
-    this.ed.addEventListener('drop', (e) => e.preventDefault());
-    this.ed.focus({ preventScroll: true });
-    this.#caret(click);
-    editor = this;
-    setUnfinished(() => this.finish());
-    refreshBar();
-  }
-
-  /** One line of the editor for each line on the page, with the same baseline, width and look. */
-  #layBlock() {
-    const { block, ed } = this;
-    const angle = (block.angle * Math.PI) / 180;
-    const [c, s] = [Math.cos(angle), Math.sin(angle)];
-    const r = block.rect;
-    const mid = { x: r.x + r.w / 2, y: r.y + r.h / 2 };
-    const lines = block.lines.map((l) => {
-      const b = lineBox(l, angle);
-      const [dx, dy] = [b.cx - mid.x, b.cy - mid.y];
-      return { l, w: b.length, h: b.height, x: dx * c + dy * s - b.length / 2, y: dy * c - dx * s - b.height / 2 };
-    });
-    const x0 = Math.min(...lines.map((b) => b.x));
-    const y0 = Math.min(...lines.map((b) => b.y));
-    const [w, hh] = [Math.max(...lines.map((b) => b.x + b.w)) - x0, Math.max(...lines.map((b) => b.y + b.h)) - y0];
-    let bottom = y0;
-    for (const { l, w: width, h: height, x, y } of lines) {
-      const m = measure(l, l.text);
-      const top = y + l.base - (height + (m.up - m.down) * l.size) / 2;
-      const line = h('div', { class: 'ln', style: {
-        fontFamily: cssFamily(l), fontSize: `${l.size}px`, fontWeight: l.bold ? 700 : 400, fontStyle: l.italic ? 'italic' : 'normal',
-        // In units of the font size, so that all of it follows a change of size.
-        lineHeight: '1.1', height: '1.1em', marginTop: `${(top - bottom) / l.size}em`, marginLeft: `${(x - x0) / l.size}em`,
-      } }, l.text || h('br'));
-      if (m.width && JOINED.test(l.text)) line.style.transform = `scaleX(${width / (m.width * l.size)})`;
-      else if (m.width) line.style.letterSpacing = `${(width / l.size - m.width) / l.text.length}em`;
-      ed.append(line);
-      bottom = top + height;
-    }
-    ed.style.setProperty('--paper', this.pv.background(r));
-    Object.assign(ed.style, { minWidth: `${w}px`, minHeight: `${hh}px`, transform: angle ? `rotate(${angle}rad)` : '', transformOrigin: `${w / 2}px ${hh / 2}px` });
-    return { x: mid.x - w / 2, y: mid.y - hh / 2, w, h: hh };
-  }
-  #layNew() {
-    const { size } = this.style;
-    this.ed.append(h('div', { class: 'ln' }, h('br')));
-    this.ed.classList.add('new');
-    this.#restyle();
-    // The engine puts the first baseline one text size below the point.
-    const m = measure(this.style, 'x');
-    return { x: this.at.x, y: this.at.y + size * (0.4 - (m.up - m.down) / 2), w: Math.min(size * 8, Math.max(this.pv.page.w - this.at.x, 20)), h: size * 1.2 };
-  }
-  #restyle() {
-    const { family, size, color, bold, italic } = this.style;
-    Object.assign(this.ed.style, { color: css(color) });
-    if (!this.block) {
-      Object.assign(this.ed.style, { fontFamily: cssFamily({ family }), fontSize: `${size}px`, fontWeight: bold ? 700 : 400, fontStyle: italic ? 'italic' : 'normal' });
-      return;
-    }
-    const c = this.changed;
-    for (const line of this.ed.children) {
-      if ('family' in c || 'bold' in c || 'italic' in c) Object.assign(line.style, { letterSpacing: '', transform: '' });
-      if ('family' in c) line.style.fontFamily = cssFamily({ family });
-      if ('size' in c) line.style.fontSize = `${size}px`;
-      if ('bold' in c) line.style.fontWeight = bold ? 700 : 400;
-      if ('italic' in c) line.style.fontStyle = italic ? 'italic' : 'normal';
-    }
-  }
-  set(change) {
-    Object.assign(this.style, change);
-    Object.assign(this.changed, change);
-    if (!this.block) prefs.set('text-style', this.style);
-    this.#restyle();
-    this.ed.focus({ preventScroll: true });
-    refreshBar();
-  }
-
-  #caret(click) {
-    const sel = getSelection();
-    const r = click && document.caretRangeFromPoint?.(click.x, click.y);
-    if (r && this.ed.contains(r.startContainer)) { sel.removeAllRanges(); sel.addRange(r); }
-    else { sel.selectAllChildren(this.ed); sel.collapseToEnd(); }
-  }
-  #key(e) {
-    if (e.isComposing) return;
-    const cmd = mod(e);
-    if (e.key === 'Escape') this.close();
-    else if (cmd && e.key === 'Enter') this.finish();
-    else if (cmd && e.key === 'b') this.set({ bold: !this.style.bold });
-    else if (cmd && e.key === 'i') this.set({ italic: !this.style.italic });
-    else return;
-    e.preventDefault();
-    e.stopPropagation();
-  }
-
-  text() {
-    const lines = [];
-    const walk = (node) => {
-      for (const n of node.childNodes) {
-        if (n.nodeType === Node.TEXT_NODE) { if (!lines.length) lines.push(''); lines[lines.length - 1] += n.data; }
-        else if (n.tagName === 'BR') { if (n.nextSibling) lines.push(''); }
-        else { if (n.tagName === 'DIV') lines.push(''); walk(n); }
-      }
-    };
-    walk(this.ed);
-    // Typed spaces can come out as fixed ones.
-    return lines.join('\n').replace(/\u00a0/g, ' ');
-  }
-
-  /** Puts the changes into the document. Returns whether that worked; if not, the editor stays open. */
-  finish() {
-    return (this.finishing ??= this.#finish().finally(() => { this.finishing = null; }));
-  }
-  async #finish() {
-    const { pv, block, changed, shift } = this;
-    const text = this.text();
-    const page = pv.i;
-    this.box.classList.add('busy');
-    try {
-      const only = { pages: [page] };
-      if (!block) {
-        if (text.trim()) await S.doc.run('add_text', { page, x: this.at.x + shift.dx, y: this.at.y + shift.dy, text, style: this.style }, only);
-      } else {
-        if (text !== this.before || Object.keys(changed).length) {
-          await S.doc.run('edit_block', { page, id: block.id, text, style: changed }, only);
-          Object.assign(this, { before: text, changed: {} });
-        }
-        if (shift.dx || shift.dy) {
-          // The edit may have renumbered the paragraphs.
-          const now = near(await S.doc.get('blocks', page), block.rect);
-          if (now) await S.doc.run('move_block', { page, id: now.id, ...shift }, only);
-        }
-      }
-      await pv.painted();
-      this.close();
-      return true;
-    } catch (e) {
-      report(e === CANCELLED ? e : new Error(`${e.message} Your text is still open. Press Esc to leave the page as it was.`));
-      this.shift = { dx: 0, dy: 0 };
-      this.box.classList.remove('busy');
-      this.ed.focus({ preventScroll: true });
-      return false;
-    }
-  }
-  close() {
-    this.box.remove();
-    if (editor !== this) return;
-    editor = null;
-    setUnfinished(null);
-    refreshBar();
-  }
+const cap = (text, ...nodes) => h('label', { class: 'cap' }, h('span', {}, text), nodes);
+export const row = (label, ...nodes) => h('div', { class: 'tools', role: 'group', 'aria-label': label }, nodes.flat().filter(Boolean));
+const tool = (name, label, run, o = {}) => button({ icon: name, label, title: o.title ?? label, pressed: o.pressed, disabled: o.disabled, onclick: safely(run) });
+const wide = (name, text, run, o = {}) => button({ icon: name, text, title: o.title, class: `fill ${o.class ?? ''}`, disabled: o.disabled, pressed: o.pressed, onclick: safely(run) });
+/** A number with its name. Empty while the chosen things differ. */
+export function amount(label, value, { min, max, step = 1, unit, digits = 1 }, change) {
+  const show = value == null ? '' : +(+value).toFixed(digits);
+  const el = h('input', { type: 'number', 'aria-label': label, value: show, min, max, step, placeholder: value == null ? '—' : null, onchange: safely(async (e) => {
+    // What is not a number is put back.
+    if (e.target.value === '') { e.target.value = show; return; }
+    const v = clamp(+e.target.value, min, max);
+    e.target.value = v;
+    if (v !== show) await change(v);
+  }) });
+  el.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); el.blur(); } });
+  return cap(label, unit ? h('span', { class: 'unit' }, el, h('small', {}, unit)) : el);
+}
+const hex = (c) => '#' + c.map((v) => v.toString(16).padStart(2, '0')).join('');
+const COLOURS = [['#000000', 'Black'], ['#5f6368', 'Grey'], ['#b3261e', 'Red'], ['#d9632a', 'Orange'], ['#e3a008', 'Yellow'], ['#2e7d32', 'Green'], ['#14666b', 'Teal'], ['#1f5fbf', 'Blue'], ['#6a3fb5', 'Purple'], ['#ffffff', 'White']];
+/** Colours to pick from, and any other. `none` adds a choice without a colour. */
+export function colours(label, value, change, none) {
+  const pickOne = safely(async (v) => change(v && [1, 3, 5].map((i) => parseInt(v.slice(i, i + 2), 16))));
+  const now = value && hex(value);
+  return h('div', { class: 'colours', role: 'group', 'aria-label': label },
+    h('span', { class: 'cap-text' }, label),
+    none && h('button', { type: 'button', class: 'no-colour', title: none, 'aria-label': none, 'aria-pressed': String(value === null), onclick: () => pickOne(null) }),
+    COLOURS.map(([c, name]) => h('button', { type: 'button', title: name, 'aria-label': `${label}: ${name}`, 'aria-pressed': String(c === now), style: { background: c }, onclick: () => pickOne(c) })),
+    h('input', { type: 'color', title: 'Another colour', 'aria-label': `${label}: another colour`, value: now ?? '#000000', onchange: (e) => pickOne(e.target.value) }));
 }
 
-// A click anywhere outside applies the text.
-document.addEventListener('pointerdown', (e) => {
-  if (editor && !e.target.closest('.editor, #props, #props-handle, dialog, .menu')) editor.finish();
-}, true);
-
-async function openAt(pv, block, click) {
-  if (!(await settle())) return;
-  if (click) {
-    const { x, y } = pv.toPoint(click.clientX, click.clientY);
-    const hit = (b) => x >= b.rect.x && y >= b.rect.y && x <= b.rect.x + b.rect.w && y <= b.rect.y + b.rect.h;
-    block = (await S.doc.get('blocks', pv.i)).filter(hit).sort((a, b) => a.rect.w * a.rect.h - b.rect.w * b.rect.h)[0];
-  }
-  if (block?.editable) new Editor(pv, block, null, click && { x: click.clientX, y: click.clientY });
-}
-
-// ---- Frames around everything that can be edited
-
-/** Where the thing that was just moved or added will be. */
-let focusNext = null;
-addDecorator(async (pv, ok) => {
-  if (S.tool !== 'edit') return;
-  const [blocks, objects] = await Promise.all([S.doc.get('blocks', pv.i), S.doc.get('objects', pv.i)]);
-  if (!ok()) return;
-  const only = { pages: [pv.i] };
-  const run = (cmd, args) => S.doc.run(cmd, { page: pv.i, ...args }, only);
-  /** What was moved stays selected. */
-  const moveTo = (rect, cmd, args) => { focusNext = { page: pv.page, rect }; return run(cmd, args); };
-  const pictures = objects.filter((o) => o.kind === 'image').map((o) => {
-    const el = makeBox(pv, o.rect, {
-      class: 'picture', label: 'Picture. Arrow keys move it, Delete removes it.', resize: true, ghost: true,
-      move: (to) => moveTo(to, 'move_object', { id: o.id, to }),
-      remove: () => run('delete_object', { id: o.id }),
-    });
-    return { el, rect: o.rect };
-  });
-  const paragraphs = blocks.map((b) => {
-    const { rect } = b;
-    if (!b.editable) return { rect, el: makeBox(pv, b.rect, { class: 'locked', label: 'Text that cannot be edited', title: 'This text cannot be edited: its font has no usable letters, or it is drawn as part of a graphic.' }) };
-    const start = b.lines[0].text.slice(0, 60);
-    const el = makeBox(pv, rect, {
-      class: 'paragraph', label: `Paragraph: ${start}. Enter edits it, Delete removes it.`, border: true, ghost: true,
-      open: safely((e) => openAt(pv, b, e)),
-      move: (to, d) => moveTo(to, 'move_block', { id: b.id, ...d }),
-      remove: () => run('delete_block', { id: b.id }),
-    });
-    return { el, rect };
-  });
-  const all = [...pictures, ...paragraphs];
-  pv.over.replaceChildren(...all.map((x) => x.el));
-  const at = focusNext?.page === pv.page && focusNext.rect;
-  const moved = at && all.find(({ rect: r }) => ['x', 'y', 'w', 'h'].every((k) => Math.abs(r[k] - at[k]) < 2));
-  if (moved) {
-    moved.el.focus({ preventScroll: true });
-    focusNext = null;
-  }
-});
-
-// ---- Options
+// ---- Choosing a font
 
 let families = null;
-function styleControls(style, set, about) {
-  if (!families) call('fonts').then((f) => { families = f; refreshBar(); }, report);
-  const list = [...new Set([style.family, ...(families ?? [])])].filter(Boolean);
-  const toggle = (key, label, text) => button({ class: `letter ${key}`, text, title: label, pressed: style[key], onclick: () => set({ [key]: !style[key] }) });
-  return [
-    h('select', { class: 'family', 'aria-label': 'Font', title: 'Font', onchange: (e) => set({ family: e.target.value }) },
-      !style.family && h('option', { value: '', disabled: true, selected: true }, 'Font of the document'),
-      list.map((f) => h('option', { value: f, selected: f === style.family }, f))),
-    numberBox('Text size', style.size, { min: 1, max: 500, step: 0.5 }, (size) => set({ size })),
-    toggle('bold', 'Bold', 'B'), toggle('italic', 'Italic', 'I'),
-    swatch('Text colour', style.color, (color) => set({ color })),
-    separator(), about,
-  ].flat();
-}
-const editing = () => [
-  button({ class: 'primary', text: 'Apply', title: `Apply (${isMac ? 'Command' : 'Ctrl'}-Enter)`, onclick: () => editor?.finish() }),
-  button({ text: 'Cancel', title: 'Cancel (Escape)', onclick: () => editor?.close() }),
-];
-
-tools.edit = {
-  label: 'Edit', icon: 'edit', title: 'Edit text and pictures',
-  bar: () => (editor
-    ? styleControls(editor.style, (c) => editor.set(c), editing())
-    : hint('Click a paragraph to change its text. Drag its border to move it. Click a picture to move or resize it.')),
-  // The frames take a moment to appear. A click before that still opens the text under it.
-  press: safely(async (pv, e) => {
-    if (editor || pv.over.childElementCount) return;
+const askFonts = () => { families ??= call('fonts').catch((e) => { families = null; throw e; }); return families; };
+const fontUsed = () => prefs.get('fonts-used', []);
+function fontMenu(anchor, now, change) {
+  const search = h('input', { type: 'search', placeholder: 'Search fonts', 'aria-label': 'Search fonts' });
+  const list = h('div', { class: 'font-list', role: 'listbox', 'aria-label': 'Fonts' });
+  const m = h('div', { class: 'menu fonts', popover: 'auto' }, search, list);
+  const choice = (f) => h('button', { type: 'button', role: 'option', 'aria-selected': String(f === now), style: { fontFamily: `"${f.replace(/["\\]/g, '')}"` }, onclick: () => {
+    m.hidePopover();
+    prefs.set('fonts-used', [f, ...fontUsed().filter((x) => x !== f)].slice(0, 5));
+    change(f);
+  } }, f);
+  const fill = safely(async () => {
+    const all = await askFonts();
+    const words = search.value.toLowerCase().split(/\s+/).filter(Boolean);
+    const fits = all.filter((f) => words.every((w) => f.toLowerCase().includes(w)));
+    const used = words.length ? [] : fontUsed().filter((f) => all.includes(f));
+    list.replaceChildren(...(used.length ? [h('h3', {}, 'Used last'), ...used.map(choice), h('h3', {}, 'All fonts')] : []), ...fits.map(choice));
+    if (!fits.length) list.append(h('p', { class: 'small' }, 'No font has that name.'));
+    if (!words.length) list.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest' });
+  });
+  search.addEventListener('input', fill);
+  m.addEventListener('keydown', (e) => {
+    const all = [search, ...list.querySelectorAll('button')];
+    const by = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+    if (by) all.at((all.indexOf(document.activeElement) + by) % all.length)?.focus();
+    else if (e.key === 'Enter' && e.target === search) list.querySelector('button')?.click();
+    else return;
     e.preventDefault();
-    await openAt(pv, null, e);
+  });
+  m.addEventListener('toggle', (e) => { if (e.newState === 'closed') m.remove(); });
+  document.body.append(m);
+  m.showPopover();
+  const r = anchor.getBoundingClientRect();
+  m.style.left = `${clamp(r.left, 6, innerWidth - m.offsetWidth - 6)}px`;
+  m.style.top = `${Math.min(r.bottom + 4, innerHeight - m.offsetHeight - 6)}px`;
+  search.focus();
+  fill();
+}
+
+// ---- Changing paragraphs that are chosen but not open
+
+/** Editors that stay out of sight, one for each chosen paragraph. */
+let behind = null;
+const stamp = () => (pick ? JSON.stringify([S.doc.id, S.doc.pages.indexOf(pick.page), pick.page.ver, chosen('text').map((i) => i.id)]) : '');
+function quietly() {
+  const texts = chosen('text').filter((i) => !i.locked);
+  if (!texts.length) return null;
+  const key = stamp();
+  if (behind?.key === key) return behind.list;
+  const mine = (behind = { key, list: null });
+  const pv = viewOf(pick.page);
+  Promise.all(texts.map(async (i) => {
+    const e = new Editor(pv, { ids: [i.id], sheet: await read(pv, [i.id]) }, { quiet: true });
+    e.rect = i.rect;
+    return e;
+  })).then((list) => { if (behind === mine) { mine.list = list; refreshBar(); } }, report);
+  return null;
+}
+/** Runs a change on the open text, or on every chosen paragraph as one step. */
+async function change(fn) {
+  if (editor) return fn(editor);
+  const list = behind?.list;
+  if (!list) return;
+  const { page } = pick;
+  const pv = viewOf(page);
+  const others = pick.items.filter((i) => i.kind !== 'text' || i.locked);
+  const rects = [];
+  // Numbers may change with each step, so paragraphs are done from the last to the first.
+  let join = false;
+  for (const e of [...list].sort((a, b) => b.ids[0] - a.ids[0])) {
+    await fn(e);
+    if (!e.changed) { rects.push(e.rect); continue; }
+    e.join = join;
+    if (!(await e.finish())) break;
+    join = true;
+    rects.push(nearest(await S.doc.get('blocks', pv.i), e.rect)?.rect);
+  }
+  behind = null;
+  chooseLater(page, [...others, ...rects.filter(Boolean).map((rect) => ({ kind: 'text', rect }))]);
+}
+/** The paragraph that is at a place now. */
+export function nearest(blocks, r) {
+  const far = (b) => Math.hypot(b.rect.x + b.rect.w / 2 - r.x - r.w / 2, b.rect.y - r.y);
+  return blocks.reduce((best, b) => (!best || far(b) < far(best) ? b : best), null);
+}
+
+// ---- The panel for text
+
+const ALIGN = [['left', 'alignleft', 'Left'], ['center', 'aligncenter', 'Centre'], ['right', 'alignright', 'Right'], ['both', 'alignboth', 'Both edges']];
+const key = (k) => (isMac ? `⌘${k}` : `Ctrl+${k}`);
+function fontSection(now, set, script) {
+  const fontName = now.family ?? 'Several fonts';
+  const toggle = (k, name, label) => tool(name, label, () => set({ [k]: !now[k] }), { pressed: !!now[k] });
+  return ['Font', [
+    h('button', { type: 'button', class: 'font-name', title: 'Font', 'aria-label': `Font: ${fontName}`, 'aria-haspopup': 'listbox', onclick: (e) => fontMenu(e.currentTarget, now.family, (family) => set({ family })) }, h('span', {}, fontName), icon('down')),
+    h('div', { class: 'pair' }, amount('Size', now.size, { min: 1, max: 500, step: 0.5, unit: 'pt' }, (size) => set({ size })),
+      row('Size', tool('smallertext', 'Smaller', () => set({ size: Math.max(1, Math.round(now.size - (now.size > 24 ? 2 : 1))) }), { disabled: !now.size }), tool('largertext', 'Larger', () => set({ size: Math.min(500, Math.round(now.size + (now.size >= 24 ? 2 : 1))) }), { disabled: !now.size }))),
+    row('Style', toggle('bold', 'bold', `Bold (${key('B')})`), toggle('italic', 'italic', `Italic (${key('I')})`), script && [
+      toggle('under', 'underline', `Underline (${key('U')})`), toggle('strike', 'strikeout', 'Strike through'),
+      tool('raised', 'Raised', () => script(true), { pressed: now.raised }), tool('lowered', 'Lowered', () => script(false), { pressed: now.lowered })]),
+    colours('Colour', now.color ?? undefined, (color) => set({ color })),
+  ]];
+}
+function liveText(now) {
+  const set = (c) => change((e) => e.style(c));
+  const format = (c) => change((e) => e.format(c));
+  const list = (kind) => () => format({ list: now.list === kind ? null : kind, num: undefined });
+  return [
+    fontSection(now, set, (up) => change((e) => e.script(up))),
+    ['Paragraph', [
+      row('Align', ALIGN.map(([k, name, label]) => tool(name, label, () => format({ align: k }), { pressed: now.align === k }))),
+      row('Lists', tool('bullets', 'Bullets', list('bullet'), { pressed: now.list === 'bullet' }), tool('numbers', 'Numbers', list('number'), { pressed: now.list === 'number' }),
+        tool('outdent', 'Indent less', () => format((p) => ({ left: Math.max(0, p.left - 18) }))), tool('indent', 'Indent more', () => format((p) => ({ left: p.left + 18 })))),
+      h('div', { class: 'pair' }, amount('Indent', now.left, { min: 0, max: 400, unit: 'pt' }, (left) => format({ left })), amount('First line', now.first, { min: -200, max: 400, unit: 'pt' }, (first) => format({ first }))),
+    ]],
+    ['Spacing', [
+      h('div', { class: 'pair' },
+        amount('Lines', now.k, { min: 0.6, max: 5, step: 0.1, unit: '×', digits: 2 }, (k) => format({ k })), amount('Before paragraph', now.before, { min: -20, max: 200, unit: 'pt' }, (before) => format({ before })),
+        amount('Letters', now.track, { min: -5, max: 40, step: 0.1, unit: 'pt' }, (track) => set({ track })), amount('Words', now.space, { min: -10, max: 60, step: 0.5, unit: 'pt' }, (space) => set({ space })),
+        amount('Letter width', now.wide, { min: 30, max: 300, step: 5, unit: '%', digits: 0 }, (v) => set({ wide: v / 100 }))),
+    ]],
+  ];
+}
+const editing = () => ['Text', [
+  h('div', { class: 'pair' }, button({ class: 'primary', text: 'Apply', title: `Apply (${isMac ? 'Command' : 'Ctrl'}-Enter)`, onclick: () => editor?.finish() }), button({ text: 'Cancel', title: 'Cancel (Escape)', onclick: () => editor?.close() })),
+]];
+function boxSection() {
+  const texts = chosen('text').filter((i) => !i.locked);
+  const turn = (by) => () => change((e) => e.turnTo(e.turn + by));
+  return ['Text box', [
+    h('div', { class: 'pair' }, amount('Turn by', 0, { min: -180, max: 180, step: 5, unit: '°' }, (v) => change((e) => e.turnTo(e.turn + v))), row('Turn', tool('left', 'Turn left', turn(-90)), tool('right', 'Turn right', turn(90)))),
+    editor ? wide('cutbox', 'Split at the caret', () => editor.splitBox(), { title: 'The text after the caret becomes a box of its own' })
+      : [wide('joinbox', 'Join as one paragraph', () => join(true), { disabled: texts.length < 2, title: 'Choose several paragraphs first, with Shift' }), wide('linkbox', 'Join as one box', () => join(false), { disabled: texts.length < 2, title: 'The paragraphs stay apart but move and wrap together' })],
+  ]];
+}
+/** Makes one text box of several. */
+async function join(unite) {
+  const { page } = pick;
+  const pv = viewOf(page);
+  const list = chosen('text').filter((i) => !i.locked).sort((a, b) => a.rect.y - b.rect.y || a.rect.x - b.rect.x);
+  if (list.some((i) => Math.abs(i.block.angle - list[0].block.angle) > 1)) return toast('Only text with the same direction can be joined.');
+  const ids = list.map((i) => i.id);
+  const e = new Editor(pv, { ids, sheet: await read(pv, ids) }, { quiet: true });
+  // The widest of them decides where lines end.
+  if (Math.abs(list[0].block.angle) < 1) e.layout.w = Math.max(e.layout.w, ...list.map((i) => i.rect.x + i.rect.w - list[0].rect.x));
+  if (unite) e.layout.unite(); else e.layout.noted = true;
+  e.rect = union(list.map((i) => i.rect));
+  if (!(await e.finish())) return;
+  behind = null;
+  const now = nearest(await S.doc.get('blocks', pv.i), { ...list[0].rect, w: e.rect.w });
+  if (now) chooseLater(page, [{ kind: 'text', rect: now.rect }]);
+}
+
+// ---- The panel for objects
+
+const say = (o) => ({ page: S.doc.pages.indexOf(pick.page), ...o });
+/** Runs a change that leaves the chosen things where they are. */
+async function keep(cmd, args) {
+  chooseLater(pick.page, pick.items.map((i) => ({ kind: i.kind, rect: i.rect })));
+  await S.doc.run(cmd, say(args), { pages: [say().page] });
+}
+const tan = (deg) => Math.tan((clamp(deg, -75, 75) * Math.PI) / 180);
+const EDGES = [['left', 'alignl', 'left edges'], ['center', 'alignc', 'centres, side to side'], ['right', 'alignr', 'right edges'], ['top', 'alignt', 'top edges'], ['middle', 'alignm', 'middles, up and down'], ['bottom', 'alignb', 'bottom edges']];
+function arrangePanel(items) {
+  const objects = items.filter((i) => i.kind !== 'text');
+  const mixed = objects.length < items.length;
+  const r = union(items.map((i) => i.rect));
+  const list = [];
+  const [one] = objects;
+  if (items.length === 1 && one?.kind === 'image') list.push(['Picture', [h('div', { class: 'pair' }, wide('swapfile', 'Replace…', replacePicture, { title: 'Puts another picture in the same place' }), wide('save', 'Save…', savePicture, { title: 'Saves the picture as a file' }))]]);
+  if (items.length === 1 && one?.shape) list.push(shapeSection(one.shape, one.alpha, (c) => setShape(c)));
+  list.push(['Arrange', [
+    row('Order', tool('tofront', 'Bring to front', () => reorder(true), { disabled: !one }), tool('toback', 'Send to back', () => reorder(false), { disabled: !one }),
+      tool('duplicate', `Duplicate (${key('D')})`, duplicate, { disabled: !one }), tool('trash', 'Delete', removePick)),
+    !mixed && row('Turn and mirror', tool('left', 'Turn left', () => turnAll(rotation(-90))), tool('right', 'Turn right', () => turnAll(rotation(90))),
+      tool('mirror', 'Mirror left to right', () => turnAll([-1, 0, 0, 1])), tool('flip', 'Mirror top to bottom', () => turnAll([1, 0, 0, -1]))),
+    h('div', { class: 'pair' },
+      amount('Left', r.x, { min: -5000, max: 15000, unit: 'pt' }, (x) => setRect({ x })), amount('Top', r.y, { min: -5000, max: 15000, unit: 'pt' }, (y) => setRect({ y })),
+      !mixed && [r.w > 0.5 && amount('Width', r.w, { min: 1, max: 15000, unit: 'pt' }, (w) => setRect({ w })), r.h > 0.5 && amount('Height', r.h, { min: 1, max: 15000, unit: 'pt' }, (hh) => setRect({ h: hh })),
+        amount('Turn by', 0, { min: -360, max: 360, step: 5, unit: '°' }, (deg) => turnAll(rotation(deg)))]),
+  ]]);
+  const six = (toPage) => EDGES.map(([k, name, label]) => tool(name, `${toPage ? 'To the page' : 'To each other'}: ${label}`, () => align(k, toPage)));
+  list.push(['Align', [
+    items.length > 1 && [h('span', { class: 'cap-text' }, 'To each other'), row('To each other', six(false)), h('span', { class: 'cap-text' }, 'To the page')], row('To the page', six(true)),
+    wide('centerpage', 'Centre on the page', () => { const p = pick.page; return apply(() => slide(p.w / 2 - r.x - r.w / 2, p.h / 2 - r.y - r.h / 2)); }),
+  ]]);
+  if (items.length > 1) list.push(['Distribute', [row('Distribute', tool('spreadx', 'Same room between, side to side', () => distribute(true), { disabled: items.length < 3 }), tool('spready', 'Same room between, up and down', () => distribute(false), { disabled: items.length < 3 })), items.length < 3 && h('p', { class: 'small' }, 'Choose three or more things.')]]);
+  if (one) {
+    const alphas = new Set(objects.map((o) => Math.round(o.alpha * 100)));
+    const alpha = alphas.size === 1 ? [...alphas][0] : 100;
+    const said = h('output', {}, `${alpha}%`);
+    list.push(['Effect', [
+      cap('Opacity', h('span', { class: 'slide' }, h('input', { type: 'range', min: 0, max: 100, value: alpha, 'aria-label': 'Opacity', oninput: (e) => { said.value = `${e.target.value}%`; }, onchange: safely((e) => keep('set_alpha', { ids: objects.map((o) => o.id), alpha: e.target.value / 100 })) }), said)),
+      !mixed && h('div', { class: 'pair' }, amount('Lean sideways', 0, { min: -75, max: 75, step: 5, unit: '°' }, (d) => turnAll([1, 0, -tan(d), 1])), amount('Lean upwards', 0, { min: -75, max: 75, step: 5, unit: '°' }, (d) => turnAll([1, -tan(d), 0, 1]))),
+      items.length === 1 && wide('crop', one.kind === 'image' ? 'Crop…' : 'Show only a part…', () => startCrop(viewOf(pick.page), one)),
+    ]]);
+  }
+  return list;
+}
+
+const DASHES = [['solid', 'Solid'], ['dashed', 'Dashed'], ['dotted', 'Dotted']];
+/** The controls for the look of a shape, for one that is chosen and for the next one to be drawn. */
+export function shapeSection(s, alpha, set, setAlpha) {
+  const open = ['line', 'polyline', 'curve'].includes(s.kind);
+  if (s.cover) return ['White-out', [colours('Colour', s.fill, (fill) => set({ fill })), h('p', { class: 'small' }, 'This only covers what is under it. The words are still in the file. Use Redact to remove them.')]];
+  return ['Shape', [
+    !open && colours('Fill', s.fill, (fill) => set({ fill, ...(!fill && { fill2: null }) }), 'No fill'),
+    !open && s.fill && colours('Second colour', s.fill2, (fill2) => set({ fill2 }), 'One colour only'),
+    !open && s.fill2 && amount('Direction', s.angle, { min: -360, max: 360, step: 15, unit: '°' }, (angle) => set({ angle })),
+    colours(open ? 'Line' : 'Border', s.border, (border) => set({ border }), open ? null : 'No border'),
+    s.border && h('div', { class: 'pair' }, amount('Thickness', s.width, { min: 0.1, max: 100, step: 0.5, unit: 'pt' }, (width) => set({ width })),
+      cap('Pattern', h('select', { 'aria-label': 'Pattern', onchange: safely((e) => set({ dash: e.target.value })) }, DASHES.map(([v, t]) => h('option', { value: v, selected: v === s.dash }, t))))),
+    s.kind === 'rounded' && amount('Corners', s.radius, { min: 0, max: 500, unit: 'pt' }, (radius) => set({ radius })),
+    open && h('div', { class: 'pair' }, wide('arrowstart', 'At the start', () => set({ start: !s.start }), { pressed: !!s.start, title: 'Arrow head at the start' }), wide('arrow', 'At the end', () => set({ end: !s.end }), { pressed: !!s.end, title: 'Arrow head at the end' })),
+    setAlpha && amount('Opacity', alpha * 100, { min: 5, max: 100, step: 5, unit: '%', digits: 0 }, (v) => setAlpha(v / 100)),
+  ]];
+}
+
+async function replacePicture() {
+  const [path] = await pickFiles('picture');
+  if (path) await keep('replace_picture', { id: pick.items[0].id, path });
+}
+async function savePicture() {
+  const args = { doc: S.doc.id, ...say({ id: pick.items[0].id }) };
+  const kind = await call('object_picture', args);
+  const path = await pickSave(kind === 'jpg' ? 'jpeg' : 'png', `picture.${kind}`);
+  if (!path) return;
+  await call('object_picture', { ...args, path });
+  toast('Picture saved.');
+}
+
+// ---- Cropping
+
+let crop = null;
+async function startCrop(pv, item) {
+  if (!(await settle())) return;
+  const r = item.rect;
+  const [x, y] = [Math.max(r.x, 0), Math.max(r.y, 0)];
+  const full = { x, y, w: Math.min(r.x + r.w, pv.page.w) - x, h: Math.min(r.y + r.h, pv.page.h) - y };
+  const box = makeBox(pv, full, { class: 'cropping', label: 'Part to keep. Drag the corners. Enter crops.', resize: true, free: true, move: async (to) => {
+    const [x0, y0] = [clamp(to.x, x, x + full.w - 2), clamp(to.y, y, y + full.h - 2)];
+    crop.rect = { x: x0, y: y0, w: Math.max(2, Math.min(to.x + to.w, x + full.w) - x0), h: Math.max(2, Math.min(to.y + to.h, y + full.h) - y0) };
+  } });
+  box.addEventListener('keydown', (e) => { if (e.key === 'Enter') safely(endCrop)(true); else if (e.key === 'Escape') endCrop(false); else return; e.preventDefault(); e.stopPropagation(); });
+  crop = { pv, item, rect: full, el: h('div', { class: 'crop-area' }, box) };
+  pv.over.replaceChildren();
+  pv.live.append(crop.el);
+  box.focus({ preventScroll: true });
+  setUnfinished(() => endCrop(true).then(() => true, (e) => { report(e); return false; }));
+  refreshBar();
+}
+async function endCrop(yes) {
+  const { pv, item, rect, el } = crop;
+  crop = null;
+  setUnfinished(null);
+  el.remove();
+  if (yes) {
+    chooseLater(pv.page, [{ kind: item.kind, rect }]);
+    await S.doc.run('crop_object', { page: pv.i, id: item.id, keep: rect }, { pages: [pv.i] });
+  } else choose(pv, [item]);
+  refreshBar();
+}
+on('active', () => { crop?.el.remove(); crop = null; });
+
+// ---- Opening paragraphs
+
+let opening = false;
+hooks.busy = () => !!crop || opening;
+const same = (a, b) => Math.abs(a.x - b.x) < 3 && Math.abs(a.y - b.y) < 3;
+hooks.openText = safely(async (pv, block, at) => {
+  if (opening || !(await settle())) return;
+  opening = true;
+  try {
+    // The page may just have been changed by the text that was open before.
+    const now = await S.doc.get('blocks', pv.i);
+    const b = now[block.id] && same(now[block.id].rect, block.rect) ? now[block.id] : nearest(now, block.rect);
+    if (!b?.editable) return;
+    const ready = await prepare(pv, [b.id]);
+    if (S.tool !== 'edit' || !pv.el.isConnected) return;
+    clearPick();
+    if (pv.hover) pv.hover.hidden = true;
+    const e = new Editor(pv, ready, { click: at && { x: at.clientX, y: at.clientY } });
+    e.rect = b.rect;
+    e.after = safely(afterEdit);
+  } finally { opening = false; }
+});
+
+/** If a paragraph has grown over what comes next, offers to push that down. */
+async function afterEdit(e) {
+  const { pv, rect: was } = e;
+  if (!was || e.angle || e.turn || !e.layout.text().trim()) return;
+  const { rev } = S.doc.info;
+  const blocks = await S.doc.get('blocks', pv.i);
+  const objects = await S.doc.get('objects', pv.i);
+  const at = { ...was, x: was.x + e.shift.x, y: was.y + e.shift.y };
+  const me = nearest(blocks, at);
+  if (!me) return;
+  const [oldEnd, end] = [at.y + at.h, me.rect.y + me.rect.h];
+  if (end < oldEnd + 1) return;
+  const column = (r) => Math.min(r.x + r.w, me.rect.x + me.rect.w) - Math.max(r.x, me.rect.x) > 0.25 * Math.min(r.w, me.rect.w);
+  const below = [
+    ...blocks.filter((b) => b.id !== me.id).map((b) => ({ kind: 'text', id: b.id, rect: b.rect, ok: b.editable })),
+    ...objects.filter((o) => o.rect.h < pv.page.h * 0.5).map((o) => ({ kind: o.kind, id: o.id, rect: o.rect, ok: true })),
+  ].filter((t) => t.rect.y > oldEnd - 3 && column(t.rect)).sort((a, b) => a.rect.y - b.rect.y);
+  if (!below.length || below[0].rect.y > end + 1) return;
+  // Everything keeps its distance to what is above it, but wide gaps take up some of the push.
+  const gap = me.lines[0].size * 1.2;
+  let [oldBottom, newBottom] = [oldEnd, end];
+  const moves = [];
+  for (const t of below) {
+    const dy = Math.max(0, newBottom + Math.min(t.rect.y - oldBottom, gap) - t.rect.y);
+    if (dy < 0.5) break;
+    moves.push({ t, dy });
+    oldBottom = Math.max(oldBottom, t.rect.y + t.rect.h);
+    newBottom = Math.max(newBottom, t.rect.y + t.rect.h + dy);
+  }
+  if (!moves.length) return;
+  const covers = 'This text now covers what comes after it';
+  if (newBottom > pv.page.h - 4) return toast(`${covers}, and there is no room below to move that down.`, 'error');
+  if (moves.some(({ t }) => !t.ok)) return toast(`${covers}.`, 'error');
+  toast(`${covers}.`, '', { text: 'Move the rest down', run: safely(async () => {
+    if (S.doc.info.rev !== rev) return;
+    const send = (text) => moves.filter(({ t }) => (t.kind === 'text') === text).map(({ t, dy }) => ({ id: t.id, m: slide(0, dy) }));
+    await S.doc.run('arrange', { page: pv.i, objects: send(false), moved_texts: send(true), join: true }, { pages: [pv.i] });
+  }) });
+}
+
+// ---- The tools
+
+const FILTERS = [['all', 'All'], ['text', 'Text'], ['image', 'Pictures'], ['path', 'Shapes']];
+const chooser = () => ['Choose', [
+  row('What a click reaches', FILTERS.map(([k, text]) => button({ text, pressed: filter.now === k, onclick: () => { filter.now = k; clearPick(); refreshBar(); } }))),
+  h('p', { class: 'small' }, 'Click words to change them. Drag their edge to move them. Click a picture or a drawing to choose it; hold Shift for several, or drag a frame around them.'),
+  h('div', { class: 'pair' }, wide('text', 'Add text', () => setTool('text')), wide('picture', 'Add picture', addPicture)),
+]];
+const said = (text) => ['', [hint(text)]];
+tools.edit = {
+  label: 'Edit', icon: 'edit', title: 'Edit text, pictures and drawings',
+  panel() {
+    if (crop) return [['Crop', [h('p', { class: 'small' }, 'Drag the corners around the part to keep. The rest is hidden, not removed from the file.'), h('div', { class: 'pair' }, button({ class: 'primary', text: 'Crop', onclick: safely(() => endCrop(true)) }), button({ text: 'Cancel', onclick: () => endCrop(false) }))]]];
+    if (editor) return [editing(), ...liveText(editor.now), boxSection()];
+    const items = chosen();
+    if (!items.length) return [chooser(), said('Click words to change them, or a picture or drawing to choose it.')];
+    const list = [];
+    if (items.every((i) => i.kind === 'text' && !i.locked)) {
+      const quiet = quietly();
+      if (quiet) list.push(...liveText(common(quiet.map((e) => e.now))), boxSection());
+    }
+    return [...list, ...arrangePanel(items), said(items.length > 1 ? `${items.length} things chosen.` : 'Drag to move. Arrow keys move by one point.')];
+  },
+  // The frames take a moment to appear. A click before that still opens the text under it.
+  press: safely(async (pv, e, { x, y }) => {
+    if (editor || pv.things) return;
+    e.preventDefault();
+    const inside = ({ rect: r }) => x >= r.x && y >= r.y && x <= r.x + r.w && y <= r.y + r.h;
+    const b = (await S.doc.get('blocks', pv.i)).filter(inside).sort((p, q) => p.rect.w * p.rect.h - q.rect.w * q.rect.h)[0];
+    if (b) await hooks.openText(pv, b, e);
   }),
 };
+/** What several looks have in common. */
+const common = (all) => Object.fromEntries(Object.keys(all[0]).map((k) => [k, all.every((a) => String(a[k]) === String(all[0][k])) ? all[0][k] : typeof all[0][k] === 'boolean' ? false : null]));
 
 tools.text = {
-  label: 'Add text', icon: 'text', title: 'Add new text',
-  bar: () => styleControls(editor?.style ?? newStyle(), (c) => (editor ? editor.set(c) : (prefs.set('text-style', { ...newStyle(), ...c }), refreshBar())), editor ? editing() : hint('Click where the text should start.')),
-  press: safely(async (pv, e, { x, y }) => {
-    e.preventDefault();
+  label: 'Add text', icon: 'text', title: 'Add new text', cursor: 'text',
+  panel() {
+    if (editor) return [editing(), ...liveText(editor.now), boxSection()];
+    const s = newStyle();
+    return [fontSection(s, (c) => { prefs.set('text-style', { ...s, ...c }); refreshBar(); }), said('Click where the text should start, or drag a frame for it.')];
+  },
+  press(pv, e, { x, y }) {
     if (editor) return;
+    e.preventDefault();
     const { size } = newStyle();
-    new Editor(pv, null, { x, y: clamp(y - size * 0.7, 0, pv.page.h - size) });
-  }),
+    const start = (at, w) => settle().then((ok) => ok && new Editor(pv, { at, width: w }));
+    const el = h('div', { class: 'frame' });
+    let r = null;
+    follow(e, (m) => {
+      const p = pv.toPoint(m.clientX, m.clientY);
+      r = { x: Math.min(x, p.x), y: Math.min(y, p.y), w: Math.abs(p.x - x), h: Math.abs(p.y - y) };
+      Object.assign(el.style, { left: `${r.x}px`, top: `${r.y}px`, width: `${r.w}px`, height: `${r.h}px` });
+      pv.live.append(el);
+    }, () => { el.remove(); start({ x: r.x, y: r.y + size }, r.w > 20 ? r.w : null); }, () => start({ x, y: clamp(y + size * 0.35, size, pv.page.h - 2) }));
+  },
 };
+
+// Buttons of the panel leave the caret where it is.
+$('props').addEventListener('mousedown', (e) => { if (editor && e.target.closest('button')) e.preventDefault(); });
+
+// ---- A menu under the right mouse button
+
+document.addEventListener('contextmenu', (e) => {
+  if (S.tool !== 'edit' || editor || crop || !e.target.closest?.('.page')) return;
+  e.preventDefault();
+  const some = chosen().some((i) => i.kind !== 'text');
+  const run = safely;
+  popupMenu({ getBoundingClientRect: () => ({ left: e.clientX, bottom: e.clientY - 4 }), focus: () => document.querySelector('.pick')?.focus({ preventScroll: true }) }, [
+    { text: 'Cut', disabled: !some, run: run(() => copyPick(true)) }, { text: 'Copy', disabled: !some, run: run(() => copyPick()) }, { text: 'Paste', disabled: !copyPick.has, run: run(pastePick) }, { text: 'Duplicate', disabled: !some, run: run(duplicate) }, null,
+    { text: 'Bring to front', disabled: !some, run: run(() => reorder(true)) }, { text: 'Send to back', disabled: !some, run: run(() => reorder(false)) }, null,
+    { text: 'Delete', disabled: !pick, run: run(removePick) },
+  ]);
+});
+
+// ---- Adding pictures
 
 /** Puts a picture of `size` in the middle of what is on screen, ready to be moved and resized. */
 async function placePicture(source, size) {
@@ -295,10 +453,15 @@ async function placePicture(source, size) {
   const k = Math.min(0.75, (pw * 0.5) / size[0], (ph * 0.5) / size[1]);
   const [w, hh] = [size[0] * k, size[1] * k];
   const at = { x: clamp(x - w / 2, 0, pw - w), y: clamp(y - hh / 2, 0, ph - hh), w, h: hh };
-  focusNext = { page: pv.page, rect: at };
+  chooseLater(pv.page, [{ kind: 'image', rect: at }]);
   await S.doc.run('add_image', { page: pv.i, at, ...source }, { pages: [pv.i] });
 }
 export async function addPicture() {
   const [path] = await pickFiles('picture');
   if (path) await placePicture({ path }, await call('picture_size', { path }));
 }
+hooks.pasteFile = async (file) => {
+  const img = await createImageBitmap(file);
+  const url = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => no(new Error('Could not read the picture.')); r.readAsDataURL(file); });
+  await placePicture({ data: url.slice(url.indexOf(',') + 1) }, [img.width, img.height]);
+};

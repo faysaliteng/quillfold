@@ -46,13 +46,7 @@ pub fn run(_engine: &Engine, d: &mut Doc, cmd: &str, a: &Value) -> Result<Option
         }
 
         "set_lines" => d.set_lines(page()?, &ids()?, &arg::<Lines>(a, "lines")?)?,
-        "arrange" => {
-            d.arrange(page()?, &arg::<Vec<Moved>>(a, "objects")?, &arg::<Vec<Moved>>(a, "moved_texts")?)?;
-            // Part of the change before it, so that one undo takes back both.
-            if arg::<Option<bool>>(a, "join")? == Some(true) {
-                d.join_last();
-            }
-        }
+        "arrange" => d.arrange(page()?, &arg::<Vec<Moved>>(a, "objects")?, &arg::<Vec<Moved>>(a, "moved_texts")?)?,
         "set_alpha" => d.set_alpha(page()?, &ids()?, arg(a, "alpha")?)?,
         "order" => d.order(page()?, &ids()?, arg(a, "front")?)?,
         "crop_object" => d.crop_object(page()?, id()?, arg::<Rect>(a, "keep")?)?,
@@ -72,6 +66,10 @@ pub fn run(_engine: &Engine, d: &mut Doc, cmd: &str, a: &Value) -> Result<Option
         "set_shape" => d.set_shape(page()?, id()?, &arg::<Shape>(a, "shape")?, arg(a, "alpha")?)?,
         "replace_found" => extra = json!({ "count": d.replace(&arg::<Query>(a, "query")?, &arg::<String>(a, "with")?, arg(a, "only")?)? }),
         _ => return Ok(None),
+    }
+    // Part of the change before it, so that one undo takes back both.
+    if arg::<Option<bool>>(a, "join")? == Some(true) {
+        d.join_last();
     }
     Ok(Some(Done::Changed(extra)))
 }

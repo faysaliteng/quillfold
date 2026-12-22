@@ -42,7 +42,8 @@ export const known = () => [...loaded];
 export async function loadFonts(list) {
   await Promise.all(list.map(async ([name, data]) => {
     if (loaded.has(name)) return;
-    const f = new FontFace(name, Uint8Array.from(atob(data), (c) => c.charCodeAt(0)).buffer);
+    // It stands for every weight, so that nothing is thickened, while letters that it lacks come from the bold system font.
+    const f = new FontFace(name, Uint8Array.from(atob(data), (c) => c.charCodeAt(0)).buffer, { weight: '1 1000' });
     await f.load();
     document.fonts.add(f);
     loaded.add(name);
@@ -76,10 +77,10 @@ export function width(chars, natural = false) {
     let text = '';
     let blanks = 0;
     for (; j < chars.length && chars[j].s.v === l.v; j++) { text += chars[j].c; if (chars[j].c === ' ') blanks++; }
-    const key = `${l.font ? l.font : `${l.family}|${l.bold}|${l.italic}|${l.serif}|${l.mono}`}\n${text}`;
+    const key = `${l.font}|${l.family}|${l.bold}|${l.italic}|${l.serif}|${l.mono}\n${text}`;
     let w = widths.get(key);
     if (w === undefined) {
-      ctx.font = `${l.font ? '' : `${l.italic ? 'italic ' : ''}${l.bold ? 700 : 400} `}100px ${family(l)}`;
+      ctx.font = `${l.italic ? 'italic ' : ''}${l.bold ? 700 : 400} 100px ${family(l)}`;
       w = ctx.measureText(text).width / 100;
       if (widths.size > 20000) widths.clear();
       widths.set(key, w);
@@ -269,6 +270,24 @@ export class Layout {
       if ('left' in c || 'first' in c || 'list' in c || 'align' in c) this.wrap(p);
     }
   }
+  /** Makes one paragraph of all. */
+  unite() {
+    for (let i = this.pars.length - 1; i > 0; i--) {
+      const end = this.rows().find((r) => r.p === i).start - 1;
+      const s = this.near(end).s;
+      this.replace(end, end + 1, this.text(end - 1, end) === ' ' ? [] : [{ c: ' ', s }]);
+    }
+    this.noted = true;
+  }
+  /** Gives the text after a place a box of its own. */
+  cut(pos) {
+    const { par, i, col } = this.spot(pos);
+    if (i || col) this.split(pos);
+    const from = this.pars.indexOf(par) + (i || col ? 1 : 0);
+    const box = fresh();
+    this.pars.forEach((p, k) => { if (k >= from) p.box = box; });
+    this.noted = true;
+  }
   resize(w) {
     Object.assign(this, { w: Math.max(w, 10), fixed: true, noted: true });
     this.pars.forEach((p) => this.wrap(p));
@@ -398,7 +417,7 @@ export class Layout {
         else pieces.push({ text: c.c, at: c.at ?? null, like: c.like ?? null, ...c.s.d });
         last = c;
       }
-      const note = this.noted ? JSON.stringify({ b: this.id, p: nth.get(p), a: p.align, ...(this.fixed && { w: r(this.w) }), l: r(p.left), f: r(p.first), k: r(p.k), s: r(p.before), o: r(at.x - this.x), ...(p.list && { m: p.list }), ...(p.num && { n: p.num }) }) : null;
+      const note = this.noted ? JSON.stringify({ b: p.box ?? this.id, p: nth.get(p), a: p.align, ...(this.fixed && { w: r(this.w) }), l: r(p.left), f: r(p.first), k: r(p.k), s: r(p.before), o: r(at.x - this.x), ...(p.list && { m: p.list }), ...(p.num && { n: p.num }) }) : null;
       return { x: at.x, y: at.y, fill: at.fill, max: at.max, note, pieces, mark: at.mark ? [{ text: at.mark.text, like: at.mark.like ?? null, ...at.mark.s.d }] : [], mark_x: at.mark?.x ?? 0 };
     });
   }
