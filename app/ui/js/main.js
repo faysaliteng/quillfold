@@ -4,6 +4,11 @@ import { addPicture } from './edit.js';
 import { call, connect, inApp, pickFiles, pickSave, quit } from './host.js';
 import { Doc, needsPassword, withPassword } from './doc.js';
 import { allTools } from './features.js';
+import './features/pages.js';
+import './features/marks.js';
+import './features/forms.js';
+import './features/convert.js';
+import './features/secure.js';
 import { step } from './find.js';
 import { grid } from './pages.js';
 import './redact.js';
@@ -15,12 +20,6 @@ import { FULL_SIZE, View, addSource } from './view.js';
 
 const docs = [];
 const RECENT = 8;
-
-import './features/pages.js';
-import './features/marks.js';
-import './features/forms.js';
-import './features/convert.js';
-import './features/secure.js';
 
 // ---- Opening, saving, closing
 

@@ -255,3 +255,4 @@ dialog.gallery-box { width: min(860px, 94vw); }
 .tick small { grid-column: 2; }
 .complaint { color: var(--danger) !important; margin-top: 8px !important; }
 progress { width: 100%; accent-color: var(--accent); }
+.fields input:is([type=checkbox], [type=range]) { accent-color: var(--accent); }

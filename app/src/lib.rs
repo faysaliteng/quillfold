@@ -1,7 +1,7 @@
 //! Runs editor commands on the one thread that owns the PDF engine.
-//! Both front doors mod features;
+//! Both front doors use it: the Tauri window (main.rs) and the test server (bin/devserver.rs).
+mod features;
 
-use it: the Tauri window (main.rs) and the test server (bin/devserver.rs).
 use anyhow::{anyhow, bail, Context, Result};
 use base64::{prelude::BASE64_STANDARD, Engine as _};
 use engine::{Doc, Engine, NewAnnot, Rect, Restyle};
