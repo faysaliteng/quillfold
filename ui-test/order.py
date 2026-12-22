@@ -2,14 +2,6 @@
 from common import *
 S0 = str(OUT / "sample.pdf"); ALL = list(range(1, 9)); LOCKED = SAMPLES / "locked-aes256.pdf"
 # A second file, with sheets called A to D, one of them wide.
-def other(path, n):
-    r = pypdf.PdfReader(S0); w = pypdf.PdfWriter()
-    font = DictionaryObject({N("/Type"): N("/Font"), N("/Subtype"): N("/Type1"), N("/BaseFont"): N("/Times-Roman")})
-    for k in range(n):
-        p = w.add_blank_page(*((400, 300) if k == 1 else (300, 400)))
-        s = DecodedStreamObject(); s.set_data(f"BT /F1 24 Tf 40 150 Td (Other {k+1}) Tj ET".encode())
-        p[N("/Contents")] = w._add_object(s); p[N("/Resources")] = DictionaryObject({N("/Font"): DictionaryObject({N("/F1"): font})})
-    w.write(path)
 other(OUT / "other3.pdf", 3); other(OUT / "other10.pdf", 10)
 def names(p): return [(m[0] if (m := re.search(r"(Sheet|Other) \d+", raw(p, i))) else "blank") for i in range(len(reader(p).pages))]
 def seq(want, more=None):

@@ -1,4 +1,4 @@
-"""Text boxes, shapes, marks on text, stamps, measuring, answers, links, bookmarks, attached files, reports and comparing."""
+"""Text boxes, shapes, marks on text, stamps, measuring, answers, links, bookmarks, attached files, reports, comparing, articles, sound and video."""
 import csv, hashlib
 import xml.etree.ElementTree as ET
 from collections import Counter
@@ -642,4 +642,30 @@ case("sound played", [SELECT, START, ["player"]], lambda o, p: must(plays(o)["ki
 case("video played in a turned view", [SELECT, ["press", "view-right"], ["rest"], START, ["player"], ["press", "view-left"]], lambda o, p: must(plays(o) and not plays(o)["paused"], plays(o)), before=HAVE)
 case("video that cannot play says so", [SELECT, START, ["pause", 300], ["player"]], lambda o, p: must(not plays(o) and "cannot play old.avi" in o["toast"], o["toast"]), before=[["press", "media-add"], ["drag", 1, SPOT[:2], SPOT[2:]], ["type", str(OUT / "old.avi")], ["until", "cannot play this kind"], ["ok"], ["rest"]])
 case("video opened again", HAVE + [["press", "save-as"], ["type", made("s-video", "v.pdf")], ["rest"], ["close"], ["rest"], ["open", made("s-video", "v.pdf")], SELECT, ["goto", 1], ["rest"], START, ["player"]], lambda o, p: must(plays(o) and not plays(o)["paused"], plays(o)), last=True)
+
+# ---- The same in a view that is turned, to the right and to the left: what is drawn lands where the mouse was
+for way, back in (("right", "left"), ("left", "right")):
+    def turned(name, steps, check, before=(), **more): case(f"turned {way}, {name}", [["press", f"view-{way}"], ["rest"]] + steps + [["press", f"view-{back}"]], check, before=list(before), **more)
+    turned("link", LINK() + PAGE(2), to_page(1))
+    turned("link moved", [["press", "link-add"], ["rest"], ["drag", 0, [180, 580], [230, 610]]], to_page(1, (150, 212, 310, 252)), before=MADE_LINK)
+    turned("link followed", [SELECT] + FOLLOW, lambda o, p: must(see(o)["page"] == 1, see(o)["page"]), before=MADE_LINK)
+    turned("link from selected text", [SELECT] + MORE("gravel", "gravel", "Link") + [["dialog", "Add link"], *PAGE(2)], lambda o, p: (lambda l: must(len(l) == 1 and close(l[0]["/Rect"][::2], [178, 205], 6), l))(links(p)))   # The mouse goes down in the middle of the first letter.
+    turned("bookmark clicked", [["hitit", LEAF("4. Tools")], ["pause", 100], ["see"]], lambda o, p: must(see(o)["page"] == 1, see(o)["page"]), before=OPEN)
+    turned("bookmark for the page on screen", [["goto", 1], ["rest"], ["press", "bookmark-add"], ["rest"], ["key", "Enter"]], lambda o, p: must([b[1] for b in flat(tree(p))] == [1], tree(p)))
+    turned("file on a page", PIN("oval.png"), lambda o, p: must(close([(drawn(p, 1)[k] + drawn(p, 1)[k + 2]) / 2 for k in (0, 1)], [200, 400], 2), drawn(p, 1)))
+    turned("text box", TB() + BOX(), lambda o, p: plain(one(o, p, "/FreeText"), p))
+    turned("text box drawn", TB() + [["drag", 1, [100, 300], [320, 380]], ["write", "In a wide box"], OUTSIDE], lambda o, p: must(close(one(o, p, "/FreeText")["/Rect"], [100, H - 380, 320, H - 300], 2)))
+    turned("callout", CALLOUT([100, 500], [260, 520]), lambda o, p: must(close(one(o, p, "/FreeText")["/CL"][:2], [100, H - 500], 1.5)))
+    for id, kind in [("polygon", "/Polygon"), ("cloud", "/Polygon"), ("polyline", "/PolyLine")]: turned(id, SHAPE(id) + taps(PTS) + [["key", "Enter"]], lambda o, p, k=kind: must(close(one(o, p, k)["/Vertices"], [v for x, y in PTS for v in (x, H - y)])))
+    turned("area highlight", AREA + [["drag", 0, [55, 125], [420, 195]]], lambda o, p: must(close(one(o, p, "/Highlight", 0)["/QuadPoints"], [55, 717, 420, 717, 55, 647, 420, 647], 1.5)))
+    turned("squiggly line", [["press", "mark-squiggly"], ["dragtext", 0, "holds", "herbs"]], lambda o, p: must(len(one(o, p, "/Squiggly", 0)["/QuadPoints"]) == 8))
+    turned("replace", SUGGEST, lambda o, p: pair(o, p))
+    turned("insert", INSERT, lambda o, p: must(near(sum(floats(one(o, p, "/Caret", 0)["/Rect"])[::2]) / 2, 157, 5)))
+    turned("eraser", [["press", "mark-eraser"], ["field", "Size of the eraser", 10], ["drag", 1, [250, 220], [250, 380]]], lambda o, p: must(len(one(o, p, "/Ink")["/InkList"]) == 2), before=PEN)
+    turned("stamp", ST() + [AT], lambda o, p: must(close(where(one(o, p, "/Stamp"))[:2], [250, 300])))
+    turned("stamp moved", [["tap", 1, [250, 300]], ["drag", 1, [250, 300], [300, 420]]], lambda o, p: must(close(where(one(o, p, "/Stamp"))[:2], [300, 420], 1.5)), before=PUTSTAMP)
+    turned("tick mark", TICK() + [["tap", 1, [150, 300]]], lambda o, p: must(close([(drawn(p, 1, 144)[k] + drawn(p, 1, 144)[k + 2]) / 2 for k in (0, 1)], [150, 300], 2)))
+    turned("distance", SC("distance") + [TWOIN], lambda o, p: (dist(one(o, p, "/Line"), 2), must(close(annots(p, 1)[0]["/L"], [100, 542, 244, 542]))))
+    turned("video moved", [["press", "media-add"], ["rest"], ["drag", 1, [220, 280], [260, 330]]], media(look=RED, r=[140, 310, 380, 445]), before=HAVE)
+    turned("article box", ART + DRAW(A1, A4), art([[A1, A4]]), changes=2)
 main()

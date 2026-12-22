@@ -56,7 +56,7 @@ case("restricted file", [["see"], ["press", "rotate-right"], ["see"]], lambda o,
 case("restricted file unlocked", [["hitit", "Enter owner’s password…"], ["passw", "wrong"], ["read"], ["passw", "author"], ["rest"], ["press", "rotate-right"], ["see"]], lambda o, p: must("not the owner" in o["read"][0] and see(o)["notice"] == "" and see(o)["dirty"], (o["read"], see(o)["notice"])), file="restricted.pdf", last=True)
 
 # ---- Making one PDF
-O3 = str(OUT / "other3.pdf")
+O3 = str(OUT / "other3.pdf"); other(O3, 3)
 def combined(want): return lambda o, p: must(sheets(p) == want or [w for w in want if w] == [s for s in sheets(p) if s], sheets(p))
 case("combine", [["press", "combine"], ["type", f"{S0}, {O3}"], ["dialog", "Combine"], ["click", "Combine"], ["rest"], ["see"]], lambda o, p: must(len(reader(p).pages) == 11 and sheets(p)[:8] == list(range(1, 9)) and see(o)["path"] is None and see(o)["name"] != "sample.pdf", (sheets(p), see(o)["name"])), last=True)
 case("combine moved up", [["press", "combine"], ["type", f"{S0}, {O3}"], ["dialog", "Combine"], ["hitit", "[aria-label='Move up']", 1], ["click", "Combine"], ["rest"]], lambda o, p: must(sheets(p)[3:] == list(range(1, 9)), sheets(p)), last=True)

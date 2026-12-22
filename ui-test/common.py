@@ -105,6 +105,16 @@ def marks(a, b, dpi=36):
 # ---- Cases
 
 CASES, CHECKS = [], {}
+# Pages called "Other 1" and so on, the second one wide.
+def other(path, n):
+    w = pypdf.PdfWriter()
+    font = DictionaryObject({NameObject("/Type"): NameObject("/Font"), NameObject("/Subtype"): NameObject("/Type1"), NameObject("/BaseFont"): NameObject("/Times-Roman")})
+    for k in range(n):
+        p = w.add_blank_page(*((400, 300) if k == 1 else (300, 400)))
+        s = DecodedStreamObject(); s.set_data(f"BT /F1 24 Tf 40 150 Td (Other {k+1}) Tj ET".encode())
+        p[NameObject("/Contents")] = w._add_object(s); p[NameObject("/Resources")] = DictionaryObject({NameObject("/Font"): DictionaryObject({NameObject("/F1"): font})})
+    w.write(path)
+
 def case(name, steps, check=None, *, file="sample.pdf", refused=None, toast=None, undo=None, **more):
     """`check(o, path)` looks at the file; it raises what is wrong."""
     assert name not in CHECKS, name

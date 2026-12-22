@@ -29,11 +29,14 @@ const seconds = (el) => (Number.isFinite(el.duration) ? el.duration : 0);
 /** Goes to a moment of a video, and waits until its picture is there. */
 const seek = (el, at) => new Promise((done) => {
   at = clamp(at, 0, Math.max(0, seconds(el) - 0.05));
-  if (Math.abs(el.currentTime - at) < 0.001) return done();
-  const end = () => { clearTimeout(wait); el.removeEventListener('seeked', end); done(); };
+  // The time is the new one at once, the picture follows later.
+  const there = Math.abs(el.currentTime - at) < 0.001;
+  if (there && !el.seeking) return done();
+  const end = () => { clearTimeout(wait); el.removeEventListener('seeked', arrived); done(); };
+  const arrived = () => { if (!el.seeking) end(); };
   const wait = setTimeout(end, 5000);
-  el.addEventListener('seeked', end);
-  el.currentTime = at;
+  el.addEventListener('seeked', arrived);
+  if (!there) el.currentTime = at;
 });
 /** The picture of a video at a moment, as the engine wants it. */
 async function frameAt(el, at) {

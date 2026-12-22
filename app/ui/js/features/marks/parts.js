@@ -19,8 +19,12 @@ export async function goTo(page, y = null) {
   if (!(await settle())) return;
   S.view.goTo(page);
   if (y == null) return;
-  if (S.view.turned) { S.view.goTo(page, { x: 0, y, w: 1, h: 1 }); return; }
-  S.view.el.scrollTop = S.view.tops[page] + y * S.view.scale - 24;
+  const { el, tops, lefts, scale, turned } = S.view;
+  const at = S.view.placeOf(page, { x: 0, y, w: 0, h: 0 });
+  // The place comes to the edge of the window where reading starts, which is another one in a turned view.
+  if (!turned) el.scrollTop = tops[page] + at.y * scale - 24;
+  else if (turned === 2) el.scrollTop = tops[page] + at.y * scale - el.clientHeight + 24;
+  else el.scrollLeft = lefts[page] + at.x * scale + (turned === 1 ? 24 - el.clientWidth : -24);
   S.view.update();
 }
 /** The place at the top of the window: {page, y}. */

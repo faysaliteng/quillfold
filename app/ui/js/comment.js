@@ -16,7 +16,7 @@ const KINDS = {
   square: ['Rectangle', 'Drag to draw a rectangle.'],
   circle: ['Ellipse', 'Drag to draw an ellipse.'],
 };
-export const KIND_NAMES = { ...Object.fromEntries(Object.entries(KINDS).map(([k, [name]]) => [k, name])), ink: 'Drawing', freetext: 'Text box', polygon: 'Shape', stamp: 'Stamp', caret: 'Insert', file: 'Attached file' };
+export const KIND_NAMES = { ...Object.fromEntries(Object.entries(KINDS).map(([k, [name]]) => [k, name])), ink: 'Drawing', freetext: 'Text box', polygon: 'Polygon', stamp: 'Stamp', caret: 'Insert', file: 'Attached file' };
 const VARIANTS = { callout: 'Callout', cloud: 'Cloud', polyline: 'Open shape', distance: 'Distance', path: 'Path length', area: 'Area', replace: 'Replace' };
 /** What a comment is called. */
 export const nameOf = (a) => VARIANTS[a.variant] ?? KIND_NAMES[a.kind];
