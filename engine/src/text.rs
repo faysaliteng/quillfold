@@ -12,6 +12,7 @@ use std::ops::Range;
 mod find;
 #[path = "rich.rs"]
 mod rich;
+pub(crate) use find::Searched;
 pub use find::*;
 pub use rich::*;
 
@@ -697,7 +698,7 @@ impl Doc {
                 }
             }
         }
-        self.raw.clean = false;
+        self.raw.touch();
         if told {
             self.surgery(|d| {
                 for id in d.get_pages().into_values().skip(page).take(count).collect::<Vec<_>>() {

@@ -117,6 +117,7 @@ pub use textbox::*;
 use anyhow::{anyhow, bail, Context, Result};
 use ffi::*;
 use serde::{Deserialize, Serialize};
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::{c_int, c_void, CString};
 use std::path::{Path, PathBuf};
@@ -263,6 +264,7 @@ impl Engine {
             next_rev: 1,
             scrub: false,
             plain_fonts: false,
+            changing: false,
             start: None,
             signed,
             author: String::new(),
@@ -272,6 +274,8 @@ impl Engine {
             job: None,
             found: None,
             packed: false,
+            parts: None,
+            searched: Default::default(),
         })
     }
     pub fn blank(&self, w: f32, h: f32) -> Result<Doc> {
@@ -311,7 +315,13 @@ struct Raw {
     data: Rc<Vec<u8>>,
     /// `data` still is what PDFium holds. Set only after an edit that replaces the whole file.
     clean: bool,
+    /// What PDFium holds, written as a file, if that has been done since the last change.
+    saved: RefCell<Option<Rc<Vec<u8>>>>,
+    /// The pages that are open, the one that was used last at the end.
+    recent: Vec<usize>,
 }
+/// Pages that are kept open. Reading a page again takes longer than drawing it.
+const OPEN_PAGES: usize = 24;
 
 impl Raw {
     fn load(p: P, data: Rc<Vec<u8>>, password: Option<&str>) -> Result<Raw> {
@@ -353,16 +363,23 @@ impl Raw {
             let form = p.FPDFDOC_InitFormFillEnvironment(doc, &mut info.info);
             p.FPDF_SetFormFieldHighlightColor(form, 0, 0xFFE6D9); // Blue, green, red.
             p.FPDF_SetFormFieldHighlightAlpha(form, 90);
-            Ok(Raw { p, doc, form, pages, _info: info, data, clean: false })
+            Ok(Raw { p, doc, form, pages, _info: info, data, clean: false, saved: RefCell::default(), recent: vec![] })
         }
     }
     fn page(&mut self, i: usize) -> Result<FPDF_PAGE> {
         if let Some(&h) = self.pages.get(&i) {
+            if self.recent.last() != Some(&i) {
+                self.recent.retain(|&n| n != i);
+                self.recent.push(i);
+            }
             return Ok(h);
         }
         // Keep memory flat while scrolling through long documents.
-        if self.pages.len() >= 24 {
-            self.drop_pages();
+        if self.recent.len() >= OPEN_PAGES {
+            let old = self.recent.remove(0);
+            if let Some(h) = self.pages.remove(&old) {
+                self.close(h);
+            }
         }
         unsafe {
             let h = self.p.FPDF_LoadPage(self.doc, i as c_int);
@@ -370,17 +387,26 @@ impl Raw {
                 bail!("Page {} could not be read.", i + 1);
             }
             self.pages.insert(i, h);
+            self.recent.push(i);
             self.p.FORM_OnAfterLoadPage(h, self.form);
             Ok(h)
         }
     }
-    fn drop_pages(&mut self) {
-        for (_, h) in self.pages.drain() {
-            unsafe {
-                self.p.FORM_OnBeforeClosePage(h, self.form);
-                self.p.FPDF_ClosePage(h);
-            }
+    fn close(&self, h: FPDF_PAGE) {
+        unsafe {
+            self.p.FORM_OnBeforeClosePage(h, self.form);
+            self.p.FPDF_ClosePage(h);
         }
+    }
+    fn drop_pages(&mut self) {
+        self.recent.clear();
+        let all: Vec<_> = self.pages.drain().map(|p| p.1).collect();
+        all.into_iter().for_each(|h| self.close(h));
+    }
+    /// To be called before PDFium changes something.
+    fn touch(&mut self) {
+        self.clean = false;
+        self.saved.take();
     }
 }
 
@@ -417,23 +443,37 @@ unsafe extern "C" fn cb_named(_: *mut FPDF_FORMFILLINFO, _: FPDF_BYTESTRING) {}
 unsafe extern "C" fn cb_focus(_: *mut FPDF_FORMFILLINFO, _: FPDF_WIDESTRING, _: FPDF_DWORD, _: FPDF_BOOL) {}
 
 #[repr(C)]
-struct Writer {
+struct Writer<'a> {
     base: FPDF_FILEWRITE,
     out: Vec<u8>,
+    stop: &'a dyn Fn() -> bool,
+    stopped: bool,
 }
 unsafe extern "C" fn write_block(w: *mut FPDF_FILEWRITE, data: *const c_void, n: std::ffi::c_ulong) -> c_int {
-    (*(w as *mut Writer)).out.extend_from_slice(std::slice::from_raw_parts(data as *const u8, n as usize));
-    1
+    let w = &mut *(w as *mut Writer);
+    w.stopped = w.stopped || (w.stop)();
+    if !w.stopped {
+        w.out.extend_from_slice(std::slice::from_raw_parts(data as *const u8, n as usize));
+    }
+    !w.stopped as c_int
 }
 pub(crate) fn save_bytes(p: P, doc: FPDF_DOCUMENT) -> Result<Vec<u8>> {
     save_as(p, doc, FPDF_NO_INCREMENTAL)
 }
 fn save_as(p: P, doc: FPDF_DOCUMENT, flags: u32) -> Result<Vec<u8>> {
-    let mut w = Writer { base: FPDF_FILEWRITE { version: 1, WriteBlock: Some(write_block) }, out: vec![] };
-    if unsafe { p.FPDF_SaveAsCopy(doc, &mut w.base, flags as _) } == 0 {
+    save_until(p, doc, flags, &|| false)?.context("The PDF could not be written.")
+}
+/// None if `stop` said so before the end.
+fn save_until(p: P, doc: FPDF_DOCUMENT, flags: u32, stop: &dyn Fn() -> bool) -> Result<Option<Vec<u8>>> {
+    let mut w = Writer { base: FPDF_FILEWRITE { version: 1, WriteBlock: Some(write_block) }, out: vec![], stop, stopped: false };
+    let ok = unsafe { p.FPDF_SaveAsCopy(doc, &mut w.base, flags as _) } != 0;
+    if w.stopped {
+        return Ok(None);
+    }
+    if !ok {
         bail!("The PDF could not be written.");
     }
-    Ok(w.out)
+    Ok(Some(w.out))
 }
 
 pub(crate) fn wide(s: &str) -> Vec<u16> {
@@ -476,6 +516,8 @@ pub struct Doc {
     next_rev: u64,
     /// Set by redaction: unreferenced data has to be dropped when saving.
     scrub: bool,
+    /// A change is being made.
+    changing: bool,
     /// The file at the beginning of the change that is being made.
     start: Option<Rc<Vec<u8>>>,
     signed: bool,
@@ -495,6 +537,10 @@ pub struct Doc {
     found: Option<(u64, lopdf::Document, Vec<lopdf::ObjectId>)>,
     /// Objects are packed together when the file is written.
     packed: bool,
+    /// The file as it is now, and its parts.
+    parts: Option<(Rc<Vec<u8>>, lopdf::Document)>,
+    /// The text of the pages that were searched.
+    searched: text::Searched,
 }
 
 #[derive(Serialize)]
@@ -565,7 +611,10 @@ impl Doc {
             bail!("The picture size {w} x {h} is out of range.");
         }
         let page = self.raw.page(i)?;
-        let mut buf = vec![255u8; w as usize * h as usize * 4];
+        // Some room behind the picture, so that its size can be put there without copying it all.
+        let len = w as usize * h as usize * 4;
+        let mut buf = Vec::with_capacity(len + 8);
+        buf.resize(len, 255u8);
         unsafe {
             let bmp = self.p.FPDFBitmap_CreateEx(w, h, FPDFBitmap_BGRA as i32, buf.as_mut_ptr() as _, w * 4);
             let flags = (FPDF_ANNOT | FPDF_REVERSE_BYTE_ORDER) as i32;
@@ -584,10 +633,14 @@ impl Doc {
         }
         let snap = Snap { bytes: self.bytes()?, rev: self.rev, label: label.into(), scrub: self.scrub, rewrite: self.rewrite, lock: self.lock.clone() };
         self.rewrite |= !matches!(need, lock::FILL | lock::COMMENT);
-        self.raw.clean = false;
+        self.raw.touch();
+        self.parts = None;
         self.start = Some(snap.bytes.clone());
+        let outer = std::mem::replace(&mut self.changing, true);
         let r = f(self);
+        self.changing = outer;
         self.start = None;
+        self.searched = Default::default();
         match r {
             Ok(v) => {
                 self.raw.drop_pages();
@@ -693,10 +746,38 @@ impl Doc {
     }
     /// The document as a file. Free of charge if nothing has changed since it was loaded.
     fn bytes(&self) -> Result<Rc<Vec<u8>>> {
-        if self.raw.clean { Ok(self.raw.data.clone()) } else { save_bytes(self.p, self.raw.doc).map(Rc::new) }
+        if self.raw.clean { Ok(self.raw.data.clone()) } else { self.written() }
+    }
+    /// Writes the document in advance, as the next change needs it first of all. Returns false if `stop` said so.
+    pub fn prepare(&mut self, stop: &dyn Fn() -> bool) -> bool {
+        // A large file that nobody has changed yet would only take up memory twice.
+        let most = if self.rev == 0 { 16 << 20 } else { 256 << 20 };
+        if self.raw.clean || self.changing || self.raw.saved.borrow().is_some() || self.raw.data.len() > most {
+            return true;
+        }
+        match save_until(self.p, self.raw.doc, FPDF_NO_INCREMENTAL, stop) {
+            Ok(Some(b)) => *self.raw.saved.borrow_mut() = Some(Rc::new(b)),
+            Ok(None) => return false,
+            // It fails again, with its message, once somebody needs it.
+            Err(_) => {}
+        }
+        true
+    }
+    /// The document as PDFium writes it. Kept until the next change, because that takes long in files with many parts.
+    fn written(&self) -> Result<Rc<Vec<u8>>> {
+        if let Some(b) = &*self.raw.saved.borrow() {
+            return Ok(b.clone());
+        }
+        let b = Rc::new(save_bytes(self.p, self.raw.doc)?);
+        // In the middle of a change, more may follow at any time.
+        if !self.changing {
+            *self.raw.saved.borrow_mut() = Some(b.clone());
+        }
+        Ok(b)
     }
     fn reload(&mut self, bytes: impl Into<Rc<Vec<u8>>>) -> Result<()> {
         self.raw = Raw::load(self.p, bytes.into(), None)?;
+        self.parts = None;
         Ok(())
     }
     pub fn undo(&mut self) -> Result<bool> {
@@ -722,24 +803,24 @@ impl Doc {
         if let Some(b) = self.behind_signatures()? {
             return Ok(b);
         }
-        let mut b = save_bytes(self.p, self.raw.doc)?;
-        if self.rev != 0 && b.windows(4).any(|w| w == b"/UR3") {
+        let mut b = self.written()?;
+        if self.rev != 0 && has(&b, b"/UR3") {
             // Leaves out the usage rights, see there.
             self.surgery(|_| Ok(()))?;
-            b = save_bytes(self.p, self.raw.doc)?;
+            b = self.written()?;
         }
-        let b = if self.scrub { redact::scrub(&b)? } else { b };
+        let b = if self.scrub { Rc::new(redact::scrub(&b)?) } else { b };
         match &self.lock {
             Some(l) => l.close(&b),
-            None if self.packed => Ok(split::pack(&b).unwrap_or(b)),
-            None => Ok(b),
+            None if self.packed => Ok(split::pack(&b).unwrap_or_else(|| b.to_vec())),
+            None => Ok(Rc::unwrap_or_clone(b)),
         }
     }
     /// Saves the document, after checking that what is written opens again.
     pub fn save(&mut self, path: &Path) -> Result<()> {
-        let bytes = self.to_bytes()?;
-        let check = self.lock.as_ref().map_or(Ok(bytes.clone()), |l| l.readable(&bytes))?;
-        Raw::load(self.p, Rc::new(check), self.lock.as_ref().map(|l| l.password())).map_err(|e| anyhow!("The saved copy did not open again ({e}), so the file was not replaced."))?;
+        let bytes = Rc::new(self.to_bytes()?);
+        let check = self.lock.as_ref().map_or(Ok(bytes.clone()), |l| l.readable(&bytes).map(Rc::new))?;
+        Raw::load(self.p, check, self.lock.as_ref().map(|l| l.password())).map_err(|e| anyhow!("The saved copy did not open again ({e}), so the file was not replaced."))?;
         replace_file(path, &bytes)?;
         self.path = Some(path.to_owned());
         self.saved_rev = self.rev;
@@ -757,6 +838,19 @@ pub(crate) fn replace_file(path: &Path, bytes: &[u8]) -> Result<()> {
     }
     std::fs::rename(&tmp, path).inspect_err(|_| { let _ = std::fs::remove_file(&tmp); })?;
     Ok(())
+}
+
+/// Whether some bytes are anywhere in a file.
+fn has(file: &[u8], word: &[u8]) -> bool {
+    let (first, rest) = (word[0], &word[1..]);
+    let mut left = file;
+    while let Some(i) = left.iter().position(|&c| c == first) {
+        left = &left[i + 1..];
+        if left.starts_with(rest) {
+            return true;
+        }
+    }
+    false
 }
 
 /// Counts the pixels that differ clearly outside `areas`.

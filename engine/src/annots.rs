@@ -203,7 +203,7 @@ impl Doc {
             NewAnnot::Highlight { rects, .. } | NewAnnot::Underline { rects, .. } | NewAnnot::Strikeout { rects, .. } | NewAnnot::Squiggly { rects, .. } => rects.iter().map(|r| d.way(page, *r)).collect::<Result<Vec<_>>>()?,
             _ => vec![],
         };
-        d.raw.clean = false;
+        d.raw.touch();
         let h = d.raw.page(page)?;
         let p = d.p;
         let (kind, color) = match new {
@@ -316,7 +316,7 @@ impl Doc {
 
     /// Makes PDFium add the pictures of comments that have none, so that other viewers show them too.
     pub(crate) fn draw_annots(&mut self, page: usize) -> Result<()> {
-        self.raw.clean = false;
+        self.raw.touch();
         self.raw.drop_pages();
         self.render(page, 0.05, None).map(|_| ())
     }

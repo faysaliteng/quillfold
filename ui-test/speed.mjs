@@ -14,6 +14,12 @@ const servers = process.argv.filter((a) => a.startsWith('--server=')).map((a) =>
 if (!servers.length) servers.push(newest());
 const FILES = words.length ? words : CHECK ? ['text', 'lines', 'scan', 'form'] : ['text', 'lines', 'scan', 'fonts', 'form'];
 const WORD = { text: 'needle' };
+/**
+ * What `--check` allows, about ten times as much as a busy computer needs. So this only fails if something has become many
+ * times slower. The last ones compare two times of the same run, which any computer slows down alike.
+ */
+const MOST = { open: 15000, jump: 3000, back: 3000, zoom: 10000, zoomFar: 6000, panel: 3000, find: 40000, findFirst: 6000, edit: 12000, save: 12000, scrollLongest: 1000, zoomLongest: 1000, scrollEmpty: 60, engineMB: 1500, windowMB: 3000 };
+const UNLIKE = { text: [['findAgain', 'find', 0.25]] };
 const folder = join(here, 'out', 'speed');
 
 if (spawnSync(python, [join(here, 'speed.py'), ...(CHECK ? ['small'] : [])], { stdio: 'inherit' }).status) process.exit(1);
@@ -69,10 +75,20 @@ for (const name of FILES) {
       for (const [what, v] of Object.entries(out)) ((all[k][name] ??= {})[what] ??= []).push(v);
     }
   }
-  const middle = (l) => [...l].sort((a, b) => a - b)[l.length >> 1];
+  const middle = (l) => [...l].sort((a, b) => a - b)[(l.length - 1) >> 1];
   console.log(`\n${name} (${RUNS} runs, median / worst, ${cpus().length} cores, load ${loadavg()[0].toFixed(1)})`);
   for (const what of Object.keys(all[0][name])) console.log(`  ${what.padEnd(14)}${all.map((a) => { const l = a[name][what] ?? [NaN]; return `${middle(l).toFixed(0).padStart(8)} /${Math.max(...l).toFixed(0).padStart(6)}`; }).join('   |')}`);
 }
+const over = [];
+if (CHECK) {
+  for (const [name, list] of all.flatMap((a) => Object.entries(a))) {
+    // The best of the runs counts, because other work can only make it slower.
+    const best = (what) => Math.min(...list[what]);
+    for (const [what, most] of Object.entries(MOST)) if (list[what] && best(what) > most) over.push(`${name}: ${what} is ${best(what).toFixed(0)}, and at most ${most} is allowed`);
+    for (const [what, than, part] of UNLIKE[name] ?? []) if (best(what) > best(than) * part) over.push(`${name}: ${what} takes ${best(what).toFixed(0)} ms, too much beside the ${best(than).toFixed(0)} ms of ${than}`);
+  }
+  console.log(over.length ? `\nToo slow:\n  ${over.join('\n  ')}` : '\nEverything is within its limits.');
+}
 if (option('json')) writeFileSync(option('json'), JSON.stringify(all));
 for (const p of new Set(problems)) console.log(`In the console: ${p.slice(0, 300)}`);
-process.exit(problems.length ? 1 : 0);
+process.exit(problems.length || over.length ? 1 : 0);

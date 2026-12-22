@@ -31,4 +31,37 @@ node ui-test/run.mjs --only='^redact' core                 # only cases whose na
 | `view.py` | Zoom, layouts, colours, magnifier, snapshot, full screen, the page grid, the keyboard, search and help |
 
 A case is a list of steps for `drive.js` and a check for the saved file. `run.mjs` starts the test servers and a Chrome
-without a window and with an empty profile, and passes mouse and keyboard on to it. Results are written to `out/`.
+without a window and with an empty profile, and passes mouse and keyboard on to it (`chrome.mjs`). Results are written to
+`out/`.
+
+With `--parts=4`, four windows work side by side, each with a server of its own. Every window takes the next case that
+nobody has begun, and a set is judged while the next one runs. `--times` lists the slowest cases. After each step
+`drive.js` waits until the window is at rest: every answer of the engine is there, no picture is being read, no short timer
+runs, and two frames later nothing new has begun. So a step should not wait for a fixed time, unless it is about time.
+
+## How long a person waits
+
+```sh
+node ui-test/speed.mjs                                     # five runs of everything, median and worst
+node ui-test/speed.mjs --runs=3 text                       # only the long text
+node ui-test/speed.mjs --server=old/devserver --server=new/devserver    # two versions in turns
+node ui-test/speed.mjs --check                             # smaller files, once: fails if something is many times slower
+```
+
+`speed.py` makes the files: a text of 1,000 pages, a page with 50,000 lines, 200 scanned pages, 60 pages with many fonts,
+and a form with 3,000 fields. `speed.js` measures in the window, in milliseconds, from the first cause to the picture on
+the screen:
+
+| Name | What it is |
+| --- | --- |
+| `open` | Until the first page can be seen |
+| `jump`, `jumpWorst`, `back` | Until a page far away is sharp, and one that was just left |
+| `zoom`, `zoomFar` | Until everything is sharp after zooming to 1.5 and to 6 times the size |
+| `scrollLongest`, `scrollDropped`, `scrollEmpty`, `scrollSharp` | While the wheel turns: the longest frame, frames left out, the share of frames (in percent) with a page that has no picture yet; and the time until everything is sharp afterwards |
+| `panLongest`, `panSoft`, `zoomLongest`, `zoomDropped` | The same while moving around far zoomed in, and while zooming. Soft is the share of frames that are not sharp yet |
+| `panel` | Until the small pages can be seen |
+| `find`, `findAgain`, `findFirst` | Searching all pages, again for other words, and until the first of the results is shown |
+| `edit`, `save` | Until a new highlight can be seen, and until it is saved |
+| `engineMB`, `windowMB`, `engineCPU`, `windowCPU` | Memory at the end, and time on the processor in all, which hardly depends on what else the computer does |
+
+Compare two versions in the same call. Numbers from different days or computers say little.

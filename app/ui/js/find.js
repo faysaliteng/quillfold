@@ -65,14 +65,44 @@ async function search(jump, near = jump) {
   const mine = ++turn;
   const q = query();
   const { rev } = doc.info;
-  const result = [];
+  const key = JSON.stringify([q, opts.comments]);
   const stale = () => mine !== turn || doc !== S.doc || rev !== doc.info.rev;
+  const n = q.text.trim() ? doc.pages.length : 0;
+  const start = clamp(view.current ?? 0, 0, Math.max(0, n - 1));
+  const result = [];
+  let shown = null;
+  let filled = 0;
+  const take = (chosen) => {
+    hits = result.filter((x) => x.rects.length).sort((a, b) => a.page - b.page);
+    found = { doc, key: JSON.stringify(q), rev };
+    at = hits.indexOf(chosen);
+  };
   try {
-    // A long document is searched in steps, so that pages can be drawn in between.
-    for (let from = 0; q.text.trim() && from < doc.pages.length && result.length < 5000; from += 40) {
-      result.push(...await call('find', { doc: doc.id, from, to: from + 40, query: q }));
-      if (opts.comments) result.push(...await comments(doc, from, Math.min(from + 40, doc.pages.length), q));
+    // From the page in view to the end, and then from the beginning. Pages that did not change since the last time are known.
+    for (let done = 0; done < n && result.length < 5000;) {
+      const from = (start + done) % n;
+      const to = from < start ? start : n;
+      let page = from;
+      while (page < to && doc.pages[page].known.found?.key === key) page++;
+      if (page === from) page = await look(doc, from, to, q, key);
       if (stale()) return;
+      for (let i = from; i < page; i++) result.push(...doc.pages[i].known.found.hits.map((x) => Object.assign(x, { page: i })));
+      done += page - from;
+      // The first one is shown at once. The others follow.
+      if (near && done < n && (shown || result.some((x) => x.rects.length && x.page >= start))) {
+        take(shown ? hits[at] : null);
+        if (!shown) {
+          at = hits.findIndex((x) => x.page >= start);
+          shown = hits[at];
+          fill();
+          show(jump);
+          filled = performance.now();
+        } else if (performance.now() - filled > 300) {
+          fill();
+          show(false);
+          filled = performance.now();
+        } else count.textContent = `${at + 1} of ${hits.length}`;
+      }
     }
   } catch (e) {
     // A pattern that is still being typed.
@@ -85,13 +115,23 @@ async function search(jump, near = jump) {
     redecorate();
     return;
   }
-  hits = result.filter((x) => x.rects.length).sort((a, b) => a.page - b.page);
-  found = { doc, key: JSON.stringify(q), rev };
   // Start from the page in view, or stay at the same place after a replacement.
-  at = near ? Math.max(0, hits.findIndex((x) => x.page >= (view.current ?? 0))) : clamp(at, 0, hits.length - 1);
+  const was = at;
+  take(shown ? hits[at] : null);
+  if (!shown) at = near ? Math.max(0, hits.findIndex((x) => x.page >= start)) : clamp(was, 0, hits.length - 1);
   if (!hits.length) at = -1;
   fill();
-  show(jump);
+  show(jump && !shown);
+}
+/** Searches some pages from `from` on and notes on each what was found. Returns the page to go on with. */
+async function look(doc, from, to, q, key) {
+  const known = doc.pages.map((p) => p.known);
+  // Only for a short time, so that pages can be drawn in between.
+  const { hits: some, next } = await call('find', { doc: doc.id, from, to, query: q, most: 30 });
+  if (opts.comments) some.push(...await comments(doc, from, next, q));
+  for (let i = from; i < next; i++) known[i].found = { key, hits: [] };
+  for (const x of some) known[x.page].found.hits.push(x);
+  return next;
 }
 /** Matches in the text of comments. */
 async function comments(doc, from, to, q) {
@@ -109,8 +149,8 @@ async function comments(doc, from, to, q) {
 }
 function fill() {
   let page = -1;
-  list.replaceChildren(...hits.slice(0, LISTED).flatMap((x, i) => {
-    const row = h('button', { type: 'button', class: 'item', role: 'option', onclick: () => { at = i; show(true); } }, x.note && h('small', { class: 'said' }, 'In a comment'), x.before, h('b', {}, x.hit), x.after);
+  list.replaceChildren(...hits.slice(0, LISTED).flatMap((x) => {
+    const row = h('button', { type: 'button', class: 'item', role: 'option', onclick: () => { at = hits.indexOf(x); show(true); } }, x.note && h('small', { class: 'said' }, 'In a comment'), x.before, h('b', {}, x.hit), x.after);
     const head = x.page !== page && h('h3', {}, `Page ${x.page + 1}`);
     page = x.page;
     return [head, row].filter(Boolean);

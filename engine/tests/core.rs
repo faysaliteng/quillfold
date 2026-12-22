@@ -1,15 +1,6 @@
 mod kit;
 use kit::*;
-use std::time::Instant;
 
-fn long(n: usize) -> Vec<u8> {
-    let mut m = Mk::new();
-    for i in 0..n {
-        let c: String = (0..45).map(|l| text_at(50, 740 - l * 15, &format!("Page {i} line {l} with some ordinary words to read"))).collect();
-        m.page(&c, helv(), dictionary! {});
-    }
-    m.done()
-}
 fn lock(bytes: &[u8], user: &str, owner: &str) -> Vec<u8> {
     use lopdf::{encryption::crypt_filters::{Aes256CryptFilter, CryptFilter}, EncryptionState, EncryptionVersion, Permissions};
     let mut d = load(bytes);
@@ -193,59 +184,6 @@ fn damaged_files_give_clean_errors() {
         }
     }
     assert!(eng().open(&root().join("nothing.pdf"), None).err().unwrap().to_string().contains("nothing.pdf"));
-}
-
-#[test]
-fn long_documents_are_quick() {
-    let b = long(400);
-    // Waits for the tests that run at the same time.
-    eng();
-    let mut last = Instant::now();
-    let mut t = |what: &str, max: u128| {
-        let ms = last.elapsed().as_millis();
-        println!("400 pages: {what:<14} {ms:>5} ms");
-        assert!(ms < max, "{what} took {ms} ms");
-        last = Instant::now();
-    };
-    let mut d = open(&b);
-    t("open", 500);
-    assert_eq!(d.info().pages.len(), 400);
-    t("info", 500);
-    for i in (0..400).step_by(40) {
-        d.render(i, 1.5, None).unwrap();
-    }
-    t("render 10", 1500);
-    d.rotate_pages(&[200], 1).unwrap();
-    t("rotate one", 700);
-    d.add_annot(300, &NewAnnot::Highlight { rects: vec![r(50.0, 50.0, 100.0, 12.0)], color: [255, 220, 0] }).unwrap();
-    t("highlight", 1000);
-    d.undo().unwrap();
-    t("undo", 700);
-    let b = d.to_bytes().unwrap();
-    t("save", 700);
-    d.redact(100, &[r(50.0, 40.0, 100.0, 12.0)]).unwrap();
-    t("redact", 4000);
-    let all: Vec<usize> = (0..400).collect();
-    d.rotate_pages(&all, 1).unwrap();
-    t("rotate all", 1500);
-    d.move_pages(&[0, 1, 2], 397).unwrap();
-    t("move 3", 1000);
-    d.delete_pages(&[5, 6, 7]).unwrap();
-    t("delete 3", 2500);
-    assert_eq!(load(&d.extract(&[1, 100]).unwrap()).get_pages().len(), 2);
-    t("extract 2", 2500);
-    let other = open(&b);
-    d.insert_doc(&other, 10).unwrap();
-    t("insert 400", 5000);
-    d.move_annot(0, 0, r(9., 9., 9., 9.)).unwrap_err();
-    d.add_annot(0, &NewAnnot::Square { rect: r(50.0, 50.0, 100.0, 12.0), color: [255, 0, 0], width: 1. }).unwrap();
-    d.move_annot(0, 0, r(9., 9., 9., 9.)).unwrap();
-    t("add and move", 3000);
-    d.text(700).unwrap();
-    assert_eq!(d.search("Page 399 line 44").unwrap().len(), 2);
-    t("search", 4000);
-    assert_eq!(d.page_count(), 797);
-    assert_eq!(open(&b).page_count(), 400);
 }
 
 /// The distance to the next text can be written in front of it, or on its own.

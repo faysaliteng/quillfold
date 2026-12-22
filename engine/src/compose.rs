@@ -1323,7 +1323,7 @@ impl Press<'_> {
             }
         }
         d.raw.drop_pages();
-        d.raw.clean = false;
+        d.raw.touch();
         d.surgery(|f| {
             let pages: Vec<_> = f.page_iter().collect();
             let goal = |(page, y): (usize, f32)| Object::Array(vec![pages[page].into(), "XYZ".into(), Object::Null, (h - y + 6.0).into(), Object::Null]);
