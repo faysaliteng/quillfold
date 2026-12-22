@@ -35,7 +35,7 @@ jobs:
       # The tests check the saved files with poppler, a PDF reader that shares no code with Quillfold.
       - name: Get poppler (Mac)
         if: runner.os == 'macOS'
-        run: brew install poppler
+        run: brew install poppler openssl@3
       - name: Get poppler (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
