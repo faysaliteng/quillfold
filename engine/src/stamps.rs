@@ -68,9 +68,19 @@ pub enum Stamp {
         side: f32,
         edge: f32,
     },
+    /// A colour, and maybe a picture on it.
     Background {
         color: [u8; 3],
+        /// The picture covers the page (cover), is seen as a whole (whole), or is stretched to its shape (stretch).
+        #[serde(default)]
+        fit: String,
+        /// Of the picture, 0 to 1.
+        #[serde(default = "full")]
+        opacity: f32,
     },
+}
+fn full() -> f32 {
+    1.0
 }
 
 /// Names of the kinds, as in the files.
@@ -90,7 +100,7 @@ impl Stamp {
             Stamp::Watermark { .. } => "Add watermark",
             Stamp::Header { .. } => "Add header and footer",
             Stamp::Bates { .. } => "Add Bates numbers",
-            Stamp::Background { .. } => "Colour pages",
+            Stamp::Background { .. } => "Change page background",
         }
     }
     /// How screen readers and other programs are told that this is not part of the text.
@@ -373,7 +383,7 @@ fn centre(place: &str, (w, h): (f32, f32), (bw, bh): (f32, f32), (mx, my): (f32,
 const CAPS: f32 = 0.72;
 const DEEP: f32 = 0.21;
 
-/// Puts a stamp on pages. `picture` is the one of a watermark, as the only page of a file, with its size.
+/// Puts a stamp on pages. `picture` is the one of a watermark or background, as the only page of a file, with its size.
 /// `at` and `total` say which place `pages` have among all pages that get numbers.
 fn press(f: &mut Document, fonts: &crate::FontStore, all: &[ObjectId], pages: &[usize], (at, total): (usize, usize), s: &Stamp, picture: Option<(Document, f32, f32)>) -> Result<Stamped> {
     let mut done = Stamped::default();
@@ -392,14 +402,30 @@ fn press(f: &mut Document, fonts: &crate::FontStore, all: &[ObjectId], pages: &[
     let mut made: HashMap<(i32, i32), (ObjectId, bool)> = HashMap::new();
     let key = |(w, h): (f32, f32)| ((w * 100.0) as i32, (h * 100.0) as i32);
     match s {
-        Stamp::Background { color } => {
+        Stamp::Background { color, fit, opacity } => {
+            let pic = picture.map(|p| picture_form(f, p)).transpose()?;
             for &i in pages {
                 let g = page_geo(f, all[i]);
                 let (w, h) = g.size();
                 let form = match made.get(&key((w, h))) {
                     Some(m) => m.0,
                     None => {
-                        let id = p.form(f, (w, h), Dictionary::new(), Dictionary::new(), 1.0, format!("{} rg 0 0 {} {} re f", rgb(*color), num(w), num(h)));
+                        let mut ops = format!("{} rg 0 0 {} {} re f", rgb(*color), num(w), num(h));
+                        let mut forms = Dictionary::new();
+                        if let Some((id, pw, ph)) = pic {
+                            let (kx, ky) = (w / pw, h / ph);
+                            let (kx, ky) = match &**fit {
+                                "stretch" => (kx, ky),
+                                "whole" => (kx.min(ky), kx.min(ky)),
+                                _ => (kx.max(ky), kx.max(ky)),
+                            };
+                            let mut inner = Dictionary::new();
+                            inner.set("Picture", id);
+                            let place = cm([kx, 0.0, 0.0, ky, (w - pw * kx) / 2.0, (h - ph * ky) / 2.0]);
+                            forms.set("Shown", p.form(f, (w, h), Dictionary::new(), inner, opacity.clamp(0.01, 1.0), format!("{place} cm /Picture Do")));
+                            ops += " /Shown Do";
+                        }
+                        let id = p.form(f, (w, h), Dictionary::new(), forms, 1.0, ops);
                         made.insert(key((w, h)), (id, false));
                         id
                     }
@@ -410,18 +436,7 @@ fn press(f: &mut Document, fonts: &crate::FontStore, all: &[ObjectId], pages: &[
         Stamp::Watermark { text, size, color, opacity, angle, place, .. } => {
             let lines = if picture.is_some() { vec![] } else { text.trim_end().split('\n').map(|t| p.set.line(f, t.trim_end())).collect::<Result<Vec<Line>>>()? };
             // The picture as a form, and its shape.
-            let pic = match picture {
-                Some((mut t, w, h)) => {
-                    t.renumber_objects_with(f.max_id + 1);
-                    let from = t.page_iter().next().context("The picture could not be added.")?;
-                    let dict = dictionary! { "Type" => "XObject", "Subtype" => "Form", "BBox" => vec![0.into(), 0.into(), real(w), real(h)], "Resources" => resources(&t, from) };
-                    let data = page_bytes(&t, from);
-                    f.max_id = f.max_id.max(t.max_id);
-                    f.objects.append(&mut t.objects);
-                    Some((f.add_object(Stream::new(dict, data)), w, h))
-                }
-                None => None,
-            };
+            let pic = picture.map(|p| picture_form(f, p)).transpose()?;
             let a = angle.to_radians();
             let (sin, cos) = (a.sin(), a.cos());
             let turned = |w: f32, h: f32| ((w * cos).abs() + (h * sin).abs(), (w * sin).abs() + (h * cos).abs());
@@ -499,6 +514,17 @@ fn press(f: &mut Document, fonts: &crate::FontStore, all: &[ObjectId], pages: &[
     }
     p.set.finish(f)?;
     Ok(done)
+}
+
+/// The only page of a file as a form, with its size.
+fn picture_form(f: &mut Document, (mut t, w, h): (Document, f32, f32)) -> Result<(ObjectId, f32, f32)> {
+    t.renumber_objects_with(f.max_id + 1);
+    let from = t.page_iter().next().context("The picture could not be added.")?;
+    let dict = dictionary! { "Type" => "XObject", "Subtype" => "Form", "BBox" => vec![0.into(), 0.into(), real(w), real(h)], "Resources" => resources(&t, from) };
+    let data = page_bytes(&t, from);
+    f.max_id = f.max_id.max(t.max_id);
+    f.objects.append(&mut t.objects);
+    Ok((f.add_object(Stream::new(dict, data)), w, h))
 }
 
 /// Replaces `{name}` by its value. What a value contains is left as it is.

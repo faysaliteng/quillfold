@@ -1,0 +1,148 @@
+//! Saving pages and the pictures of a document as picture files.
+use crate::shrink::plain_jpeg;
+use crate::walk::{images, reach};
+use crate::{ffi::*, file::*, lock, Doc, Engine};
+use anyhow::{bail, Context, Result};
+use image::codecs::jpeg::{JpegEncoder, PixelDensity};
+use lopdf::{dictionary, Document, Object, ObjectId, Stream};
+use serde::Serialize;
+
+#[derive(Serialize, Debug, Clone, PartialEq)]
+pub struct PictureInfo {
+    /// The first page that shows it.
+    pub page: usize,
+    pub w: u32,
+    pub h: u32,
+}
+
+/// Copying out of the file, which an author can forbid.
+const COPY: u32 = 1 << 4;
+
+/// Writes down how large a PNG is on paper, right after its first part.
+fn png_with_size(png: Vec<u8>, dpi: f32) -> Vec<u8> {
+    let n = ((dpi / 0.0254).round() as u32).to_be_bytes();
+    let part = [&b"pHYs"[..], &n, &n, &[1]].concat();
+    let mut crc = flate2::Crc::new();
+    crc.update(&part);
+    let first = 33.min(png.len());
+    [&png[..first], &9u32.to_be_bytes(), &part, &crc.sum().to_be_bytes(), &png[first..]].concat()
+}
+
+impl Doc {
+    pub(crate) fn may_copy(&self) -> Result<()> {
+        if self.rights & (COPY | lock::MODIFY) == 0 {
+            bail!("The author has protected this file against copying. Open it with the owner's password to do this.");
+        }
+        Ok(())
+    }
+    /// A page as a picture: a JPEG of this quality, or a PNG.
+    pub fn page_picture(&mut self, page: usize, dpi: f32, jpeg: Option<u8>) -> Result<Vec<u8>> {
+        self.check(&[page])?;
+        self.may_copy()?;
+        if !(10.0..=1200.0).contains(&dpi) {
+            bail!("Choose between 10 and 1200 dots per inch.");
+        }
+        // Without the tint that shows where form fields are.
+        unsafe { self.p.FPDF_SetFormFieldHighlightAlpha(self.raw.form, 0) };
+        let shown = self.render(page, dpi / 72.0, None);
+        unsafe { self.p.FPDF_SetFormFieldHighlightAlpha(self.raw.form, 90) };
+        let (w, h, px) = shown.with_context(|| format!("Page {} is too large for this many dots per inch", page + 1))?;
+        let rgb: Vec<u8> = px.chunks_exact(4).flat_map(|c| [c[0], c[1], c[2]]).collect();
+        let i = image::RgbImage::from_raw(w, h, rgb).context("The picture could not be made.")?;
+        let mut out = std::io::Cursor::new(vec![]);
+        if let Some(q) = jpeg {
+            if w > 65500 || h > 65500 {
+                bail!("Page {} is too large for a JPEG with this many dots per inch.", page + 1);
+            }
+            let mut e = JpegEncoder::new_with_quality(&mut out, q.clamp(20, 100));
+            e.set_pixel_density(PixelDensity::dpi(dpi.round() as u16));
+            e.encode_image(&i)?;
+            return Ok(out.into_inner());
+        }
+        i.write_to(&mut out, image::ImageFormat::Png)?;
+        Ok(png_with_size(out.into_inner(), dpi))
+    }
+    /// The pictures that the pages show, without those smaller than `least` points on a side.
+    pub fn all_pictures(&mut self, least: u32) -> Result<Vec<PictureInfo>> {
+        self.may_copy()?;
+        let mut f = self.parsed()?;
+        let pages = flat_pages(&mut f, self.page_count())?;
+        let (mut ids, mut out) = (vec![], vec![]);
+        for (id, page) in images(&f, &pages) {
+            let x = &f.get_object(id)?.as_stream()?.dict;
+            let side = |k| get(&f, x, k).and_then(|v| v.as_i64().ok()).and_then(|v| u32::try_from(v).ok()).unwrap_or(0);
+            let (w, h) = (side("Width"), side("Height"));
+            if w.min(h) >= least.max(1) {
+                ids.push(id);
+                out.push(PictureInfo { page, w, h });
+            }
+        }
+        self.found = Some((self.rev, f, ids));
+        Ok(out)
+    }
+    /// One of the pictures that `all_pictures` found, as a file, with its ending.
+    pub fn picture_file(&mut self, k: usize) -> Result<(&'static str, Vec<u8>)> {
+        let (_, f, ids) = self.found.as_ref().filter(|p| p.0 == self.rev).context("The document has changed in the meantime. Start again.")?;
+        let id = *ids.get(k).context("That picture is not there.")?;
+        let s = f.get_object(id)?.as_stream()?;
+        // Those that are a file of their own already are not packed again.
+        let out = if plain_jpeg(f, s) {
+            ("jpg", s.content.clone())
+        } else {
+            let one = alone(f, id)?;
+            let mut d = Engine { p: self.p, fonts: self.fonts.clone() }.open_bytes(one, None)?;
+            ("png", d.clear_png()?)
+        };
+        if k + 1 == ids.len() {
+            self.found = None;
+        }
+        Ok(out)
+    }
+    /// The first page as a PNG, one pixel per point, on nothing.
+    fn clear_png(&mut self) -> Result<Vec<u8>> {
+        let (w, h) = self.geo(0)?.size();
+        let (w, h) = ((w.round() as i32).max(1), (h.round() as i32).max(1));
+        if w as i64 * h as i64 > 400_000_000 {
+            bail!("This picture is too large.");
+        }
+        let page = self.raw.page(0)?;
+        let mut px = vec![0u8; w as usize * h as usize * 4];
+        unsafe {
+            let b = self.p.FPDFBitmap_CreateEx(w, h, FPDFBitmap_BGRA as i32, px.as_mut_ptr() as _, w * 4);
+            self.p.FPDF_RenderPageBitmap(b, page, 0, 0, w, h, 0, FPDF_REVERSE_BYTE_ORDER as i32);
+            self.p.FPDFBitmap_Destroy(b);
+        }
+        let i = image::RgbaImage::from_raw(w as u32, h as u32, px).context("The picture could not be made.")?;
+        let solid = i.pixels().all(|p| p.0[3] == 255);
+        let i = image::DynamicImage::ImageRgba8(i);
+        let i = if solid { image::DynamicImage::ImageRgb8(i.into_rgb8()) } else { i };
+        let mut out = std::io::Cursor::new(vec![]);
+        i.write_to(&mut out, image::ImageFormat::Png)?;
+        Ok(out.into_inner())
+    }
+}
+
+/// A file with nothing but this picture, as large as it has points.
+fn alone(f: &Document, id: ObjectId) -> Result<Vec<u8>> {
+    let mut ids = Ids::new();
+    reach(f, &Object::Reference(id), &mut ids);
+    let mut d = Document::with_version("1.7");
+    for i in ids {
+        if let Ok(o) = f.get_object(i) {
+            d.set_object(i, o.clone());
+        }
+    }
+    d.max_id = f.max_id;
+    let s = d.get_object_mut(id)?.as_stream_mut()?;
+    s.dict.remove(b"OC");
+    let x = d.get_object(id)?.as_stream()?.dict.clone();
+    let side = |k| get(&d, &x, k).and_then(|v| v.as_i64().ok()).unwrap_or(1);
+    let (w, h) = (side("Width"), side("Height"));
+    let c = d.add_object(Stream::new(dictionary! {}, format!("{w} 0 0 {h} 0 0 cm /I Do").into_bytes()));
+    let root = d.new_object_id();
+    let p = d.add_object(dictionary! { "Type" => "Page", "Parent" => root, "MediaBox" => vec![0.into(), 0.into(), w.into(), h.into()], "Contents" => c, "Resources" => dictionary! { "XObject" => dictionary! { "I" => id } } });
+    d.set_object(root, dictionary! { "Type" => "Pages", "Count" => 1, "Kids" => vec![p.into()] });
+    let c = d.add_object(dictionary! { "Type" => "Catalog", "Pages" => root });
+    d.trailer.set("Root", c);
+    save(&mut d)
+}

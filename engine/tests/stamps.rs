@@ -84,7 +84,7 @@ fn it_can_be_taken_out_after_saving_and_leaves_nothing_behind() {
     let before = pics(&clean, 5);
     d.stamp(&[0, 1, 2, 3, 4], &mark("SECRET"), None, true).unwrap();
     d.stamp(&[0, 1, 2, 3, 4], &header(["", "Top text", ""], ["", "", "{page} of {pages}"]), None, true).unwrap();
-    d.stamp(&[1, 2], &Stamp::Background { color: [255, 255, 0] }, None, true).unwrap();
+    d.stamp(&[1, 2], &Stamp::Background { color: [255, 255, 0], fit: String::new(), opacity: 1.0 }, None, true).unwrap();
     let mut e = round(&mut d);
     let found = e.stamps().unwrap();
     let kinds: Vec<(&str, usize)> = found.iter().map(|f| (&*f.kind, f.pages.len())).collect();
@@ -257,7 +257,7 @@ fn scripts_with_joined_letters_stay_searchable() {
 fn a_page_colour_goes_behind_everything() {
     let mut d = open(&odd());
     d.stamp(&[0, 1], &mark("X"), None, true).unwrap();
-    d.stamp(&[0, 1], &Stamp::Background { color: [255, 255, 0] }, None, true).unwrap();
+    d.stamp(&[0, 1], &Stamp::Background { color: [255, 255, 0], fit: String::new(), opacity: 1.0 }, None, true).unwrap();
     let out = d.to_bytes().unwrap();
     for i in 0..2 {
         let p = poppler(&out, i);
@@ -265,7 +265,7 @@ fn a_page_colour_goes_behind_everything() {
         assert!(place(&p, RED).is_some());
     }
     assert!(like(poppler(&out, 2).at(1., 1.), WHITE));
-    d.stamp(&[0], &Stamp::Background { color: [0, 255, 0] }, None, true).unwrap();
+    d.stamp(&[0], &Stamp::Background { color: [0, 255, 0], fit: String::new(), opacity: 1.0 }, None, true).unwrap();
     let out = d.to_bytes().unwrap();
     assert!(like(poppler(&out, 0).at(1., 1.), [0, 255, 0]) && like(poppler(&out, 1).at(1., 1.), WHITE));
 }
