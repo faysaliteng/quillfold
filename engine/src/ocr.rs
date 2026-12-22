@@ -918,7 +918,7 @@ mod tests {
         }
         // An empty frame has the shape of a line, but is nothing to tell of.
         let mut p = empty();
-        for (x, y) in (200..900).flat_map(|x| [300, 301, 302, 303, 304, 440, 441, 442, 443].map(|y| (x, y))) {
+        for (x, y) in (200..900).flat_map(|x| (300..444).map(move |y| (x, y))).filter(|(x, y)| !(205..895).contains(x) || !(305..439).contains(y)) {
             p.px[(y * 1000 + x) * 4..][..3].fill(0);
         }
         assert!(!missed(&p, &[]).is_empty());
