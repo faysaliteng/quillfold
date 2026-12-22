@@ -42,9 +42,14 @@ impl Doc {
         if !(10.0..=1200.0).contains(&dpi) {
             bail!("Choose between 10 and 1200 dots per inch.");
         }
-        let (w, h, px) = self.on_paper(page, dpi / 72.0).with_context(|| format!("Page {} is too large for this many dots per inch", page + 1))?;
-        let rgb: Vec<u8> = px.chunks_exact(4).flat_map(|c| [c[0], c[1], c[2]]).collect();
-        let i = image::RgbImage::from_raw(w, h, rgb).context("The picture could not be made.")?;
+        let (w, h, mut px) = self.on_paper(page, dpi / 72.0).with_context(|| format!("Page {} is too large for this many dots per inch", page + 1))?;
+        // Without the fourth byte of each dot. In place, as a large page fills a gigabyte.
+        let dots = px.len() / 4;
+        for k in 1..dots {
+            px.copy_within(4 * k..4 * k + 3, 3 * k);
+        }
+        px.truncate(3 * dots);
+        let i = image::RgbImage::from_raw(w, h, px).context("The picture could not be made.")?;
         let mut out = std::io::Cursor::new(vec![]);
         if let Some(q) = jpeg {
             if w > 65500 || h > 65500 {

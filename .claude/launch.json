@@ -1,6 +1,8 @@
 {
   "version": "0.0.1",
   "configurations": [
-    { "name": "ui", "runtimeExecutable": "cargo", "runtimeArgs": ["run", "-p", "quillfold", "--features", "devserver", "--bin", "devserver"], "port": 4817, "url": "http://127.0.0.1:4817" }
+    { "name": "ui", "runtimeExecutable": "target/release/devserver", "runtimeArgs": ["4817"], "port": 4817, "url": "http://127.0.0.1:4817" },
+    { "name": "ui2", "runtimeExecutable": "target/release/devserver", "runtimeArgs": ["4818"], "port": 4818, "url": "http://127.0.0.1:4818" },
+    { "name": "ui3", "runtimeExecutable": "target/release/devserver", "runtimeArgs": ["4819"], "port": 4819, "url": "http://127.0.0.1:4819" }
   ]
 }
