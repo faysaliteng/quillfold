@@ -11,11 +11,13 @@ codegen-units = 4
 # macOS 27 refuses to load the libraries that "strip" writes ("mis-aligned LINKEDIT string pool").
 strip = false
 
-[profile.release.build-override]
-strip = false
-
+# For tests and the test server: as fast as a release where it matters, without joining all libraries for every test.
 [profile.checks]
 inherits = "release"
 lto = "off"
 codegen-units = 16
 incremental = true
+
+[profile.release.build-override]
+strip = false
+

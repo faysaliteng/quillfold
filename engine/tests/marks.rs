@@ -268,7 +268,7 @@ fn shapes_with_corners() {
     for page in 0..2 {
         for (outline, name) in [(Outline::Polygon, ""), (Outline::Cloud, "cloud"), (Outline::Polyline, "polyline")] {
             let mut d = open(&before);
-            d.add_mark_shape(page, &MarkShape { outline, points: points.clone(), color: RED, width: 2.0, fill: (outline != Outline::Polyline).then_some([250, 240, 160]) }).unwrap();
+            d.add_figure(page, &Figure { outline, points: points.clone(), color: RED, width: 2.0, fill: (outline != Outline::Polyline).then_some([250, 240, 160]) }).unwrap();
             let (b, mut e) = again(&mut d);
             let a = e.annots(page).unwrap()[0].clone();
             assert_eq!((a.kind.as_str(), a.variant.as_str()), ("polygon", name));
@@ -465,7 +465,7 @@ fn marked() -> (Vec<u8>, Vec<AnnotView>) {
         d.add_annot(page, &NewAnnot::Ink { strokes: vec![vec![(100.0, 300.0), (150.0, 330.0), (200.0, 300.0)]], color: c, width: 2.0 }).unwrap();
         d.add_annot(page, &NewAnnot::Square { rect: r(300.0, 300.0, 50.0, 30.0), color: c, width: 2.0 }).unwrap();
         d.add_annot(page, &NewAnnot::Squiggly { rects: vec![r(72.0, 182.0, 80.0, 12.0)], color: c }).unwrap();
-        d.add_mark_shape(page, &MarkShape { outline: Outline::Cloud, points: vec![(300.0, 200.0), (400.0, 200.0), (350.0, 260.0)], color: c, width: 1.0, fill: None }).unwrap();
+        d.add_figure(page, &Figure { outline: Outline::Cloud, points: vec![(300.0, 200.0), (400.0, 200.0), (350.0, 260.0)], color: c, width: 1.0, fill: None }).unwrap();
         d.add_textbox(page, &TextBox { rect: r(200.0, 400.0, 100.0, 40.0), text: "In a box".into(), size: 11.0, color: c, family: None, bold: false, border: Some(c), width: 1.0, fill: None, tip: Some((150.0, 380.0)) }).unwrap();
         d.add_measurement(page, &Measurement { extent: Extent::Distance, points: vec![(100.0, 450.0), (172.0, 450.0)], color: c, width: 1.0, scale: scale(1.0, "in", 1.0, "in") }).unwrap();
         d.suggest_replace(page, &[r(72.0, 82.0, 30.0, 12.0)], "Other", c).unwrap();
@@ -484,7 +484,7 @@ fn comments_travel_in_files_of_their_own() {
         let (file, n) = d.export_comments(xfdf, "sample.pdf").unwrap();
         assert_eq!((n.done, n.left_out), (22, 0));
         let mut e = open(&sample());
-        assert_eq!(e.import_comments(&file).unwrap(), Exchanged { done: 22, left_out: 0 }, "{}", String::from_utf8_lossy(&file));
+        assert_eq!(e.import_comments(&file).unwrap(), Brought { done: 22, left_out: 0 }, "{}", String::from_utf8_lossy(&file));
         let (out, mut e) = again(&mut e);
         let new = e.annots(1).unwrap();
         for (a, b) in old.iter().zip(&new) {
@@ -510,7 +510,7 @@ fn comments_travel_in_files_of_their_own() {
 fn fdf_files_written_by_hand() {
     let fdf = b"%FDF-1.2\n1 0 obj\n<< /FDF << /Annots [2 0 R << /Type /Annot /Subtype /Square /Rect [100 100 200 150] /C [1 0 0] /Page 0 /T (Hand) >>] >> >>\nendobj\n2 0 obj\n<< /Type /Annot /Subtype /Text /Page 9 /Rect [1 1 20 20] >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n";
     let mut d = open(&sample());
-    assert_eq!(d.import_comments(fdf).unwrap(), Exchanged { done: 1, left_out: 1 });
+    assert_eq!(d.import_comments(fdf).unwrap(), Brought { done: 1, left_out: 1 });
     let (b, mut e) = again(&mut d);
     let a = e.annots(0).unwrap();
     assert!(a.len() == 1 && a[0].kind == "square" && a[0].author == "Hand");
@@ -576,4 +576,126 @@ fn damaged_and_restricted_files_only_say_so() {
     let _ = d.export_comments(false, "x");
     d.links(0).unwrap();
     d.attachments().unwrap();
+}
+
+/// What another reader finds: for each article its title and the pages of its boxes, going forwards; every link back is checked.
+fn rounds(b: &[u8]) -> Vec<(String, Vec<usize>)> {
+    let f = load(b);
+    let pages: Vec<_> = f.page_iter().collect();
+    let of = |id: lopdf::ObjectId, k: &[u8]| f.get_dictionary(id).unwrap().get(k).unwrap().as_reference().unwrap();
+    let Ok(all) = f.catalog().unwrap().get(b"Threads").and_then(|t| t.as_array()) else { return vec![] };
+    all.iter()
+        .map(|t| {
+            let t = t.as_reference().unwrap();
+            let first = of(t, b"F");
+            let (mut at, mut on) = (first, vec![]);
+            loop {
+                assert_eq!((of(at, b"T"), of(of(at, b"N"), b"V")), (t, at));
+                let p = of(at, b"P");
+                let known = f.get_dictionary(p).unwrap().get(b"B").unwrap().as_array().unwrap();
+                assert_eq!(known.iter().filter(|o| o.as_reference().unwrap() == at).count(), 1);
+                on.push(pages.iter().position(|q| *q == p).unwrap());
+                at = of(at, b"N");
+                if at == first {
+                    break;
+                }
+            }
+            let title = f.get_dictionary(t).unwrap().get(b"I").and_then(|i| i.as_dict()).and_then(|i| i.get(b"Title")).ok().map(|t| lopdf::decode_text_string(t).unwrap());
+            (title.unwrap_or_default(), on)
+        })
+        .collect()
+}
+
+#[test]
+fn articles_lead_from_box_to_box() {
+    let mut d = open(&sample());
+    let at = |page, x, y| ArticleBox { page, rect: r(x, y, 150.0, 80.0) };
+    let words = ArticleWords { title: "Über Gärten".into(), author: "Kim".into(), ..Default::default() };
+    assert_eq!(d.add_article(at(0, 50.0, 60.0), &words).unwrap(), 0);
+    d.add_article_box(0, 1, at(1, 100.0, 40.0)).unwrap();
+    d.add_article_box(0, 1, at(2, 20.0, 30.0)).unwrap();
+    assert_eq!(d.add_article(at(0, 300.0, 60.0), &ArticleWords::default()).unwrap(), 1);
+    let (b, mut e) = again(&mut d);
+    assert_eq!(rounds(&b), [("Über Gärten".into(), vec![0, 2, 1]), (String::new(), vec![0])]);
+    let all = e.articles().unwrap();
+    assert_eq!(all[0].words, words);
+    // Also on the page that is turned and cut.
+    let q = all[0].boxes[2].rect;
+    assert!((q.x - 100.0).abs() < 0.1 && (q.y - 40.0).abs() < 0.1 && (q.w - 150.0).abs() < 0.1 && (q.h - 80.0).abs() < 0.1, "{q:?}");
+
+    e.order_article_box(0, 2, 0).unwrap();
+    e.move_article_box(0, 1, at(2, 200.0, 200.0)).unwrap();
+    assert_eq!(rounds(&e.to_bytes().unwrap())[0].1, [1, 2, 2]);
+    e.undo().unwrap();
+    assert_eq!(rounds(&e.to_bytes().unwrap())[0].1, [1, 0, 2]);
+    // A page that goes takes its boxes along.
+    e.delete_pages(&[0]).unwrap();
+    assert_eq!(rounds(&e.to_bytes().unwrap()), [("Über Gärten".into(), vec![0, 1])]);
+    e.undo().unwrap();
+    assert_eq!(rounds(&e.extract(&[2, 1]).unwrap()), [("Über Gärten".into(), vec![1, 0])]);
+    e.delete_article_box(1, 0).unwrap();
+    e.set_article(0, &ArticleWords { title: "New".into(), ..Default::default() }).unwrap();
+    assert_eq!(rounds(&e.to_bytes().unwrap()), [("New".into(), vec![1, 0, 2])]);
+    e.delete_article(0).unwrap();
+    let (b, mut e) = again(&mut e);
+    assert!(rounds(&b).is_empty() && e.articles().unwrap().is_empty());
+    assert!(!String::from_utf8_lossy(&b).contains("/Bead"));
+
+    assert!(e.add_article(ArticleBox { page: 0, rect: r(10.0, 10.0, 1.0, 50.0) }, &words).is_err());
+    assert!(e.add_article(ArticleBox { page: 0, rect: r(9000.0, 10.0, 100.0, 50.0) }, &words).is_err());
+    assert!(e.add_article(ArticleBox { page: 0, rect: r(f32::NAN, 10.0, 100.0, 50.0) }, &words).is_err());
+    assert!(e.add_article(at(9, 1.0, 1.0), &words).is_err());
+    assert!(e.delete_article(0).is_err() && e.add_article_box(3, 0, at(0, 1.0, 1.0)).is_err());
+}
+
+#[test]
+fn sound_and_video_travel_in_the_file() {
+    let mut d = open(&sample());
+    let before = d.to_bytes().unwrap();
+    let clip = std::fs::read(root().join("ui-test/clip.mp4")).unwrap();
+    let play = Play { controls: false, repeat: true, volume: 40, about: "A red and a blue moment".into() };
+    let mut red = std::io::Cursor::new(vec![]);
+    image::RgbImage::from_pixel(160, 90, image::Rgb([220, 20, 20])).write_to(&mut red, image::ImageFormat::Png).unwrap();
+    let red = red.into_inner();
+    let at = r(80.0, 200.0, 160.0, 90.0);
+    d.add_media(0, at, "clip.mp4", &clip, Some(&red), &play).unwrap();
+    d.add_media(1, r(100.0, 100.0, 220.0, 60.0), "../tone.wav", b"RIFF....WAVE", None, &play).unwrap();
+    let (b, mut e) = again(&mut d);
+    same_elsewhere(&before, &b, 0, at);
+    let shot = poppler(&b, 0);
+    assert_eq!((shot.at(90.0, 210.0)[0] > 200, shot.at(90.0, 210.0)[2] < 40), (true, true), "the picture is not there");
+    let m = &e.media(0).unwrap()[0];
+    assert_eq!((&*m.name, &*m.mime, m.video, m.size, &m.play, m.ours), ("clip.mp4", "video/mp4", true, Some(clip.len()), &play, true));
+    assert_eq!(e.media_file(0, m.id).unwrap(), clip);
+    let (id, s) = (m.id, &e.media(1).unwrap()[0]);
+    assert_eq!((&*s.name, s.video), ("tone.wav", false));
+    assert!((s.rect.x - 100.0).abs() < 0.1 && (s.rect.w - 220.0).abs() < 0.1, "{:?}", s.rect);
+    let f = load(&b);
+    let a = f.get_dictionary(f.page_iter().next().unwrap()).unwrap().get(b"Annots").unwrap().as_array().unwrap()[0].as_reference().unwrap();
+    let act = f.get_dictionary(a).unwrap().get(b"A").unwrap().as_dict().unwrap();
+    assert_eq!(act.get(b"AN").unwrap().as_reference().unwrap(), a);
+
+    let louder = Play { controls: true, repeat: false, volume: 900, about: String::new() };
+    e.set_media(0, id, Cover::Keep, None, &louder).unwrap();
+    assert_eq!(e.media(0).unwrap()[0].play, Play { volume: 100, ..louder.clone() });
+    assert!(poppler(&e.to_bytes().unwrap(), 0).at(90.0, 210.0)[0] > 200);
+    e.set_media(0, id, Cover::Plain, None, &louder).unwrap();
+    assert!(poppler(&e.to_bytes().unwrap(), 0).at(90.0, 210.0)[0] < 60);
+    e.move_media(0, id, r(300.0, 300.0, 100.0, 100.0)).unwrap();
+    assert!((e.media(0).unwrap()[0].rect.x - 300.0).abs() < 0.1);
+    e.undo().unwrap();
+    assert!((e.media(0).unwrap()[0].rect.x - 80.0).abs() < 0.1);
+    e.delete_media(0, id).unwrap();
+    let (b, mut e) = again(&mut e);
+    assert!(e.media(0).unwrap().is_empty() && e.media_file(0, 0).is_err());
+    assert!(!b.windows(8).any(|w| w == b"clip.mp4"), "the name of the video stays behind");
+    same_elsewhere(&before, &b, 0, r(0.0, 0.0, 0.0, 0.0));
+
+    for (file, data) in [("notes.txt", &b"x"[..]), ("empty.mp3", b""), ("noend", b"x")] {
+        assert!(e.add_media(0, at, file, data, None, &play).is_err(), "{file}");
+    }
+    assert!(e.add_media(0, r(1.0, 1.0, 2.0, 50.0), "a.mp3", b"x", None, &play).is_err());
+    e.add_media(0, at, "trick.mp3", b"MZ\x90\0", None, &play).unwrap();
+    let id = e.media(0).unwrap()[0].id;
+    assert!(e.media_file(0, id).unwrap_err().to_string().contains("program"));
 }

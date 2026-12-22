@@ -121,7 +121,7 @@ def sized(want, loose=False, letters=True):
 for f_ in FILES_:
     b_ = FILES_[f_][3]
     T("size smaller", f_, [button("Smaller")], sized(b_ - 1)); T("size larger", f_, [button("Larger")], sized(b_ + 1))
-def field(label, v): return ["field", label, v]
+def field(label, v): return ["edfield", label, v]
 each("size 1", [field("Size", 1), ["values"]], lambda o, p, *a: (must(o["values"][0]["Size"] == "1"), others(o, p, a[3])))
 each("size 8.5", [field("Size", 8.5)], sized(8.5)); each("size 30", [field("Size", 30)], sized(30, True))
 each("size 500", [field("Size", 500), ["values"]], lambda o, p, *a: must(o["values"][0]["Size"] == "500"), files=["report.pdf"])

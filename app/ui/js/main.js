@@ -419,6 +419,8 @@ document.addEventListener('pointerdown', (e) => {
   const page = e.target.closest?.('.page');
   if (!page || e.button || !S.view) return;
   const pv = [...S.view.mounted.values()].find((p) => p.el === page);
+  // A number that was just typed counts before the page is used, and the next key is meant for the page.
+  if (document.activeElement?.closest('#props')) document.activeElement.blur();
   if (pv && !e.target.closest('.box, .field-input')) tools[S.tool].press?.(pv, e, pv.toPoint(e.clientX, e.clientY));
 });
 

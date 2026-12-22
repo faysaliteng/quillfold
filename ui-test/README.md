@@ -10,7 +10,7 @@ which ends by itself after ten quiet minutes. All its certificates and passwords
 
 ```sh
 (cd app && cargo build --profile checks --features devserver --bin devserver)
-node ui-test/run.mjs marks order files batch core view secure     # everything
+node ui-test/run.mjs marks order files batch core view secure annotate edit objects     # everything
 node ui-test/run.mjs --only='^redact' core                 # only cases whose name fits
 ```
 
@@ -22,6 +22,7 @@ node ui-test/run.mjs --only='^redact' core                 # only cases whose na
 | `batch.py` | The same steps for many files |
 | `core.py` | Opening, saving, passwords, combining, finding, redacting, forms, comments, signatures |
 | `secure.py` | Digital IDs, certificate signatures, time stamps, permissions, encryption for people, private data, whole pages, safety check |
+| `annotate.py` | Text boxes, shapes, marks on text, stamps, measuring, answers, links, bookmarks, attached files, reports, comparing |
 | `view.py` | Zoom, layouts, colours, magnifier, snapshot, full screen, the page grid, the keyboard, search and help |
 
 A case is a list of steps for `drive.js` and a check for the saved file. `run.mjs` starts the test servers and a Chrome

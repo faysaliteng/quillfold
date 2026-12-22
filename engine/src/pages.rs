@@ -104,7 +104,7 @@ impl Doc {
         // What belongs to the whole document does not go along.
         let names = dict(&f, f.catalog()?, "Names").cloned();
         let c = f.catalog_mut()?;
-        for k in ["PieceInfo", "OpenAction", "AA", "Perms", "Collection", "Threads", "PageLabels", "AF"] {
+        for k in ["PieceInfo", "OpenAction", "AA", "Perms", "Collection", "PageLabels", "AF"] {
             c.remove(k.as_bytes());
         }
         if let Some(mut x) = names {
@@ -137,7 +137,7 @@ fn keep_pages(f: &mut Document, all: &[ObjectId], keep: &[ObjectId]) -> Result<(
     prune_struct(f, &mut gone, &Marks::new(), &HashMap::new())?;
     set_pages(f, keep)?;
     purge(f, &gone);
-    Ok(())
+    crate::articles::mend(f)
 }
 
 /// Adds another document. Returns the pages that were there, and those that are new and not in the list of pages yet.

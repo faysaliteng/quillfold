@@ -35,7 +35,7 @@ const TABS = [
     ['Use', 'hand select', ''],
     ['Change', 'edit-text edit-objects edit-join spelling find', ''],
     ['Chosen object', '', 'object-order object-align object-turn object-clip object-outside'],
-    ['Add', 'text picture shapes', ''],
+    ['Add', 'text picture shapes article-draw', ''],
     ['Links and bookmarks', 'web-links link-add bookmark-add link-cross bookmark-headings', ''],
     ['Insert', 'insert', ''],
   ], 'Edit'],
@@ -62,7 +62,7 @@ const TABS = [
     ['Turn', '', 'view-left view-right'],
     ['Zoom', 'zoom', 'fit-width fit-page zoom-100'],
     ['Look closer', 'marquee loupe', ''],
-    ['Reading', 'speak autoscroll present', 'effect word-count'],
+    ['Reading', 'speak autoscroll present', 'effect word-count article-read'],
     ['Paper', 'shade', 'ruler gridlines'],
     ['Window', 'theme', 'sidebar format'],
   ]],
@@ -84,7 +84,7 @@ const TABS = [
  */
 const commands = {
   'web-links': { icon: 'weblinks', label: 'Web links', title: 'Find, list and remove links', holds: ['link-find', 'link-list', 'link-remove'] },
-  insert: { icon: 'insertmenu', label: 'Insert', title: 'Put something else into the document', holds: ['attach', 'insert-pdf', 'insert-blank', 'whiteout'] },
+  insert: { icon: 'insertmenu', label: 'Insert', title: 'Put something else into the document', holds: ['attach', 'media-add', 'insert-pdf', 'insert-blank', 'whiteout'] },
 };
 /** The menu of a button that holds others. */
 const holding = (ids) => (el) => popupMenu(el, ids.map((id) => [id, find(id)]).filter((x) => x[1]).map(([id, c]) => ({ id, text: c.label, icon: c.icon, disabled: c.off, on: c.on || null, run: c.run })));

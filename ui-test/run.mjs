@@ -16,7 +16,7 @@ const chrome = process.env.CHROME ?? ['/Applications/Google Chrome.app/Contents/
 const python = process.platform === 'win32' ? 'python' : 'python3';
 // The newest of the two builds: `release` as it ships, or `checks`, which is built faster.
 const built = (p) => { try { return statSync(p).mtimeMs; } catch { return 0; } };
-const [server] = ['release', 'checks'].map((p) => join(root, `target/${p}/devserver${process.platform === 'win32' ? '.exe' : ''}`)).sort((a, b) => built(b) - built(a));
+const [server] = ['release', 'checks'].map((p) => join(process.env.CARGO_TARGET_DIR ?? join(root, 'target'), `${p}/devserver${process.platform === 'win32' ? '.exe' : ''}`)).sort((a, b) => built(b) - built(a));
 const FIRST = +option('port', 4840);
 
 const started = [];
@@ -31,7 +31,7 @@ for (let k = 0; k < parts; k++) {
   started.push(s);
   s.on('exit', () => { console.log(`The server on port ${FIRST + k} has stopped. Is the port in use by an earlier run?`); process.exit(1); });
 }
-const browser = spawn(chrome, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-sync', '--disable-background-networking', '--disable-background-timer-throttling', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--window-size=1400,900', '--lang=en-GB', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+const browser = spawn(chrome, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-sync', '--mute-audio', '--disable-background-networking', '--disable-background-timer-throttling', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--window-size=1400,900', '--lang=en-GB', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
 started.push(browser);
 const address = await new Promise((done, fail) => {
   let said = '';
