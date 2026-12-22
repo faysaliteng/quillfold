@@ -1,10 +1,11 @@
 // Stamps: words in a frame, own pictures, and small marks for checking.
-import { put, resizers } from '../../comment.js';
+import { put } from '../../comment.js';
 import { feature } from '../../features.js';
 import { call, pickFiles } from '../../host.js';
 import { S, css, hint, numberBox, refreshBar, setTool, swatch, tools } from '../../tools.js';
 import { askForm, button, fileName, h, prefs, report, safely, svg } from '../../ui.js';
 import { check, row } from './parts.js';
+import { askName } from './talk.js';
 
 const DESIGNS = [
   { title: 'APPROVED', color: [34, 120, 60], look: 'frame' },
@@ -71,7 +72,7 @@ tools.stamp = {
     ['On the stamp', [
       check('Today’s date', dated, (v) => { dated = v; prefs.set('stamp-date', v); refreshBar(); }),
       check('My name', named, safely(async (v) => {
-        if (v && !prefs.get('author', '')) await nameNeeded();
+        if (v && !prefs.get('author', '')) await askName();
         named = v && !!prefs.get('author', '');
         prefs.set('stamp-name', named);
         refreshBar();
@@ -89,11 +90,6 @@ tools.stamp = {
     } catch (err) { report(err); }
   },
 };
-/** Asks for the name of the person. Filled in by the comments. */
-let nameNeeded = async () => {};
-export const onNameNeeded = (fn) => { nameNeeded = fn; };
-// Resizing stretches a stamp, which keeps its shape unless Shift is held.
-resizers.stamp = null;
 
 // ---- Small marks. The engine draws the same strokes.
 

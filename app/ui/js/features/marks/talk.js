@@ -5,18 +5,16 @@ import { call, pickFiles, pickSave } from '../../host.js';
 import { addPanel, showSide } from '../../side.js';
 import { S, css, setTool, settle } from '../../tools.js';
 import { ask, askForm, button, fileName, h, icon, on, plural, popupMenu, prefs, progress, safely, toast } from '../../ui.js';
-import { onNameNeeded } from './stamps.js';
 
 // ---- Whose comments these are
 
 const tellName = () => S.doc && call('set_author', { doc: S.doc.id, name: prefs.get('author', '') });
 on('active', safely(tellName));
-const askName = safely(async () => {
+export const askName = safely(async () => {
   const name = await ask({ title: 'Your name', label: 'Name', value: prefs.get('author', ''), ok: 'Save', note: 'New comments, answers and stamps carry it. It is kept on this computer, and in the PDFs you comment on. Leave it empty to stay unnamed.' });
   prefs.set('author', name.trim());
   await tellName();
 });
-onNameNeeded(askName);
 
 // ---- The list
 

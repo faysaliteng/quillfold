@@ -2,7 +2,7 @@
 import { makeBox } from '../../box.js';
 import { addKind, cardActions, put, resizers, setKind, unpick } from '../../comment.js';
 import { call } from '../../host.js';
-import { S, css, numberBox, refreshBar, setUnfinished, swatch } from '../../tools.js';
+import { S, css, numberBox, refreshBar, setTool, setUnfinished, swatch } from '../../tools.js';
 import { clamp, h, mod, on, prefs, report, safely, svg } from '../../ui.js';
 import { check, choose, drag, follow, maybeColor, pathOf, pen, row, sheet } from './parts.js';
 
@@ -33,8 +33,8 @@ function arm(b, [x, y]) {
   return [[x, y], [cx, end + s * Math.min(18, dy)], [cx, end]];
 }
 
-/** Opens the editor on a page. `a` is the comment that is changed, if it is not a new one. */
-function edit(pv, t, a = null) {
+/** Opens the editor on a page. `a` is the comment that is changed, if it is not a new one. With `reselect`, Select is taken up again afterwards. */
+function edit(pv, t, a = null, reselect = false) {
   unpick();
   const area = h('textarea', { class: 'box-text', 'aria-label': 'Text of the box', value: t.text, spellcheck: false, placeholder: 'Type here' });
   const line = svg('path', {});
@@ -76,6 +76,7 @@ function edit(pv, t, a = null) {
       else { setUnfinished(null); await put(pv, 'add_textbox', { box: now }); }
       await pv.painted();
       close();
+      if (reselect) await setTool('select');
       return true;
     } catch (e) {
       report(e);
@@ -151,9 +152,10 @@ addKind('callout', {
 const read = (pv, a) => call('textbox', { doc: S.doc.id, page: pv.i, id: a.id });
 async function change(pv, a) {
   const { rect, text, tip, ...rest } = await read(pv, a);
+  const reselect = S.tool === 'select';
   await setKind(a.variant === 'callout' ? 'callout' : 'textbox');
   look = { ...look, ...rest };
-  edit(pv, { rect, text, tip }, a);
+  edit(pv, { rect, text, tip }, a, reselect);
 }
 cardActions.push((pv, a) => a.kind === 'freetext' && { icon: 'edit', text: 'Edit text', run: () => change(pv, a) });
 // A text box that gets a new size arranges its words again, instead of stretching them.
