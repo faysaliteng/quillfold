@@ -89,7 +89,11 @@ const fromHex = (s) => [1, 3, 5].map((i) => parseInt(s.slice(i, i + 2), 16));
 export const css = (c) => `rgb(${c.join(' ')})`;
 
 export function numberBox(label, value, { min, max, step = 1 }, change) {
-  return h('input', { type: 'number', class: 'number', 'aria-label': label, title: label, value: +value.toFixed(1), min, max, step, onchange: (e) => { if (e.target.value) change(clamp(+e.target.value, min, max)); } });
+  return h('input', { type: 'number', class: 'number', 'aria-label': label, title: label, value: +value.toFixed(1), min, max, step, onchange: (e) => {
+    // The field shows the number that is used, also after one that is too large or none at all.
+    if (e.target.value) change(value = clamp(+e.target.value, min, max));
+    e.target.value = +value.toFixed(1);
+  } });
 }
 
 // ---- Panels that float next to something on a page

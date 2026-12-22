@@ -53,7 +53,7 @@ jobs:
         shell: bash
       - name: Click through the window
         run: |
-          (cd app && cargo build --release --locked --features devserver --bin devserver)
+          (cd app && cargo build --profile checks --locked --features devserver --bin devserver)
           node ui-test/run.mjs --parts=3 marks order files batch core view
         shell: bash
         env:

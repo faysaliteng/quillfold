@@ -216,6 +216,17 @@ const STEPS = {
   yes: async (o) => { const d = await until('the question', () => top()?.getAttribute('aria-label').startsWith('This PDF is digitally signed') && top()); await hit(d, main(d)); await rest(); },
   fields: async (o) => { await rest(); o.fields = Object.fromEntries([...top().querySelectorAll('[id^=f-]')].map((e) => [e.id.slice(2), e.type === 'checkbox' ? e.checked : e.value])); },
   stored: async (o) => { o.stored = JSON.stringify(localStorage); },
+  // For annotate.py. Fields are found by their name, wherever they are on the screen.
+  field: async (o, label, value) => { put(await until(label, () => [...(top() ?? document).querySelectorAll('input, select, textarea')].find((e) => (e.ariaLabel === label || e.closest('label')?.innerText.trim() === label) && (e.closest('label') ?? e).getClientRects().length)), value); await sleep(30); await rest(); },
+  double: async (o, i, at) => { const [p] = await pageOf(i, at); await tap(p); await tap(p, { clicks: 2 }); await rest(); },
+  /** Pulls something on the screen by a distance in points of the page. */
+  shift: async (o, sel, by, held) => { const a = middle(await until(sel, () => document.querySelector(sel))); await pull(a, [a[0] + by[0] * S.view.scale, a[1] + by[1] * S.view.scale], hold(held)); await rest(); },
+  /** Pulls one thing onto another; `down` says how far from its top, from 0 to 1. */
+  onto: async (o, from, to, down = 0.5) => { const [a, b] = [from, to].map((s) => document.querySelector(s)); const p = middle(a); const r = b.getBoundingClientRect(); await pull(p, [p[0], r.top + r.height * down]); await rest(); },
+  /** What is read of an article, and where its box is in the window. */
+  reading: async (o) => { await rest(); await sleep(60); const [b, r, v] = ['.speaker', '.bead-read', '.view'].map((q) => document.querySelector(q)); const at = r?.getBoundingClientRect(); const w = S.view.el.getBoundingClientRect(); (o.reading ??= []).push({ text: b?.innerText ?? null, box: at && [at.left - w.left, at.top - w.top, at.width, at.height], room: [w.width, w.height], page: S.view.current, zoom: S.view.scale, tool: S.tool }); },
+  /** The sound or video that is open. */
+  player: async (o) => { await rest(); await sleep(250); const e = document.querySelector('.player :is(video, audio)'); const r = e?.parentElement.getBoundingClientRect(); (o.player ??= []).push(e && { kind: e.localName, paused: e.paused, time: e.currentTime, loop: e.loop, controls: e.controls, volume: e.volume, size: [e.videoWidth, e.videoHeight], error: !!e.error, box: [r.width, r.height], scale: S.view.scale }); },
 };
 
 async function one(c, out) {

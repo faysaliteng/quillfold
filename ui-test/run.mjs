@@ -14,7 +14,7 @@ const only = option('only', '');
 const sets = process.argv.slice(2).filter((a) => !a.startsWith('--'));
 const chrome = process.env.CHROME ?? ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/usr/bin/google-chrome', 'C:/Program Files/Google/Chrome/Application/chrome.exe'].find(existsSync);
 const python = process.platform === 'win32' ? 'python' : 'python3';
-const server = join(root, `target/release/devserver${process.platform === 'win32' ? '.exe' : ''}`);
+const server = join(process.env.CARGO_TARGET_DIR ?? join(root, 'target'), `checks/devserver${process.platform === 'win32' ? '.exe' : ''}`);
 const FIRST = +option('port', 4840);
 
 const started = [];
@@ -25,7 +25,7 @@ process.on('SIGINT', () => process.exit(1));
 
 for (const s of sets) if (spawnSync(python, [join(here, `${s}.py`)], { stdio: 'inherit' }).status) process.exit(1);
 for (let k = 0; k < parts; k++) started.push(spawn(server, [String(FIRST + k)], { stdio: 'ignore' }));
-const browser = spawn(chrome, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-sync', '--disable-background-networking', '--disable-background-timer-throttling', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--window-size=1400,900', '--lang=en-GB', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+const browser = spawn(chrome, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-sync', '--mute-audio', '--disable-background-networking', '--disable-background-timer-throttling', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--window-size=1400,900', '--lang=en-GB', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
 started.push(browser);
 const address = await new Promise((done, fail) => {
   let said = '';

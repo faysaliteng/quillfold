@@ -251,6 +251,7 @@ impl Session {
             }
             _ => match features::run(&self.engine, d, cmd, &a)? {
                 Some(features::Done::Told(v)) => return json(v),
+                Some(features::Done::File(b)) => return Ok(Reply::Bytes(b)),
                 Some(features::Done::Changed(v)) => extra = v,
                 None => bail!("unknown command: {cmd}"),
             },

@@ -72,8 +72,12 @@ addDecorator(async (pv, ok) => {
     move: (to) => S.doc.run('move_link', { page: pv.i, id: l.id, to }, { pages: [pv.i] }),
     remove: () => S.doc.run('delete_link', { page: pv.i, id: l.id }, { pages: [pv.i] }),
   })) : links.flatMap((l) => l.parts.map((r) => h('a', { class: 'link', title: say(l.to), style: { left: `${r.x}px`, top: `${r.y}px`, width: `${r.w}px`, height: `${r.h}px` } })));
-  pv.over.querySelectorAll('.link, .linked').forEach((el) => el.remove());
+  const old = [...pv.over.querySelectorAll('.link, .linked')];
+  const held = old.indexOf(document.activeElement);
+  old.forEach((el) => el.remove());
   pv.over.append(...mine);
+  // A link that was just moved keeps the keyboard, so that Delete still means it.
+  if (held >= 0) mine[held]?.focus({ preventScroll: true });
 });
 
 // ---- Adding and changing

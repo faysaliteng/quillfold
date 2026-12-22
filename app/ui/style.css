@@ -441,6 +441,25 @@ progress { width: 100%; accent-color: var(--accent); }
 .link { position: absolute; cursor: pointer; border-radius: calc(2 * var(--px)); }
 .link:hover { background: #2a6fb01f; box-shadow: 0 0 0 var(--px) #2a6fb088; }
 .linked { background: #2a6fb014; box-shadow: 0 0 0 var(--px) #2a6fb0; }
+.linked:hover .corner { display: block; }
+.media-spot { position: absolute; min-height: 0; padding: 0; border: 0; border-radius: calc(2 * var(--px)); background: none; cursor: pointer; }
+.media-spot:is(:hover, :focus-visible) { box-shadow: 0 0 0 calc(2 * var(--px)) #2a6fb0; }
+.media-look video { display: block; max-width: 100%; max-height: 220px; margin: 8px auto 0; border-radius: 4px; background: #000; }
+.player { position: absolute; background: #000; }
+.player :is(video, audio) { display: block; width: 100%; height: 100%; }
+.player.sound { background: #21292f; }
+.player-bar { position: absolute; right: 0; bottom: 100%; display: flex; gap: calc(2 * var(--px)); padding: calc(3 * var(--px)); background: var(--raised); box-shadow: 0 0 0 var(--px) var(--line); }
+.player-bar button { min-height: 0; padding: calc(4 * var(--px)); border-radius: calc(5 * var(--px)); }
+.player-bar .icon { width: calc(16 * var(--px)); height: calc(16 * var(--px)); }
+.bead { background: #7a4fb00f; box-shadow: 0 0 0 var(--px) #7a4fb0; }
+.bead.mine { background: #7a4fb01f; }
+.bead.now { box-shadow: 0 0 0 calc(2 * var(--px)) #7a4fb0; }
+.bead:hover .corner { display: block; }
+.bead em { position: absolute; left: 0; top: 0; max-width: 100%; overflow: hidden; padding: 0 calc(4 * var(--px)); background: #7a4fb0; color: #fff; font: normal 600 calc(11 * var(--px)) / 1.5 system-ui, sans-serif; white-space: nowrap; text-overflow: ellipsis; pointer-events: none; }
+.bead-read { position: absolute; box-shadow: 0 0 0 calc(2 * var(--px)) #7a4fb088; border-radius: calc(2 * var(--px)); pointer-events: none; }
+.bead-row { padding-left: 14px; }
+.bead-row[aria-current=true] { background: var(--tint); }
+.opt.tall { display: grid; gap: 3px; justify-content: stretch; }
 .writing, .writing:is(:hover, :focus) { cursor: auto; background: none; box-shadow: 0 0 0 var(--px) #14666b; z-index: 2; }
 .writing .corner { display: block; }
 .box-text { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; resize: none; overflow: hidden; border-radius: 0; line-height: 1.2; color-scheme: light; white-space: pre-wrap; overflow-wrap: anywhere; }
