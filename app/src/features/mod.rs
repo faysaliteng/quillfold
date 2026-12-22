@@ -10,6 +10,7 @@ pub mod forms;
 pub mod marks;
 pub mod pages;
 pub mod secure;
+pub mod window;
 
 /// What a command did.
 pub enum Done {
@@ -37,7 +38,7 @@ pub fn make(engine: &Engine, cmd: &str, a: &Value) -> Result<Option<Made>> {
 }
 /// Runs a command on an open document. None if no area knows it.
 pub fn run(engine: &Engine, d: &mut Doc, cmd: &str, a: &Value) -> Result<Option<Done>> {
-    for area in [edit::run, comments::run, pages::run, marks::run, forms::run, convert::run, secure::run] {
+    for area in [edit::run, comments::run, pages::run, marks::run, forms::run, convert::run, secure::run, window::run] {
         if let Some(done) = area(engine, d, cmd, a)? {
             return Ok(Some(done));
         }

@@ -111,7 +111,7 @@ fn crops_and_replaces_pictures() {
 fn copies_to_another_document() {
     let mut a = sample("pictures.pdf");
     let o = a.objects(0).unwrap().into_iter().find(|o| o.kind == "image").unwrap();
-    let c = a.copy_objects(0, &[o.id]).unwrap();
+    let c = a.copy_objects(0, &[o.id], &[]).unwrap();
     let mut b = open(&squares(dictionary! { "Rotate" => 90 }));
     let at = b.paste(0, &c, 5.0, 7.0).unwrap();
     assert!(close(at, Rect { x: o.rect.x + 5.0, y: o.rect.y + 7.0, ..o.rect }, 0.5));
@@ -226,4 +226,140 @@ fn what_lies_above_all_text_says_so() {
     // New text goes above it again.
     d.add_text(0, 60.0, 110.0, None, "above", &Restyle::default()).unwrap();
     assert!(d.objects(0).unwrap().iter().filter(|o| o.shape.is_some()).all(|o| !o.over));
+}
+
+#[test]
+fn colours_run_over_others_and_from_the_middle() {
+    for turn in [0, 90] {
+        let mut d = open(&one("", dictionary! { "Rotate" => turn }));
+        let base = Shape { fill: Some(RED), fill2: Some(BLUE), border: None, ..Shape::default() };
+        let line = Shape { angle: 0.0, more: vec![(0.5, GREEN)], ..Shape { kind: "rect".into(), points: vec![(50., 50.), (250., 50.), (50., 150.)], ..base.clone() } };
+        let round = Shape { radial: true, more: vec![(0.5, GREEN)], ..Shape { kind: "ellipse".into(), points: vec![(50., 200.), (250., 200.), (50., 300.)], ..base.clone() } };
+        d.add_shape(0, &line, 1.0).unwrap();
+        d.add_shape(0, &round, 1.0).unwrap();
+        for p in both(&mut d) {
+            assert!(like(p.at(53., 100.), RED) && like(p.at(150., 100.), GREEN) && like(p.at(247., 100.), BLUE), "{turn}: {:?}", [p.at(53., 100.), p.at(150., 100.), p.at(247., 100.)]);
+            assert!(like(p.at(150., 250.), RED) && like(p.at(200., 250.), GREEN) && like(p.at(150., 226.), GREEN) && like(p.at(246., 250.), BLUE) && like(p.at(150., 298.), BLUE), "{turn}");
+            assert!(like(p.at(60., 210.), [255; 3]), "outside of it is nothing");
+        }
+        let o = d.objects(0).unwrap();
+        assert_eq!((o[0].shape.as_ref().unwrap().more.len(), o[1].shape.as_ref().unwrap().radial), (1, true));
+    }
+}
+
+#[test]
+fn a_turned_shape_keeps_its_way_when_a_colour_changes() {
+    let mut d = open(&one("", dictionary! {}));
+    d.add_shape(0, &Shape { fill: Some(RED), fill2: Some(BLUE), angle: 0.0, border: None, ..shape("rect", &[(100., 100.), (300., 100.), (100., 300.)]) }, 1.0).unwrap();
+    d.arrange(0, &[Moved { id: 0, m: [0.0, 1.0, -1.0, 0.0, 400.0, 0.0] }], &[]).unwrap();
+    let s = d.objects(0).unwrap()[0].shape.clone().unwrap();
+    assert!((s.angle - 90.0).abs() < 0.1, "{s:?}");
+    d.set_shape(0, 0, &Shape { fill: Some(GREEN), ..s }, 1.0).unwrap();
+    for p in both(&mut d) {
+        assert!(like(p.at(200., 105.), GREEN) && like(p.at(200., 295.), BLUE), "{:?}", [p.at(200., 105.), p.at(200., 295.)]);
+    }
+}
+
+/// A page with a drawing or a shading of another program.
+fn foreign(content: &str, more: Dictionary, shading: Option<Dictionary>) -> Doc {
+    let mut m = Mk::new();
+    let mut res = helv();
+    if let Some(s) = shading {
+        res.set("Shading", dictionary! { "S1" => s });
+    }
+    m.page(&format!("{content}\n{}", text_at(100, 100, "Text after it")), res, more);
+    open(&m.done())
+}
+fn blend(kind: i64, coords: &[i64], extend: bool) -> Dictionary {
+    let half = |a: [i64; 3], b: [i64; 3]| Object::from(dictionary! { "FunctionType" => 2, "Domain" => ints(&[0, 1]), "C0" => ints(&a), "C1" => ints(&b), "N" => 1 });
+    let f = dictionary! { "FunctionType" => 3, "Domain" => ints(&[0, 1]), "Functions" => vec![half([1, 0, 0], [1, 1, 0]), half([1, 1, 0], [0, 0, 1])], "Bounds" => vec![0.25.into()], "Encode" => ints(&[0, 1, 0, 1]) };
+    dictionary! { "ShadingType" => kind, "ColorSpace" => "DeviceRGB", "Coords" => ints(coords), "Function" => f, "Extend" => vec![extend.into(), extend.into()] }
+}
+
+fn paint(more: &[(f32, [u8; 3])]) -> Paint {
+    Paint { fill: GREEN, fill2: Some(BLUE), more: more.to_vec(), ..Paint::default() }
+}
+
+#[test]
+fn drawings_of_others_get_colours_that_run() {
+    // In a scale of their own, with an outline, and as part of a group.
+    for turn in [0, 90, 180] {
+        for (content, stroked) in [("0.5 g 100 400 200 100 re f", false), ("q 2 0 0 0.5 0 0 cm 1 0 0 RG 0.5 g 1 w 50 800 100 200 re B Q", true), ("0.5 g 100 400 m 300 400 l 300 500 l 100 500 l b*", true)] {
+            let mut d = foreign(content, dictionary! { "Rotate" => turn }, None);
+            let o = d.objects(0).unwrap().remove(0);
+            assert!(o.filled && o.kind == "path" && o.paint.as_ref().is_some_and(|p| p.fill == [128; 3] && p.fill2.is_none()), "{o:?}");
+            let r = o.rect;
+            d.set_paint(0, 0, &paint(&[])).unwrap();
+            let (y, x0, x1) = (r.y + r.h / 2.0, r.x + 10.0, r.x + r.w - 10.0);
+            for p in both(&mut d) {
+                assert!(like(p.at(x0, y), GREEN) && like(p.at(x1, y), BLUE), "{turn} {content}: {:?} {:?}", p.at(x0, y), p.at(x1, y));
+                assert!(like(p.at(r.x - 5.0, y), [255; 3]) && like(p.at(r.x + r.w + 5.0, y), [255; 3]));
+            }
+            let now = d.objects(0).unwrap();
+            assert_eq!((now[0].kind.as_str(), now.len()), ("shading", 1 + stroked as usize));
+            let g = now[0].paint.clone().unwrap();
+            assert!(g.fill == GREEN && g.fill2 == Some(BLUE) && g.angle.abs() < 0.1 && g.more.is_empty(), "{g:?}");
+            // And once more, now from the middle and over another colour.
+            d.set_paint(0, 0, &Paint { radial: true, ..paint(&[(0.5, RED)]) }).unwrap();
+            for p in both(&mut d) {
+                assert!(like(p.at(r.x + r.w / 2.0, y), GREEN) && like(p.at(r.x + 4.0, r.y + 4.0), BLUE), "{turn} {content}");
+            }
+            assert!(poppler_text(&d.to_bytes().unwrap()).contains("Text after it"));
+        }
+    }
+}
+
+#[test]
+fn one_colour_for_a_drawing_and_none_for_lines() {
+    let mut d = foreign("q 0.5 g 100 400 200 100 re f Q 0 0 m 50 50 l S", dictionary! {}, None);
+    d.set_paint(0, 0, &Paint { fill: BLUE, ..Paint::default() }).unwrap();
+    let o = d.objects(0).unwrap();
+    assert!(o[0].kind == "path" && o[0].paint.as_ref().unwrap().fill == BLUE && !o[1].filled, "{o:?}");
+    assert!(both(&mut d).iter().all(|p| like(p.at(200., 340.), BLUE)));
+    assert!(d.set_paint(0, 1, &paint(&[])).is_err());
+}
+
+#[test]
+fn shadings_of_others_get_other_colours() {
+    // One of our own colours, straight and round. What does not change stays: where it runs, and that it ends there.
+    for (kind, coords, extend) in [(2, vec![100, 400, 300, 400], false), (3, vec![200, 450, 0, 200, 450, 100], true)] {
+        let mut d = foreign("q 100 400 200 100 re W n /S1 sh Q", dictionary! {}, Some(blend(kind, &coords, extend)));
+        let o = d.objects(0).unwrap().remove(0);
+        let was = o.paint.clone().unwrap();
+        assert!(was.fill == RED && was.fill2 == Some(BLUE) && was.radial == (kind == 3) && was.more.len() == 1, "{was:?}");
+        assert!((was.more[0].0 - 0.25).abs() < 0.02 && like(was.more[0].1, [255, 255, 0]), "{was:?}");
+        d.set_paint(0, 0, &Paint { fill: GREEN, ..was.clone() }).unwrap();
+        for p in both(&mut d) {
+            let start = if kind == 2 { (102., 340.) } else { (200., 342.) };
+            assert!(like(p.at(start.0, start.1), GREEN) && like(p.at(297., 342.), BLUE), "{kind}");
+        }
+        let f = load(&d.to_bytes().unwrap());
+        let has = |o: &Object| matches!(o, Object::Dictionary(_)) && format!("{o:?}").contains("Blend1");
+        assert!(f.objects.values().any(has));
+        // A colour between two others that is the one that was there anyway is known again.
+        let half = Paint { fill: GREEN, fill2: Some(BLUE), more: vec![(0.5, [GREEN, BLUE].map(|c| c.map(|v| v / 2)).into_iter().reduce(|a, b| [a[0] + b[0], a[1] + b[1], a[2] + b[2]]).unwrap())], ..was.clone() };
+        d.set_paint(0, 0, &half).unwrap();
+        assert_eq!(d.objects(0).unwrap()[0].paint.as_ref().unwrap().more.len(), 1);
+        // One colour in all of it, and then two again on the same way.
+        d.set_paint(0, 0, &Paint { fill: BLUE, ..Paint::default() }).unwrap();
+        let one = d.objects(0).unwrap()[0].paint.clone().unwrap();
+        assert!(one.fill == BLUE && one.fill2.is_none() && one.radial == was.radial, "{one:?}");
+        assert!(both(&mut d).iter().all(|p| like(p.at(120., 342.), BLUE) && like(p.at(297., 342.), BLUE)));
+        d.set_paint(0, 0, &Paint { fill2: Some(GREEN), ..one }).unwrap();
+        assert!(both(&mut d).iter().all(|p| like(p.at(297., 342.), GREEN)));
+        // The other way round is only possible for one that fills all of its area.
+        let other = Paint { radial: !was.radial, ..was };
+        assert_eq!(d.set_paint(0, 0, &other).is_ok(), extend, "{kind}");
+    }
+}
+
+#[test]
+fn shadings_that_cannot_be_told_are_left_alone() {
+    let odd = dictionary! { "ShadingType" => 1, "ColorSpace" => "DeviceRGB", "Function" => dictionary! { "FunctionType" => 2, "Domain" => ints(&[0, 1]), "N" => 1 } };
+    let mut d = foreign("q 100 400 200 100 re W n /S1 sh Q", dictionary! {}, Some(odd));
+    let o = d.objects(0).unwrap().remove(0);
+    assert!(!o.filled && o.paint.is_none());
+    let before = both(&mut d);
+    assert!(d.set_paint(0, 0, &paint(&[])).is_err());
+    assert!(before.iter().zip(both(&mut d)).all(|(a, b)| a.px == b.px) && !d.undo().unwrap());
 }

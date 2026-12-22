@@ -1,5 +1,5 @@
 //! Serves the user interface to a browser on this computer, for testing only. Never shipped.
-//! Usage: devserver [PORT]
+//! Usage: devserver [PORT] [FOLDER FOR ITS DATA]
 use editor::{pdfium_path, Reply, Worker};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -10,6 +10,8 @@ const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-
 
 fn main() -> std::io::Result<()> {
     let port: u16 = std::env::args().nth(1).and_then(|p| p.parse().ok()).unwrap_or(4817);
+    let data = std::env::args_os().nth(2).map_or_else(|| std::env::temp_dir().join(format!("quillfold-devserver-{port}")), PathBuf::from);
+    let _ = editor::recovery::DATA.set(data);
     let worker = Worker::start(pdfium_path());
     let listener = TcpListener::bind(("127.0.0.1", port))?;
     println!("http://127.0.0.1:{port}");

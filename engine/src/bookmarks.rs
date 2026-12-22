@@ -40,7 +40,7 @@ pub struct Passage {
 
 /// Text that shows how the headings of one level look.
 #[derive(Serialize, Deserialize, Debug, Clone)]
-pub struct Sample {
+pub struct TextSample {
     pub size: f32,
     pub bold: bool,
     pub family: String,
@@ -337,7 +337,7 @@ pub fn headings(all: &[Passage]) -> Vec<Heading> {
 }
 
 /// Finds the paragraphs that look like one of the samples. Those with one of the words in `without` are passed over.
-pub fn like_samples(all: &[Passage], samples: &[Sample], without: &[String]) -> Vec<Heading> {
+pub fn like_samples(all: &[Passage], samples: &[TextSample], without: &[String]) -> Vec<Heading> {
     let split = |t: &str| t.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_owned).collect::<Vec<_>>();
     let without: Vec<Vec<String>> = without.iter().map(|w| split(w)).filter(|w| !w.is_empty()).collect();
     let mut out: Vec<Heading> = vec![];
@@ -345,7 +345,7 @@ pub fn like_samples(all: &[Passage], samples: &[Sample], without: &[String]) -> 
     let mut around: Vec<usize> = vec![];
     for p in all {
         let title = p.text.split_whitespace().collect::<Vec<_>>().join(" ");
-        let near = |s: &&Sample| (s.size - p.size).abs() <= (s.size * 0.03).max(0.2) && s.bold == p.bold && s.family == p.family && (0..3).all(|i| s.color[i].abs_diff(p.color[i]) <= 6);
+        let near = |s: &&TextSample| (s.size - p.size).abs() <= (s.size * 0.03).max(0.2) && s.bold == p.bold && s.family == p.family && (0..3).all(|i| s.color[i].abs_diff(p.color[i]) <= 6);
         let Some(s) = samples.iter().find(near) else { continue };
         let words = split(&title);
         if words.is_empty() || without.iter().any(|w| words.windows(w.len()).any(|x| x == &w[..])) {

@@ -737,6 +737,9 @@ for c, by, want in [("e", [40, 9], [100, 260, 280, 340]), ("w", [-30, 9], [70, 2
 case("rectangle pulled at a corner with Shift", [["tap", 1, [170, 300]], ["shift", ".picked .corner.se", [70, 3], ["Shift"]]], lambda o, p: must(close(drawn(p, 1), [100, 260, 310, 380], 2), drawn(p, 1)), before=SQUARE)
 case("rectangle pulled at a side with Shift", [["tap", 1, [170, 300]], ["shift", ".picked .corner.e", [70, 3], ["Shift"]]], lambda o, p: must(close(drawn(p, 1), [100, 240, 310, 360], 2), drawn(p, 1)), before=SQUARE)
 case("drawing pulled at a corner", [["tap", 1, [170, 300]], ["shift", ".picked .corner.se", [40, 20]]], lambda o, p: must(wide(one(o, p, "/Ink")) == 2 and close(drawn(p, 1), [99, 259, 281, 361], 3), drawn(p, 1)), before=BOXED(kind="pen") + [SELECT])
+GUIDE = lambda way, at: [["press", "ruler"], ["rest"], ["lead", way, 1, at], ["leads"], ["tap", 1, [170, 300]]]
+case("left side snaps to a guide", GUIDE("down", [60, 500]) + [["shift", ".picked .corner.w", [-37, 0]]], lambda o, p: must(near(drawn(p, 1)[0], o["leads"][0][0][2], 1.2) and near(drawn(p, 1)[2], 240, 1.2), (drawn(p, 1), o["leads"])), before=SQUARE)
+case("upper side snaps to a guide", GUIDE("across", [400, 220]) + [["shift", ".picked .corner.n", [0, -37]]], lambda o, p: must(near(drawn(p, 1)[1], o["leads"][0][0][2], 1.2) and near(drawn(p, 1)[3], 340, 1.2), (drawn(p, 1), o["leads"])), before=SQUARE)
 case("text box pulled at a side", [["tap", 1, [110, 268]], ["shift", ".picked .corner.e", [60, 0]]], lambda o, p: must(" 12 Tf" in inside(one(o, p, "/FreeText"))[0] and near(drawn(p, 1)[2] - drawn(p, 1)[0], 220, 2), drawn(p, 1)), before=PUTBOX)
 for c, by, want in [("e", [40, 5], (100, 242, 300, 282)), ("n", [5, -20], (100, 242, 260, 302))]: case(f"link pulled at {c}", [["hover", 0, [180, 580]], ["shift", f".linked .corner.{c}", by]], to_page(1, want), before=MADE_LINK)
 

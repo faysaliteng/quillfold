@@ -4,6 +4,7 @@ import { shapeSection, colours, nearest } from '../edit.js';
 import { call } from '../host.js';
 import { Editor, read } from '../rich.js';
 import { addCommands } from '../ribbon.js';
+import { snapPoint } from '../snap.js';
 import { selection } from '../text.js';
 import { S, addDecorator, css, hint, refreshBar, setTool, settle, tools } from '../tools.js';
 import { button, clamp, dialog, h, on, plural, prefs, report, safely, svg, toast } from '../ui.js';
@@ -23,7 +24,7 @@ const SHAPES = {
 let kind = 'rect';
 /** Chosen objects that wait for a shape to be clipped to: {page, items, before}. */
 let waiting = null;
-const BASE = { fill: [207, 230, 228], fill2: null, angle: 90, border: [20, 102, 107], width: 1.5, dash: 'solid', radius: 10, start: false, end: false };
+const BASE = { fill: [207, 230, 228], fill2: null, angle: 90, radial: false, more: [], border: [20, 102, 107], width: 1.5, dash: 'solid', radius: 10, start: false, end: false };
 const looks = prefs.get('shape-looks', {});
 const closed = () => ['rect', 'rounded', 'ellipse', 'polygon'].includes(kind);
 const lookNow = () => (waiting ? { ...BASE, alpha: 1, fill: null, border: [217, 99, 42], width: 1, dash: 'dashed' } : { ...BASE, alpha: 1, ...(kind === 'arrow' && { end: true }), ...looks[kind] });
@@ -36,7 +37,7 @@ function setLook(c) {
 /** The shape as the engine takes it. */
 function shapeOf(points) {
   const { alpha, ...s } = lookNow();
-  return { ...s, kind: real(), points, cover: false, ...(!closed() && { fill: null, fill2: null, border: s.border ?? BASE.border }) };
+  return { ...s, kind: real(), points, cover: false, ...(!closed() && { fill: null, fill2: null, more: [], border: s.border ?? BASE.border }) };
 }
 async function add(pv, shape, alpha = 1) {
   if (waiting) return clipTo(pv, shape);
@@ -114,12 +115,14 @@ function sketch(pv) {
 }
 const straight = (a, b) => { const [dx, dy] = [b[0] - a[0], b[1] - a[1]]; const len = Math.hypot(dx, dy); const t = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4); return [a[0] + len * Math.cos(t), a[1] + len * Math.sin(t)]; };
 
+/** The point under the mouse, on a near guide or the grid. What is drawn by hand stays as it was drawn. */
+const spot = (pv, e, p = pv.toPoint(e.clientX, e.clientY)) => { const q = kind === 'curve' ? p : snapPoint(pv, p, e); return [q.x, q.y]; };
 function drag(pv, e, a) {
   const s = sketch(pv);
   let points = null;
   follow(e, (m) => {
-    const p = pv.toPoint(m.clientX, m.clientY);
-    let b = [clamp(p.x, 0, pv.page.w), clamp(p.y, 0, pv.page.h)];
+    const p = spot(pv, m);
+    let b = [clamp(p[0], 0, pv.page.w), clamp(p[1], 0, pv.page.h)];
     if (kind === 'curve') {
       points ??= [a];
       const last = points.at(-1);
@@ -185,8 +188,8 @@ function click(pv, e, p) {
 }
 document.addEventListener('pointermove', (e) => {
   if (!clicked) return;
-  const { x, y } = clicked.pv.toPoint(e.clientX, e.clientY);
-  const p = e.shiftKey ? straight(clicked.points.at(-1), [x, y]) : [x, y];
+  let p = spot(clicked.pv, e);
+  if (e.shiftKey) p = straight(clicked.points.at(-1), p);
   clicked.s.show([...clicked.points, p]);
 });
 document.addEventListener('keydown', (e) => {
@@ -214,7 +217,8 @@ tools.shape = {
   press(pv, e, { x, y }) {
     e.preventDefault();
     if (waiting && waiting.page !== pv.page) return toast('Draw on the page with the chosen object.');
-    if (kind === 'polygon' || kind === 'polyline') click(pv, e, [x, y]); else drag(pv, e, [x, y]);
+    const p = spot(pv, e, { x, y });
+    if (kind === 'polygon' || kind === 'polyline') click(pv, e, p); else drag(pv, e, p);
   },
 };
 addCommands(Object.fromEntries(Object.entries(SHAPES).map(([k, [label, icon, title]]) => [`shape-${k}`, {

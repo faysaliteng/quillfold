@@ -35,7 +35,7 @@ jobs:
       # The tests check the saved files with poppler, a PDF reader that shares no code with Quillfold.
       - name: Get poppler (Mac)
         if: runner.os == 'macOS'
-        run: brew install poppler
+        run: brew install poppler openssl@3
       - name: Get poppler (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -54,7 +54,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-15, windows-2025]
-        sets: [marks order files batch core view, annotate edit, objects, forms secure convert]
+        sets: [marks order files batch core view, window, annotate edit, objects, forms secure convert]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:

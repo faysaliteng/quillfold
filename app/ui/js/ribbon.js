@@ -24,7 +24,7 @@ const TABS = [
     ['Mark', 'mark-highlight', 'mark-note mark-pen mark-arrow'],
     ['Pages', 'pages', 'insert-pdf rotate-right delete-pages'],
     ['Finish', 'sign redact', ''],
-    ['Look for', 'find', ''],
+    ['Look for', 'find find-files', ''],
   ]],
   ['convert', 'Convert', [
     ['Scans', 'ocr ocr-quick ocr-check', ''],
@@ -64,11 +64,13 @@ const TABS = [
   ['view', 'View', [
     ['Layout', 'one-page scrolled two-pages cover split-view', ''],
     ['Turn', '', 'view-left view-right'],
-    ['Zoom', 'zoom', 'fit-width fit-page zoom-100'],
+    ['Zoom', 'zoom', 'fit-width fit-page fit-visible zoom-100'],
     ['Look closer', 'marquee loupe', ''],
-    ['Reading', 'speak autoscroll present', 'effect word-count article-read'],
-    ['Paper', 'shade', 'ruler gridlines'],
+    ['Places', '', 'view-back view-forward'],
+    ['Reading', 'speak autoscroll present', 'effect page-turns word-count article-read'],
+    ['Paper', 'shade', 'ruler gridlines snap-grid guides guides-clear'],
     ['Window', 'theme', 'sidebar format'],
+    ['Panels', 'layers', 'panel-places panel-signatures panel-security panel-tags'],
   ]],
   ['forms', 'Form', [
     ['Use', 'hand select', ''],
@@ -89,7 +91,7 @@ const TABS = [
     ['Tags', 'access-tag access-order access-pictures access-tables', ''],
     ['Document', 'check-file properties word-count', ''],
   ], 'Check'],
-  ['help', 'Help', [['Help', 'tools shortcuts about', '']]],
+  ['help', 'Help', [['Help', 'tools shortcuts settings about', '']]],
 ];
 
 /**

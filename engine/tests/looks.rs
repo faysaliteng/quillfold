@@ -470,7 +470,7 @@ fn bookmarks_from_samples() {
     m.page(&(line(16, 720, "Another step") + &line(24, 560, "Second part") + &line(18, 460, "Not like them")), helv(), dictionary! {});
     let mut d = open(&m.done());
     let all: Vec<Passage> = (0..2).flat_map(|i| d.passages(i).unwrap()).collect();
-    let like = |t: &str, level: usize| { let p = all.iter().find(|p| p.text == t).unwrap(); Sample { size: p.size, bold: p.bold, family: p.family.clone(), color: p.color, level } };
+    let like = |t: &str, level: usize| { let p = all.iter().find(|p| p.text == t).unwrap(); TextSample { size: p.size, bold: p.bold, family: p.family.clone(), color: p.color, level } };
     let said = |v: Vec<Heading>| v.iter().map(|h| format!("{}{}", h.level, h.title)).collect::<Vec<_>>();
     let samples = [like("First part", 0), like("A step", 1)];
     assert_eq!(said(like_samples(&all, &samples, &["draft".into(), " ".into()])), ["0First part", "1A step", "1Another step", "0Second part"]);

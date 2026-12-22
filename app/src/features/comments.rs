@@ -52,7 +52,7 @@ pub fn run(_: &Engine, d: &mut Doc, cmd: &str, a: &Value) -> Result<Option<Done>
             let p = d.linked_file(&arg::<String>(a, "file")?);
             return told(json!({ "path": p.to_str().context("This file name cannot be used.")?, "there": p.is_file() }));
         }
-        "like_samples" => return told(like_samples(&arg::<Vec<Passage>>(a, "all")?, &arg::<Vec<Sample>>(a, "samples")?, &arg::<Vec<String>>(a, "without")?)),
+        "like_samples" => return told(like_samples(&arg::<Vec<Passage>>(a, "all")?, &arg::<Vec<TextSample>>(a, "samples")?, &arg::<Vec<String>>(a, "without")?)),
         _ => return Ok(None),
     }
     if arg::<Option<bool>>(a, "join")? == Some(true) {

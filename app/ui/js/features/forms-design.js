@@ -1,5 +1,6 @@
 // The form designer: draws, arranges and sets up form fields, reviews found ones, and changes the tab order.
 import { call, pickFiles } from '../host.js';
+import { linesOf, toGrid } from '../snap.js';
 import { S, addDecorator, hint, redecorate, refreshBar, setTool, tools } from '../tools.js';
 import { askForm, button, clamp, emit, h, mod, on, plural, popupMenu, prefs, progress, report, safely, toast } from '../ui.js';
 import { actionPart } from './forms-actions.js';
@@ -123,11 +124,14 @@ function snap(pv, r, sides, off) {
     for (const a of mine) for (const b of theirs) if (Math.abs(b - a) < near && (d == null || Math.abs(b - a) < Math.abs(d.by))) d = { by: b - a, at: b };
     return d;
   };
-  const x = best(sides.x.map((s) => r.x + s * r.w), others.flatMap((o) => [o.x, o.x + o.w / 2, o.x + o.w]));
-  const y = best(sides.y.map((s) => r.y + s * r.h), others.flatMap((o) => [o.y, o.y + o.h / 2, o.y + o.h]));
+  const own = linesOf(pv);
+  const x = best(sides.x.map((s) => r.x + s * r.w), [...own.x, ...others.flatMap((o) => [o.x, o.x + o.w / 2, o.x + o.w])]);
+  const y = best(sides.y.map((s) => r.y + s * r.h), [...own.y, ...others.flatMap((o) => [o.y, o.y + o.h / 2, o.y + o.h])]);
   if (x) pv.live.append(h('i', { class: 'guide up', style: { left: `${x.at}px` } }));
   if (y) pv.live.append(h('i', { class: 'guide', style: { top: `${y.at}px` } }));
-  return [x?.by ?? 0, y?.by ?? 0];
+  // Without another field near, the grid counts.
+  const grid = (way) => (!sides[way].length ? 0 : toGrid(way === 'x' ? r.x + sides.x[0] * r.w : r.y + sides.y[0] * r.h));
+  return [x?.by ?? grid('x'), y?.by ?? grid('y')];
 }
 const endSnap = (pv) => pv.live.querySelectorAll('.guide').forEach((g) => g.remove());
 

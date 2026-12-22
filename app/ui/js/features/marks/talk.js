@@ -21,6 +21,7 @@ export const askName = safely(async () => {
 const ICONS = { highlight: 'highlight', underline: 'underline', strikeout: 'strikeout', squiggly: 'squiggly', note: 'note', ink: 'pen', line: 'line', square: 'square', circle: 'circle', freetext: 'textbox', polygon: 'polygon', stamp: 'stamp', caret: 'caret', file: 'pin' };
 const MORE_ICONS = { callout: 'callout', cloud: 'cloud', polyline: 'polyline', distance: 'distance', path: 'pathlength', area: 'surface', replace: 'replace' };
 let order = prefs.get('comment-order', 'page');
+on('settings', (what) => { if (what === 'author') tellName(); });
 let [words, person, status, sort, color] = ['', '', '', '', ''];
 const rows = h('div', { class: 'list', 'aria-label': 'Comments' });
 const search = h('input', { type: 'search', placeholder: 'Filter', 'aria-label': 'Only comments with these words', oninput: () => { words = search.value.toLowerCase(); draw(); } });

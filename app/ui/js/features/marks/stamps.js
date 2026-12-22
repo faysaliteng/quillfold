@@ -3,7 +3,7 @@ import { put, usual } from '../../comment.js';
 import { feature } from '../../features.js';
 import { call, pickFiles } from '../../host.js';
 import { S, css, hint, numberBox, refreshBar, setTool, swatch, tools } from '../../tools.js';
-import { askForm, button, fileName, h, prefs, report, safely, svg } from '../../ui.js';
+import { askForm, button, fileName, h, on, prefs, report, safely, svg } from '../../ui.js';
 import { usualRows } from './looks.js';
 import { check, row } from './parts.js';
 import { askName } from './talk.js';
@@ -23,6 +23,7 @@ let chosen = ['design', 0];
 let dated = prefs.get('stamp-date', true);
 let named = prefs.get('stamp-name', false);
 let wide = prefs.get('stamp-width', 120);
+on('settings', () => { dated = prefs.get('stamp-date', true); named = prefs.get('stamp-name', false); });
 const current = () => ({ design: DESIGNS, own, picture: pictures })[chosen[0]][chosen[1]] ?? DESIGNS[0];
 const line = () => [named && prefs.get('author', ''), dated && new Date().toLocaleDateString(undefined, { dateStyle: 'medium' })].filter(Boolean).join(', ');
 
