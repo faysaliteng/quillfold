@@ -11,6 +11,7 @@ import './features/marks.js';
 import './features/forms.js';
 import { filesToPdf } from './features/convert.js';
 import './features/secure.js';
+import { saveBack } from './features/cloud.js';
 import { addCommands, checkIds, everything, find, refreshRibbon } from './ribbon.js';
 import { kindButtons } from './comment.js';
 import { VIEW_COMMANDS, layoutButtons } from './viewtools.js';
@@ -79,6 +80,8 @@ async function save(as) {
   if (!S.doc || !(await settle())) return false;
   const { doc } = S;
   await doc.last;
+  // What came from the cloud goes back there, as long as it was not saved on this computer.
+  if (!as && !doc.info.path && doc.cloud) return saveBack(doc);
   const path = as || !doc.info.path ? await pickSave('pdf', doc.info.path ?? doc.info.name) : null;
   if (!path && (as || !doc.info.path)) return false;
   await doc.save(path);
@@ -91,6 +94,8 @@ async function close(doc) {
   if (!doc) return true;
   if (doc === S.doc && !(await settle())) return false;
   await doc.last; // A change that is still being made counts too.
+  await doc.saving?.catch(() => {});
+  await doc.last;
   if (doc.info.dirty) {
     await activate(doc);
     const r = await dialog({
@@ -184,6 +189,8 @@ function notice() {
 
 // ---- Commands, shared by the menu bar, the buttons and the keyboard
 
+/** Whether it lies somewhere as it is now. */
+const saved = (doc) => !doc.info.dirty && !!(doc.info.path || doc.cloud);
 const editable = () => document.activeElement?.closest('input:not([type=color]), textarea, [contenteditable]');
 /** Undo inside a text field belongs to the field, everywhere else to the document. */
 const history = (cmd) => async () => {
@@ -237,6 +244,7 @@ on('open-files', safely(async (paths) => {
 }));
 // Documents that a tool has made.
 on('new-doc', safely((info) => activate(show(info))));
+on('show-doc', safely(activate));
 
 const KEYS = {
   o: 'open', s: 'save', 'shift s': 'save-as', w: 'close', p: 'print', q: 'quit', z: 'undo', 'shift z': 'redo', y: 'redo',
@@ -255,7 +263,7 @@ document.addEventListener('keydown', (e) => {
 
 addCommands({
   open: { icon: 'open', label: 'Open', title: 'Open a PDF', off: () => false },
-  save: { icon: 'save', label: 'Save', off: () => !S.doc || (!S.doc.info.dirty && !!S.doc.info.path) },
+  save: { icon: 'save', label: 'Save', off: () => !S.doc || saved(S.doc) },
   'save-as': { icon: 'copy', label: 'Save as', title: 'Save under another name' },
   close: { icon: 'close', label: 'Close', title: 'Close this document' },
   print: { icon: 'print', label: 'Print', title: `Opens a copy in ${isMac ? 'Preview' : 'Microsoft Edge'} to print it` },
@@ -314,7 +322,7 @@ function toolbar() {
   const doc = S.doc?.info;
   const cmd = (name, ic, label, disabled, title = label) => button({ icon: ic, label, title, disabled, onclick: () => command(name) });
   $('quick').replaceChildren(
-    cmd('open', 'open', 'Open', false), cmd('save', 'save', 'Save', !doc || (!doc.dirty && !!doc.path)),
+    cmd('open', 'open', 'Open', false), cmd('save', 'save', 'Save', !doc || saved(S.doc)),
     cmd('print', 'print', 'Print', !doc),
     cmd('undo', 'undo', 'Undo', !doc?.undo, doc?.undo ? `Undo ${doc.undo}` : 'Nothing to undo'), cmd('redo', 'redo', 'Redo', !doc?.redo, doc?.redo ? `Redo ${doc.redo}` : 'Nothing to redo'),
   );
@@ -367,12 +375,12 @@ async function shortcuts() {
   await dialog({ title: 'Keyboard shortcuts', body: h('dl', { class: 'keys' }, list.map(([what, k]) => [h('dt', {}, what), h('dd', {}, k.length === 1 ? key + k : k)])), actions: [{ text: 'Close', value: '', primary: true }] });
 }
 async function about() {
-  await dialog({ title: `About ${APP}`, body: [h('img', { src: 'icon.svg', alt: '', class: 'logo' }), h('p', {}, 'A free, open-source PDF editor. Everything stays on your computer: no account, no upload, no subscription.')], actions: [{ text: 'Close', value: '', primary: true }] });
+  await dialog({ title: `About ${APP}`, body: [h('img', { src: 'icon.svg', alt: '', class: 'logo' }), h('p', {}, 'A free, open-source PDF editor. Your documents stay on your computer: no account, no subscription, and nothing is uploaded unless you send it to the cloud yourself.')], actions: [{ text: 'Close', value: '', primary: true }] });
 }
 
 function tabs() {
   $('tabs').replaceChildren(h('div', { class: 'tab start', dataset: { active: !S.doc } }, h('button', { type: 'button', role: 'tab', 'aria-selected': String(!S.doc), onclick: safely(() => activate(null)) }, 'Start')), ...docs.map((d) => h('div', { class: 'tab', dataset: { active: d === S.doc } },
-    h('button', { type: 'button', role: 'tab', 'aria-selected': String(d === S.doc), title: d.info.path ?? 'Not saved yet', onclick: safely(() => activate(d)) }, d.info.dirty && h('i', { class: 'dirty', title: 'Not saved' }), d.info.password && h('span', { class: 'locked-file', role: 'img', 'aria-label': 'Protected with a password', title: 'Protected with a password' }, icon('lock')), d.info.name),
+    h('button', { type: 'button', role: 'tab', 'aria-selected': String(d === S.doc), title: d.info.path ?? (d.cloud ? `In ${d.cloud.where}` : 'Not saved yet'), onclick: safely(() => activate(d)) }, d.info.dirty && h('i', { class: 'dirty', title: 'Not saved' }), d.info.password && h('span', { class: 'locked-file', role: 'img', 'aria-label': 'Protected with a password', title: 'Protected with a password' }, icon('lock')), d.info.name),
     button({ icon: 'close', label: `Close ${d.info.name}`, onclick: safely(() => close(d)) }))));
 }
 function refresh() {

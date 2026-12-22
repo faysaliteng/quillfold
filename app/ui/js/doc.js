@@ -31,6 +31,8 @@ export class Doc {
   constructor(info) {
     this.id = info.id;
     this.info = info;
+    /** Where it came from, if that is a service in the cloud. See features/cloud.js. */
+    this.cloud = info.cloud ?? null;
     this.pages = info.pages.map((s) => new Page(s));
     /** Which pages each revision changed, so that undo and redo refresh only those. */
     this.touched = new Map();
@@ -96,6 +98,12 @@ export class Doc {
       emit('saved-as', info.path);
       return this.#set(info);
     });
+    this.last = job.catch(() => {});
+    return job;
+  }
+  /** The state `rev` of the document lies safely somewhere else than on this computer. */
+  stored(rev) {
+    const job = this.last.then(async () => this.#set(await call('document_stored', { doc: this.id, rev })));
     this.last = job.catch(() => {});
     return job;
   }

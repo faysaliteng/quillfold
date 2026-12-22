@@ -11,6 +11,7 @@ const MARKS = ['mark-highlight mark-underline mark-strikeout', 'mark-note', 'mar
 const TABS = [
   ['file', 'File', [
     ['Document', 'open save save-as', 'print close'],
+    ['Cloud', 'cloud', ''],
     ['Make a PDF', 'from-files new-blank', 'combine pictures from-clipboard'],
     ['Save in another form', 'to-word export-png', ''],
     ['Protect', 'password', ''],
@@ -82,6 +83,9 @@ const TABS = [
     ['Sign', 'sign sign-certificate certify', 'time-stamp digital-ids'],
     ['Check', 'check-signatures', ''],
   ], 'Protect and sign'],
+  ['share', 'Share', [
+    ['Cloud', 'cloud cloud-save', ''],
+  ], 'Share'],
   ['check', 'Accessibility', [
     ['Check', 'access-check', ''],
     ['Tags', 'access-tag access-order access-pictures', ''],

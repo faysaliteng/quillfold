@@ -2,7 +2,7 @@
 import { S, settle } from './tools.js';
 import { dialog, h, icon, safely } from './ui.js';
 
-export const GROUPS = ['View', 'Edit', 'Pages', 'Comment and mark', 'Forms', 'Convert', 'Protect and sign', 'Check'];
+export const GROUPS = ['View', 'Edit', 'Pages', 'Comment and mark', 'Forms', 'Convert', 'Protect and sign', 'Share', 'Check'];
 /** All tools, for the ribbon and the search. */
 export const all = [];
 

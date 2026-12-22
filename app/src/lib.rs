@@ -1,5 +1,6 @@
 //! Runs editor commands on the one thread that owns the PDF engine.
 //! Both front doors use it: the Tauri window (main.rs) and the test server (bin/devserver.rs).
+mod cloud;
 mod features;
 pub mod outside;
 mod spelling;
@@ -13,7 +14,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::env::consts::{DLL_PREFIX, DLL_SUFFIX};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::{mpsc, Arc};
 
 pub enum Reply {
     Json(Value),
@@ -28,14 +29,21 @@ struct Job {
 
 /// A handle to the engine thread. Commands run one at a time, in the order they were sent.
 #[derive(Clone)]
-pub struct Worker(mpsc::Sender<Job>);
+pub struct Worker {
+    engine: mpsc::Sender<Job>,
+    cloud: Arc<cloud::Cloud>,
+}
 
 impl Worker {
     pub fn start(lib: PathBuf) -> Worker {
+        Worker::with(lib, Arc::default())
+    }
+    fn with(lib: PathBuf, cloud: Arc<cloud::Cloud>) -> Worker {
         let (tx, rx) = mpsc::channel::<Job>();
         FontStore::warm();
+        let shared = cloud.clone();
         std::thread::spawn(move || {
-            let mut session = Engine::new(&lib).map(Session::new).map_err(|e| format!("{e:#}"));
+            let mut session = Engine::new(&lib).map(|e| Session::new(e, shared)).map_err(|e| format!("{e:#}"));
             for job in rx {
                 (job.done)(match &mut session {
                     Ok(s) => catch_unwind(AssertUnwindSafe(|| s.dispatch(&job.cmd, job.args)))
@@ -45,11 +53,20 @@ impl Worker {
                 });
             }
         });
-        Worker(tx)
+        Worker { engine: tx, cloud }
     }
     pub fn send(&self, cmd: String, args: Value, done: impl FnOnce(Result<Reply, String>) + Send + 'static) {
+        // What waits for the network must not hold up the engine.
+        if cmd.starts_with("cloud_") && cmd != "cloud_open" {
+            let me = self.clone();
+            std::thread::spawn(move || {
+                let r = catch_unwind(AssertUnwindSafe(|| me.cloud.command(&me, &cmd, &args)));
+                done(r.unwrap_or_else(|_| Err(anyhow!("Something went wrong with the cloud. Your document is still open. Try again."))).map_err(|e| format!("{e:#}")));
+            });
+            return;
+        }
         // The engine thread only ends together with the app.
-        let _ = self.0.send(Job { cmd, args, done: Box::new(done) });
+        let _ = self.engine.send(Job { cmd, args, done: Box::new(done) });
     }
 }
 
@@ -106,8 +123,25 @@ fn info(d: &mut Doc, extra: Value) -> Result<Reply> {
     json(v)
 }
 
+/// Shows an address in the program that the system uses for it.
+pub fn open_address(url: &str) -> std::io::Result<()> {
+    let mut c = if cfg!(target_os = "macos") {
+        std::process::Command::new("/usr/bin/open")
+    } else if cfg!(windows) {
+        let mut c = std::process::Command::new("rundll32");
+        c.arg("url.dll,FileProtocolHandler");
+        c
+    } else {
+        std::process::Command::new("xdg-open")
+    };
+    // The address cannot be taken for an option: it starts with http, https or mailto.
+    let url = engine::web_address(url).map_err(std::io::Error::other)?;
+    c.arg(url).spawn().map(drop)
+}
+
 struct Session {
     engine: Engine,
+    cloud: Arc<cloud::Cloud>,
     docs: HashMap<u32, Doc>,
     next: u32,
 }
@@ -121,14 +155,18 @@ fn open_file(engine: &Engine, path: &PathBuf, a: &Value) -> Result<Doc> {
 }
 
 impl Session {
-    fn new(engine: Engine) -> Session {
-        Session { engine, docs: HashMap::new(), next: 1 }
+    fn new(engine: Engine, cloud: Arc<cloud::Cloud>) -> Session {
+        Session { engine, cloud, docs: HashMap::new(), next: 1 }
     }
 
-    fn add(&mut self, mut d: Doc) -> Result<Reply> {
+    fn add(&mut self, d: Doc) -> Result<Reply> {
+        self.add_from(d, json!({}))
+    }
+    fn add_from(&mut self, mut d: Doc, mut extra: Value) -> Result<Reply> {
         let id = self.next;
         self.next += 1;
-        let reply = info(&mut d, json!({ "id": id }));
+        extra["id"] = json!(id);
+        let reply = info(&mut d, extra);
         self.docs.insert(id, d);
         reply
     }
@@ -144,6 +182,18 @@ impl Session {
                 }
                 return self.add(d);
             }
+            // A file that was fetched from the cloud. It stays there until it opens, for the case that it needs a password.
+            "cloud_open" => {
+                let ticket = arg::<u32>(&a, "ticket")?;
+                let (data, name) = self.cloud.take(ticket)?;
+                let mut d = match features::secure::with_id(&a)? {
+                    Some(id) => self.engine.open_bytes_for(data, &id),
+                    None => self.engine.open_bytes(data, arg::<Option<String>>(&a, "password")?.as_deref()),
+                }?;
+                d.call_it(&name);
+                let from = self.cloud.opened(ticket, self.next);
+                return self.add_from(d, json!({ "cloud": from }));
+            }
             "from_images" => {
                 let files = arg::<Vec<PathBuf>>(&a, "paths")?.iter().map(|p| read_pictures(p)).collect::<Result<Vec<_>>>()?.concat();
                 let d = self.engine.from_images(&files)?;
@@ -155,7 +205,9 @@ impl Session {
                 return json(r.into_dimensions().context("This picture could not be read. Use a PNG, JPEG, WebP, GIF, BMP or TIFF file.")?);
             }
             "close" => {
-                self.docs.remove(&arg(&a, "doc")?);
+                let doc = arg(&a, "doc")?;
+                self.docs.remove(&doc);
+                self.cloud.closed(doc);
                 return json(());
             }
             _ => {
@@ -224,6 +276,13 @@ impl Session {
                 let to = arg::<Option<PathBuf>>(&a, "path")?.or(d.path.clone()).context("Choose where to save this document.")?;
                 d.save(&to)?;
             }
+            // For saving somewhere else than on this computer: the file, then the number of the state that it holds.
+            "document_bytes" => {
+                let mut b = d.checked_bytes()?;
+                b.extend(d.revision().to_le_bytes());
+                return Ok(Reply::Bytes(b));
+            }
+            "document_stored" => d.stored(arg(&a, "rev")?),
             "undo" => drop(d.undo()?),
             "redo" => drop(d.redo()?),
             "edit_block" => d.edit_block(page()?, id()?, &text()?, &arg::<Restyle>(&a, "style")?)?,
