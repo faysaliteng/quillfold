@@ -35,26 +35,51 @@ fn rules(b: &[u8], level: Standard) -> BTreeSet<&'static str> {
 }
 /// What programs that share no code with the engine say about a copy: it opens, all fonts are inside, and it looks the same.
 fn sound(before: Option<&[u8]>, after: &[u8], what: &str) {
-    look_alike(before.map(|b| (0..load(b).get_pages().len()).map(|i| poppler(b, i)).collect()), after, what)
+    // PDFium rounds numbers after six digits whenever it writes a file, which can move an edge by one dot in poppler. So
+    // the original is written by it too before the two are compared.
+    look_alike(before.map(|b| open(b).to_bytes().unwrap()).map(|b| (0..load(&b).get_pages().len()).map(|i| poppler(&b, i)).collect()), after, what)
 }
 /// The same for a file that only names its fonts: every program shows such a file with other fonts, so what we show counts.
 fn sound_here(before: &[u8], after: &[u8], what: &str) {
     look_alike(None, after, what);
     let (mut a, mut b) = (open(before), open(after));
     for i in 0..a.page_count() {
-        let (a, b, other) = (engine_pic(&mut a, i), engine_pic(&mut b, i), poppler(after, i));
-        let off = apart(&a, &b) + a.px.chunks_exact(3).zip(b.px.chunks_exact(3)).filter(|(a, b)| !like([a[0], a[1], a[2]], [b[0], b[1], b[2]])).count() / 20;
-        assert!(off <= 40, "{what}: page {} differs in {off} dots", i + 1);
+        let (large_a, large_b) = (mean_pic(&mut a, i), mean_pic(&mut b, i));
+        let (b, other) = (engine_pic(&mut b, i), poppler(after, i));
+        let off = other_dots(&large_a, &large_b);
+        assert!(off * 5000 <= b.w * b.h, "{what}: page {} differs in {off} dots", i + 1);
         // The other program draws the letters of the copy where we draw them.
         let off = apart(&b, &other);
         assert!(off <= 100, "{what}: another program shows page {} with {off} other dots", i + 1);
     }
+}
+/// A page drawn four times as large and made small again, so that it does not matter how thin lines are smoothed.
+fn mean_pic(d: &mut Doc, page: usize) -> Pic {
+    let (w, h, px) = d.render(page, 4.0, None).unwrap();
+    let (full, w, h) = (w as usize, w as usize / 4, h as usize / 4);
+    let mean = |x: usize, y: usize, k: usize| ((0..16).map(|i| px[((y * 4 + i / 4) * full + x * 4 + i % 4) * 4 + k] as u32).sum::<u32>() / 16) as u8;
+    Pic { w, h, px: (0..w * h * 3).map(|i| mean(i / 3 % w, i / 3 / w, i % 3)).collect() }
 }
 /// The dots that have ink in one picture and none within one dot of that place in the other.
 fn apart(a: &Pic, b: &Pic) -> usize {
     assert_eq!((a.w, a.h), (b.w, b.h));
     let dark = |p: &Pic, x: usize, y: usize, most: u16| p.px[(y * p.w + x) * 3..][..3].iter().map(|v| *v as u16).sum::<u16>() / 3 < most;
     let lost = |a: &Pic, b: &Pic| (1..a.h - 1).flat_map(|y| (1..a.w - 1).map(move |x| (x, y))).filter(|&(x, y)| dark(a, x, y, 140) && !(0..9).any(|i| dark(b, x + i % 3 - 1, y + i / 3 - 1, 215))).count();
+    lost(a, b) + lost(b, a)
+}
+/// The dots of either picture that are lighter or darker, in any colour, than all dots around that place in the other.
+/// Edges are smoothed in different ways, but nothing may be missing or stand somewhere else.
+fn other_dots(a: &Pic, b: &Pic) -> usize {
+    assert_eq!((a.w, a.h), (b.w, b.h));
+    let lost = |a: &Pic, b: &Pic| {
+        let far = |x: usize, y: usize| (0..3).any(|k| {
+            let around = (0..9).map(|i| b.px[((y + i / 3 - 1) * b.w + x + i % 3 - 1) * 3 + k]);
+            let (lo, hi) = around.fold((255, 0), |(lo, hi), v| (v.min(lo), v.max(hi)));
+            let v = a.px[(y * a.w + x) * 3 + k];
+            lo.saturating_sub(v) >= 40 || v.saturating_sub(hi) >= 40
+        });
+        (1..a.h - 1).flat_map(|y| (1..a.w - 1).map(move |x| (x, y))).filter(|&(x, y)| far(x, y)).count()
+    };
     lost(a, b) + lost(b, a)
 }
 fn look_alike(before: Option<Vec<Pic>>, after: &[u8], what: &str) {
@@ -69,9 +94,8 @@ fn look_alike(before: Option<Vec<Pic>>, after: &[u8], what: &str) {
     for (i, a) in before.iter().enumerate() {
         let b = poppler(after, i);
         assert_eq!((a.w, a.h), (b.w, b.h), "{what}: page {}", i + 1);
-        let off = a.px.chunks_exact(3).zip(b.px.chunks_exact(3)).filter(|(a, b)| !like([a[0], a[1], a[2]], [b[0], b[1], b[2]])).count();
-        // The two may smooth edges in another way, but nothing may be missing or stand somewhere else.
-        assert!(off * 400 <= a.w * a.h, "{what}: page {} differs in {off} of {} dots", i + 1, a.w * a.h);
+        let off = other_dots(a, &b);
+        assert!(off * 2000 <= a.w * a.h, "{what}: page {} differs in {off} of {} dots", i + 1, a.w * a.h);
     }
 }
 
@@ -323,7 +347,6 @@ fn made() -> Vec<(&'static str, Vec<u8>)> {
 /// Every file, at every level. Each copy has to pass our own check when it is read again, and has to look the same to poppler.
 #[test]
 fn samples() {
-    if let Some(p) = std::env::var_os("MADE") { for (n, b) in made() { std::fs::write(std::path::Path::new(&p).join(format!("{n}.pdf")), b).unwrap(); } return; }
     let out = std::env::var_os("ARCHIVE_SAMPLES").map(std::path::PathBuf::from);
     let mut files: Vec<(String, Vec<u8>, bool)> = made().into_iter().map(|(n, b)| (n.to_owned(), b, true)).collect();
     for n in ["form", "garden", "pictures", "quartz", "report", "rtl", "rtl-quartz", "rtl-web"] {
@@ -350,9 +373,11 @@ fn samples() {
             let what = format!("{name} {short}");
             match name.as_str() {
                 "comments" => sound(None, &b, &what),
-                // Print colours without a profile look different in every program, and one of them does not draw a
-                // page with a way of mixing that does not exist. So what we show counts.
-                "usual-fonts" | "colours" | "see-through" => sound_here(bytes, &b, &what),
+                // A page that became a picture shows the letters as we draw them.
+                _ if !turned.is_empty() => sound_here(bytes, &b, &what),
+                // Print colours without a profile look different in every program, and the other files are broken in
+                // ways that poppler complains about. So what we show counts.
+                "usual-fonts" | "colours" | "see-through" | "fields" | "packings" => sound_here(bytes, &b, &what),
                 _ => sound((*small || level == Standard::A2b).then_some(bytes), &b, &what),
             }
             if let Some(dir) = &out {

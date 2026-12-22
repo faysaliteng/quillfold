@@ -158,7 +158,7 @@ fn built_in(f: &mut Document, id: ObjectId, x: &Dictionary, t: &Font, name: &str
     let widths: Vec<Object> = (0..256u32)
         .map(|c| {
             let own = width(c).unwrap_or(0.0);
-            real(if given && (t.width(c) - own).abs() <= 1.0 { t.width(c) } else { own })
+            real(if given && (t.width(c) - own).abs() <= 1.0 { t.width(c) } else if given { own } else { own.round() })
         })
         .collect();
     let file = packed(f, dictionary! { "Subtype" => "Type1C" }, data);
@@ -193,7 +193,7 @@ fn built_in(f: &mut Document, id: ObjectId, x: &Dictionary, t: &Font, name: &str
 }
 
 /// The part of a font of this computer that the codes need: each code with its shape, its width and its text.
-/// None if a letter is missing there or has another width.
+/// None if a letter is missing there or has another width. Without widths in the file, all programs take whole ones.
 fn cut(t: &Font, signs: bool, given: bool, codes: &Codes, d: &[u8], i: u32) -> Option<(Vec<u8>, Vec<(Want, String)>)> {
     let p = ttf_parser::Face::parse(d, i).ok()?;
     let em = p.units_per_em() as f32;
@@ -223,7 +223,7 @@ fn cut(t: &Font, signs: bool, given: bool, codes: &Codes, d: &[u8], i: u32) -> O
                 if signs || text.is_empty() {
                     text = by.get(&g.0).cloned().unwrap_or_default();
                 }
-                wants.push((Want { code: if t.wide() { t.cid(c) } else { c }, shape: Some(g.0), width: if given { t.width(c) } else { w } }, text))
+                wants.push((Want { code: if t.wide() { t.cid(c) } else { c }, shape: Some(g.0), width: if given { t.width(c) } else { w.round() } }, text))
             }
             _ if used => return None,
             _ => {}

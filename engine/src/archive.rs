@@ -119,7 +119,6 @@ impl Doc {
         c.pages = flat_pages(&mut c.f, n)?;
         c.all(&mut w.pictures)?;
         let bytes = write(&c.f, if level.first() { "1.4" } else { "1.7" })?;
-        if let Some(p) = std::env::var_os("ARCH_DEBUG") { std::fs::write(p, &bytes)?; }
         let after = engine.open_bytes(bytes.clone(), None).context("The copy did not open again, so it was not made.")?;
         if after.page_count() != n {
             bail!("The copy did not open again with all of its pages, so it was not made.");

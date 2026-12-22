@@ -189,7 +189,7 @@ function draw() {
     archive && h('div', { class: 'row' }, button({ text: 'Save a copy that does…', class: 'primary', onclick: safely(() => saveForArchiving(goal)) })),
     archive && items.some((f) => f.help === 'nothing') && h('p', { class: 'small' }, 'Some of this cannot be put right by saving a copy.'),
     ['bad', 'look', 'good'].map((s) => count(s) > 0 && h('section', {}, h('h3', {}, HEADS[s]), h('ul', { class: 'findings' }, items.filter((f) => f.state === s).map(item)))),
-    h('div', { class: 'row' }, button({ text: 'Check for something else…', onclick: () => runFeature('check-standard') })),
+    h('div', { class: 'row' }, button({ text: 'Check for something else…', onclick: safely(() => runFeature('check-standard')) })),
     h('p', { class: 'small' }, goal === 'print' ? 'The print shop has the last word. Ask for its rules.' : `This is ${APP}’s own check. It is not a certificate.`)));
 }
 async function check({ goal, least }) {

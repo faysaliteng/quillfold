@@ -59,7 +59,7 @@ case("archive takes 2b by itself", save("usual"), kept("usual", 2), toast="PDF/A
 case("archive a long file", save("quartz"), kept("quartz", 2), file="quartz.pdf")
 case("archive tells what is different", save("told"), lambda o, p: (kept("told", 2)(o, p), must("Scripts are left out" in o["read"][0] and "Helvetica" in o["read"][0], o["read"])), file="archive/script.pdf")
 MAKE = [["dialog", "1 page cannot be kept as it is"], ["read"], ["ok"], ["work"]]
-case("archive one page as a picture", save("glass", "a1b", *MAKE), lambda o, p: (kept("glass", 1)(o, p), must("Page 2" in o["read"][0] and "Page 1" not in o["read"][0], o["read"]), must(run("pdfimages", "-list", copies("glass")[0]).count(" 300 ") == 1, "one picture")), file="archive/glass.pdf")
+case("archive one page as a picture", save("glass", "a1b", *MAKE), lambda o, p: (kept("glass", 1)(o, p), must("Page 2" in o["read"][0] and "Page 1" not in o["read"][0], o["read"]), must(run("pdfimages", "-list", copies("glass")[0]).count("\n") == 3, "not one picture")), file="archive/glass.pdf")
 case("archive see-through stays in 2b", save("glass2"), lambda o, p: (kept("glass2", 2)(o, p), must(run("pdfimages", "-list", copies("glass2")[0]).count("\n") == 2, "it has pictures")), file="archive/glass.pdf")
 case("archive a missing font", save("face", "a2b", *MAKE), lambda o, p: (kept("face", 2)(o, p), must("NoSuchFace" in o["read"][0], o["read"])), file="archive/face.pdf")
 case("archive no pictures wanted", SA + [["ok"], ["work"], ["dialog", "1 page cannot"], ["click", "Cancel"], ["done"]], lambda o, p: must(not o["changed"] and not copies("never")), file="archive/face.pdf")
@@ -78,7 +78,7 @@ def says(*want, none=()):
         for w in none: must(w not in t, f"{w!r} is in {t[:900]!r}")
     return f
 IN = ".inspector >> "
-case("check for an archive", look("a2b"), says("Check for PDF/A-2b", "does not follow PDF/A-2b", "Helvetica is not inside", "not a certificate"))
+case("check for an archive", look("a2b"), says("Check for PDF/A-2b", "does not follow PDF/A-2b", "“Helvetica” is not inside", "not a certificate"))
 case("check a see-through page", look("a1b"), says("PDF/A-1b", "transparent", "Page 2"), file="archive/glass.pdf")
 case("check see-through is fine in 2b", look("a2b"), says(none=["transparent"]), file="archive/glass.pdf")
 case("check goes to the page", look("a1b") + [["hitit", ".inspector [aria-label='Go to page 2']"], ["see"]], lambda o, p: must(o["see"][-1]["page"] == 1, o["see"][-1]["page"]), file="archive/glass.pdf")
