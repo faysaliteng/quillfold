@@ -213,3 +213,17 @@ fn redaction_forgets_the_description_of_a_shape() {
     let f = load(&b);
     assert!(!f.objects.values().any(|o| matches!(o, Object::Stream(s) if s.dict.has(b"PieceInfo"))));
 }
+
+#[test]
+fn what_lies_above_all_text_says_so() {
+    let mut d = sample("report.pdf");
+    // The lines of its table are drawn before the end of the text.
+    assert!(d.objects(0).unwrap().iter().all(|o| !o.over));
+    let white = Shape { cover: true, fill: Some([255; 3]), border: None, width: 0.0, ..shape("rect", &[(57.0, 105.0), (300.0, 105.0), (57.0, 140.0)]) };
+    d.add_shape(0, &white, 1.0).unwrap();
+    let last = |d: &mut Doc| d.objects(0).unwrap().into_iter().next_back().unwrap();
+    assert!(last(&mut d).over && last(&mut d).shape.is_some_and(|s| s.cover));
+    // New text goes above it again.
+    d.add_text(0, 60.0, 110.0, None, "above", &Restyle::default()).unwrap();
+    assert!(d.objects(0).unwrap().iter().filter(|o| o.shape.is_some()).all(|o| !o.over));
+}

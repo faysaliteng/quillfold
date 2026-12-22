@@ -336,6 +336,9 @@ fn other_programs_read_words_whose_letters_have_several_parts() {
         let seen = poppler_text(&d.to_bytes().unwrap());
         // This tool widens blanks to keep the layout, so the words are compared.
         assert_eq!(seen.split_whitespace().collect::<Vec<_>>().join(" "), t);
+        // Line by line too: every word has its height.
+        let raw = tool("pdftotext", &["-raw"], &d.to_bytes().unwrap(), &["-"]);
+        assert_eq!(String::from_utf8_lossy(&raw).trim(), t);
         // And it can be changed again.
         let b = d.blocks(0).unwrap();
         assert_eq!(b[0].lines[0].text, t);
@@ -345,4 +348,12 @@ fn other_programs_read_words_whose_letters_have_several_parts() {
         d.replace(&Query { text: first.into(), ..Query::default() }, "abc", None).unwrap();
         assert_eq!(d.blocks(0).unwrap()[0].lines[0].text, t.replacen(first, "abc", 1));
     }
+}
+
+#[test]
+fn a_report_says_its_words_as_a_whole() {
+    let t = "Total মোট 25 টাকা";
+    let pdf = remarks_report(eng(), t, &[], Format::Pdf).unwrap();
+    let raw = String::from_utf8(tool("pdftotext", &["-raw"], &pdf, &["-"])).unwrap();
+    assert!(raw.lines().next().is_some_and(|l| l.contains(t)), "{raw}");
 }

@@ -68,7 +68,6 @@ fn a_replacement_keeps_lines_under_words() {
 #[test]
 fn replaces_in_every_column_of_a_table() {
     let mut d = sample("report.pdf");
-    for b in d.blocks(0).unwrap() { eprintln!("{} {:?} {:?}", b.id, b.rect, b.lines.iter().map(|l| l.text.clone()).collect::<Vec<_>>()); }
     assert_eq!(d.replace(&Query { pattern: true, ..q(r"\$(\d+)\.(\d\d)") }, "$1,$2 euros", None).unwrap(), 4);
     let all: String = d.blocks(0).unwrap().iter().flat_map(|b| b.lines.iter().map(|l| l.text.clone() + "|")).collect();
     for t in ["12,50 euros", "125,00 euros", "40,00 euros", "80,00 euros"] {

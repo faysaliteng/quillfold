@@ -640,7 +640,10 @@ impl Doc {
             }
         }
         self.raw.drop_pages();
-        for (i, w) in pages.into_iter().enumerate() {
+        let (count, mut told) = (pages.len(), false);
+        for (i, mut w) in pages.into_iter().enumerate() {
+            w.lone();
+            told |= w.runs.iter().any(|r| r.told.is_some());
             let made = w.finish()?;
             unsafe {
                 let h = if i == 0 { self.p.FPDF_LoadPage(self.raw.doc, page as _) } else { self.p.FPDFPage_New(self.raw.doc, (page + i) as _, pw as _, ph as _) };
@@ -655,6 +658,16 @@ impl Doc {
             }
         }
         self.raw.clean = false;
+        if told {
+            self.surgery(|d| {
+                for id in d.get_pages().into_values().skip(page).take(count).collect::<Vec<_>>() {
+                    let s = lopdf::Stream::new(lopdf::Dictionary::new(), crate::surgery::tell_inside(crate::surgery::page_bytes(d, id)));
+                    let s = d.add_object(s);
+                    d.get_object_mut(id)?.as_dict_mut()?.set("Contents", s);
+                }
+                Ok(())
+            })?;
+        }
         Ok((widest, y))
     }
 
