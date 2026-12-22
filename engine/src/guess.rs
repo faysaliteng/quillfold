@@ -4,7 +4,7 @@ use crate::{ffi::*, Doc, Format, Geo, Rect};
 use anyhow::{bail, Result};
 
 /// Everything here is seen from the top left of the page, as on screen.
-struct Look {
+pub(crate) struct Look {
     chars: Vec<(char, Rect)>,
     /// Level lines: top, left, right. Upright lines: left, top, bottom.
     level: Vec<[f32; 3]>,
@@ -37,7 +37,7 @@ fn box_sign(c: char) -> bool {
 }
 
 impl Doc {
-    fn look(&mut self, page: usize) -> Result<Look> {
+    pub(crate) fn look(&mut self, page: usize) -> Result<Look> {
         let geo = self.geo(page)?;
         let h = self.raw.page(page)?;
         let p = self.p;
@@ -169,7 +169,7 @@ impl Look {
     }
 
     /// The smallest boxes that lines enclose.
-    fn cells(&self) -> Vec<Rect> {
+    pub(crate) fn cells(&self) -> Vec<Rect> {
         // More than this is a drawing, not a form.
         if self.level.len() > 3000 || self.upright.len() > 3000 {
             return vec![];
@@ -202,6 +202,18 @@ impl Look {
             }
         }
         out
+    }
+
+    /// The words that most likely say what a field is for.
+    pub(crate) fn words_for(&self, at: &Rect, tick: bool) -> String {
+        let right = if tick { self.right_of(at) } else { String::new() };
+        let mut t = if right.is_empty() { self.label(at.x, at.x + at.w, bottom(at)) } else { right };
+        if t.is_empty() {
+            t = self.near(at, &self.cells());
+        }
+        let mut s = Spec::default();
+        name(&mut s, &t, "");
+        s.tip
     }
 
     /// The words directly left of a place, on the same line.

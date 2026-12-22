@@ -1,6 +1,7 @@
 //! PDF editing engine on top of PDFium. Not thread safe: use one `Engine` from one thread.
 #[allow(warnings, clippy::all)]
 mod ffi;
+mod access;
 mod annots;
 mod cut;
 mod design;
@@ -18,8 +19,10 @@ mod paint;
 mod redact;
 mod sums;
 mod surgery;
+mod tags;
 mod text;
 
+pub use access::*;
 pub use annots::*;
 pub use design::*;
 pub use fonts::FontStore;
@@ -27,6 +30,7 @@ pub use formdata::*;
 pub use forms::*;
 pub use objects::*;
 pub use sums::{Calc, Format};
+pub use tags::*;
 pub use text::*;
 
 use anyhow::{anyhow, bail, Context, Result};

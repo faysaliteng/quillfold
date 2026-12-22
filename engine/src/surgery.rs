@@ -167,7 +167,7 @@ pub(crate) fn page_bytes(d: &Document, page: ObjectId) -> Vec<u8> {
 }
 
 /// The distance in front of the first letter that an operator shows, and whether it shows any.
-fn leading(s: &[u8], op: &Op) -> (f32, bool) {
+pub(crate) fn leading(s: &[u8], op: &Op) -> (f32, bool) {
     let mut sum = 0.0;
     for part in op.args.last().map(|a| parts(&s[a.clone()])).unwrap_or_default() {
         match part {

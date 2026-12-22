@@ -86,6 +86,37 @@ pub(crate) struct PageText {
     blocks: Vec<Block>,
 }
 
+/// One text object, for tools that only look at the text of a page.
+pub(crate) struct Piece {
+    pub h: usize,
+    /// Objects that draw parts of the same text.
+    pub mates: Vec<usize>,
+    pub text: String,
+    /// Left, bottom, right, top on the page.
+    pub rect: (f32, f32, f32, f32),
+    pub size: f32,
+    pub color: [u32; 4],
+    pub bold: bool,
+    /// Drawn without ink, as behind a scanned page.
+    pub hidden: bool,
+    pub block: usize,
+    pub line: usize,
+}
+impl PageText {
+    pub(crate) fn pieces(&self) -> Vec<Piece> {
+        let mut out = vec![];
+        for (block, b) in self.blocks.iter().enumerate() {
+            for (line, l) in b.lines.iter().enumerate() {
+                for &o in &l.objs {
+                    let x = &self.objs[o];
+                    out.push(Piece { h: x.h as usize, mates: x.mates.iter().map(|&m| m as usize).collect(), text: x.chars.iter().map(|c| c.u).collect(), rect: x.rect, size: x.eff(), color: x.color, bold: x.look.bold, hidden: x.mode == 3 || x.mode == 7, block, line });
+                }
+            }
+        }
+        out
+    }
+}
+
 #[derive(Serialize, Debug, Clone)]
 pub struct LineView {
     pub text: String,
