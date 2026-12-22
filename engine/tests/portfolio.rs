@@ -14,13 +14,22 @@ fn three() -> Doc {
     eng().portfolio("Plans & <drafts>", &[file("notes.txt", b"some notes", "D:20240305101500Z", "First thoughts"), file("Ünicode 報告.pdf", &inner, "", ""), file("data.bin", &[0, 1, 2, 255], "", "")]).unwrap()
 }
 
+/// One of the files, as poppler saves it. It goes through a real file, because Windows has no /dev/stdout.
+fn detached(b: &[u8], n: usize) -> Vec<u8> {
+    let to = std::env::temp_dir().join(format!("quillfold-detached-{}-{n}", std::process::id()));
+    tool("pdfdetach", &["-save", &n.to_string(), "-o", to.to_str().unwrap()], b, &[]);
+    let out = std::fs::read(&to).unwrap();
+    std::fs::remove_file(&to).unwrap();
+    out
+}
+
 #[test]
 fn a_portfolio_holds_its_files() {
     let mut d = three();
     let b = d.to_bytes().unwrap();
     // In the order of their names.
     assert_eq!(listed(&b), ["data.bin", "notes.txt", "Ünicode 報告.pdf"]);
-    assert_eq!(tool("pdfdetach", &["-save", "1", "-o", "/dev/stdout"], &b, &[]), [0, 1, 2, 255]);
+    assert_eq!(detached(&b, 1), [0, 1, 2, 255]);
     let t = poppler_text(&b);
     assert!(t.contains("Plans & <drafts>") && t.contains("list of attachments"), "{t}");
     let f = load(&b);
