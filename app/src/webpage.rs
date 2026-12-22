@@ -206,6 +206,8 @@ fn wait(window: &WebviewWindow, most: Duration, late: &str, mut ready: impl FnMu
         // has. While it is asked for something it counts as being in use.
         #[cfg(target_os = "macos")]
         let _ = window.eval("0");
+        #[cfg(not(target_os = "macos"))]
+        let _ = window;
         std::thread::sleep(Duration::from_millis(40));
     }
     Ok(())

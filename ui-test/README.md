@@ -18,7 +18,7 @@ node ui-test/run.mjs --only='^redact' core                 # only cases whose na
 | File | What it covers |
 | --- | --- |
 | `marks.py` | Watermark, header and footer, Bates numbers, background, removing marks |
-| `order.py` | Crop, resize, turn, duplicate, reverse, swap, replace, interleave, insert, delete, extract, split |
+| `order.py` | Crop, resize, turn, duplicate, reverse, swap, replace, interleave, insert, delete, extract, split, own numbers of pages |
 | `files.py` | Pages and pictures as picture files, making a file smaller, hidden data, flattening, properties, word count |
 | `batch.py` | The same steps for many files |
 | `core.py` | Opening, saving, passwords, combining, finding, redacting, forms, comments, signatures |

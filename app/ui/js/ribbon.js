@@ -49,7 +49,7 @@ const TABS = [
     ['Turn', '', 'rotate-left rotate-right'],
     ['Order', 'split', 'duplicate replace-pages swap reverse interleave'],
     ['Size', 'crop resize', ''],
-    ['Page marks', 'watermark header-footer bates background', 'unmark'],
+    ['Page marks', 'watermark header-footer bates background', 'number-pages unmark'],
   ], 'Pages'],
   ['comment', 'Comment', [
     ['Use', 'hand select', ''],

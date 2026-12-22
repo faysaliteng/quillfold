@@ -64,11 +64,16 @@ pub(crate) fn flat_pages(d: &mut Document, count: usize) -> Result<Vec<ObjectId>
         let p = d.get_dictionary_mut(id)?;
         has.iter().for_each(|(k, v)| p.set(k.clone(), v.clone()));
     }
+    // The list becomes flat, with the same pages in the same order.
+    let root = d.catalog()?.get(b"Pages")?.as_reference()?;
+    d.get_dictionary_mut(root)?.set("Kids", pages.iter().map(|&p| p.into()).collect::<Vec<Object>>());
     set_pages(d, &pages)?;
     Ok(pages)
 }
 pub(crate) fn set_pages(d: &mut Document, pages: &[ObjectId]) -> Result<()> {
     let root = d.catalog()?.get(b"Pages")?.as_reference()?;
+    let before = refs(d, d.get_dictionary(root)?, "Kids");
+    crate::labels::follow(d, &before, pages)?;
     for &p in pages {
         d.get_dictionary_mut(p)?.set("Parent", root);
     }

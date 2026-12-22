@@ -29,6 +29,7 @@ mod frames;
 mod graphics;
 mod guess;
 mod ids;
+mod labels;
 mod layers;
 mod links;
 mod helper;
@@ -73,6 +74,7 @@ mod walk;
 mod webfont;
 
 pub use access::*;
+pub use labels::Numerals;
 pub use annots::*;
 pub use articles::*;
 pub use attach::*;
@@ -520,6 +522,8 @@ pub struct Info {
     pub restricted: bool,
     /// How many files are attached to the whole document.
     pub files: usize,
+    /// What the pages are called, if that is not just their position.
+    pub labels: Vec<String>,
 }
 
 /// Undo keeps whole copies of the document, up to this many bytes.
@@ -550,6 +554,7 @@ impl Doc {
             password: self.lock.as_ref().is_some_and(|l| l.asks()),
             restricted: self.rights & lock::MODIFY == 0,
             files: unsafe { self.p.FPDFDoc_GetAttachmentCount(self.raw.doc) }.max(0) as usize,
+            labels: self.labels(),
         }
     }
     pub fn dirty(&self) -> bool {

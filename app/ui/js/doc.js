@@ -81,6 +81,19 @@ export class Doc {
       this.pages = info.pages.map((s, i) => { const p = this.pages[i] ?? new Page(s); p.changed(s); return p; });
     }
   }
+  /** What a page is called: its own number if it has one, or else its place. In brackets, if only the others have one. */
+  called(i) {
+    const own = this.info.labels;
+    return own.length ? own[i] || `(${i + 1})` : String(i + 1);
+  }
+  /** The page that somebody means by a number: the next one that is called so, or else the one at that place. */
+  meant(text, from = 0) {
+    const [want, own] = [text.trim().toLowerCase(), this.info.labels];
+    const same = own.flatMap((l, i) => (want && l.toLowerCase() === want ? [i] : []));
+    if (same.length) return same.find((i) => i > from) ?? same[0];
+    const n = parseInt(want.replace(/^\(/, ''), 10);
+    return n ? Math.min(Math.max(n, 1), this.pages.length) - 1 : null;
+  }
   #set(info) {
     this.info = info;
     emit('changed', this);

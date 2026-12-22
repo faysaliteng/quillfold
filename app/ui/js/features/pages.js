@@ -411,6 +411,48 @@ async function duplicate() {
   await S.doc.run('duplicate_pages', { pages, at: to }, { order });
   toast(`${plural(pages.length, 'page')} copied.`);
 }
+/** The kinds of numbers that pages can have, and how they are written. */
+const NUMERALS = {
+  digits: ['1, 2, 3', String],
+  romanSmall: ['i, ii, iii', (n) => roman(n).toLowerCase()], romanLarge: ['I, II, III', (n) => roman(n)],
+  lettersSmall: ['a, b, c', (n) => letters(n).toLowerCase()], lettersLarge: ['A, B, C', (n) => letters(n)],
+  nothing: ['No number, only the text in front', () => ''],
+};
+function roman(n) {
+  let out = '';
+  for (const [v, s] of [[1000, 'M'], [900, 'CM'], [500, 'D'], [400, 'CD'], [100, 'C'], [90, 'XC'], [50, 'L'], [40, 'XL'], [10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I']]) for (; n >= v; n -= v) out += s;
+  return out;
+}
+/** After Z comes AA, then BB, as PDF files count. */
+const letters = (n) => String.fromCharCode(65 + ((n - 1) % 26)).repeat(Math.ceil(n / 26));
+async function numberPages() {
+  const at = place();
+  const say = h('p', { class: 'note', role: 'status' });
+  const wrong = complaint((x) => {
+    pagesOf(x, at);
+    if (x.style === 'nothing' && !x.prefix.trim()) throw new Error('Type what stands in front, or choose a kind of number.');
+    if (x.style !== 'nothing' && !x.start) throw new Error('Type the number to begin with.');
+  });
+  const v = await askForm({
+    title: 'Number pages', ok: 'Number', extra: say, check: wrong,
+    note: 'Gives pages numbers of their own, such as i, ii, iii or A-1, as they are printed in a book. They stand under the small pictures and in the box below, where you can type them to go to a page. Nothing is printed on the pages. To take them away, number all pages 1, 2, 3 from 1.',
+    fields: [
+      ...pageFields(at),
+      { id: 'style', label: 'Kind of number', type: 'select', options: Object.entries(NUMERALS).map(([k, [t]]) => [k, t]), value: 'digits' },
+      { id: 'prefix', label: 'Text in front', value: '', placeholder: 'A-' },
+      { id: 'start', label: 'Begin with number', type: 'number', min: 1, max: 1000000, step: 1, value: 1, when: (x) => x.style !== 'nothing' },
+    ],
+    change: (x) => {
+      if (wrong(x)) { say.textContent = ''; return; }
+      const n = pagesOf(x, at).length;
+      const one = (k) => `${x.prefix}${NUMERALS[x.style][1](x.start + k)}`;
+      say.textContent = `The ${plural(n, 'page')} will be called ${[...new Set(n > 4 ? [one(0), one(1), '…', one(n - 1)] : all(n).map(one))].join(', ')}.`;
+    },
+  });
+  const pages = pagesOf(v, at);
+  await S.doc.run('number_pages', { pages, style: v.style, prefix: v.prefix, start: v.start || 1 }, { pages: [] });
+  toast(`${plural(pages.length, 'page')} numbered.`);
+}
 async function reverse() {
   const at = place();
   if (at.n < 2) { toast('There is only one page.', 'error'); return; }
@@ -1041,6 +1083,7 @@ tool('Pages', 'background', 'Background', 'background', 'A colour or picture beh
 tool('Pages', 'crop', 'Crop', 'crop', 'Cut the edges off one page, some or all.', () => setTool('crop'));
 tool('Pages', 'resize', 'Resize', 'resize', 'Change pages to A4, Letter or your own size.', resizePages);
 tool('Pages', 'split', 'Split', 'split', 'Make several files, by pages, bookmarks or size.', split);
+tool('Pages', 'number-pages', 'Number pages', 'numbers', 'Give pages their own numbers, such as i, ii, iii or A-1.', numberPages);
 tool('Pages', 'duplicate', 'Duplicate', 'duplicate', 'Copy pages within the document.', duplicate);
 tool('Pages', 'replace-pages', 'Replace', 'swapfile', 'Exchange pages for those of another PDF.', replacePages);
 tool('Pages', 'swap', 'Swap', 'swap', 'Let two pages change places.', swap);

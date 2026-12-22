@@ -85,6 +85,7 @@ pub fn run(engine: &Engine, d: &mut Doc, cmd: &str, a: &Value) -> Result<Option<
         "flatten" => changed(json!({ "count": d.flatten(arg(a, "comments")?, arg(a, "fields")?)? })),
 
         "order_pages" => changed(d.order_pages(&arg::<Vec<usize>>(a, "order")?)?),
+        "number_pages" => changed(d.number_pages(&pages()?, arg(a, "style")?, &arg::<String>(a, "prefix")?, arg(a, "start")?)?),
         "duplicate_pages" => changed(json!({ "count": d.duplicate_pages(&pages()?, arg(a, "at")?)? })),
         "replace_pages" => changed(d.replace_pages(&pages()?, &mut other()?, arg(a, "from")?)?),
         "interleave" => changed(json!({ "count": d.interleave(&other()?, arg(a, "backwards")?)? })),

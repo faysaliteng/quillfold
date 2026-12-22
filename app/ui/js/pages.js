@@ -42,8 +42,10 @@ class Thumbs {
       const k = this.width / Math.max(p.w, p.h);
       Object.assign(it.canvas.style, { width: `${p.w * k}px`, height: `${p.h * k}px` });
       it.scale = k;
-      it.number.textContent = i + 1;
-      it.el.setAttribute('aria-label', `Page ${i + 1}`);
+      const called = doc.called(i);
+      it.number.textContent = called;
+      it.number.title = called === String(i + 1) ? '' : `${called}: page ${i + 1} of ${this.pages.length}`;
+      it.el.setAttribute('aria-label', called === String(i + 1) ? `Page ${called}` : `Page ${called}, number ${i + 1} in the file`);
       if (this.el.children[i] !== it.el) this.el.insertBefore(it.el, this.el.children[i] ?? null);
     });
     this.show();

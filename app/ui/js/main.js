@@ -278,9 +278,9 @@ addCommands({
   sidebar: { icon: 'sidebar', label: 'Sidebar', title: 'Show or hide the sidebar' },
 });
 
-const pageBox = h('input', { type: 'text', inputMode: 'numeric', class: 'page-number', 'aria-label': 'Page number', onfocus: (e) => e.target.select(), onchange: safely(async (e) => {
-  const n = parseInt(e.target.value, 10);
-  if (n && (await settle())) S.view.goTo(clamp(n, 1, S.doc.pages.length) - 1);
+const pageBox = h('input', { type: 'text', class: 'page-number', 'aria-label': 'Page number', onfocus: (e) => e.target.select(), onchange: safely(async (e) => {
+  const to = S.doc.meant(e.target.value, S.view.current ?? 0);
+  if (to != null && (await settle())) S.view.goTo(to);
   showPage();
 }) });
 const pageCount = h('span');
@@ -301,8 +301,11 @@ $('status').append(
   button({ icon: 'minus', label: 'Zoom out', onclick: () => command('zoom-out') }), slider, button({ icon: 'plus', label: 'Zoom in', onclick: () => command('zoom-in') }), zoomBox);
 function showPage() {
   if (!S.doc) return;
-  pageBox.value = (S.view.current ?? 0) + 1;
-  pageCount.textContent = `of ${S.doc.pages.length}`;
+  const [at, n] = [S.view.current ?? 0, S.doc.pages.length];
+  const own = S.doc.info.labels.length > 0;
+  pageBox.value = S.doc.called(at);
+  pageBox.style.width = own ? `${clamp(pageBox.value.length + 3, 7, 22)}ch` : '';
+  pageCount.textContent = own ? `(${at + 1} of ${n})` : `of ${n}`;
   const zoomed = S.view.scale / FULL_SIZE;
   zoomBox.firstChild.textContent = `${Math.round(zoomed * 100)}%`;
   slider.value = Math.log(zoomed / 0.1) / Math.log(100) * 100;

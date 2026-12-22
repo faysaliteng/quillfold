@@ -74,8 +74,14 @@ fn what_takes_the_space_adds_up() {
     assert_eq!(s.parts.iter().map(|p| p.bytes).sum::<usize>(), s.total);
     let v = serde_json::to_value(&s).unwrap();
     let of = |k: &str| v["parts"].as_array().unwrap().iter().find(|p| p["kind"] == k).map(|p| (p["bytes"].as_u64().unwrap(), p["count"].as_u64().unwrap())).unwrap_or_default();
-    // What was put in, before and after the packing of the attachment.
-    assert_eq!((of("pictures"), of("fonts")), ((180_000, 1), (5000, 1)));
+    // As many bytes as the saved file really has for them, found by what they are when unpacked.
+    let f = load(&d.to_bytes().unwrap());
+    let stored = |plain: &[u8]| {
+        let all: Vec<u64> = f.objects.values().filter_map(|o| o.as_stream().ok()).filter(|s| s.get_plain_content().is_ok_and(|c| c == plain)).map(|s| s.content.len() as u64).collect();
+        assert_eq!(all.len(), 1);
+        all[0]
+    };
+    assert_eq!((of("pictures"), of("fonts")), ((stored(&photo(300, 200, 3)), 1), (stored(&photo(100, 50, 1)), 1)));
     assert!(of("files").1 == 1 && (500..=4100).contains(&of("files").0), "{v}");
     assert!(of("pages").1 == 2 && of("pages").0 < 300 && of("comments").1 == 1 && of("structure").0 > 300, "{v}");
     let large = v["large"].as_array().unwrap();

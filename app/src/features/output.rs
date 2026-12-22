@@ -18,6 +18,8 @@ enum Target {
 /// Printing comes as one command for each sheet, so that it can be stopped.
 struct Task {
     plan: PrintPlan,
+    /// Windows is told when the job begins.
+    #[cfg_attr(all(windows, not(feature = "devserver")), allow(dead_code))]
     turn: Turn,
     to: Target,
     pdf: Vec<u8>,
