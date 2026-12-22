@@ -2,10 +2,13 @@
 #[allow(warnings, clippy::all)]
 mod ffi;
 mod annots;
+mod append;
 mod arrange;
 mod attach;
 mod bookmarks;
+mod check;
 mod clean;
+mod cms;
 mod compare;
 mod cut;
 mod drawn;
@@ -16,26 +19,32 @@ mod fonts;
 mod forms;
 mod frames;
 mod graphics;
+mod ids;
 mod layers;
 mod links;
 mod lock;
 mod markshapes;
 mod objects;
 mod pages;
+mod people;
 mod pictures;
+mod private;
 mod proof;
 mod props;
 mod redact;
 mod report;
+mod safety;
 mod seal;
 mod shapes;
 mod shrink;
+mod sign;
 mod split;
 mod stamps;
 mod surgery;
 mod talk;
 mod text;
 mod textbox;
+mod trust;
 mod typeset;
 mod walk;
 mod webfont;
@@ -43,22 +52,29 @@ mod webfont;
 pub use annots::*;
 pub use attach::*;
 pub use bookmarks::*;
+pub use check::*;
 pub use clean::{Hidden, HIDDEN_KINDS};
 pub use compare::*;
 pub use exchange::*;
 pub use fonts::FontStore;
 pub use forms::*;
 pub use frames::*;
+pub use ids::{fingerprint, read_certificate, DigitalId, NewId, Person};
 pub use links::*;
+pub use lock::{Protection, Rights};
 pub use objects::*;
+pub use people::{cannot_receive, NEED_ID};
 pub use pictures::PictureInfo;
+pub use markshapes::*;
+pub use private::*;
 pub use proof::*;
 pub use props::*;
-pub use markshapes::*;
 pub use report::*;
+pub use safety::*;
 pub use seal::*;
 pub use shapes::{Copied, Moved, Shape};
 pub use shrink::{Level, Shrunk};
+pub use sign::*;
 pub use split::*;
 pub use stamps::*;
 pub use text::*;
@@ -176,12 +192,19 @@ impl Engine {
         Ok(d)
     }
     pub fn open_bytes(&self, data: Vec<u8>, password: Option<&str>) -> Result<Doc> {
-        let mut raw = Raw::load(self.p, Rc::new(data), password)?;
+        let file = Rc::new(data);
+        let mut raw = match Raw::load(self.p, file.clone(), password) {
+            Err(_) if people::about(&file).is_some() => bail!(NEED_ID),
+            r => r?,
+        };
         let (mut lock, mut rights) = (None, u32::MAX);
         if unsafe { self.p.FPDF_GetSecurityHandlerRevision(raw.doc) } >= 0 {
-            // 0xFFFFFFFF for the owner's password.
+            // The bits of all rights are set for the owner's password.
             rights = unsafe { self.p.FPDF_GetDocPermissions(raw.doc) } as u32;
-            lock = Some(Rc::new(lock::Lock::of(&raw.data, password.unwrap_or_default())?));
+            let password = password.unwrap_or_default();
+            // The owner's password also opens files that everybody can open.
+            let asks = !password.is_empty() && Raw::load(self.p, file.clone(), None).is_err();
+            lock = Some(Rc::new(lock::Lock::of(&file, password, asks)?));
             raw = Raw::load(self.p, Rc::new(save_as(self.p, raw.doc, FPDF_REMOVE_SECURITY)?), None)?;
         }
         // Fields that still wait for a signature do not count.
@@ -208,6 +231,8 @@ impl Engine {
             start: None,
             signed,
             author: String::new(),
+            disk: signed.then_some(file),
+            rewrite: false,
             sample: None,
             job: None,
             found: None,
@@ -256,8 +281,17 @@ struct Raw {
 impl Raw {
     fn load(p: P, data: Rc<Vec<u8>>, password: Option<&str>) -> Result<Raw> {
         unsafe {
-            let pw = password.map(|s| CString::new(s).unwrap_or_default());
-            let doc = p.FPDF_LoadMemDocument64(data.as_ptr() as _, data.len() as _, pw.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()));
+            let open = |pw: Option<&[u8]>| {
+                let pw = pw.map(|s| CString::new(s).unwrap_or_default());
+                p.FPDF_LoadMemDocument64(data.as_ptr() as _, data.len() as _, pw.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()))
+            };
+            let mut doc = open(password.map(str::as_bytes));
+            if doc.is_null() {
+                // Files with AES-256 are locked with a tidied form of the password, which PDFium does not make itself.
+                if let Some(tidy) = password.and_then(|s| stringprep::saslprep(s).ok()) {
+                    doc = open(Some(&tidy.as_bytes()[..tidy.len().min(127)]));
+                }
+            }
             if doc.is_null() {
                 match p.FPDF_GetLastError() as u32 {
                     4 => bail!(NEED_PASSWORD),
@@ -386,6 +420,7 @@ struct Snap {
     rev: u64,
     label: String,
     scrub: bool,
+    rewrite: bool,
     lock: Option<Rc<lock::Lock>>,
 }
 
@@ -407,6 +442,10 @@ pub struct Doc {
     /// The file at the beginning of the change that is being made.
     start: Option<Rc<Vec<u8>>>,
     signed: bool,
+    /// The file as it was opened, if it is signed. Its bytes stay in front of whatever is saved, or the signatures break.
+    disk: Option<Rc<Vec<u8>>>,
+    /// Something was changed that a signature does not allow, so the file is written anew.
+    rewrite: bool,
     /// Rewrites text only with system fonts, for documents whose own fonts turn out to be unusable.
     plain_fonts: bool,
     /// The name that goes on new comments. None is written if it is empty.
@@ -463,7 +502,7 @@ impl Doc {
             name: self.path.as_ref().and_then(|p| p.file_name()).map_or("Untitled.pdf".into(), |s| s.to_string_lossy().into()),
             has_form: unsafe { self.p.FPDF_GetFormType(self.raw.doc) } != 0,
             signed: self.signed,
-            password: self.lock.as_ref().is_some_and(|l| !l.password().is_empty()),
+            password: self.lock.as_ref().is_some_and(|l| l.asks()),
             restricted: self.rights & lock::MODIFY == 0,
         }
     }
@@ -506,7 +545,8 @@ impl Doc {
         if self.rights & (need | lock::MODIFY) == 0 {
             bail!(RESTRICTED);
         }
-        let snap = Snap { bytes: self.bytes()?, rev: self.rev, label: label.into(), scrub: self.scrub, lock: self.lock.clone() };
+        let snap = Snap { bytes: self.bytes()?, rev: self.rev, label: label.into(), scrub: self.scrub, rewrite: self.rewrite, lock: self.lock.clone() };
+        self.rewrite |= !matches!(need, lock::FILL | lock::COMMENT);
         self.raw.clean = false;
         self.start = Some(snap.bytes.clone());
         let r = f(self);
@@ -526,6 +566,7 @@ impl Doc {
             Err(e) => {
                 self.reload(snap.bytes)?;
                 self.scrub = snap.scrub;
+                self.rewrite = snap.rewrite;
                 self.lock = snap.lock;
                 Err(e)
             }
@@ -631,15 +672,19 @@ impl Doc {
         let now = self.bytes()?;
         let (from, to) = if back { (&mut self.undo, &mut self.redo) } else { (&mut self.redo, &mut self.undo) };
         let Some(s) = from.pop() else { return Ok(false) };
-        to.push(Snap { bytes: now, rev: self.rev, label: s.label.clone(), scrub: self.scrub, lock: std::mem::replace(&mut self.lock, s.lock) });
+        to.push(Snap { bytes: now, rev: self.rev, label: s.label.clone(), scrub: self.scrub, rewrite: self.rewrite, lock: std::mem::replace(&mut self.lock, s.lock) });
         self.rev = s.rev;
         self.scrub = s.scrub;
+        self.rewrite = s.rewrite;
         self.reload(s.bytes)?;
         Ok(true)
     }
 
     pub fn to_bytes(&mut self) -> Result<Vec<u8>> {
         unsafe { self.p.FORM_ForceToKillFocus(self.raw.form) };
+        if let Some(b) = self.behind_signatures()? {
+            return Ok(b);
+        }
         let mut b = save_bytes(self.p, self.raw.doc)?;
         if self.rev != 0 && b.windows(4).any(|w| w == b"/UR3") {
             // Leaves out the usage rights, see there.
@@ -653,21 +698,28 @@ impl Doc {
             None => Ok(b),
         }
     }
-    /// Saves through a temporary file, so a crash never leaves half a PDF.
+    /// Saves the document, after checking that what is written opens again.
     pub fn save(&mut self, path: &Path) -> Result<()> {
         let bytes = self.to_bytes()?;
-        Raw::load(self.p, Rc::new(bytes.clone()), self.lock.as_ref().map(|l| l.password())).map_err(|e| anyhow!("The saved copy did not open again ({e}), so the file was not replaced."))?;
-        let dir = path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
-        let tmp = dir.join(format!(".{}.{}.tmp", path.file_name().unwrap_or_default().to_string_lossy(), std::process::id()));
-        std::fs::write(&tmp, &bytes).with_context(|| format!("Could not write to {}", dir.display()))?;
-        if let Ok(m) = std::fs::metadata(path) {
-            let _ = std::fs::set_permissions(&tmp, m.permissions());
-        }
-        std::fs::rename(&tmp, path).inspect_err(|_| { let _ = std::fs::remove_file(&tmp); })?;
+        let check = self.lock.as_ref().map_or(Ok(bytes.clone()), |l| l.readable(&bytes))?;
+        Raw::load(self.p, Rc::new(check), self.lock.as_ref().map(|l| l.password())).map_err(|e| anyhow!("The saved copy did not open again ({e}), so the file was not replaced."))?;
+        replace_file(path, &bytes)?;
         self.path = Some(path.to_owned());
         self.saved_rev = self.rev;
         Ok(())
     }
+}
+
+/// Writes through a temporary file, so a crash never leaves half a file.
+pub(crate) fn replace_file(path: &Path, bytes: &[u8]) -> Result<()> {
+    let dir = path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let tmp = dir.join(format!(".{}.{}.tmp", path.file_name().unwrap_or_default().to_string_lossy(), std::process::id()));
+    std::fs::write(&tmp, bytes).with_context(|| format!("Could not write to {}", dir.display()))?;
+    if let Ok(m) = std::fs::metadata(path) {
+        let _ = std::fs::set_permissions(&tmp, m.permissions());
+    }
+    std::fs::rename(&tmp, path).inspect_err(|_| { let _ = std::fs::remove_file(&tmp); })?;
+    Ok(())
 }
 
 /// Counts the pixels that differ clearly outside `areas`.

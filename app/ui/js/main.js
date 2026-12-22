@@ -38,6 +38,7 @@ function show(info) {
 function remember(path) {
   prefs.set('recent', [path, ...prefs.get('recent', []).filter((p) => p !== path)].slice(0, RECENT));
 }
+on('saved-as', remember);
 async function openPaths(paths) {
   let last;
   for (const path of paths) {
@@ -50,7 +51,7 @@ async function openPaths(paths) {
     }
   }
   if (last) await activate(last);
-  if (last?.info.has_form) toast('This PDF has a form. Click a field to fill it in.');
+  if (last?.info.has_form && !last.info.signed) toast('This PDF has a form. Click a field to fill it in.');
 }
 
 async function activate(doc) {

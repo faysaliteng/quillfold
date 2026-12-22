@@ -71,9 +71,10 @@ const TABS = [
   ['forms', 'Form', [['Use', 'hand select', '']], 'Forms'],
   ['protect', 'Protect', [
     ['Use', 'hand select', ''],
-    ['Remove', 'redact whiteout clean-up flatten', ''],
-    ['Lock', 'password', ''],
-    ['Sign', 'sign', ''],
+    ['Remove', 'redact find-private whiteout clean-up', 'redact-pages safety-check flatten'],
+    ['Lock', 'password permissions encrypt-people', ''],
+    ['Sign', 'sign sign-certificate certify', 'time-stamp digital-ids'],
+    ['Check', 'check-signatures', ''],
   ], 'Protect and sign'],
   ['check', 'Accessibility', [['Document', 'properties word-count', '']], 'Check'],
   ['help', 'Help', [['Help', 'tools shortcuts about', '']]],

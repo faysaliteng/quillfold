@@ -556,6 +556,25 @@ fn text_beside_a_large_area_stays() {
 }
 
 #[test]
+fn a_whole_page_goes_with_what_is_cropped_away() {
+    for turn in [0, 90] {
+        let content = text_at(150, 400, "Visible") + &text_at(20, 20, SECRET);
+        let b = one(&content, dictionary! { "CropBox" => ints(&[100, 100, 500, 700]), "Rotate" => turn });
+        let mut d = open(&b);
+        let (w, h) = d.info().pages[0];
+        let all = r(0., 0., w, h);
+        d.redact(0, &[all]).unwrap();
+        let out = d.to_bytes().unwrap();
+        for w in ["Visible", SECRET] {
+            assert_eq!(leaks(&out, w), Vec::<String>::new());
+        }
+        assert!(!poppler_text(&out).contains("ible"));
+        let pic = poppler(&out, 0);
+        assert_eq!(pic.at(5., 5.), [0; 3]);
+    }
+}
+
+#[test]
 fn odd_requests() {
     let b = one(&line("Paid to Zebulon"), dictionary! {});
     let mut d = open(&b);
