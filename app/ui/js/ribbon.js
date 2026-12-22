@@ -1,0 +1,180 @@
+// The ribbon: tabs with the tools in named groups. What does not fit in the window shrinks, then moves behind a button.
+import { all, runFeature } from './features.js';
+import { S, setTool, tools } from './tools.js';
+import { $, button, emit, h, icon, on, prefs, safely } from './ui.js';
+
+/**
+ * Tabs: [id, name, groups]. Groups: [name, large, small]. Each entry is the id of a command, a tool or a feature.
+ * Features that are not named here appear at the end of the tab that fits their group.
+ */
+const TABS = [
+  ['file', 'File', [
+    ['Document', 'open save save-as', 'print close'],
+    ['Make a PDF', 'combine pictures', ''],
+    ['Save in another form', 'export-png export-text', ''],
+    ['Protect', 'password', ''],
+  ]],
+  ['home', 'Home', [
+    ['Use', 'select hand', 'marquee snapshot loupe'],
+    ['Change', 'edit text picture', ''],
+    ['Mark', 'comment sign redact', ''],
+    ['Pages', 'pages', 'fit-width fit-page zoom-100'],
+    ['Look for', 'find', ''],
+  ]],
+  ['convert', 'Convert', [
+    ['Make a PDF', 'combine pictures', ''],
+    ['Save in another form', 'export-text export-png', ''],
+  ], 'Convert'],
+  ['edit', 'Edit', [
+    ['Use', 'select edit', ''],
+    ['Add', 'text picture', ''],
+    ['Look for', 'find', ''],
+  ]],
+  ['pages', 'Pages', [
+    ['Arrange', 'pages', ''],
+  ], 'Pages'],
+  ['comment', 'Comment', [
+    ['Mark', 'select comment', ''],
+  ], 'Comment and mark'],
+  ['view', 'View', [
+    ['Layout', 'one-page scrolled two-pages cover', ''],
+    ['Zoom', 'fit-width fit-page', 'zoom-100 zoom-in zoom-out'],
+    ['Look closer', 'hand marquee loupe', ''],
+    ['Reading', 'autoscroll present', ''],
+    ['Paper', 'shade', 'ruler gridlines sidebar'],
+    ['Window', 'theme', ''],
+  ]],
+  ['forms', 'Forms', [], 'Forms'],
+  ['protect', 'Protect', [
+    ['Remove', 'redact', ''],
+    ['Lock', 'password', ''],
+    ['Sign', 'sign', ''],
+  ], 'Protect and sign'],
+  ['check', 'Check', [], 'Check'],
+];
+
+/** Commands with a button: {name: {icon, label, title, off(), on(), menu}}. */
+const commands = {};
+export const addCommands = (more) => Object.assign(commands, more);
+
+/** What a button for this id looks like and does, or null if nothing has this id. */
+function find(id) {
+  const c = commands[id];
+  if (c) return { ...c, off: c.off?.() ?? !S.doc, on: c.on?.(), run: (el) => (c.menu ? c.menu(el) : emit('command', id)) };
+  const t = tools[id];
+  if (t) return { ...t, off: !S.doc, on: !!S.doc && S.tool === id, run: safely(() => setTool(id)) };
+  const f = all.find((x) => x.id === id);
+  return f && { icon: f.icon, label: f.title, title: f.text, off: !S.doc && !f.always, on: f.on?.(), run: safely(() => runFeature(id)) };
+}
+const place = (id) => {
+  const c = find(id);
+  if (!c) return null;
+  const b = button({ icon: c.icon, text: c.label, title: c.title, disabled: c.off, pressed: c.on, class: c.menu ? 'more' : null, onclick: (e) => c.run(e.currentTarget) });
+  b.dataset.id = id;
+  return b;
+};
+
+let shown = 'home';
+let folded = prefs.get('ribbon-folded', false);
+let filled = '';
+
+function groupsOf([, , groups, rest]) {
+  const list = groups.map(([name, large, small]) => [name, large.split(' ').filter(Boolean), small.split(' ').filter(Boolean)]);
+  if (rest) {
+    const placed = new Set(TABS.flatMap((t) => t[2].flatMap((g) => `${g[1]} ${g[2]}`.split(' '))));
+    const others = all.filter((f) => f.group === rest && !placed.has(f.id)).map((f) => f.id);
+    if (others.length) list.push([list.length ? 'More' : rest, others.slice(0, 6), others.slice(6)]);
+  }
+  return list;
+}
+
+function group([name, large, small]) {
+  const kids = [...large.map(place)];
+  const little = small.map(place).filter(Boolean);
+  for (let i = 0; i < little.length; i += 3) kids.push(h('div', { class: 'stack' }, little.slice(i, i + 3)));
+  const el = h('div', { class: 'ribbon-group', role: 'group', 'aria-label': name }, h('div', { class: 'ribbon-items' }, kids.filter(Boolean)), h('small', { 'aria-hidden': 'true' }, name));
+  el.large = kids.filter((k) => k?.tagName === 'BUTTON');
+  return el;
+}
+/** Turns the large buttons of a group into small ones, three in a column. */
+function shrink(g) {
+  if (g.large.length < 2) return;
+  const items = g.firstChild;
+  const rest = [...items.children].filter((k) => !g.large.includes(k)).flatMap((k) => [...k.children]);
+  const little = [...g.large, ...rest];
+  items.replaceChildren();
+  for (let i = 0; i < little.length; i += 3) items.append(h('div', { class: 'stack' }, little.slice(i, i + 3)));
+}
+function fit() {
+  const box = $('ribbon');
+  if (!box.clientWidth) return;
+  const over = () => box.scrollWidth > box.clientWidth + 1;
+  const groups = [...box.children];
+  for (const g of groups.toReversed()) { if (!over()) return; shrink(g); }
+  if (!over()) return;
+  const pop = h('div', { class: 'menu ribbon-rest', popover: 'auto', id: 'ribbon-rest' });
+  const more = h('button', { type: 'button', class: 'ribbon-more', title: 'More tools', popoverTargetElement: pop }, icon('down'), h('span', {}, 'More'));
+  box.append(more, pop);
+  pop.addEventListener('toggle', (e) => {
+    if (e.newState !== 'open') return;
+    const r = more.getBoundingClientRect();
+    pop.style.top = `${r.bottom + 4}px`;
+    pop.style.left = `${Math.max(6, r.right - pop.offsetWidth)}px`;
+  });
+  // A choice in it closes it.
+  pop.addEventListener('click', (e) => { if (e.target.closest('button')) pop.hidePopover(); });
+  for (const g of groups.toReversed()) { if (!over() || g === groups[0]) return; pop.prepend(g); }
+}
+
+function fill() {
+  const box = $('ribbon');
+  box.hidden = folded;
+  if (folded) return;
+  const tab = TABS.find((t) => t[0] === shown);
+  const groups = groupsOf(tab);
+  // Nothing is rebuilt while it would look the same, so that focus and open menus survive.
+  const state = JSON.stringify([shown, box.clientWidth, groups.map((g) => g.slice(1).flat().map((id) => { const c = find(id); return c && [id, c.icon, c.label, c.title, c.off, c.on]; }))]);
+  if (state === filled) return;
+  filled = state;
+  const focus = box.contains(document.activeElement) && document.activeElement.dataset.id;
+  box.setAttribute('aria-label', tab[1]);
+  box.replaceChildren(...groups.map(group).filter((g) => g.firstChild.childElementCount));
+  fit();
+  if (focus) box.querySelector(`[data-id="${CSS.escape(focus)}"]`)?.focus();
+}
+function show(id) {
+  if (folded) { folded = false; prefs.set('ribbon-folded', false); }
+  shown = id;
+  tabs();
+  fill();
+}
+function fold() {
+  folded = !folded;
+  prefs.set('ribbon-folded', folded);
+  tabs();
+  filled = '';
+  fill();
+}
+function tabs() {
+  const list = TABS.filter((t) => groupsOf(t).some((g) => g.slice(1).flat().some(find)));
+  $('ribbon-tabs').replaceChildren(...list.map(([id, name]) => h('button', {
+    type: 'button', role: 'tab', id: `tab-${id}`, 'aria-selected': String(id === shown && !folded), 'aria-controls': 'ribbon', tabIndex: id === shown ? 0 : -1,
+    onclick: () => (id === shown && !folded ? null : show(id)), ondblclick: fold,
+    onkeydown: (e) => {
+      const by = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+      if (!by) return;
+      e.preventDefault();
+      const to = list.at((list.findIndex((t) => t[0] === id) + by) % list.length)[0];
+      show(to);
+      $(`tab-${to}`).focus();
+    },
+  }, name)), button({ icon: folded ? 'down' : 'up', class: 'fold', label: folded ? 'Show the tools' : 'Hide the tools', onclick: fold }));
+}
+
+/** Draws the ribbon again if something in it changed. */
+export function refreshRibbon() {
+  if (!$('ribbon-tabs').childElementCount) tabs();
+  fill();
+}
+new ResizeObserver(refreshRibbon).observe($('ribbon-tabs'));
+on('view', refreshRibbon);

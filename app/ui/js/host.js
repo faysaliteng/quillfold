@@ -39,6 +39,12 @@ export function setTitle(text) {
   tauri?.window.getCurrentWindow().setTitle(text);
 }
 
+export async function fullScreen(yes) {
+  if (tauri) return tauri.window.getCurrentWindow().setFullscreen(yes);
+  if (yes) return document.documentElement.requestFullscreen().catch(() => {});
+  if (document.fullscreenElement) await document.exitFullscreen();
+}
+
 export const quit = () => tauri?.core.invoke('quit');
 
 /** Passes on menu choices, dropped files and files opened from the desktop. */
