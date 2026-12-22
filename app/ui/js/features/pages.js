@@ -323,6 +323,8 @@ function choice(options, value, label, change) {
 }
 tools.crop = {
   label: 'Crop', icon: 'crop', title: 'Cut the edges off pages', cursor: 'crosshair',
+  // Pages chosen for another document or an earlier crop must not be cut by surprise.
+  enter: () => { cropFor = { which: pagesToUse().length > 1 ? 'chosen' : 'now', parity: '', some: '' }; },
   leave: () => { frame = null; },
   panel() {
     const f = framed();

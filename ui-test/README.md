@@ -1,0 +1,26 @@
+# Clicking through the window
+
+These checks use Quillfold like a person does: they press the buttons, fill in the windows, drag with the mouse and type
+on the keyboard, in a real browser. Every option of every tool has a case of its own. What comes out is judged by other
+programs (poppler, pypdf and Pillow), never by our own engine, and after each case undo and redo are checked as well.
+
+You need Node 22 or newer, Google Chrome, poppler (`pdftoppm`, `pdftotext`, `pdfinfo`), and Python 3 with `pypdf` and
+`pillow`.
+
+```sh
+(cd app && cargo build --release --features devserver --bin devserver)
+node ui-test/run.mjs marks order files batch core view     # everything
+node ui-test/run.mjs --only='^redact' core                 # only cases whose name fits
+```
+
+| File | What it covers |
+| --- | --- |
+| `marks.py` | Watermark, header and footer, Bates numbers, background, removing marks |
+| `order.py` | Crop, resize, turn, duplicate, reverse, swap, replace, interleave, insert, delete, extract, split |
+| `files.py` | Pages and pictures as picture files, making a file smaller, hidden data, flattening, properties, word count |
+| `batch.py` | The same steps for many files |
+| `core.py` | Opening, saving, passwords, combining, finding, redacting, forms, comments, signatures |
+| `view.py` | Zoom, layouts, colours, magnifier, snapshot, full screen, the page grid, the keyboard, search and help |
+
+A case is a list of steps for `drive.js` and a check for the saved file. `run.mjs` starts the test servers and a Chrome
+without a window and with an empty profile, and passes mouse and keyboard on to it. Results are written to `out/`.

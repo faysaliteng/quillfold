@@ -74,6 +74,7 @@ on('scrolled', () => { if (S.view) S.view.at = [S.view.el.scrollLeft, S.view.el.
 async function save(as) {
   if (!S.doc || !(await settle())) return false;
   const { doc } = S;
+  await doc.last;
   const path = as || !doc.info.path ? await pickSave('pdf', doc.info.path ?? doc.info.name) : null;
   if (!path && (as || !doc.info.path)) return false;
   await doc.save(path);
@@ -85,6 +86,7 @@ async function save(as) {
 async function close(doc) {
   if (!doc) return true;
   if (doc === S.doc && !(await settle())) return false;
+  await doc.last; // A change that is still being made counts too.
   if (doc.info.dirty) {
     await activate(doc);
     const r = await dialog({
@@ -192,7 +194,9 @@ const editable = () => document.activeElement?.closest('input:not([type=color]),
 /** Undo inside a text field belongs to the field, everywhere else to the document. */
 const history = (cmd) => async () => {
   if (editable()) return void document.execCommand(cmd);
-  if (S.doc?.info[cmd] && (await settle())) await S.doc.run(cmd);
+  if (!S.doc || !(await settle())) return;
+  await S.doc.last;
+  if (S.doc?.info[cmd]) await S.doc.run(cmd);
 };
 const zoom = (to) => () => S.view.zoomTo(to(S.view.scale));
 const turnTab = (by) => () => activate(docs[(docs.indexOf(S.doc) + by + docs.length) % docs.length]);
