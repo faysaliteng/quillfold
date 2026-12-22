@@ -50,7 +50,7 @@ socket.onmessage = ({ data }) => {
   if (m.id) { waiting.get(m.id)(m); waiting.delete(m.id); }
   if (m.method === 'Tracing.dataCollected') traced.push(...m.params.value);
   if (m.method === 'Tracing.tracingComplete') ended();
-  if (m.method === 'Runtime.bindingCalled') act(m.sessionId, JSON.parse(m.params.payload)).catch((e) => problems.push(e.message));
+  if (m.method === 'Runtime.bindingCalled') act(m.sessionId, JSON.parse(m.params.payload)).catch((e) => { problems.push(e.message); });
   if (m.method === 'Runtime.exceptionThrown') problems.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text);
   if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') problems.push(m.params.args.map((a) => a.description ?? a.value).join(' '));
 };
@@ -67,19 +67,19 @@ async function trace(session, on) {
   if (on) {
     traced = [];
     await send('Tracing.start', { transferMode: 'ReportEvents', traceConfig: { includedCategories: ['devtools.timeline', 'disabled-by-default-devtools.timeline', 'blink.user_timing'] } });
+    // The mark tells which of all threads is the one of this page.
+    await send('Runtime.evaluate', { expression: "performance.mark('q-here')" }, session);
     return null;
   }
   const end = new Promise((r) => { ended = r; });
   await send('Tracing.end');
   await end;
-  const { targetInfo } = await send('Target.getTargetInfo', {}, session);
-  return frames(traced, new URL(targetInfo.url).origin);
+  return frames(traced);
 }
-/** Work of the main thread up to each picture, in ms, with what took most of it, and the marks that the page has set. */
-function frames(all, origin) {
-  const home = all.filter((e) => e.name === 'TracingStartedInBrowser').flatMap((e) => e.args.data.frames ?? []).find((f) => f.url?.startsWith(origin))?.processId;
-  const main = all.find((e) => e.name === 'thread_name' && e.pid === home && e.args.name === 'CrRendererMain')?.tid;
-  const mine = all.filter((e) => e.pid === home && e.tid === main && e.ts).sort((a, b) => a.ts - b.ts);
+/** Work of the main thread up to each picture, in ms, with what took most of it. */
+function frames(all) {
+  const here = all.find((e) => e.name === 'q-here');
+  const mine = all.filter((e) => e.pid === here.pid && e.tid === here.tid && e.ts).sort((a, b) => a.ts - b.ts);
   const drawn = mine.filter((e) => e.name === 'Commit').map((e) => e.ts);
   const out = [];
   let now = { ms: 0, at: 0, parts: {} };
@@ -96,7 +96,7 @@ function frames(all, origin) {
     now = { ms: 0, at: 0, parts: {} };
   }
   const slim = (f) => ({ ms: +f.ms.toFixed(2), at: +f.at.toFixed(1), parts: Object.fromEntries(Object.entries(f.parts).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([n, v]) => [n, +v.toFixed(1)])) });
-  return { frames: out.map(slim), marks: mine.filter((e) => /blink.user_timing/.test(e.cat) && e.name.startsWith('q-')).map((e) => [e.name, +(e.ts / 1000).toFixed(1)]) };
+  return { frames: out.map(slim) };
 }
 
 // Mouse and keyboard as the browser gets them from a person: selecting, dragging, shortcuts all behave as usual.

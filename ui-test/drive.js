@@ -316,7 +316,10 @@ const STEPS = {
   speedtype: async (o, text) => {
     await robot([...'warm up '].flatMap((c) => [['text', c], ['wait', 40]]));
     await robot([['trace', true]]);
+    // Letters inside a word are the browser's work, new lines and what is taken away again are ours.
+    const tap = (key) => [['down', key], ['up', key], ['wait', 45]];
     await robot([...text].flatMap((c) => [['text', c], ['wait', 45]]));
+    await robot([...tap('Enter'), ...Array.from({ length: 12 }, () => tap('Backspace')).flat()]);
     (o.speed ??= []).push(await robot([['trace', false]])); await rest();
   },
   /** Drags from one place on the screen by some pixels in many small moves. Only the way there is measured, not what the engine does at the end. */

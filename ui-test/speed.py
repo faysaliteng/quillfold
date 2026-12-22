@@ -41,7 +41,7 @@ def soon(most):
         for all_ in o["opened"]: print(f"    {o['name']}: the caret came after {', '.join(f'{v:.0f}' for v in all_)} ms"); must(sorted(all_)[len(all_) // 2] <= most, all_)
     return f
 GIVE_UP = [["key", "Escape"]]
-FILES_ = {"report.pdf": [200, 112], "quartz.pdf": [150, 45], "form.pdf": [200, 104], "garden.pdf": [200, 200], "long.pdf": [200, 300], "dense.pdf": [140, 300]}
+FILES_ = {"report.pdf": [200, 112], "quartz.pdf": [150, 45], "form.pdf": [200, 104], "garden.pdf": [200, 336], "long.pdf": [200, 300], "dense.pdf": [140, 300]}
 if (HERE.parent.parent.parent / "latex.pdf").exists():
     if FRESH: shutil.copy(HERE.parent.parent.parent / "latex.pdf", OUT / "latex.pdf")
     FILES_["latex.pdf"] = [300, 80]
