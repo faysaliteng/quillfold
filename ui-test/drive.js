@@ -51,6 +51,17 @@ function press(id) {
     b.click();
     return;
   }
+  // Some tools share a button with a menu.
+  for (const t of document.querySelectorAll('#ribbon-tabs [role=tab]')) {
+    t.click();
+    const b = [...document.querySelectorAll('#ribbon [data-holds]')].find((x) => x.dataset.holds.split(' ').includes(id));
+    if (!b) continue;
+    b.click();
+    const c = document.querySelector(`.menu:popover-open [data-id="${id}"]`);
+    if (!c || c.disabled) throw new Error(`${id} is switched off`);
+    c.click();
+    return;
+  }
   throw new Error(`${id} has no button`);
 }
 const main = (d) => d.querySelector('footer .primary, footer .danger');
@@ -284,6 +295,11 @@ const STEPS = {
   /** Presses twice at a place. */
   /** Chooses from the menu that is open. */
   menuitem: async (o, text) => { const m = await until('the menu', () => document.querySelector('.menu:popover-open')); const b = [...m.querySelectorAll('button')].find((x) => x.innerText.replace('✓', '').trim().startsWith(text)); if (!b) throw new Error(`the menu has no ${text}`); await tap(middle(b)); await rest(); },
+  /** The tools in the menus of the Edit tab, each with a picture. */
+  held: async (o) => {
+    [...document.querySelectorAll('#ribbon-tabs [role=tab]')].find((t) => t.textContent === 'Edit').click(); await rest(); o.held = {};
+    for (const b of document.querySelectorAll('#ribbon [data-holds]')) { b.click(); const m = document.querySelector('.menu:popover-open:not(.ribbon-rest)'); o.held[b.dataset.id] = [...m.querySelectorAll('button')].filter((x) => x.querySelector('svg')).map((x) => x.dataset.id); m.hidePopover(); await rest(); }
+  },
   /** What cannot be pressed in the panel. */
   off: async (o) => { await rest(); (o.off ??= []).push([...document.querySelectorAll('#props button:disabled')].map((b) => b.textContent.trim() || b.ariaLabel)); },
   /** Plays the other app: saves a file over the picture that was opened last, and tells what was opened. */

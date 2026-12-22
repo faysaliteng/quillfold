@@ -10,7 +10,7 @@ which ends by itself after ten quiet minutes. All its certificates and passwords
 
 ```sh
 (cd app && cargo build --profile checks --features devserver --bin devserver)
-node ui-test/run.mjs marks order files batch core view secure annotate     # everything
+node ui-test/run.mjs marks order files batch core view secure annotate edit objects     # everything
 node ui-test/run.mjs --only='^redact' core                 # only cases whose name fits
 ```
 

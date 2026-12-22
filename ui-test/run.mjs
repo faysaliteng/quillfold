@@ -1,7 +1,7 @@
 // Runs sets of cases in a Chrome without a window, and judges the files that come out.
 // Usage: node ui-test/run.mjs [--parts=3] [--only=words] [--port=4840] [set…]      Build the test server first, see README.md.
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,7 +14,9 @@ const only = option('only', '');
 const sets = process.argv.slice(2).filter((a) => !a.startsWith('--'));
 const chrome = process.env.CHROME ?? ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/usr/bin/google-chrome', 'C:/Program Files/Google/Chrome/Application/chrome.exe'].find(existsSync);
 const python = process.platform === 'win32' ? 'python' : 'python3';
-const server = join(process.env.CARGO_TARGET_DIR ?? join(root, 'target'), `checks/devserver${process.platform === 'win32' ? '.exe' : ''}`);
+// The newest of the two builds: `release` as it ships, or `checks`, which is built faster.
+const built = (p) => { try { return statSync(p).mtimeMs; } catch { return 0; } };
+const [server] = ['release', 'checks'].map((p) => join(process.env.CARGO_TARGET_DIR ?? join(root, 'target'), `${p}/devserver${process.platform === 'win32' ? '.exe' : ''}`)).sort((a, b) => built(b) - built(a));
 const FIRST = +option('port', 4840);
 
 const started = [];

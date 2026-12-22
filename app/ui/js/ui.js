@@ -187,7 +187,12 @@ const PATHS = {
   cutbox: 'M3 3h14v5.500H3z|M3 12h14v5H3zM2 10.200h2M7 10.200h2M11.500 10.200h2M16 10.200h2',
   joinbox: 'M3 3h14v14H3z|M6 7h8M6 10h8M6 13h5',
   linkbox: 'M3 3h14v14H3z|M6 6h8M6 8.500h5M6 12h8M6 14.500h5',
- arrowstart: 'M4 16L16 4M4 9v7h7',
+  arrowstart: 'M4 16L16 4M4 9v7h7',
+  shapes: 'M3 3h7.500v7.500H3z|M13 9a4 4 0 1 1 0 8 4 4 0 1 1 0-8z',
+  shading: 'M3 3h14v14H3z|M6.500 3v14M9.500 3v14M12 3v14M14 3v14M15.500 3v14',
+  everything: 'M3 3h6v6H3zM11 11h6v6h-6z|M11 6h6M14 3v6M3 14h6M6 11v6',
+  insertmenu: 'M4 2.500h8l4 4v11H4z|M10 8v6M7 11h6',
+  weblinks: 'M10 3a7 7 0 1 1 0 14 7 7 0 1 1 0-14z|M3 10h14M10 3c-4 4.500-4 9.500 0 14M10 3c4 4.500 4 9.500 0 14',
   edittext: 'M3 5V3.500h9V5M7.500 3.500v13M5.500 16.500h4|M15 6v10M13.500 5.500c1 0 1.500.5 1.500 1 0-.5.5-1 1.500-1M13.500 16.500c1 0 1.500-.5 1.500-1 0 .5.5 1 1.500 1',
   editobjects: 'M3 3h7v7H3z|M9 9l8 3.200-3.300 1.500L12.200 17z',
   editjoin: 'M3 3h9v5H3zM8 12h9v5H8z|M5 8v6.500h3M15 12V5.500h-3',
@@ -362,7 +367,7 @@ export async function progress(title, work) {
 /** A menu under a button. Items: {text, run, disabled} or null for a line. */
 export function popupMenu(anchor, items) {
   const m = h('div', { class: 'menu', role: 'menu', popover: 'auto' }, items.map((i) => i
-    ? h('button', { type: 'button', role: 'menuitem', disabled: i.disabled, onclick: () => { m.hidePopover(); i.run(); } }, i.text)
+    ? h('button', { type: 'button', role: i.on == null ? 'menuitem' : 'menuitemradio', 'aria-checked': i.on == null ? null : String(i.on), dataset: i.id ? { id: i.id } : {}, disabled: i.disabled, onclick: () => { m.hidePopover(); i.run(); } }, i.icon && icon(i.icon), i.icon ? h('span', {}, i.text) : i.text)
     : h('hr')));
   document.body.append(m);
   m.addEventListener('toggle', (e) => {
