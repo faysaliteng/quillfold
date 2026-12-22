@@ -96,10 +96,10 @@ def visible(s, o, f, page=0, *words):
     i, (x0, y0, x1, y1), a = s[-1]["at"][0]; assert i == page and x1 - x0 > 15 and y1 - y0 > 15, s[-1]["at"]
     p = reader(f).pages[i]; b = p.mediabox; assert x0 >= float(b.left) and y0 >= float(b.bottom) and x1 <= float(b.right) and y1 <= float(b.top), "off the page"
     t = " ".join(texts(f)[i].split())
-    for w in words: assert w in t, (w, t)
+    for w in (w(f) if callable(w) else w for w in words): assert w in t, (w, t)
     if not p.rotation and i == 0: return ink(f, i, (x0, 792 - y1, x1, 792 - y0))
 def hidden(s, o, f): assert s[-1]["at"][0][1] == [0, 0, 0, 0], s[-1]["at"]; same(str(D / "three.pdf"), f, "the look")
-TODAY = dt.date.today().isoformat()
+TODAY = lambda f: day(f).isoformat()
 case_sign("sign on the page", {"where": "page"}, lambda s, o, f: (visible(s, o, f, 0, "Omar Sample", TODAY), field(s[0], kind="/ETSI.CAdES.detached", Name="Omar Sample", Reason=None, Location=None, ContactInfo=None, level=None), must("smime-aa-signingCertificateV2" in s[0]["tree"] and "sha256" in s[0]["tree"], s[0]["tree"][-300:])))
 case_sign("sign with reason, place and contact", {"where": "page", "reason": "I agree", "place": "Dhaka", "contact": "desk 5"}, lambda s, o, f: (visible(s, o, f, 0, "Reason: I agree", "Place: Dhaka"), field(s[0], Reason="I agree", Location="Dhaka", ContactInfo="desk 5"), must("desk 5" not in texts(f)[0])))
 case_sign("sign in other scripts", {"where": "page", "reason": "আমি রাজি", "place": "Łódź"}, lambda s, o, f: (visible(s, o, f, 0), field(s[0], Reason="আমি রাজি", Location="Łódź")), who="Śample", ids=[card("letters")])
@@ -304,7 +304,7 @@ def new_look(fields, *more): return [["click", "Make a new one…"], ["dialog", 
 def use_look(name, title, make_it, check, **v):
     f = made("look-" + name.replace(" ", "-"), "s.pdf")
     secure(f"look {name}", LOOKS + make_it + [["rest"], ["click", "Done"], ["press", "sign-certificate"], ["pick", "Omar"], ["chooselook", title], ["set", {"where": "page", "reason": "I agree", "place": "Dhaka", **v}], ["ok"], ["rest"], ["hitit", ".selection-bar >> Sign here"], ["type", f], ["passw", SECRET], ["rest"], ["see"], ["stored"]], signed(f, 1, lambda s, o, p: check(s, o, f)), prefs={"signature-looks": []}, toast="Signed and saved as")
-has = lambda f, *w: [x in " ".join(texts(f)[0].split()) for x in w]
+has = lambda f, *w: [(x(f) if callable(x) else x) in " ".join(texts(f)[0].split()) for x in w]
 use_look("with words only", "Plain", new_look({"title": "Plain", "date": False, "place": False}, ["ok"]), lambda s, o, f: (visible(s, o, f), must(has(f, "Omar Sample", "I agree", "Dhaka", TODAY) == [True, True, False, False], texts(f)[0]), field(s[0], Location="Dhaka")))
 use_look("with a picture and a logo", "Firm", new_look({"title": "Firm", "kind": "picture", "logo": "file", "reason": False}, ["ok"], ["type", str(D / "red.png")], ["type", str(D / "green.jpg")]), lambda s, o, f: (red(m := visible(s, o, f, 0, "Omar Sample", "Place: Dhaka"), (200, 30, 30), True), red(m, (203, 225, 208), True), must(has(f, "I agree") == [False])))
 use_look("typed", "Pen", new_look({"title": "Pen", "kind": "typed"}, ["set", {"typed": "O. Sample", **{k: False for k in WORDS}}], ["ok"]), lambda s, o, f: (red(visible(s, o, f), (20, 30, 90), True), must(has(f, "Omar", TODAY) == [False, False])))
