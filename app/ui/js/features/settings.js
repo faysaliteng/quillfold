@@ -90,6 +90,7 @@ const PAGES = [
       act('Files that were open', 'The list on the start page, what is opened again, where each document was left, and its guides.', 'Forget', () => { for (const k of ['recent', 'session', 'places', 'guide-lines', 'find-files']) prefs.set(k, undefined); }),
       act('Your drawn signature', 'It is kept to be placed again.', 'Forget', () => prefs.set('signature', null)),
       act('Digital IDs and trusted certificates', 'Only where the files are. Passwords are never kept.', 'Show…', () => 'digital-ids'),
+      act('Trusted files and folders', 'Their links open without a question.', 'Show…', () => 'trusted-places'),
     ]],
     ['Signing', [words('stamp-server', '', 'Address of the time stamp server', 'It is only asked when you want a time stamp, and gets a check number of the document, not the document.', { placeholder: 'https://', check: (v) => (!v || /^https?:\/\/\S+$/.test(v) ? null : 'The address has to start with https://') })]],
     ['Everything', [act('All settings and lists', 'The app is then as it was on the first day. Your documents stay as they are.', 'Forget everything…', forgetAll)]],

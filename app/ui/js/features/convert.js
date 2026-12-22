@@ -237,7 +237,7 @@ function sizeOf(v) {
 const TEXT_SIZE = { id: 'points', label: 'Text size (points)', type: 'number', min: 6, max: 36, step: 'any' };
 
 /** Makes one PDF of files of any kind. Asks for their order and the look of the pages. */
-export async function filesToPdf(files) {
+export async function filesToPdf(files, name = `${bare(files[0])}.pdf`, more = '') {
   const ending = (f) => f.split('.').pop().toLowerCase();
   const drawn = () => files.some((f) => WRITTEN.includes(ending(f)));
   const shaped = () => drawn() || files.some((f) => /^(png|jpe?g|jfif|gif|bmp|webp|tiff?|hei[cf])$/.test(ending(f)));
@@ -273,10 +273,10 @@ export async function filesToPdf(files) {
       }
     }
     step(files.length, files.length, 'Putting it together…');
-    return call('file_done', { name: `${bare(files[0])}.pdf` });
+    return call('file_done', { name });
   });
   emit('new-doc', info);
-  toast(simple ? 'LibreOffice is not installed, so only the text and simple tables were taken over, without pictures and exact places.' : `The new PDF has ${plural(info.pages.length, 'page')}. It is not saved yet.`);
+  toast(simple ? 'LibreOffice is not installed, so only the text and simple tables were taken over, without pictures and exact places.' : `The new PDF has ${plural(info.pages.length, 'page')}. It is not saved yet.${more && ` ${more}`}`);
 }
 
 async function blank() {

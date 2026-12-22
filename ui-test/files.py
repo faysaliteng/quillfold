@@ -64,6 +64,20 @@ for q in [30, 100]: case(f"pic jpeg {q}", K({"type": "jpeg", "quality": q}, f"jp
 case("pic jpeg gets smaller", K({"type": "jpeg", "quality": 60}, "jpg60"), lambda o, p: must(sum(q.stat().st_size for q in folder("jpg30").iterdir()) < sum(q.stat().st_size for q in folder("jpg60").iterdir()) < sum(q.stat().st_size for q in folder("jpg100").iterdir())))
 case("pic same folder twice", K({"which": "now"}, "twice") + K({"which": "now"}, "twice"), lambda o, p: must(sorted(q.name for q in folder("twice").iterdir()) == ["sample page 1 (2).png", "sample page 1.png"], [q.name for q in folder("twice").iterdir()]))
 case("pic folder missing", [["press", "page-pictures"], ["dialog", "Save pages"], ["ok"], ["type", str(MADE / "nowhere")], ["sleep", 150]], None, toast="is not there")
+def tiffed(name, want, dpi):
+    def f(o, p):
+        d = folder(name); got = sorted(d.iterdir()); assert [q.name for q in got] == want, [q.name for q in got]; pages = []
+        for q in got:
+            im = Image.open(q)
+            for k in range(getattr(im, "n_frames", 1)): im.seek(k); assert near(float(im.info["dpi"][0]), dpi, 1), im.info["dpi"]; pages.append(im.convert("RGB"))
+        ref = shots(S0, dpi)
+        for a, b in zip(pages, ref): assert near(a.size[0], b.size[0], 1) and near(a.size[1], b.size[1], 1) and ImageChops.difference(a.convert("L").resize((153, 198)), b.convert("L").resize((153, 198))).getextrema()[1] < 60, (a.size, b.size)
+        assert not o["changed"]; return len(pages)
+    return f
+def count(f, n): return lambda o, p: must(f(o, p) == n, "pages")
+case("pic tiff all in one", K({"type": "tiff", "dpi": 100, "one": True}, "tiff1"), count(tiffed("tiff1", ["sample.tif"], 100), 8), toast="Saved as sample.tif")
+case("pic tiff each its own", K({"type": "tiff", "dpi": 100, "one": False, "which": "some", "some": "1-3"}, "tiff2"), count(tiffed("tiff2", [f"sample page {i}.tif" for i in (1, 2, 3)], 100), 3), toast="3 files")
+case("pic bmp", K({"type": "bmp", "dpi": 96, "which": "now"}, "bmp"), count(tiffed("bmp", ["sample page 1.bmp"], 96), 1), toast="1 file")
 # ---- All pictures
 def Q(least, name): return [["press", "all-pictures"], ["dialog", "Save all pictures"], ["set", {"least": least}], ["ok"], ["type", str(folder(name))], ["sleep", 80], ["done"]]
 for least, n in {"32": 2, "100": 2, "1": 3}.items():
@@ -79,6 +93,14 @@ def small(dots, share):
         for x, y in zip(shots(P0), shots(p)):
             d = ImageChops.difference(x.convert("L"), y.convert("L")).getextrema()[1]; assert d < 40, f"looks different ({d})"
     return f
+def own(o, p):
+    got = sorted({im.image.size for pg in reader(p).pages for im in pg.images if im.image.width > 100}); assert got and all(near(w, 432 / 72 * 120, 15) for w, h in got), got
+case("smaller with own numbers", Z("own")[:3] + [["set", {"colorDpi": 120, "colorQuality": 60, "grayOn": False}]] + Z("own")[3:], own, file="photo.pdf")
+case("smaller with nothing to make smaller", [["press", "smaller"], ["dialog", "Make the file smaller"], ["set", {"level": "own"}], ["set", {"colorDpi": ""}], ["ok"]], refused="dots per inch", file="photo.pdf")
+def takes(o, p):
+    t = " ".join(o["read"][0].split()); n = os.path.getsize(P0); assert "What takes the space" in t and "Pictures (" in t and "1800 × 1200 dots, page 1" in t and not o["changed"], t
+    assert f"{n / 1e6:.2f} MB" in t or f"{n / 1e6:.1f} MB" in t, (t, n)
+case("what takes the space", [["press", "space"], ["dialog", "What takes the space"], ["read"], ["shut"]], takes, file="photo.pdf")
 case("smaller lossless", Z("lossless"), lambda o, p: must(os.path.getsize(p) < os.path.getsize(A0) and not any(ImageChops.difference(a, b).getbbox() for a, b in zip(shots(A0), shots(p)))), file="all.pdf")
 for level, dots, share in [("print", 220, .6), ("screen", 150, .4), ("email", 100, .25)]: case(f"smaller {level}", Z(level), small(dots, share), file="photo.pdf")
 case("smaller undone", Z("email", "Undo"), lambda o, p: same(P0, p, "undone") if o["changed"] else None, file="photo.pdf")

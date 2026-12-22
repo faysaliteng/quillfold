@@ -1,0 +1,3 @@
+body { margin: 0; font: 16px/1.5 Arial, sans-serif; }
+.box { width: 200px; height: 100px; background: #ff0000; }
+.long { height: 1500px; }
