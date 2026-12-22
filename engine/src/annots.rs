@@ -196,9 +196,14 @@ impl Doc {
     /// Adds a comment as part of a larger change. It becomes the last one of the page.
     pub(crate) fn put_annot(&mut self, page: usize, new: &NewAnnot) -> Result<()> {
         let d = self;
-        d.raw.clean = false;
         let mut own = None;
         let geo = d.geo(page)?;
+        // Lines go along the text, also where it is turned.
+        let ways = match new {
+            NewAnnot::Highlight { rects, .. } | NewAnnot::Underline { rects, .. } | NewAnnot::Strikeout { rects, .. } | NewAnnot::Squiggly { rects, .. } => rects.iter().map(|r| d.way(page, *r)).collect::<Result<Vec<_>>>()?,
+            _ => vec![],
+        };
+        d.raw.clean = false;
         let h = d.raw.page(page)?;
         let p = d.p;
         let (kind, color) = match new {
@@ -243,8 +248,8 @@ impl Doc {
                     }
                     let all = rects.iter().copied().reduce(Rect::union).unwrap();
                     set_rect(geo.page_rect(all));
-                    for q in rects {
-                        let c = [geo.page(q.x, q.y), geo.page(q.x + q.w, q.y), geo.page(q.x, q.y + q.h), geo.page(q.x + q.w, q.y + q.h)];
+                    for (q, way) in rects.iter().zip(&ways) {
+                        let c = [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)].map(|(u, v)| way.at(q, u, v)).map(|p| geo.page(p.0, p.1));
                         let quad = FS_QUADPOINTSF { x1: c[0].0, y1: c[0].1, x2: c[1].0, y2: c[1].1, x3: c[2].0, y3: c[2].1, x4: c[3].0, y4: c[3].1 };
                         p.FPDFAnnot_AppendAttachmentPoints(a.1, &quad);
                         // PDFium draws highlights well, but gets lines wrong on turned pages.
@@ -252,13 +257,13 @@ impl Doc {
                             NewAnnot::Underline { .. } => 0.93,
                             NewAnnot::Strikeout { .. } => 0.55,
                             NewAnnot::Squiggly { .. } => {
-                                ap += &wave(&geo, q, &rgb);
+                                ap += &wave(&geo, q, *way, &rgb);
                                 continue;
                             }
                             _ => continue,
                         };
-                        let w = (q.h * 0.06).clamp(0.5, 3.0);
-                        ap += &format!("{rgb} RG {w:.2} w {} S ", line(&geo, (q.x, q.y + q.h * at), (q.x + q.w, q.y + q.h * at)));
+                        let w = (way.size(q).1 * 0.06).clamp(0.5, 3.0);
+                        ap += &format!("{rgb} RG {w:.2} w {} S ", line(&geo, way.at(q, 0.0, at), way.at(q, 1.0, at)));
                     }
                 }
                 NewAnnot::Note { x, y, text, .. } => {
@@ -436,13 +441,15 @@ fn line(geo: &Geo, a: (f32, f32), b: (f32, f32)) -> String {
     format!("{:.2} {:.2} m {:.2} {:.2} l", a.0, a.1, b.0, b.1)
 }
 
-/// A zigzag along the bottom of an area.
-fn wave(geo: &Geo, q: &Rect, rgb: &str) -> String {
-    let up = (q.h * 0.07).clamp(0.6, 3.0);
-    let n = ((q.w / (1.6 * up)).round() as usize).clamp(2, 4000);
+/// A zigzag along the foot of the text in an area.
+fn wave(geo: &Geo, q: &Rect, way: crate::drawn::Way, rgb: &str) -> String {
+    let (long, tall) = way.size(q);
+    let up = (tall * 0.07).clamp(0.6, 3.0);
+    let n = ((long / (1.6 * up)).round() as usize).clamp(2, 4000);
     let mut s = format!("{rgb} RG {:.2} w 1 j ", up * 0.6);
     for i in 0..=n {
-        let (x, y) = geo.page(q.x + q.w * i as f32 / n as f32, q.y + q.h - up * if i % 2 == 0 { 0.6 } else { 1.8 });
+        let p = way.at(q, i as f32 / n as f32, 1.0 - up / tall.max(0.1) * if i % 2 == 0 { 0.6 } else { 1.8 });
+        let (x, y) = geo.page(p.0, p.1);
         s += &format!("{x:.2} {y:.2} {} ", if i == 0 { "m" } else { "l" });
     }
     s + "S "

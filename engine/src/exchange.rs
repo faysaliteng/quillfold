@@ -226,7 +226,7 @@ impl Doc {
                 return self.lend_look(id);
             }
             "Caret" => {
-                self.caret(0, (rect.x + rect.w / 2.0, rect.y + rect.h * 0.6), rect.h.max(6.0) / 0.55, "", ink, false)?;
+                self.caret(0, (rect.x + rect.w / 2.0, rect.y + rect.h * 0.6), rect.h.max(6.0) / 0.55, Way(0), "", ink, false)?;
                 return self.lend_look(id);
             }
             _ => bail!("no picture"),

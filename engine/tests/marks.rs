@@ -343,6 +343,30 @@ fn proof_marks_belong_together() {
 }
 
 #[test]
+fn lines_go_along_turned_text() {
+    // The text of the second page runs down the page as displayed.
+    let mut d = open(&sample());
+    let line = d.blocks(1).unwrap()[0].lines[0].rect;
+    assert!(line.h > 3.0 * line.w);
+    type Make = fn(Vec<Rect>) -> NewAnnot;
+    // Where the line lies between the foot of the letters, which is on the left, and their top.
+    let kinds: [(Make, f32); 3] = [(|rects| NewAnnot::Underline { rects, color: RED }, 0.07), (|rects| NewAnnot::Strikeout { rects, color: RED }, 0.45), (|rects| NewAnnot::Squiggly { rects, color: RED }, 0.08)];
+    for (make, at) in kinds {
+        let mut d = open(&sample());
+        d.add_annot(1, &make(vec![line])).unwrap();
+        let (b, mut e) = again(&mut d);
+        for pic in [poppler(&b, 1), engine_pic(&mut e, 1)] {
+            let x = line.x + line.w * at;
+            let red = (0..line.h as i32).filter(|&y| (-2..=2).any(|k| { let c = pic.at(x + k as f32, line.y + y as f32); c[0] as i32 - c[1] as i32 > 40 })).count();
+            assert!(red as f32 > 0.9 * line.h, "{red} of {}", line.h);
+        }
+    }
+    d.suggest_replace(1, &[line], "Other", RED).unwrap();
+    let caret = d.annots(1).unwrap().into_iter().find(|a| a.kind == "caret").unwrap().rect;
+    assert!(caret.h > caret.w && (caret.y + caret.h / 2.0 - line.y - line.h).abs() < 1.0 && caret.x < line.x && caret.x + caret.w > line.x, "{caret:?} {line:?}");
+}
+
+#[test]
 fn the_eraser_cuts_strokes() {
     for page in 0..2 {
         let mut d = open(&sample());
@@ -359,6 +383,34 @@ fn the_eraser_cuts_strokes() {
         d.undo().unwrap();
         assert_eq!(d.annots(page).unwrap().len(), 2);
     }
+}
+
+#[test]
+fn the_eraser_takes_no_more_than_it_covers() {
+    // Straight lines have only two points, so what is left has to end between them.
+    for (rub, left) in [((300.0, 250.0), vec![(100.0, 250.0)]), ((200.0, 0.0), vec![(100.0, 150.0), (250.0, 300.0)]), ((100.0, 250.0), vec![(150.0, 300.0)])] {
+        let mut d = open(&sample());
+        d.add_annot(0, &NewAnnot::Ink { strokes: vec![vec![(100.0, 300.0), (300.0, 300.0)]], color: RED, width: 4.0 }).unwrap();
+        assert_eq!(d.erase_ink(0, &[(rub.0, 200.0), (rub.0, 400.0)], 50.0).unwrap(), 1);
+        let pic = poppler(&d.to_bytes().unwrap(), 0);
+        for x in (100..300).step_by(5) {
+            let x = x as f32 + 0.5;
+            let stays = left.iter().any(|l| x > l.0 && x < l.1);
+            // Not at the very ends, which are round.
+            if left.iter().all(|l| (x - l.0).abs() > 4.0 && (x - l.1).abs() > 4.0) {
+                assert_eq!(like(pic.at(x, 300.0), RED), stays, "rubbed at {rub:?}, looked at {x}");
+            }
+        }
+    }
+}
+
+#[test]
+fn embedded_fonts_carry_their_name() {
+    let mut d = open(&sample());
+    d.add_textbox(0, &TextBox { rect: r(100.0, 300.0, 200.0, 40.0), text: "Named".into(), size: 12.0, color: RED, family: None, bold: false, border: None, width: 1.0, fill: None, tip: None }).unwrap();
+    let f = load(&d.to_bytes().unwrap());
+    let names: Vec<String> = f.objects.values().filter_map(|o| Some(String::from_utf8_lossy(o.as_dict().ok()?.get(b"BaseFont").ok()?.as_name().ok()?).into_owned())).collect();
+    assert!(!names.is_empty() && !names.iter().any(|n| n.contains("Untitled")), "{names:?}");
 }
 
 #[test]

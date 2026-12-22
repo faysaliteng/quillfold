@@ -124,6 +124,27 @@ impl Frame {
     }
 }
 
+/// The direction in which text runs on the page as displayed, in quarter turns to the right.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) struct Way(pub u8);
+
+impl Way {
+    /// A point of an area with such text: `u` goes along the text, `v` from the top of its letters down, both from 0 to 1.
+    pub fn at(self, r: &Rect, u: f32, v: f32) -> Pt {
+        let (x, y) = match self.0 {
+            1 => (1.0 - v, u),
+            2 => (1.0 - u, 1.0 - v),
+            3 => (v, 1.0 - u),
+            _ => (u, v),
+        };
+        (r.x + r.w * x, r.y + r.h * y)
+    }
+    /// How long the text is and how tall its letters are.
+    pub fn size(self, r: &Rect) -> Pt {
+        if self.0 % 2 == 1 { (r.h, r.w) } else { (r.w, r.h) }
+    }
+}
+
 /// The smallest area around points.
 pub(crate) fn around(p: &[Pt]) -> Option<Rect> {
     p.iter().map(|&(x, y)| Rect { x, y, w: 0.0, h: 0.0 }).reduce(Rect::union)
@@ -168,6 +189,17 @@ impl Doc {
         let (wide, tall) = t.typeset(&[Para { text: text.into(), width, style: style.clone(), ..Para::default() }], 0.0, f32::MAX, false)?;
         // Slanted letters lean out a little.
         Drawn::of(&mut t, Rect { x: 0.0, y: 0.0, w: wide.max(1.0) + 1.0, h: tall })
+    }
+    /// Which way the text in an area runs. Slanted text counts as level.
+    pub(crate) fn way(&mut self, page: usize, r: Rect) -> Result<Way> {
+        let wide = |o: Rect| (r.x + r.w).min(o.x + o.w) - r.x.max(o.x);
+        let tall = |o: Rect| (r.y + r.h).min(o.y + o.h) - r.y.max(o.y);
+        let blocks = self.blocks(page)?;
+        let lines = blocks.iter().flat_map(|b| b.lines.iter().map(move |l| (b.angle, l.rect)));
+        let best = lines.map(|(a, o)| (a, wide(o).max(0.0) * tall(o).max(0.0))).max_by(|a, b| a.1.total_cmp(&b.1));
+        let angle = best.filter(|b| b.1 > 0.0).map_or(0.0, |b| b.0);
+        let turns = (angle / 90.0).round();
+        Ok(Way(if (angle - turns * 90.0).abs() < 1.0 { turns.rem_euclid(4.0) as u8 } else { 0 }))
     }
     /// Who made a comment, and when. `new` is for one that was not there before.
     pub(crate) fn sign_off(&self, x: &mut Dictionary, new: bool) {

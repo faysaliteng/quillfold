@@ -231,10 +231,11 @@ impl Subset {
             gids.extend(map.remap(*g).to_be_bytes());
         }
         let data = store.db().with_face_data(id, |d, i| subsetter::subset(d, i, &map)).ok_or_else(|| anyhow!("A system font could not be read."))?.map_err(|e| anyhow!("The font could not be embedded: {e}"))?;
+        let data = named(&data, &store.db().face(id).map(|f| f.post_script_name.clone()).unwrap_or_default());
         let mut cmap = String::from("/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n/CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n");
         // Readers show the bare code of a glyph without text, so the later parts of a cluster get an invisible character.
-        let named: Vec<_> = self.order.iter().map(|(_, t)| if t.is_empty() { "\u{200b}" } else { t }).enumerate().collect();
-        for part in named.chunks(100) {
+        let texts: Vec<_> = self.order.iter().map(|(_, t)| if t.is_empty() { "\u{200b}" } else { t }).enumerate().collect();
+        for part in texts.chunks(100) {
             cmap += &format!("{} beginbfchar\n", part.len());
             for (i, t) in part {
                 cmap += &format!("<{:04X}> <{}>\n", i + 1, t.encode_utf16().map(|u| format!("{u:04X}")).collect::<String>());
@@ -294,6 +295,43 @@ impl Subset {
         });
         Ok(())
     }
+}
+/// A font file with its name written in the common way. Helvetica of macOS has it only in an old one, and would be called
+/// "Untitled" in the document.
+fn named(font: &[u8], name: &str) -> Vec<u8> {
+    let short = |at: usize| font.get(at..at + 2).map(|b| u16::from_be_bytes([b[0], b[1]]));
+    let long = |at: usize| font.get(at..at + 4).map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]) as usize);
+    let table = |i: usize| {
+        let at = 12 + 16 * i;
+        let (from, len) = (long(at + 8)?, long(at + 12)?);
+        Some((font.get(at..at + 4)?.to_vec(), font.get(from..from + len)?.to_vec()))
+    };
+    let Some(mut tables) = short(4).and_then(|n| (0..n as usize).map(table).collect::<Option<Vec<_>>>()) else { return font.to_vec() };
+    let text: Vec<u8> = name.encode_utf16().flat_map(u16::to_be_bytes).collect();
+    // One text for the family, the full and the PostScript name, for Windows and in English.
+    let mut new = [0u16, 3, 6 + 3 * 12].map(u16::to_be_bytes).concat();
+    for id in [1, 4, 6] {
+        new.extend([3, 1, 0x409, id, text.len() as u16, 0].map(u16::to_be_bytes).concat());
+    }
+    new.extend(text);
+    tables.retain(|t| t.0 != b"name");
+    tables.push((b"name".to_vec(), new));
+    tables.sort_by(|a, b| a.0.cmp(&b.0));
+    let count = tables.len() as u16;
+    let steps = count.ilog2() as u16;
+    let mut head = font[..4].to_vec();
+    head.extend([count, 16 << steps, steps, 16 * count - (16 << steps)].map(u16::to_be_bytes).concat());
+    let mut body = vec![];
+    for (tag, mut data) in tables {
+        let len = data.len() as u32;
+        data.resize(data.len().next_multiple_of(4), 0);
+        let sum = data.chunks(4).fold(0u32, |s, b| s.wrapping_add(u32::from_be_bytes([b[0], b[1], b[2], b[3]])));
+        head.extend(tag);
+        head.extend([sum, 12 + 16 * count as u32 + body.len() as u32, len].map(u32::to_be_bytes).concat());
+        body.extend(data);
+    }
+    head.extend(body);
+    head
 }
 fn id_sum(s: &str) -> u32 {
     s.bytes().fold(7, |a, b| a.wrapping_mul(31).wrapping_add(b as u32))

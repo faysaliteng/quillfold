@@ -87,7 +87,10 @@ impl Doc {
         if text.trim().is_empty() {
             bail!("Write what should be inserted.");
         }
-        self.change("Insert text here", lock::COMMENT, |d| d.caret(page, at, tall, text.trim(), ink, false))
+        self.change("Insert text here", lock::COMMENT, |d| {
+            let way = d.way(page, Rect { x: at.0, y: at.1, w: 0.0, h: 0.0 }.grow(tall * 0.5))?;
+            d.caret(page, at, tall, way, text.trim(), ink, false)
+        })
     }
     /// Strikes text out and says what should stand there instead. Both parts belong together.
     pub fn suggest_replace(&mut self, page: usize, rects: &[Rect], text: &str, ink: [u8; 3]) -> Result<()> {
@@ -97,7 +100,8 @@ impl Doc {
         self.change("Replace text", lock::COMMENT, |d| {
             d.put_annot(page, &NewAnnot::Strikeout { rects: rects.to_vec(), color: ink })?;
             let end = rects[rects.len() - 1];
-            d.caret(page, (end.x + end.w, end.y + end.h), end.h, text.trim(), ink, true)?;
+            let way = d.way(page, end)?;
+            d.caret(page, way.at(&end, 1.0, 1.0), way.size(&end).1, way, text.trim(), ink, true)?;
             d.surgery(|f| {
                 let n = list(f, f.get_dictionary(f.page_iter().nth(page).unwrap())?, "Annots").len();
                 let (line, caret) = (annot_id(f, page, n - 2)?, annot_id(f, page, n - 1)?);
@@ -109,12 +113,18 @@ impl Doc {
             })
         })
     }
-    pub(crate) fn caret(&mut self, page: usize, at: Pt, tall: f32, text: &str, ink: [u8; 3], replace: bool) -> Result<()> {
+    pub(crate) fn caret(&mut self, page: usize, at: Pt, tall: f32, way: Way, text: &str, ink: [u8; 3], replace: bool) -> Result<()> {
         let geo = self.geo(page)?;
         let (w, h) = ((tall * 0.7).clamp(5.0, 40.0), (tall * 0.55).clamp(4.0, 32.0));
-        let frame = Frame { rect: Rect { x: at.0 - w / 2.0, y: at.1 - h * 0.6, w, h }, geo };
-        let r = frame.rect;
-        let corners = [(r.x, r.y + h), (at.0, r.y), (r.x + w, r.y + h), (at.0, r.y + h * 0.72)];
+        // The tip points into the text, whichever way that runs.
+        let rect = match way.0 {
+            1 => Rect { x: at.0 - h * 0.4, y: at.1 - w / 2.0, w: h, h: w },
+            2 => Rect { x: at.0 - w / 2.0, y: at.1 - h * 0.4, w, h },
+            3 => Rect { x: at.0 - h * 0.6, y: at.1 - w / 2.0, w: h, h: w },
+            _ => Rect { x: at.0 - w / 2.0, y: at.1 - h * 0.6, w, h },
+        };
+        let frame = Frame { rect, geo };
+        let corners = [(0.0, 1.0), (0.5, 0.0), (1.0, 1.0), (0.5, 0.72)].map(|(u, v)| way.at(&rect, u, v));
         let mut x = dictionary! {
             "Subtype" => "Caret", "Rect" => frame.place(), "C" => color(ink), "Sy" => "None", "Contents" => text_string(text),
             "Subj" => text_string(if replace { "Replace" } else { "Insert" })
@@ -189,39 +199,50 @@ fn apart(p: Pt, a: Pt, b: Pt) -> f32 {
 /// The parts of a stroke that are not hit, and whether anything was.
 fn rubbed(s: &[Pt], hit: &dyn Fn(Pt) -> bool, radius: f32) -> (Vec<Vec<Pt>>, bool) {
     let (mut out, mut now, mut cut): (Vec<Vec<Pt>>, Vec<Pt>, bool) = (vec![], vec![], false);
-    let mut step = |p: Pt, corner: bool, now: &mut Vec<Pt>| {
-        if hit(p) {
-            cut = true;
-            // A single point that is left over would only be a speck.
-            if now.len() > 1 {
-                out.push(std::mem::take(now));
-            }
-            now.clear();
-        } else if corner || now.is_empty() {
-            now.push(p);
+    let between = |a: Pt, b: Pt, t: f32| (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
+    // The place between a point that stays and one that is hit where the stroke has to end.
+    let edge = |mut stays: Pt, mut goes: Pt| {
+        for _ in 0..12 {
+            let m = between(stays, goes, 0.5);
+            if hit(m) { goes = m } else { stays = m }
+        }
+        stays
+    };
+    // A single point that is left over would only be a speck.
+    let mut end = |now: &mut Vec<Pt>| {
+        let part = std::mem::take(now);
+        if part.len() > 1 {
+            out.push(part);
         }
     };
     for (i, &p) in s.iter().enumerate() {
-        if i > 0 {
-            let a = s[i - 1];
-            let far = (p.0 - a.0).hypot(p.1 - a.1);
-            let n = ((far / (radius / 3.0).max(0.3)).ceil() as usize).clamp(1, 5000);
-            let mut before = a;
-            for k in 1..n {
-                let t = k as f32 / n as f32;
-                let q = (a.0 + (p.0 - a.0) * t, a.1 + (p.1 - a.1) * t);
-                // The last point before the cut is where the stroke ends.
-                if hit(q) && !hit(before) && !now.is_empty() {
-                    now.push(before);
-                }
-                step(q, false, &mut now);
-                before = q;
+        let Some(&a) = i.checked_sub(1).and_then(|i| s.get(i)) else {
+            if hit(p) { cut = true } else { now.push(p) }
+            continue;
+        };
+        let far = (p.0 - a.0).hypot(p.1 - a.1);
+        let n = ((far / (radius / 3.0).max(0.3)).ceil() as usize).clamp(1, 5000);
+        let (mut before, mut was) = (a, hit(a));
+        for k in 1..=n {
+            let q = between(a, p, k as f32 / n as f32);
+            let is = hit(q);
+            cut |= is;
+            if is && !was {
+                now.push(edge(before, q));
+                end(&mut now);
+            } else if was && !is {
+                now.push(edge(q, before));
             }
+            (before, was) = (q, is);
         }
-        step(p, true, &mut now);
+        if !was {
+            now.push(p);
+        }
     }
-    if now.len() > 1 || now.len() == 1 && s.len() == 1 {
+    if now.len() == 1 && s.len() == 1 {
         out.push(now);
+    } else {
+        end(&mut now);
     }
     (out, cut)
 }
