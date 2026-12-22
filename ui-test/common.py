@@ -58,6 +58,15 @@ def shots(path, dpi=36, _t=0):
     return out
 
 @functools.lru_cache(1024)
+def day(path, window=False):
+    """The day on which a file was saved. Not today: a run can go on over midnight. The clock of the window stands in Berlin
+    (see run.mjs), whatever that of the computer says. Python on Windows does not know the zones, so the rule is here."""
+    import datetime as dt
+    at = os.path.getmtime(path)
+    if not window: return dt.date.fromtimestamp(at)
+    utc = dt.datetime.fromtimestamp(at, dt.timezone.utc)
+    turn = lambda month: (d := dt.datetime(utc.year, month, 31, 1, tzinfo=dt.timezone.utc)) - dt.timedelta(days=(d.weekday() + 1) % 7)
+    return (utc + dt.timedelta(hours=2 if turn(3) <= utc < turn(10) else 1)).date()
 def texts(path):
     t = run("pdftotext", "-cropbox", "-layout", path, "-").split("\f")
     return t[:-1]

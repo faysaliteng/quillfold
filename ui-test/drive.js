@@ -528,7 +528,7 @@ async function one(c, out, half) {
   if (half) return rest_of(c, out, o, half.step);
   const old = S.doc;
   for (const k of Object.keys(localStorage)) if (/^(mark-|page-pictures|batch-|text-style|list-signs|fonts-used|find-options|places$|session$|guide-lines$|find-files$)/.test(k)) localStorage.removeItem(k);
-  for (const k of Object.keys(localStorage)) if (/^(mark-|page-pictures|batch-|ocr$|paper$|blank$)/.test(k)) localStorage.removeItem(k);
+  for (const k of Object.keys(localStorage)) if (/^(mark-|page-pictures|batch-|ocr$|paper$|blank$|standard$|archive-level$)/.test(k)) localStorage.removeItem(k);
   for (const k of Object.keys(localStorage)) if (/^(mark-|page-pictures|batch-|field-look)/.test(k)) localStorage.removeItem(k);
   for (const [k, v] of Object.entries(c.prefs ?? {})) prefs.set(k, v);
   // Nor may one case find the unsaved work of another.
