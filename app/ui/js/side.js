@@ -1,13 +1,11 @@
-// The sidebar: page thumbnails, the list of comments, and find.
-import { KIND_NAMES, pick } from './comment.js';
+// The sidebar: page thumbnails, find, and the panels that tools add.
 import { focusFind, panel as findPanel } from './find.js';
 import { column } from './pages.js';
-import { S, css, redecorate, setTool } from './tools.js';
+import { S, redecorate } from './tools.js';
 import { $, button, h, icon, on, prefs, safely } from './ui.js';
 
-const comments = h('div', { class: 'panel list', 'aria-label': 'Comments' });
 /** Panels by id: [name, element, icon]. */
-const PANELS = { pages: ['Pages', column.el, 'pages'], comments: ['Comments', comments, 'comment'], find: ['Find and replace', findPanel, 'find'] };
+const PANELS = { pages: ['Pages', column.el, 'pages'], find: ['Find and replace', findPanel, 'find'] };
 const ORDER = ['bookmarks', 'pages', 'comments', 'attachments'];
 const rank = (id) => (ORDER.includes(id) ? ORDER.indexOf(id) : ORDER.length);
 const FILLERS = {};
@@ -34,7 +32,6 @@ export function showSide(name) {
   if (side.hidden) { side.replaceChildren(); redecorate(); return; }
   side.replaceChildren(h('h2', {}, PANELS[name][0], button({ icon: 'close', label: 'Close', onclick: () => showSide(null) })), PANELS[name][1]);
   if (name === 'pages') { column.sync(S.doc); column.show(S.view.current ?? 0); }
-  if (name === 'comments') listComments();
   if (name === 'find') focusFind();
   FILLERS[name]?.();
   redecorate();
@@ -43,30 +40,5 @@ let last = 'pages';
 export const toggleSide = () => { if (open) last = open; showSide(open ? null : last); };
 $('side-handle').addEventListener('click', toggleSide);
 
-let reading = 0;
-const listComments = safely(async () => {
-  const run = ++reading;
-  const { doc } = S;
-  const rows = [];
-  const show = () => comments.replaceChildren(...(rows.length ? rows : [h('p', { class: 'small' }, 'No comments yet. The Comment tool adds them.')]));
-  for (let i = 0; i < doc.pages.length; i++) {
-    const list = await doc.get('annots', i);
-    if (run !== reading || doc !== S.doc || open !== 'comments') return;
-    if (list.length) rows.push(h('h3', {}, `Page ${i + 1}`));
-    rows.push(...list.map((a) => {
-      const page = doc.pages[i];
-      // Plain black is also what the engine says when it cannot tell the colour.
-      const dot = a.color.some(Boolean) && h('i', { class: 'dot', style: { background: css(a.color) } });
-      return h('button', { type: 'button', class: 'item', onclick: safely(async () => {
-        if (!(await setTool('select'))) return;
-        S.view.goTo(doc.pages.indexOf(page), a.rect);
-        pick(S.view.mounted.get(page), a);
-      }) }, dot, h('span', {}, h('b', {}, KIND_NAMES[a.kind]), a.contents && h('span', { class: 'said' }, a.contents)));
-    }));
-    if (i % 50 === 49) show();
-  }
-  show();
-});
-
-on('changed', (doc) => { if (open === 'comments' && doc === S.doc) listComments(); if (doc === S.doc) FILLERS[open]?.(); });
+on('changed', (doc) => { if (doc === S.doc) FILLERS[open]?.(); });
 on('active', () => showSide(S.doc ? open ?? prefs.get('side', 'pages') : open));

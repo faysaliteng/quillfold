@@ -26,6 +26,23 @@ fn pending(files: State<Pending>) -> Vec<PathBuf> {
     std::mem::take(&mut files.0.lock().unwrap())
 }
 
+/// Opens a web page or a new mail in the program that the system uses for it. The window asks the person first.
+#[tauri::command]
+fn open_link(url: String) -> Result<(), String> {
+    let url = engine::web_address(&url).map_err(|e| e.to_string())?;
+    let mut c = if cfg!(target_os = "macos") {
+        std::process::Command::new("/usr/bin/open")
+    } else if cfg!(windows) {
+        let mut c = std::process::Command::new("rundll32");
+        c.arg("url.dll,FileProtocolHandler");
+        c
+    } else {
+        std::process::Command::new("xdg-open")
+    };
+    // The address cannot be taken for an option: it starts with http, https or mailto.
+    c.arg(url).spawn().map(|_| ()).map_err(|_| "The address could not be opened.".into())
+}
+
 /// Called by the window once unsaved changes are dealt with.
 #[tauri::command]
 fn quit(app: AppHandle) {
@@ -133,7 +150,7 @@ fn main() {
     app.plugin(tauri_plugin_dialog::init())
         .manage(Worker::start(pdfium_path()))
         .manage(Pending(Mutex::new(files)))
-        .invoke_handler(tauri::generate_handler![call, pending, quit])
+        .invoke_handler(tauri::generate_handler![call, pending, quit, open_link])
         .menu(menu)
         .on_menu_event(|app, e| drop(app.emit("menu", e.id().as_ref())))
         .on_window_event(|w, e| {

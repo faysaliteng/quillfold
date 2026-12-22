@@ -11,7 +11,7 @@ import './features/marks.js';
 import './features/forms.js';
 import './features/convert.js';
 import './features/secure.js';
-import { addCommands, everything, find, refreshRibbon } from './ribbon.js';
+import { addCommands, checkIds, everything, find, refreshRibbon } from './ribbon.js';
 import { kindButtons } from './comment.js';
 import { VIEW_COMMANDS, layoutButtons } from './viewtools.js';
 import { findText, step } from './find.js';
@@ -39,6 +39,7 @@ function show(info) {
 function remember(path) {
   prefs.set('recent', [path, ...prefs.get('recent', []).filter((p) => p !== path)].slice(0, RECENT));
 }
+on('saved-as', remember);
 async function openPaths(paths) {
   let last;
   for (const path of paths) {
@@ -51,7 +52,7 @@ async function openPaths(paths) {
     }
   }
   if (last) await activate(last);
-  if (last?.info.has_form) toast('This PDF has a form. Click a field to fill it in.');
+  if (last?.info.has_form && !last.info.signed) toast('This PDF has a form. Click a field to fill it in.');
 }
 
 async function activate(doc) {
@@ -422,6 +423,7 @@ document.addEventListener('pointerdown', (e) => {
 });
 
 addSource(() => (S.view && S.tool !== 'pages' ? S.view.nextPicture() : null));
+checkIds();
 welcome();
 emit('tool');
 connect().catch(report);

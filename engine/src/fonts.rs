@@ -38,7 +38,7 @@ pub struct Glyph {
 }
 
 /// The font tables' names for scripts whose letters join or move. A font without rules for them draws them wrongly.
-fn joining(c: char) -> &'static [&'static [u8; 4]] {
+pub(crate) fn joining(c: char) -> &'static [&'static [u8; 4]] {
     match c as u32 {
         0x964 | 0x965 => &[],
         0x600..=0x6FF | 0x750..=0x77F | 0x8A0..=0x8FF => &[b"arab"],
@@ -281,8 +281,8 @@ impl Subset {
         let data = named(&data, &self.name(store, id)).unwrap_or(data);
         let mut cmap = String::from("/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n/CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n");
         // Readers show the bare code of a glyph without text, so the later parts of a cluster get an invisible character.
-        let named: Vec<_> = self.order.iter().map(|(_, t)| if t.is_empty() { "\u{200b}" } else { t }).enumerate().collect();
-        for part in named.chunks(100) {
+        let texts: Vec<_> = self.order.iter().map(|(_, t)| if t.is_empty() { "\u{200b}" } else { t }).enumerate().collect();
+        for part in texts.chunks(100) {
             cmap += &format!("{} beginbfchar\n", part.len());
             for (i, t) in part {
                 cmap += &format!("<{:04X}> <{}>\n", i + 1, t.encode_utf16().map(|u| format!("{u:04X}")).collect::<String>());

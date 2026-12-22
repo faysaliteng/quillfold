@@ -1,7 +1,7 @@
 // The ribbon: tabs with the tools in named groups. What does not fit in the window shrinks, then moves behind a button.
 import { all, runFeature } from './features.js';
 import { S, setTool, tools } from './tools.js';
-import { $, button, emit, h, icon, on, prefs, safely } from './ui.js';
+import { $, button, emit, h, icon, on, popupMenu, prefs, safely } from './ui.js';
 
 /**
  * Tabs: [id, name, groups]. Groups: [name, large, small]. Each entry is the id of a command, a tool or a feature.
@@ -33,12 +33,11 @@ const TABS = [
   ], 'Convert'],
   ['edit', 'Edit', [
     ['Use', 'hand select', ''],
-    ['Change', 'edit edit-text edit-objects edit-join', ''],
+    ['Change', 'edit-text edit-objects edit-join spelling find', ''],
     ['Chosen object', '', 'object-order object-align object-turn object-clip object-outside'],
-    ['Add', 'text picture', ''],
-    ['Shapes', 'shape-rect shape-ellipse shape-line', 'shape-arrow shape-rounded shape-polygon shape-polyline shape-curve'],
-    ['Cover', 'whiteout', ''],
-    ['Words', 'find spelling', ''],
+    ['Add', 'text picture shapes', ''],
+    ['Links and bookmarks', 'web-links link-add bookmark-add link-cross bookmark-headings', ''],
+    ['Insert', 'insert', ''],
   ], 'Edit'],
   ['pages', 'Organise', [
     ['Use', 'hand select', ''],
@@ -51,37 +50,56 @@ const TABS = [
   ], 'Pages'],
   ['comment', 'Comment', [
     ['Use', 'hand select', ''],
-    ['Mark text', MARKS[0], ''],
-    ['Notes', MARKS[1], ''],
-    ['Draw', MARKS[2], ''],
+    ['Mark text', `${MARKS[0]} mark-area`, 'mark-squiggly mark-replace mark-caret'],
+    ['Notes', `${MARKS[1]} mark-textbox mark-callout pin`, ''],
+    ['Draw', MARKS[2], 'mark-polygon mark-cloud mark-polyline mark-eraser'],
+    ['Stamp', 'stamps ticks', ''],
+    ['Measure', 'measure-distance measure-path measure-area', ''],
+    ['Manage', 'compare', 'comments-report comments-export comments-import comments-name keep-tool'],
   ], 'Comment and mark'],
   ['view', 'View', [
-    ['Layout', 'one-page scrolled two-pages cover split', ''],
+    ['Layout', 'one-page scrolled two-pages cover split-view', ''],
     ['Turn', '', 'view-left view-right'],
     ['Zoom', 'zoom', 'fit-width fit-page zoom-100'],
     ['Look closer', 'marquee loupe', ''],
-    ['Reading', 'autoscroll present', 'effect word-count'],
+    ['Reading', 'speak autoscroll present', 'effect word-count'],
     ['Paper', 'shade', 'ruler gridlines'],
     ['Window', 'theme', 'sidebar format'],
   ]],
   ['forms', 'Form', [['Use', 'hand select', '']], 'Forms'],
   ['protect', 'Protect', [
     ['Use', 'hand select', ''],
-    ['Remove', 'redact whiteout clean-up flatten', ''],
-    ['Lock', 'password', ''],
-    ['Sign', 'sign', ''],
+    ['Remove', 'redact find-private whiteout clean-up', 'redact-pages safety-check flatten'],
+    ['Lock', 'password permissions encrypt-people', ''],
+    ['Sign', 'sign sign-certificate certify', 'time-stamp digital-ids'],
+    ['Check', 'check-signatures', ''],
   ], 'Protect and sign'],
   ['check', 'Accessibility', [['Document', 'properties word-count', '']], 'Check'],
   ['help', 'Help', [['Help', 'tools shortcuts about', '']]],
 ];
 
-/** Commands with a button: {name: {icon, label, title, off(), on(), menu}}. */
-const commands = {};
+/**
+ * Commands with a button: {name: {icon, label, title, off(), on(), menu, holds}}. `menu` opens a menu of its own;
+ * `holds` names the tools and commands that are in the menu instead of having buttons.
+ */
+const commands = {
+  'web-links': { icon: 'weblinks', label: 'Web links', title: 'Find, list and remove links', holds: ['link-find', 'link-list', 'link-remove'] },
+  insert: { icon: 'insertmenu', label: 'Insert', title: 'Put something else into the document', holds: ['attach', 'insert-pdf', 'insert-blank', 'whiteout'] },
+};
+/** The menu of a button that holds others. */
+const holding = (ids) => (el) => popupMenu(el, ids.map((id) => [id, find(id)]).filter((x) => x[1]).map(([id, c]) => ({ id, text: c.label, icon: c.icon, disabled: c.off, on: c.on || null, run: c.run })));
 export const addCommands = (more) => Object.assign(commands, more);
+/** Two tools with one id would hide each other. */
+export function checkIds() {
+  // An entry in the list of all tools may start the tool with the same id and name.
+  const ids = [...Object.keys(commands), ...Object.keys(tools), ...all.filter((f) => tools[f.id]?.label !== f.title).map((f) => f.id)];
+  for (const id of ids.filter((x, i) => ids.indexOf(x) !== i)) console.error(`Two tools are called ${id}.`);
+}
 
 /** What a button for this id looks like and does, or null if nothing has this id. */
 export function find(id) {
   const c = commands[id];
+  if (c?.holds) return { ...c, menu: holding(c.holds), off: c.off?.() ?? !S.doc, on: c.holds.some((x) => find(x)?.on), run: holding(c.holds) };
   if (c) return { ...c, off: c.off?.() ?? !S.doc, on: c.on?.(), run: (el) => (c.menu ? c.menu(el) : c.run ? c.run() : emit('command', id)) };
   const t = tools[id];
   if (t) return { ...t, off: !S.doc, on: !!S.doc && S.tool === id, run: safely(() => setTool(id)) };
@@ -93,6 +111,7 @@ const place = (id) => {
   if (!c) return null;
   const b = button({ icon: c.icon, text: c.label, title: c.title, disabled: c.off, pressed: c.on, class: c.menu ? 'more' : null, onclick: (e) => c.run(e.currentTarget) });
   b.dataset.id = id;
+  if (c.holds) b.dataset.holds = c.holds.join(' ');
   return b;
 };
 
@@ -103,7 +122,7 @@ let filled = '';
 function groupsOf([, , groups, rest]) {
   const list = groups.map(([name, large, small]) => [name, large.split(' ').filter(Boolean), small.split(' ').filter(Boolean)]);
   if (rest) {
-    const placed = new Set(TABS.flatMap((t) => t[2].flatMap((g) => `${g[1]} ${g[2]}`.split(' '))));
+    const placed = new Set(TABS.flatMap((t) => t[2].flatMap((g) => `${g[1]} ${g[2]}`.split(' '))).flatMap((id) => [id, ...(commands[id]?.holds ?? [])]));
     const others = all.filter((f) => f.group === rest && !placed.has(f.id)).map((f) => f.id);
     if (others.length) list.push([list.length ? 'More' : rest, others.slice(0, 5), others.slice(5)]);
   }
@@ -196,7 +215,7 @@ function tabs() {
 /** Every tool and command that has a button, for the search: [{id, label, title, icon, tab, off, run}]. */
 export function everything() {
   const seen = new Map();
-  for (const t of TABS) for (const id of groupsOf(t).flatMap((g) => g.slice(1).flat())) {
+  for (const t of TABS) for (const id of groupsOf(t).flatMap((g) => g.slice(1).flat()).flatMap((x) => [x, ...(commands[x]?.holds ?? [])])) {
     const c = find(id);
     if (c && !c.menu && !seen.has(id)) seen.set(id, { ...c, id, tab: t[1] });
   }

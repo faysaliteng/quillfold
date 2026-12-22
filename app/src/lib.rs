@@ -111,6 +111,14 @@ struct Session {
     next: u32,
 }
 
+/// Opens a file with the password or the digital ID that comes with the request.
+fn open_file(engine: &Engine, path: &PathBuf, a: &Value) -> Result<Doc> {
+    match features::secure::with_id(a)? {
+        Some(id) => engine.open_for(path, &id),
+        None => engine.open(path, arg::<Option<String>>(a, "password")?.as_deref()),
+    }
+}
+
 impl Session {
     fn new(engine: Engine) -> Session {
         Session { engine, docs: HashMap::new(), next: 1 }
@@ -125,11 +133,10 @@ impl Session {
     }
 
     fn dispatch(&mut self, cmd: &str, a: Value) -> Result<Reply> {
-        let password = || arg::<Option<String>>(&a, "password");
         match cmd {
             "fonts" => return json(self.engine.fonts().families()),
             "open" => {
-                let mut d = self.engine.open(&arg::<PathBuf>(&a, "path")?, password()?.as_deref())?;
+                let mut d = open_file(&self.engine, &arg(&a, "path")?, &a)?;
                 // The start of a combined document must not be saved over its first part.
                 if arg::<Option<bool>>(&a, "untitled")? == Some(true) {
                     d.path = None;
@@ -146,9 +153,25 @@ impl Session {
                 self.docs.remove(&arg(&a, "doc")?);
                 return json(());
             }
-            _ => {}
+            _ => {
+                if let Some(v) = features::secure::alone(cmd, &a)? {
+                    return json(v);
+                }
+            }
         }
 
+        // Comparing looks at a second open document.
+        if let (one, Some(two)) = (arg::<u32>(&a, "doc")?, arg::<Option<u32>>(&a, "other")?) {
+            if one == two {
+                bail!("Choose two different documents.");
+            }
+            if let [Some(x), Some(y)] = self.docs.get_disjoint_mut([&one, &two]) {
+                if let Some(v) = features::marks::run_pair(x, y, cmd, &a)? {
+                    return json(v);
+                }
+            }
+            bail!("This document is no longer open.");
+        }
         let d = self.docs.get_mut(&arg(&a, "doc")?).context("This document is no longer open.")?;
         let page = || arg::<usize>(&a, "page");
         let pages = || arg::<Vec<usize>>(&a, "pages");
@@ -220,7 +243,7 @@ impl Session {
             "move_pages" => d.move_pages(&pages()?, arg(&a, "to")?)?,
             "insert_blank" => d.insert_blank(arg(&a, "at")?)?,
             "insert_doc" => {
-                let other = self.engine.open(&path()?, password()?.as_deref())?;
+                let other = open_file(&self.engine, &path()?, &a)?;
                 d.insert_doc(&other, arg(&a, "at")?)?;
             }
             "redact" => {

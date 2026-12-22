@@ -457,7 +457,7 @@ tools.edit = {
     if (filter.mode === 'join') return [joinSection(), said('Click text boxes to choose them, then join, link or split them on the right.')];
     if (!items.length) {
       const now = { ...newStyle(), align: null, left: null, first: null, k: null, before: null, track: null, space: null, wide: null };
-      return [chooser(), ...asleep(filter.mode === 'text' ? liveText(now) : arrangePanel(NOTHING)), said(filter.mode === 'text' ? 'Click words to change them.' : 'Click words to change them, or a picture or drawing to choose it.')];
+      return [chooser(), ...asleep([...(filter.mode === 'text' || filter.now === 'text' ? liveText(now) : []), ...(filter.mode === 'text' ? [] : arrangePanel(NOTHING))]), said(filter.mode === 'text' ? 'Click words to change them.' : 'Click words to change them, or a picture or drawing to choose it.')];
     }
     const list = [];
     if (items.every((i) => i.kind === 'text' && !i.locked)) {
@@ -525,12 +525,13 @@ document.addEventListener('contextmenu', (e) => {
 const editing2 = (mode) => () => S.tool === 'edit' && filter.mode === mode;
 const none = (n = 1) => () => !!editor || !S.doc || S.tool !== 'edit' || filter.mode === 'join' || chosen().filter((i) => i.kind !== 'text').length < n;
 const list = (items) => (el) => popupMenu(el, items().map((i) => i && { ...i, run: safely(i.run) }));
+const FACES = { all: 'everything', text: 'edittext', image: 'picture', path: 'shapes', shading: 'shading' };
 addCommands({
   edit: { icon: 'edit', label: 'Edit', title: 'Edit text, pictures and drawings', on: editing2('all'), run: () => work('all') },
   'edit-text': { icon: 'edittext', label: 'Edit text', title: 'Only text reacts to clicks', on: editing2('text'), run: () => work('text') },
   'edit-objects': { icon: 'editobjects', label: 'Edit objects', title: 'Choose text boxes, pictures, shapes or shadings to move and change them', on: editing2('objects'),
-    menu: list(() => FILTERS.map(([k, text]) => ({ text: `${editing2('objects')() && filter.now === k ? '✓ ' : '    '}${text}`, run: () => work('objects', k) }))) },
-  'edit-join': { icon: 'editjoin', label: 'Link and join', title: 'Join, link, split and unlink text boxes', on: editing2('join'), run: () => work('join') },
+    menu: list(() => FILTERS.map(([k, text]) => ({ text, icon: FACES[k], on: editing2('objects')() && filter.now === k, run: () => work('objects', k) }))) },
+  'edit-join': { icon: 'editjoin', label: 'Link and join text', title: 'Join, link, split and unlink text boxes', on: editing2('join'), run: () => work('join') },
   'object-order': { icon: 'tofront', label: 'Order', title: 'What lies in front', off: none(), menu: list(() => [{ text: 'Bring to front', run: () => reorder(true) }, { text: 'Send to back', run: () => reorder(false) }]) },
   'object-align': { icon: 'alignl', label: 'Align', title: 'Line up what is chosen', off: none(), menu: list(() => [
     ...EDGES.map(([k, , label]) => ({ text: `${pick.items.length > 1 ? 'To each other' : 'To the page'}: ${label}`, run: () => align(k) })), null,

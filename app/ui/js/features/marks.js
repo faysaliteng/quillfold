@@ -1,1 +1,12 @@
-import { feature } from '../features.js';
+// Bookmarks, links, attachments, stamps, text boxes, shapes, measuring, proof marks, reports, comparing and reading aloud.
+import './marks/bookmarks.js';
+import './marks/links.js';
+import './marks/files.js';
+import './marks/textbox.js';
+import './marks/shapes.js';
+import './marks/proof.js';
+import './marks/stamps.js';
+import './marks/measure.js';
+import './marks/talk.js';
+import './marks/compare.js';
+import './marks/speak.js';

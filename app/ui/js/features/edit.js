@@ -221,6 +221,7 @@ addCommands(Object.fromEntries(Object.entries(SHAPES).map(([k, [label, icon, tit
   icon, label, title, on: () => S.tool === 'shape' && !waiting && kind === k,
   run: safely(async () => { stopClicks(); endWaiting(); kind = k; if (await setTool('shape')) refreshBar(); }),
 }])));
+addCommands({ shapes: { icon: 'shapes', label: 'Add shapes', title: 'Draw lines and shapes', holds: Object.keys(SHAPES).map((k) => `shape-${k}`) } });
 
 // ---- Covering an area
 
