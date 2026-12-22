@@ -1331,7 +1331,7 @@ impl Setter {
                 }
                 let c = r.style.color;
                 self.p.FPDFPageObj_SetFillColor(t, c[0], c[1], c[2], c[3]);
-                if o.mode > 0 && o.mode < 3 {
+                if o.mode > 0 && o.mode <= 3 {
                     self.p.FPDFTextObj_SetTextRenderMode(t, o.mode);
                     self.p.FPDFPageObj_SetStrokeColor(t, c[0], c[1], c[2], c[3]);
                 }
@@ -1353,6 +1353,14 @@ impl PageText {
         let mut n = HashMap::new();
         self.objs.iter().flat_map(|o| &o.chars).for_each(|c| *n.entry(c.u).or_default() += 1);
         n
+    }
+    /// The number of letters in the fonts that are asked for by name.
+    pub(crate) fn count_of(&self, font: impl Fn(&str) -> bool) -> usize {
+        self.objs.iter().filter(|o| font(&o.look.family)).map(|o| o.chars.iter().filter(|c| c.u != ' ').count()).sum()
+    }
+    /// Where the letters in those fonts are.
+    pub(crate) fn boxes(&self, font: impl Fn(&str) -> bool) -> Vec<(f32, f32, f32, f32)> {
+        self.objs.iter().filter(|o| font(&o.look.family)).flat_map(|o| o.chars.iter().filter(|c| c.u != ' ').map(|c| o.space(c, -0.25, 0.85))).collect()
     }
     pub(crate) fn chars_in(&self, r: (f32, f32, f32, f32)) -> String {
         self.objs.iter().flat_map(|o| o.chars.iter().filter(|c| c.u != ' ' && o.covered(c, r)).map(|c| c.u)).collect()

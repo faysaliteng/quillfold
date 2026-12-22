@@ -9,7 +9,9 @@ mod forms;
 mod graphics;
 mod lock;
 mod objects;
+mod ocr;
 mod pages;
+mod recognise;
 mod redact;
 mod surgery;
 mod text;
@@ -18,6 +20,7 @@ pub use annots::*;
 pub use fonts::FontStore;
 pub use forms::*;
 pub use objects::*;
+pub use ocr::*;
 pub use text::*;
 
 use anyhow::{anyhow, bail, Context, Result};

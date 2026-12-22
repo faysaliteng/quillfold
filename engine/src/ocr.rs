@@ -1,0 +1,660 @@
+//! Finds pages that are only pictures of text, and lays the words that the system reads there over the picture,
+//! invisible, so that they can be selected, searched, copied and redacted.
+use crate::file::{dict, get, own};
+use crate::recognise::{self, Piece, Pixels, Row};
+use crate::objects::{append, page_resources};
+use crate::surgery::{floats, mul, num, page_bytes, scan, Mat};
+use crate::{ffi::*, Doc, Geo, Rect};
+use anyhow::{bail, Context, Result};
+use lopdf::{dictionary, Dictionary, Document, Object, ObjectId, Stream};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+/// Marks the form that holds the invisible words of a page.
+const LAYER: &[u8] = b"QuillfoldText";
+/// The font of the invisible words. All its letters are the same box, half as wide as the font is high.
+const FONT: &str = "QuillfoldBlank";
+const WIDE: f32 = 0.5;
+/// Parts of the font size below and above the baseline that the box of a word takes, as everywhere in the engine.
+const LOW: f32 = 0.25;
+const HIGH: f32 = 0.85;
+/// Words that the system is less sure of are worth a look.
+const DOUBT: u8 = 60;
+
+/// A word as it stands on the page as displayed, in points.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Word {
+    pub text: String,
+    /// The left end of the lower edge of its box.
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    /// Clockwise, in degrees.
+    pub angle: f32,
+    /// How certain the system is, from 0 to 100.
+    pub sure: u8,
+    /// Whether a blank follows.
+    pub blank: bool,
+}
+
+impl Word {
+    pub fn doubtful(&self) -> bool {
+        self.sure < DOUBT
+    }
+    /// The upright box around the word.
+    pub fn rect(&self) -> Rect {
+        let (s, c) = self.angle.to_radians().sin_cos();
+        let at = |u: f32, v: f32| (self.x + u * c + v * s, self.y + u * s - v * c);
+        Rect::from_corners(at(0.0, 0.0), at(self.w, self.h)).union(Rect::from_corners(at(self.w, 0.0), at(0.0, self.h)))
+    }
+}
+
+/// What a page holds, as far as reading text is concerned.
+#[derive(Serialize, Clone, Copy, Debug, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    /// Shows something, but has no text to select.
+    Scan,
+    /// Its text was recognised here before.
+    Read,
+    Text,
+    Blank,
+}
+
+/// The words of one page, and how to put the page straight.
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct Reading {
+    pub page: usize,
+    pub words: Vec<Word>,
+    /// Quarter turns that put the text upright.
+    pub turns: i32,
+    /// Degrees that the text leans clockwise, if the page can safely be straightened.
+    pub tilt: f32,
+    /// How much smaller the page has to be drawn so that nothing is lost at the edges when it is straightened.
+    pub shrink: f32,
+}
+
+/// The languages that this system can read, as tags such as "de-DE". Empty if it cannot read at all.
+pub fn ocr_languages() -> Vec<String> {
+    recognise::languages()
+}
+
+impl Doc {
+    pub fn page_kind(&mut self, page: usize) -> Result<Kind> {
+        let t = self.page_text(page)?;
+        let own = t.count_of(|f| f == FONT);
+        let other = t.count_of(|f| f != FONT);
+        let geo = self.geo(page)?;
+        let (w, h) = geo.size();
+        let pictures: f32 = self.objects(page)?.iter().filter(|o| o.kind == "image").map(|o| o.rect.w * o.rect.h).fold(0.0, f32::max);
+        // A page number or a stamp that another program put on a scan does not make it a page with text.
+        if other > 0 && !(other < 60 && pictures > 0.5 * w * h) {
+            return Ok(Kind::Text);
+        }
+        if own > 0 {
+            return Ok(Kind::Read);
+        }
+        let p = self.pixels(page, 600)?;
+        let paper = &p.px[..3];
+        let same = p.px.chunks_exact(4).all(|c| (0..3).all(|i| c[i].abs_diff(paper[i]) < 24));
+        Ok(if same { Kind::Blank } else { Kind::Scan })
+    }
+
+    /// The page without comments and form fields, at 300 dots per inch if `longest` allows it.
+    fn pixels(&mut self, page: usize, longest: u32) -> Result<Pixels> {
+        let (w, h) = self.geo(page)?.size();
+        let k = (300.0f32 / 72.0).min(longest as f32 / w.max(h));
+        let (pw, ph) = (((w * k).round() as i32).max(1), ((h * k).round() as i32).max(1));
+        let handle = self.raw.page(page)?;
+        let mut px = vec![255u8; pw as usize * ph as usize * 4];
+        unsafe {
+            let bmp = self.p.FPDFBitmap_CreateEx(pw, ph, FPDFBitmap_BGRx as i32, px.as_mut_ptr() as _, pw * 4);
+            self.p.FPDF_RenderPageBitmap(bmp, handle, 0, 0, pw, ph, 0, FPDF_REVERSE_BYTE_ORDER as i32);
+            self.p.FPDFBitmap_Destroy(bmp);
+        }
+        Ok(Pixels { w: pw as u32, h: ph as u32, px })
+    }
+
+    /// Reads the text that a page shows as a picture. Text that can already be selected is left out.
+    /// Changes nothing: `add_readings` does that. Without languages, the system finds out by itself.
+    pub fn read_page(&mut self, page: usize, languages: &[String]) -> Result<Reading> {
+        let geo = self.geo(page)?;
+        let (w, h) = geo.size();
+        let p = self.pixels(page, recognise::longest_side())?;
+        let k = p.w as f32 / w;
+        let (turns, rows) = best_way_up(&p, languages)?;
+        let mut words: Vec<Word> = rows.iter().flat_map(|r| words_of(r, k)).collect();
+        if turns != 0 {
+            // Back from the turned picture to the page as it is displayed.
+            for q in &mut words {
+                (q.x, q.y) = match turns {
+                    1 => (q.y, h - q.x),
+                    2 => (w - q.x, h - q.y),
+                    _ => (w - q.y, q.x),
+                };
+                q.angle -= 90.0 * turns as f32;
+            }
+        }
+        let known = self.page_text(page)?.boxes(|f| f != FONT);
+        let known: Vec<Rect> = known.iter().map(|b| geo.view_rect(b.0, b.1, b.2, b.3)).collect();
+        let before = words.len();
+        words.retain(|q| {
+            let r = q.rect();
+            let hidden: f32 = known.iter().map(|b| b.meet(r)).map(|m| m.w * m.h).sum();
+            hidden < 0.3 * r.w * r.h
+        });
+        let mut out = Reading { page, turns: upright(&words), shrink: 1.0, ..Reading::default() };
+        if let Some(lean) = lean(&words) {
+            align(&mut words, lean);
+            // Text and comments that stand on the page by themselves would no longer fit to a page that was turned a little.
+            let alone = before == words.len() && known.is_empty() && self.annots(page)?.is_empty() && self.fields(page)?.is_empty();
+            if alone && lean != 0.0 && lean.abs() <= 8.0 {
+                out.tilt = lean;
+                out.shrink = room(&p, lean);
+            }
+        }
+        out.words = words;
+        Ok(out)
+    }
+
+    /// Lays the words over their pages. Words from an earlier time are replaced.
+    pub fn add_readings(&mut self, pages: &[Reading], straighten: bool) -> Result<()> {
+        if pages.is_empty() {
+            bail!("No text was found.");
+        }
+        let geos = pages.iter().map(|r| self.geo(r.page)).collect::<Result<Vec<_>>>()?;
+        self.change("Recognise text", crate::lock::MODIFY, |d| {
+            d.surgery(|f| {
+                let font = blank_font(f)?;
+                let all: Vec<ObjectId> = f.page_iter().collect();
+                for (r, geo) in pages.iter().zip(&geos) {
+                    let id = *all.get(r.page).context("That page is not there.")?;
+                    let mut words = r.words.clone();
+                    if straighten && r.tilt != 0.0 {
+                        let (w, h) = geo.size();
+                        let turn = straight(r.tilt, r.shrink, w, h);
+                        for q in &mut words {
+                            (q.x, q.y) = turn(q.x, q.y);
+                            (q.w, q.h) = (q.w * r.shrink, q.h * r.shrink);
+                            q.angle -= r.tilt;
+                        }
+                        lay_straight(f, id, geo, &turn)?;
+                    }
+                    lay_words(f, id, geo, &words, font)?;
+                    if straighten && r.turns != 0 {
+                        let now = turn_of(f, id);
+                        f.get_dictionary_mut(id)?.set("Rotate", (now + 90 * r.turns as i64).rem_euclid(360));
+                    }
+                }
+                Ok(())
+            })
+        })
+    }
+
+    /// The words that were recognised on a page, with their numbers.
+    pub fn read_words(&mut self, page: usize) -> Result<Vec<Word>> {
+        let geo = self.geo(page)?;
+        let f = self.parsed()?;
+        let id = f.page_iter().nth(page).context("That page is not there.")?;
+        let Some((_, form)) = layer(&f, id) else { return Ok(vec![]) };
+        let s = f.get_object(form)?.as_stream()?.get_plain_content()?;
+        Ok(entries(&s).iter().map(|e| e.word(&geo)).collect())
+    }
+    /// Corrects recognised words by their numbers. A word without text is taken away. The rest stays as it is.
+    pub fn fix_words(&mut self, page: usize, fixes: &BTreeMap<usize, String>) -> Result<()> {
+        self.change("Correct words", crate::lock::MODIFY, |d| {
+            d.surgery(|f| {
+                let id = f.page_iter().nth(page).context("That page is not there.")?;
+                let (_, form) = layer(f, id).context("This page has no recognised text.")?;
+                let s = f.get_object(form)?.as_stream()?.get_plain_content()?;
+                let all = entries(&s);
+                let (mut out, mut at) = (Vec::with_capacity(s.len()), 0);
+                for (&n, text) in fixes {
+                    let e = all.get(n).context("That word is no longer there.")?;
+                    out.extend(&s[at..e.all.start]);
+                    let text: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                    if !text.is_empty() {
+                        out.extend(entry(&text, e.blank, e.at, e.size, e.wide, 100).bytes());
+                    }
+                    at = e.all.end;
+                }
+                out.extend(&s[at..]);
+                let x = f.get_object_mut(form)?.as_stream_mut()?;
+                x.set_plain_content(out);
+                let _ = x.compress();
+                Ok(())
+            })
+        })
+    }
+}
+
+/// Reads the picture as it is, and also sideways and upside down if that gives nothing sensible.
+/// Vision reads text in every direction by itself, Windows only text that is almost level.
+fn best_way_up(p: &Pixels, languages: &[String]) -> Result<(usize, Vec<Row>)> {
+    let letters = |q: &Piece| q.text.chars().filter(|c| c.is_alphanumeric()).count() as f32;
+    let worth = |rows: &[Row]| rows.iter().flatten().filter(|q| letters(q) > 1.0).map(|q| letters(q) * q.sure.unwrap_or(75) as f32 / 100.0).sum::<f32>();
+    let rows = recognise::read(p, languages)?;
+    let n = rows.iter().flatten().count().max(1) as f32;
+    let sure = rows.iter().flatten().map(|q| q.sure.unwrap_or(75) as f32).sum::<f32>() / n;
+    let junk = rows.iter().flatten().all(|q| q.sure.is_none()) && rows.iter().flatten().map(letters).sum::<f32>() / n < 2.5;
+    if sure > 45.0 && !junk {
+        return Ok((0, rows));
+    }
+    let mut best = (worth(&rows) * 1.2 + 3.0, 0, rows);
+    for turns in 1..4 {
+        let rows = recognise::read(&p.turned(turns), languages)?;
+        let v = worth(&rows);
+        if v > best.0 {
+            best = (v, turns, rows);
+        }
+    }
+    Ok((best.1, best.2))
+}
+
+/// Puts the pieces of a row on one line. `k` is the number of pixels for a point.
+fn words_of(row: &Row, k: f32) -> Vec<Word> {
+    let (Some(a), Some(z)) = (row.first(), row.last()) else { return vec![] };
+    let own = |q: &Piece| (q.at[1].0 - q.at[0].0, q.at[1].1 - q.at[0].1);
+    // Right to left, the last word stands at the left.
+    let (mut dx, mut dy) = (z.at[1].0 - a.at[0].0, z.at[1].1 - a.at[0].1);
+    let lead = own(row.iter().max_by(|a, b| own(a).0.hypot(own(a).1).total_cmp(&own(b).0.hypot(own(b).1))).unwrap());
+    if row.len() == 1 || dx * lead.0 + dy * lead.1 < 0.0 {
+        (dx, dy) = lead;
+    }
+    let l = dx.hypot(dy);
+    if l < 1.0 {
+        return vec![];
+    }
+    let (c, s) = (dx / l, dy / l);
+    let mid = |mut v: Vec<f32>| {
+        v.sort_by(f32::total_cmp);
+        v[v.len() / 2]
+    };
+    let across = |p: (f32, f32)| -p.0 * s + p.1 * c;
+    let bottom = mid(row.iter().map(|q| (across(q.at[0]) + across(q.at[1])) / 2.0).collect());
+    let high = mid(row.iter().map(|q| across(q.at[0]) - across(q.at[2])).collect());
+    if high < 1.0 {
+        return vec![];
+    }
+    row.iter()
+        .filter_map(|q| {
+            let (from, to) = (q.at[0].0 * c + q.at[0].1 * s, q.at[1].0 * c + q.at[1].1 * s);
+            (to - from > 0.5).then(|| Word {
+                text: q.text.clone(),
+                x: (from * c - bottom * s) / k,
+                y: (from * s + bottom * c) / k,
+                w: (to - from) / k,
+                h: high / k,
+                angle: s.atan2(c).to_degrees(),
+                sure: q.sure.unwrap_or(if odd_word(&q.text) { 50 } else { 90 }),
+                blank: q.blank,
+            })
+        })
+        .collect()
+}
+/// Letters and digits in one word are often a mistake. Only asked if the system does not say how certain it is.
+fn odd_word(s: &str) -> bool {
+    let inner = s.trim_matches(|c: char| !c.is_alphanumeric());
+    inner.chars().any(char::is_alphabetic) && inner.chars().any(|c| c.is_ascii_digit()) || inner.is_empty()
+}
+
+/// The quarter turns that put most of the text upright.
+fn upright(words: &[Word]) -> i32 {
+    let mut letters = [0; 4];
+    words.iter().for_each(|q| letters[(-q.angle / 90.0).round().rem_euclid(4.0) as usize] += q.text.chars().count());
+    // A page that is mostly level stays as it is.
+    (0..4).max_by_key(|&i| letters[i] * 2 + (i == 0) as usize).unwrap() as i32
+}
+/// Finds the lines, which are runs of words with the same angle and height.
+fn lines(words: &[Word]) -> Vec<std::ops::Range<usize>> {
+    let mut out: Vec<std::ops::Range<usize>> = vec![];
+    for (i, q) in words.iter().enumerate() {
+        match out.last_mut().filter(|r| (words[r.start].angle, words[r.start].h) == (q.angle, q.h)) {
+            Some(r) => r.end = i + 1,
+            None => out.push(i..i + 1),
+        }
+    }
+    out
+}
+/// How many degrees the lines of a page lean clockwise, if they agree.
+fn lean(words: &[Word]) -> Option<f32> {
+    // Only long lines tell the angle well.
+    let mut all: Vec<f32> = lines(words).into_iter().filter(|r| words[r.clone()].iter().map(|q| q.w).sum::<f32>() > 100.0).map(|r| words[r.start].angle).map(|a| a - (a / 90.0).round() * 90.0).collect();
+    all.sort_by(f32::total_cmp);
+    let mid = *all.get(all.len() / 2)?;
+    let agree = all.iter().filter(|a| (*a - mid).abs() < 0.6).count();
+    (all.len() >= 3 && agree * 5 >= all.len() * 4).then_some(if mid.abs() < 0.25 { 0.0 } else { mid })
+}
+/// The system measures each line a little differently. Gives them the angle of the page, around their middle.
+fn align(words: &mut [Word], lean: f32) {
+    for r in lines(words) {
+        let line = &mut words[r];
+        let old = line[0].angle;
+        let new = (old / 90.0).round() * 90.0 + lean;
+        if (old - new).abs() > 1.2 {
+            continue;
+        }
+        let (first, last) = (&line[0], &line[line.len() - 1]);
+        let mid = ((first.x + last.x) / 2.0, (first.y + last.y) / 2.0);
+        let (s, c) = (new - old).to_radians().sin_cos();
+        for q in line {
+            let (x, y) = (q.x - mid.0, q.y - mid.1);
+            (q.x, q.y, q.angle) = (mid.0 + x * c - y * s, mid.1 + x * s + y * c, new);
+        }
+    }
+}
+
+/// Where a point of the page goes when the page is straightened.
+fn straight(tilt: f32, shrink: f32, w: f32, h: f32) -> impl Fn(f32, f32) -> (f32, f32) {
+    let (s, c) = (-tilt).to_radians().sin_cos();
+    let (mx, my) = (w / 2.0, h / 2.0);
+    move |x, y| (mx + shrink * ((x - mx) * c - (y - my) * s), my + shrink * ((x - mx) * s + (y - my) * c))
+}
+/// Finds out if turning the page would push something over its edge. If so, says how much smaller it has to become.
+fn room(p: &Pixels, tilt: f32) -> f32 {
+    let (w, h) = (p.w as f32, p.h as f32);
+    let turn = straight(tilt, 1.0, w, h);
+    let mut lost = 0;
+    for y in (0..p.h).step_by(4) {
+        for x in (0..p.w).step_by(4) {
+            let c = &p.px[(y as usize * p.w as usize + x as usize) * 4..][..3];
+            if c.iter().any(|v| *v < 160) {
+                let (u, v) = turn(x as f32, y as f32);
+                lost += (u < 0.0 || v < 0.0 || u > w || v > h) as usize;
+            }
+        }
+    }
+    if lost < 12 {
+        return 1.0;
+    }
+    let (s, c) = tilt.abs().to_radians().sin_cos();
+    (w / (w * c + h * s)).min(h / (h * c + w * s))
+}
+/// Turns everything that the page draws.
+fn lay_straight(f: &mut Document, page: ObjectId, geo: &Geo, turn: &dyn Fn(f32, f32) -> (f32, f32)) -> Result<()> {
+    let to = |x: f32, y: f32| {
+        let v = geo.view(x, y);
+        let v = turn(v.0, v.1);
+        geo.page(v.0, v.1)
+    };
+    // Far points make up for rounding.
+    let (o, x, y) = (to(0.0, 0.0), to(1000.0, 0.0), to(0.0, 1000.0));
+    let m: Mat = [(x.0 - o.0) / 1000.0, (x.1 - o.1) / 1000.0, (y.0 - o.0) / 1000.0, (y.1 - o.1) / 1000.0, o.0, o.1];
+    let mut s = format!("q {} cm\n", m.map(num).join(" ")).into_bytes();
+    s.extend(crate::graphics::enclose(page_bytes(f, page)));
+    s.extend(b"Q\n");
+    let mut s = Stream::new(Dictionary::new(), s);
+    let _ = s.compress();
+    let s = f.add_object(s);
+    f.get_dictionary_mut(page)?.set("Contents", s);
+    Ok(())
+}
+fn turn_of(f: &Document, page: ObjectId) -> i64 {
+    let mut at = f.get_dictionary(page).ok();
+    for _ in 0..32 {
+        let Some(x) = at else { break };
+        if let Some(r) = get(f, x, "Rotate") {
+            return r.as_i64().unwrap_or(0);
+        }
+        at = dict(f, x, "Parent");
+    }
+    0
+}
+
+/// The form with the invisible words of a page, and its name there.
+fn layer(f: &Document, page: ObjectId) -> Option<(Vec<u8>, ObjectId)> {
+    let res = page_resources(f, page);
+    let x = dict(f, &res, "XObject")?;
+    let marked: Vec<_> = x
+        .iter()
+        .filter_map(|(k, o)| {
+            let id = o.as_reference().ok()?;
+            f.get_object(id).ok()?.as_stream().ok()?.dict.has(LAYER).then(|| (k.clone(), id))
+        })
+        .collect();
+    if marked.is_empty() {
+        return None;
+    }
+    // An edit can leave an older copy in the list. Only one of them is drawn.
+    let s = page_bytes(f, page);
+    let drawn: Vec<&[u8]> = scan(&s).iter().filter(|o| o.name == b"Do").filter_map(|o| o.args.last()).map(|a| &s[a.start + 1..a.end]).collect();
+    marked.into_iter().find(|m| drawn.contains(&m.0.as_slice()))
+}
+
+fn lay_words(f: &mut Document, page: ObjectId, geo: &Geo, words: &[Word], font: ObjectId) -> Result<()> {
+    let mut s = String::from("BT 3 Tr\n");
+    for q in words.iter().filter(|q| !q.text.is_empty()) {
+        let size = q.h / (LOW + HIGH);
+        let (sin, cos) = q.angle.to_radians().sin_cos();
+        let at = |u: f32, v: f32| geo.page(q.x + u * cos + v * sin, q.y + u * sin - v * cos);
+        let (o, e) = (at(0.0, LOW * size), at(100.0, LOW * size));
+        s += &entry(&q.text, q.blank, [(e.0 - o.0) / 100.0, (e.1 - o.1) / 100.0, o.0, o.1], size, q.w, q.sure);
+    }
+    s += "ET\n";
+    let big: Vec<Object> = [-20000, -20000, 20000, 20000].map(Object::Integer).to_vec();
+    let mut form = Stream::new(dictionary! { "Type" => "XObject", "Subtype" => "Form", "BBox" => big, "Resources" => dictionary! { "Font" => dictionary! { "F" => font } } }, s.into_bytes());
+    form.dict.set(LAYER, true);
+    let _ = form.compress();
+    if let Some((_, id)) = layer(f, page) {
+        // Another page can use the same form if the page was copied.
+        let shared = f.page_iter().filter(|p| *p != page).any(|p| layer(f, p).is_some_and(|l| l.1 == id));
+        if !shared {
+            f.objects.insert(id, form.into());
+            return Ok(());
+        }
+    }
+    let old = layer(f, page).map(|l| l.0);
+    let id = f.add_object(form);
+    let mut res = page_resources(f, page);
+    let x = own(f, &mut res, "XObject");
+    let name = old.clone().unwrap_or_else(|| (1..).map(|n| format!("Words{n}").into_bytes()).find(|n| !x.has(n)).unwrap());
+    x.set(name.clone(), id);
+    f.get_dictionary_mut(page)?.set("Resources", res);
+    if old.is_none() {
+        append(f, page, &format!("/{} Do", String::from_utf8_lossy(&name)))?;
+    }
+    Ok(())
+}
+
+/// One word in the layer. `at` holds the direction and the start of the baseline.
+fn entry(text: &str, blank: bool, at: [f32; 4], size: f32, wide: f32, sure: u8) -> String {
+    let rtl = text.chars().any(|c| matches!(c as u32, 0x590..=0x8FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF));
+    // Readers expect the letters in the order in which they stand on the page.
+    let shown: String = if rtl { text.chars().rev().collect() } else { text.to_owned() };
+    let n = shown.encode_utf16().count() as f32;
+    let k = wide / (n * WIDE * size);
+    let blank = if !blank { "" } else if rtl { return entry_rtl(&shown, at, size, k, sure) } else { " " };
+    write_entry(&format!("{shown}{blank}"), at, size, k, sure)
+}
+/// The blank after a word that runs to the left stands at its left.
+fn entry_rtl(shown: &str, at: [f32; 4], size: f32, k: f32, sure: u8) -> String {
+    let back = WIDE * size * k;
+    write_entry(&format!(" {shown}"), [at[0], at[1], at[2] - at[0] * back, at[3] - at[1] * back], size, k, sure)
+}
+fn write_entry(shown: &str, at: [f32; 4], size: f32, k: f32, sure: u8) -> String {
+    let [c, s, x, y] = at;
+    let m = [k * c, k * s, -s, c, x, y].map(num).join(" ");
+    let hex: String = shown.encode_utf16().map(|u| format!("{u:04X}")).collect();
+    format!("/Sure{sure} MP /F {} Tf {m} Tm <{hex}> Tj\n", num(size))
+}
+
+/// A word as it is written in the layer.
+struct Entry {
+    text: String,
+    blank: bool,
+    at: [f32; 4],
+    size: f32,
+    wide: f32,
+    sure: u8,
+    /// Its bytes.
+    all: std::ops::Range<usize>,
+}
+impl Entry {
+    fn word(&self, geo: &Geo) -> Word {
+        let [c, s, x, y] = self.at;
+        let low = -LOW * self.size;
+        let on = |u: f32, v: f32| geo.view(x + u * c - v * s, y + u * s + v * c);
+        let (a, b) = (on(0.0, low), on(self.wide, low));
+        Word { text: self.text.clone(), x: a.0, y: a.1, w: self.wide, h: self.size * (LOW + HIGH), angle: (b.1 - a.1).atan2(b.0 - a.0).to_degrees(), sure: self.sure, blank: self.blank }
+    }
+}
+fn entries(s: &[u8]) -> Vec<Entry> {
+    let mut out: Vec<Entry> = vec![];
+    let (mut start, mut sure, mut size, mut m) = (0, 100, 1.0, None::<Mat>);
+    for op in scan(s) {
+        match op.name.as_slice() {
+            b"MP" => {
+                start = op.all.start;
+                sure = op.args.first().and_then(|a| std::str::from_utf8(&s[a.clone()]).ok()?.strip_prefix("/Sure")?.parse().ok()).unwrap_or(100);
+            }
+            b"Tf" => size = floats(s, &op).last().copied().unwrap_or(1.0),
+            b"Tm" => m = Mat::try_from(floats(s, &op).as_slice()).ok(),
+            b"Tj" | b"TJ" => {
+                let (Some(a), Some(mut t)) = (op.args.last(), m.take()) else { continue };
+                // Redaction can have taken letters out, and left distances in their place.
+                let (mut codes, mut wide, mut lead) = (vec![], 0.0, None);
+                for part in crate::cut::parts(&s[a.clone()]) {
+                    match part {
+                        crate::cut::Part::Number(n) => wide -= n / 1000.0,
+                        crate::cut::Part::Text(b) => {
+                            if !b.is_empty() {
+                                lead.get_or_insert(wide);
+                            }
+                            codes.extend(b.chunks_exact(2).map(|c| u16::from_be_bytes([c[0], c[1]])));
+                            wide += b.len() as f32 / 2.0 * WIDE;
+                        }
+                    }
+                }
+                let Some(lead) = lead else { continue };
+                let shown = String::from_utf16_lossy(&codes);
+                let (first, last) = (shown.starts_with(' '), shown.ends_with(' '));
+                let rtl = shown.chars().any(|c| matches!(c as u32, 0x590..=0x8FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF));
+                let text = shown.trim();
+                if text.is_empty() {
+                    continue;
+                }
+                let skip = lead + if first { WIDE } else { 0.0 };
+                let k = t[0].hypot(t[1]);
+                t = mul([1.0, 0.0, 0.0, 1.0, skip * size, 0.0], t);
+                out.push(Entry {
+                    text: if rtl { text.chars().rev().collect() } else { text.to_owned() },
+                    blank: first || last,
+                    at: [t[3], -t[2], t[4], t[5]],
+                    size,
+                    wide: (wide - skip - if last { WIDE } else { 0.0 }) * size * k,
+                    sure,
+                    all: start..op.all.end,
+                });
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Finds or makes the font of the invisible words. The code of a letter is its number in Unicode.
+fn blank_font(f: &mut Document) -> Result<ObjectId> {
+    let is = |o: &Object| o.as_dict().is_ok_and(|x| x.get(b"BaseFont").is_ok_and(|n| n.as_name().is_ok_and(|n| n == FONT.as_bytes())) && x.has(b"ToUnicode"));
+    if let Some((id, _)) = f.objects.iter().find(|(_, o)| is(o)) {
+        return Ok(*id);
+    }
+    let mut cmap = String::from("/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n/CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n");
+    // A range must not go beyond codes that begin with the same byte.
+    for part in (0u32..256).collect::<Vec<_>>().chunks(100) {
+        cmap += &format!("{} beginbfrange\n", part.len());
+        part.iter().for_each(|h| cmap += &format!("<{h:02X}00> <{h:02X}FF> <{h:02X}00>\n"));
+        cmap += "endbfrange\n";
+    }
+    cmap += "endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n";
+    let mut pack = |dict: Dictionary, data: Vec<u8>| {
+        let mut s = Stream::new(dict, data);
+        let _ = s.compress();
+        f.add_object(s)
+    };
+    let cmap = pack(Dictionary::new(), cmap.into_bytes());
+    let data = blank_face();
+    let file = pack(dictionary! { "Length1" => data.len() as i64 }, data);
+    let map = pack(Dictionary::new(), [0, 1].repeat(65536));
+    let (up, down) = ((HIGH * 1000.0) as i64, -(LOW * 1000.0) as i64);
+    let about = f.add_object(dictionary! {
+        "Type" => "FontDescriptor", "FontName" => FONT, "Flags" => 4, "FontBBox" => vec![0.into(), down.into(), 500.into(), up.into()],
+        "ItalicAngle" => 0, "Ascent" => up, "Descent" => down, "CapHeight" => 700, "StemV" => 80, "FontFile2" => file
+    });
+    let kid = f.add_object(dictionary! {
+        "Type" => "Font", "Subtype" => "CIDFontType2", "BaseFont" => FONT, "FontDescriptor" => about, "DW" => (WIDE * 1000.0) as i64, "CIDToGIDMap" => map,
+        "CIDSystemInfo" => dictionary! { "Registry" => Object::string_literal("Adobe"), "Ordering" => Object::string_literal("Identity"), "Supplement" => 0 }
+    });
+    Ok(f.add_object(dictionary! { "Type" => "Font", "Subtype" => "Type0", "BaseFont" => FONT, "Encoding" => "Identity-H", "DescendantFonts" => vec![kid.into()], "ToUnicode" => cmap }))
+}
+
+/// The smallest TrueType font: nothing, and a box half as wide as it is high. The box is never painted, but
+/// programs measure it to mark what was found.
+fn blank_face() -> Vec<u8> {
+    let words = |v: &[i32]| v.iter().flat_map(|n| (*n as i16).to_be_bytes()).collect::<Vec<u8>>();
+    let (up, down) = ((HIGH * 1000.0) as i32, -(LOW * 1000.0) as i32);
+    let head = words(&[1, 0, 1, 0, 0, 0, 0x5F0F, 0x3CF5, 0, 1000, 0, 0, 0, 0, 0, 0, 0, 0, 0, down, 500, up, 0, 8, 2, 0, 0]);
+    let hhea = words(&[1, 0, up, down, 0, 500, 0, 0, 500, 1, 0, 0, 0, 0, 0, 0, 0, 2]);
+    let maxp = words(&[1, 0, 2, 4, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0]);
+    // One outline of four corners, given as steps from one to the next.
+    let glyf = words(&[1, 0, down, 500, up, 3, 0, 0x0101, 0x0101, 0, 0, 500, 0, down, up - down, 0, down - up, 0]);
+    // No character leads to a shape: the PDF says itself which shape a code means.
+    let cmap = words(&[0, 1, 3, 1, 0, 12, 4, 24, 0, 2, 2, 0, 0, -1, 0, -1, 1, 0]);
+    let post = [words(&[3, 0]), vec![0; 28]].concat();
+    let tables: [(&[u8; 4], Vec<u8>); 8] = [
+        (b"cmap", cmap), (b"glyf", glyf), (b"head", head), (b"hhea", hhea), (b"hmtx", words(&[500, 0, 500, 0])), (b"loca", words(&[0, 0, 18])), (b"maxp", maxp), (b"post", post),
+    ];
+    let sum = |b: &[u8]| b.chunks(4).fold(0u32, |a, c| a.wrapping_add(c.iter().enumerate().fold(0, |v, (i, b)| v | (*b as u32) << (24 - 8 * i))));
+    let mut out = words(&[1, 0, 8, 128, 3, 0]);
+    let mut at = 12 + 16 * tables.len();
+    for (tag, t) in &tables {
+        out.extend(*tag);
+        [sum(t), at as u32, t.len() as u32].iter().for_each(|v| out.extend(v.to_be_bytes()));
+        at += t.len().next_multiple_of(4);
+    }
+    let mut place = 0;
+    for (tag, t) in &tables {
+        if *tag == b"head" {
+            place = out.len() + 8;
+        }
+        out.extend(t);
+        out.resize(out.len().next_multiple_of(4), 0);
+    }
+    let all = 0xB1B0AFBAu32.wrapping_sub(sum(&out));
+    out[place..place + 4].copy_from_slice(&all.to_be_bytes());
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_blank_font_is_sound() {
+        let b = blank_face();
+        let f = ttf_parser::Face::parse(&b, 0).unwrap();
+        assert_eq!((f.units_per_em(), f.number_of_glyphs(), f.ascender(), f.descender()), (1000, 2, 850, -250));
+        assert_eq!(f.glyph_hor_advance(ttf_parser::GlyphId(1)), Some(500));
+        let b = f.glyph_bounding_box(ttf_parser::GlyphId(1)).unwrap();
+        assert_eq!((b.x_min, b.y_min, b.x_max, b.y_max), (0, -250, 500, 850));
+    }
+
+    #[test]
+    fn a_word_is_written_and_read_the_same() {
+        let geo = Geo { l: 10.0, t: 800.0, w: 600.0, h: 780.0, rot: 1 };
+        for (text, blank) in [("Straße", true), ("مرحبا", true), ("東京", false)] {
+            let q = Word { text: text.into(), x: 100.0, y: 200.0, w: 80.0, h: 14.0, angle: 3.0, sure: 42, blank };
+            let (s, c) = q.angle.to_radians().sin_cos();
+            let size = q.h / (LOW + HIGH);
+            let at = |u: f32, v: f32| geo.page(q.x + u * c + v * s, q.y + u * s - v * c);
+            let (o, e) = (at(0.0, LOW * size), at(1.0, LOW * size));
+            let s = entry(text, blank, [e.0 - o.0, e.1 - o.1, o.0, o.1], size, q.w, q.sure);
+            let r = entries(s.as_bytes())[0].word(&geo);
+            assert_eq!((r.text.as_str(), r.blank, r.sure), (text, blank, 42));
+            for (a, b) in [(r.x, q.x), (r.y, q.y), (r.w, q.w), (r.h, q.h), (r.angle, q.angle)] {
+                assert!((a - b).abs() < 0.05, "{r:?}");
+            }
+        }
+    }
+}
