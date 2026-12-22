@@ -13,7 +13,8 @@ from pypdf.generic import ByteStringObject, IndirectObject
 FRESH = sys.argv[1:] == []
 D = OUT / "secure"; D.mkdir(parents=True, exist_ok=True)
 SECRET = "test-only-2"
-PORT = 4889
+# Each copy of the project has a port of its own, so that two runs at the same time do not share a server.
+PORT = 4700 + zlib.crc32(str(Path(__file__).resolve()).encode()) % 200
 # Apple's own openssl is an old one that knows neither newer names nor passwords with accents.
 OPENSSL = next((str(p) for p in map(Path, ("/opt/homebrew/opt/openssl@3/bin/openssl", "/usr/local/opt/openssl@3/bin/openssl")) if p.exists()), "openssl")
 STAMPS = f"http://127.0.0.1:{PORT}/"

@@ -97,6 +97,8 @@ const hits = [];
 const called = (el) => el && `${el.localName}${el.id ? `#${el.id}` : ''}${typeof el.className === 'string' && el.className ? `.${el.className.trim().replaceAll(' ', '.')}` : ''}${el.ariaLabel ? ` “${el.ariaLabel}”` : ''}`;
 for (const t of ['pointerdown', 'click', 'change']) addEventListener(t, (e) => { if (e.isTrusted) hits.push(`${t} ${called(e.target)}${t === 'change' ? '' : ` at ${Math.round(e.clientX)},${Math.round(e.clientY)}`}`); }, true);
 
+/** The voice that is speaking, and all it has said. */
+let talk = null;
 const works = new Map();
 window.robotDone = (id) => { works.get(id)(); works.delete(id); };
 const robot = (list) => Promise.race([new Promise((r) => { works.set(++ticket, r); window.robot(JSON.stringify({ id: ticket, list })); }), sleep(30000).then(() => { throw new Error('the mouse does not answer'); })]);
@@ -114,6 +116,12 @@ async function pageOf(i, ...points) {
 const pull = (a, b, held) => robot([['move', ...a, { held }], ['press', ...a, { held }],
   ...[0.02, 0.2, 0.4, 0.6, 0.8, 0.95, 1, 1].map((t) => ['move', a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, { held, button: 'held' }]), ['release', ...b, { held }]]);
 const middle = (el) => { el.scrollIntoView({ block: 'nearest' }); const r = el.getBoundingClientRect(); if (!r.width) throw new Error('that is not on the screen'); return [r.left + r.width / 2, r.top + r.height / 2]; };
+/** Waits until something has not moved for three looks. */
+const still = async (find) => {
+  const at = () => { const r = find()?.getBoundingClientRect(); return r && `${r.x} ${r.y} ${r.width}`; };
+  let same = 0;
+  await until('things to stand still', () => { const was = still.at; still.at = at(); same = still.at === was ? same + 1 : 0; return same >= 3; });
+};
 const tap = (at, o = {}) => robot([['move', ...at, o], ['press', ...at, o], ['release', ...at, o]]);
 /** What a person would see of the state of the window. */
 const state = () => {
@@ -143,7 +151,7 @@ const STEPS = {
   wheel: async (o, by, ctrl) => { const r = S.view.el.getBoundingClientRect(); await robot([['wheel', r.left + r.width / 2, r.top + r.height / 2, by, ctrl ? 2 : 0]]); await rest(); },
   hover: async (o, i, at) => { const [p] = await pageOf(i, at); await robot([['move', p[0] - 3, p[1]], ['move', ...p]]); await rest(); },
   /** Clicks a thing found by what it is called, or by a selector. */
-  hitit: async (o, name, n = 0, more = {}) => { const [root, what] = name.includes(' >> ') ? name.split(' >> ') : [null, name]; const all = () => (!root && /^[#.[]/.test(what) ? [...document.querySelectorAll(what)] : [...document.querySelectorAll(root ? `${root} button` : 'button, [role=button], [role=option]')].filter((b) => (b.innerText.trim() || b.ariaLabel) === what || b.ariaLabel === what)).filter((e) => e.getClientRects().length); await until(what, () => all().at(n)); await tap(middle(all().at(n)), { ...more, held: hold(more.held) }); await rest(); },
+  hitit: async (o, name, n = 0, more = {}) => { await rest(); const [root, what] = name.includes(' >> ') ? name.split(' >> ') : [null, name]; const all = () => (!root && /^[#.[]/.test(what) ? [...document.querySelectorAll(what)] : [...document.querySelectorAll(root ? `${root} button` : 'button, [role=button], [role=option]')].filter((b) => (b.innerText.trim() || b.ariaLabel) === what || b.ariaLabel === what)).filter((e) => e.getClientRects().length); await until(what, () => all().at(n)); await tap(middle(all().at(n)), { ...more, held: hold(more.held) }); await rest(); },
   pullit: async (o, sel, n, m, side = 0) => { const all = [...document.querySelectorAll(sel)]; const a = middle(all[n]); const r = all[m].getBoundingClientRect(); await pull(a, [side ? r.right - 8 : r.left + 8, r.top + r.height / 2]); await rest(); },
   menu: async (o, id, text) => { press(id); const m = await until('the menu', () => document.querySelector('.menu:popover-open:not(.seek-list)')); const b = [...m.querySelectorAll('button')].find((x) => x.textContent.replace('✓', '').trim() === text); if (!b) throw new Error(`the menu has no ${text}`); await tap(middle(b)); await rest(); },
   see: async (o) => { await rest(); (o.see ??= []).push(state()); },
@@ -222,7 +230,8 @@ const STEPS = {
   sleep: async () => rest(),
   // Form fields and accessibility: the panel on the right, and fields by their names.
   setting: async (o, id, value) => { put(await until(`the setting ${id}`, () => document.querySelector(`.inspector [data-id=${JSON.stringify(id)}]`)), value); await rest(); },
-  pickfield: async (o, name, held, n = 0) => { await rest(); await tap(middle(await until(`the field ${name}`, () => fieldBoxes(name)[n])), { held: hold(held) }); await rest(); },
+  /** The page slides when the panel beside it opens. A person clicks once it stands still. */
+  pickfield: async (o, name, held, n = 0) => { await rest(); await until(`the field ${name}`, () => fieldBoxes(name)[n]); await still(() => fieldBoxes(name)[n]); await tap(middle(fieldBoxes(name)[n]), { held: hold(held) }); await rest(); },
   pullfield: async (o, name, corner, by, held) => { await rest(); const el = await until(`the field ${name}`, () => fieldBoxes(name)[0]); const from = middle(corner ? el.querySelector(`.handle.${corner}`) : el); await pull(from, by.map((v, i) => from[i] + v * S.view.scale), hold(held)); await rest(); },
   fill: async (o, name, value) => {
     const el = await until(`the field ${name}`, () => [...document.querySelectorAll('.field-input')].find((x) => x.field?.name === name));
@@ -230,6 +239,16 @@ const STEPS = {
     for (const x of el.options) x.selected = value.includes(x.value);
     el.dispatchEvent(new Event('change', { bubbles: true }));
     await rest();
+  },
+  /** Presses a button and lets go of it after the window has drawn it anew. */
+  slowpress: async (o, name) => {
+    await rest();
+    const find = () => [...document.querySelectorAll('button')].find((b) => b.ariaLabel === name || b.innerText.trim() === name);
+    const [b, at] = [await until(name, find), middle(find())];
+    await robot([['move', ...at], ['press', ...at]]);
+    emit('changed', S.doc); emit('view');
+    (o.anew ??= []).push(!b.isConnected);
+    await sleep(60); await robot([['release', ...at]]); await rest();
   },
   /** Clicks a field of a form that lies under a message. */
   undertoast: async (o, name) => {
@@ -267,6 +286,35 @@ const STEPS = {
   onto: async (o, from, to, down = 0.5) => { const [a, b] = [from, to].map((s) => document.querySelector(s)); const p = middle(a); const r = b.getBoundingClientRect(); await pull(p, [p[0], r.top + r.height * down]); await rest(); },
   /** What is read of an article, and where its box is in the window. */
   reading: async (o) => { await rest(); await sleep(60); const [b, r, v] = ['.speaker', '.bead-read', '.view'].map((q) => document.querySelector(q)); const at = r?.getBoundingClientRect(); const w = S.view.el.getBoundingClientRect(); (o.reading ??= []).push({ text: b?.innerText ?? null, box: at && [at.left - w.left, at.top - w.top, at.width, at.height], room: [w.width, w.height], page: S.view.current, zoom: S.view.scale, tool: S.tool }); },
+  /** Voices of our own: a test must not speak to the person at this computer, and other computers have other voices. */
+  voices: async (o, how = 'good') => {
+    talk = { how, said: [], now: null };
+    const V = (name, lang, localService = true) => ({ name, lang, localService, voiceURI: name, default: name === 'Ada' });
+    const list = [V('Ada', 'en-GB'), V('Bruno', 'de-DE'), V('Cloud', 'en-US', false)];
+    window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
+    Object.assign(SpeechSynthesis.prototype, {
+      getVoices: () => list,
+      cancel: () => { talk.now = null; },
+      speak: (u) => {
+        talk.now = u;
+        talk.said.push([u.text, u.voice?.name, u.rate]);
+        setTimeout(() => { if (talk.now !== u) return; if (talk.how === 'good') u.onstart({ type: 'start' }); else (talk.how === 'mute' ? u.onend : u.onerror)({ type: talk.how === 'mute' ? 'end' : 'error' }); });
+      },
+    });
+    speechSynthesis.dispatchEvent(new Event('voiceschanged'));
+    await rest();
+  },
+  /** The voice comes to the end of so many sentences. */
+  finish: async (o, times = 1) => { for (let n = 0; n < times; n++) { const u = await until('the voice', () => talk.now); await sleep(5); talk.now = null; u.onend({ type: 'end' }); await rest(); } },
+  spoken: async (o) => {
+    await sleep(120); await rest();
+    const pv = S.view.mounted.get(S.doc.pages[S.view.current]); const at = pv.el.getBoundingClientRect(); const z = S.view.scale;
+    const bar = document.querySelector('.speaker');
+    (o.spoken ??= []).push({ said: talk.said.slice(), talking: !!talk.now, page: S.view.current, bar: bar && [...bar.querySelectorAll('button')].map((b) => b.ariaLabel), voices: bar && [...bar.querySelectorAll('option')].map((x) => x.value),
+      marks: [...document.querySelectorAll('.spoken i')].map((e) => e.getBoundingClientRect()).map((r) => [(r.left - at.left) / z, (r.top - at.top) / z, r.width / z, r.height / z]) });
+  },
+  /** Drags something to a place outside its list. */
+  pullout: async (o, sel, n, to) => { await rest(); await pull(middle(document.querySelectorAll(sel)[n]), middle(document.querySelector(to))); await rest(); },
   /** The sound or video that is open. */
   player: async (o) => { await rest(); await sleep(250); const e = document.querySelector('.player :is(video, audio)'); const r = e?.parentElement.getBoundingClientRect(); (o.player ??= []).push(e && { kind: e.localName, paused: e.paused, time: e.currentTime, loop: e.loop, controls: e.controls, volume: e.volume, size: [e.videoWidth, e.videoHeight], error: !!e.error, box: [r.width, r.height], scale: S.view.scale }); },
   // Editing words and objects on the page.
