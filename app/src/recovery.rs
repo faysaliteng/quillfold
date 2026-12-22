@@ -290,7 +290,7 @@ mod tests {
         let file = dir.join("report.pdf");
         fs::copy(samples.join("report.pdf"), &file).unwrap();
         let style = Restyle::default();
-        let write_on = |d: &mut Doc, word: &str| d.add_text(0, 72.0, 72.0, None, word, &style).unwrap();
+        let write_on = |d: &mut Doc, word: &str| d.add_text(0, 72.0, 760.0, None, word, &style).unwrap();
         let has = |d: &mut Doc, word: &str| d.text(0).unwrap().contains(word);
 
         let mut s = Shelf::open(&dir).unwrap();
@@ -307,7 +307,8 @@ mod tests {
         let left = s.left().unwrap();
         assert!(left.len() == 1 && left[0].name == "report.pdf" && left[0].path.as_deref() == Some(&*file));
         let mut d = s.take_up(&left[0].kept, 7, |p| e.open(p, None)).unwrap();
-        assert!(has(&mut d, "Zebra") && d.dirty() && d.path.as_deref() == Some(&*file));
+        assert!(has(&mut d, "Zebra"), "{}", d.text(0).unwrap());
+        assert!(d.dirty() && d.path.as_deref() == Some(&*file), "{} {:?} {:?}", d.dirty(), d.path, stamp(&file));
         assert!(s.left().unwrap().is_empty() && copies(&s.own).len() == 1, "it belongs to this run now");
         // Killed again before anything was changed, it is still there.
         kill(s);

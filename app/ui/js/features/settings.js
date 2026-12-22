@@ -76,9 +76,9 @@ const PAGES = [
   ['reading', 'Reading', 'speak', () => [
     ['Reading aloud', [
       ...(voices().length ? [choice('speech-voice', '', 'Voice', [['', 'The one for the language of the document'], ...voices().map((v) => [v.voiceURI, `${v.name} (${v.lang})`])])] : []),
-      number('speech-rate', 1, 'Speed', 0.5, 2.5, 0.1, '1 is the usual speed.'),
+      number('speech-rate', 1, 'Speed of the voice', 0.5, 2.5, 0.1, '1 is the usual speed.'),
     ]],
-    ['Auto scroll', [number('glide', 40, 'Speed', 5, 400, 5, 'Dots on the screen in each second.')]],
+    ['Auto scroll', [number('glide', 40, 'Speed of scrolling', 5, 400, 5, 'Dots on the screen in each second.')]],
     ['Full screen', [choice('effect', '', 'How pages change', [['', 'None'], ['fade', 'Fade'], ['slide', 'Slide'], ['rise', 'Rise'], ['wipe', 'Wipe'], ['grow', 'Grow']]),
       number('advance', 0, 'Go on by itself after seconds', 0, 3600, 1, '0 waits for you.'),
       tick('advance-loop', false, 'Start again after the last page'),

@@ -10,7 +10,7 @@ const NORMAL = {
   'zoom-in': ['mod+=', 'mod+plus'], 'zoom-out': ['mod+-'], 'zoom-100': ['mod+0'], 'fit-width': ['mod+1'], 'fit-page': ['mod+2'],
   'view-back': [isMac ? 'mod+[' : 'alt+arrowleft'], 'view-forward': [isMac ? 'mod+]' : 'alt+arrowright'],
   sidebar: ['mod+b'], tools: ['mod+shift+a'], present: isMac ? ['mod+shift+p', 'f5'] : ['f5', 'mod+shift+p'],
-  'next-tab': [isMac ? 'ctrl+tab' : 'mod+tab'], 'prev-tab': [isMac ? 'ctrl+shift+tab' : 'mod+shift+tab'],
+  'next-tab': isMac ? ['ctrl+tab', 'mod+tab'] : ['mod+tab'], 'prev-tab': isMac ? ['ctrl+shift+tab', 'mod+shift+tab'] : ['mod+shift+tab'],
 };
 /** Commands without a button. */
 const NAMES = { quit: 'Quit', undo: 'Undo', redo: 'Redo', 'find-next': 'Next match', 'find-prev': 'Previous match', 'next-tab': 'Next tab', 'prev-tab': 'Previous tab' };
