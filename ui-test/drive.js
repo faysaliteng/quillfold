@@ -372,7 +372,7 @@ async function one(c, out) {
   clip = null;
   const old = S.doc;
   for (const k of Object.keys(localStorage)) if (/^(mark-|page-pictures|batch-|text-style|fonts-used|find-options)/.test(k)) localStorage.removeItem(k);
-  for (const k of Object.keys(localStorage)) if (/^(mark-|page-pictures|batch-|ocr$|paper$|blank$)/.test(k)) localStorage.removeItem(k);
+  for (const k of Object.keys(localStorage)) if (/^(mark-|page-pictures|batch-|ocr$|paper$|blank$|standard$|archive-level$)/.test(k)) localStorage.removeItem(k);
   for (const k of Object.keys(localStorage)) if (/^(mark-|page-pictures|batch-|field-look)/.test(k)) localStorage.removeItem(k);
   for (const [k, v] of Object.entries(c.prefs ?? {})) prefs.set(k, v);
   document.getElementById('toast').textContent = '';

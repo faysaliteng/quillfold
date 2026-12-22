@@ -11,7 +11,7 @@ which ends by itself after ten quiet minutes. All its certificates and passwords
 
 ```sh
 (cd app && cargo build --profile checks --features devserver --bin devserver)
-node ui-test/run.mjs marks order files batch core view secure annotate edit objects convert forms     # everything
+node ui-test/run.mjs marks order files batch core view secure annotate edit objects convert forms archive     # everything
 node ui-test/run.mjs --only='^redact' core                 # only cases whose name fits
 ```
 
@@ -28,7 +28,16 @@ node ui-test/run.mjs --only='^redact' core                 # only cases whose na
 | `secure.py` | Digital IDs, certificate signatures, time stamps, permissions, encryption for people, private data, whole pages, safety check |
 | `annotate.py` | Text boxes, shapes, marks on text, stamps, measuring, answers, links, bookmarks, attached files, reports, comparing, articles, sound and video |
 | `convert.py` | Text recognition, saving as Word, Excel, PowerPoint, web page, Markdown, rich and plain text, files of other kinds to PDF, new documents, the clipboard, the file check. LibreOffice reads and makes the office files, and `openpyxl` is needed for the sheets |
+| `archive.py` | Copies for archiving (PDF/A), the check for a standard, for print and for screen readers, putting fonts inside, thin lines, where the paper is cut |
 | `view.py` | Zoom, layouts, colours, magnifier, snapshot, full screen, the page grid, the keyboard, search and help |
 
 A case is a list of steps for `drive.js` and a check for the saved file. `run.mjs` starts the test servers and a Chrome
 without a window and with an empty profile, and passes mouse and keyboard on to it. Results are written to `out/`.
+
+Whether a copy for archiving really keeps the rules is not for us to say. `verapdf.py` lets veraPDF judge a folder of
+copies, if it is on the computer (it needs Java). GitHub does that for every change:
+
+```sh
+ARCHIVE_SAMPLES="$PWD/tmp/judge" cargo test --profile checks --workspace --test archive samples
+python3 ui-test/verapdf.py tmp/judge
+```

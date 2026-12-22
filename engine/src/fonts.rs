@@ -126,6 +126,23 @@ impl FontStore {
     pub fn family_of(&self, id: ID) -> String {
         self.db().face(id).and_then(|f| f.families.first().map(|n| n.0.clone())).unwrap_or_default()
     }
+    /// The fonts of this computer that have exactly this name and look.
+    pub(crate) fn same(&self, name: &str, l: &Look) -> Vec<ID> {
+        let (full, family) = (squash(name), squash(&l.family));
+        let mut v: Vec<(bool, ID)> = self
+            .db()
+            .faces()
+            .filter(|f| (f.weight.0 >= 600) == l.bold && (f.style != Style::Normal) == l.italic && f.stretch == fontdb::Stretch::Normal)
+            .filter(|f| squash(&f.post_script_name) == full || f.families.iter().any(|n| squash(&n.0) == family))
+            .map(|f| (squash(&f.post_script_name) != full, f.id))
+            .collect();
+        v.sort();
+        v.into_iter().map(|f| f.1).filter(|f| self.usable(*f)).collect()
+    }
+    /// Lets `read` look at the data of a font.
+    pub(crate) fn with<T>(&self, id: ID, read: impl FnOnce(&[u8], u32) -> T) -> Option<T> {
+        self.db().with_face_data(id, read)
+    }
     /// The shapes of these letters, for those that the font has.
     pub(crate) fn outlines(&self, id: ID, chars: &[char]) -> Vec<(char, Outline)> {
         struct Pen(Vec<Seg>, (f32, f32), f32);
@@ -360,7 +377,7 @@ fn named(font: &[u8], name: &str) -> Option<Vec<u8>> {
     for i in 0..short(4)? as usize {
         let at = 12 + 16 * i;
         let from = long(at + 8)?;
-        tables.push((font.get(at..at + 4)?, font.get(from..from.checked_add(long(at + 12)?)?)?.to_vec()));
+        tables.push((font.get(at..at + 4)?.to_vec(), font.get(from..from.checked_add(long(at + 12)?)?)?.to_vec()));
     }
     tables.retain(|t| t.0 != b"name");
     // One record for the family, the whole name and the PostScript name each.
@@ -370,22 +387,26 @@ fn named(font: &[u8], name: &str) -> Option<Vec<u8>> {
         table.extend([3, 1, 0x409, kind, text.len() as u16, 0].iter().flat_map(|v: &u16| v.to_be_bytes()));
     }
     table.extend(text);
-    tables.push((b"name", table));
-    tables.sort_by_key(|t| t.0);
+    tables.push((b"name".to_vec(), table));
+    font_file(font.get(..4)?, tables)
+}
+/// A font file made of these tables.
+pub(crate) fn font_file<T: AsRef<[u8]> + Ord + Clone>(kind: &[u8], mut tables: Vec<(T, Vec<u8>)>) -> Option<Vec<u8>> {
+    tables.sort_by_key(|t| t.0.clone());
     let (n, sum) = (tables.len(), |b: &[u8]| b.chunks(4).fold(0u32, |s, c| s.wrapping_add(c.iter().enumerate().fold(0, |v, (i, b)| v | (*b as u32) << (24 - 8 * i)))));
     let power = 1usize << n.ilog2();
-    let mut out = font.get(..4)?.to_vec();
+    let mut out = kind.to_vec();
     for v in [n, 16 * power, power.ilog2() as usize, 16 * (n - power)] {
         out.extend((v as u16).to_be_bytes());
     }
     let (mut body, mut head) = (vec![], None);
     for (tag, mut data) in tables {
         let at = 12 + 16 * n + body.len();
-        if tag == b"head" {
+        if tag.as_ref() == b"head" {
             data.get_mut(8..12)?.fill(0);
             head = Some(at + 8);
         }
-        out.extend(tag);
+        out.extend(tag.as_ref());
         for v in [sum(&data), at as u32, data.len() as u32] {
             out.extend(v.to_be_bytes());
         }

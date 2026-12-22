@@ -12,7 +12,7 @@ const TABS = [
   ['file', 'File', [
     ['Document', 'open save save-as', 'print close'],
     ['Make a PDF', 'from-files new-blank', 'combine pictures from-clipboard'],
-    ['Save in another form', 'to-word export-png', ''],
+    ['Save in another form', 'to-word export-png save-archive', ''],
     ['Protect', 'password', ''],
     ['About the file', 'properties', 'word-count smaller'],
     ['Many files', 'batch', ''],
@@ -29,6 +29,7 @@ const TABS = [
   ['convert', 'Convert', [
     ['Scans', 'ocr ocr-quick ocr-check', ''],
     ['Save in another form', 'to-word to-excel to-slides', 'to-html to-markdown to-rtf to-text page-pictures all-pictures'],
+    ['Keep', 'save-archive', ''],
     ['Make a PDF', 'from-files from-clipboard', 'combine pictures'],
     ['New', 'new-blank new-template', ''],
     ['Files', 'smaller batch', ''],
@@ -85,7 +86,7 @@ const TABS = [
   ['check', 'Accessibility', [
     ['Check', 'access-check', ''],
     ['Tags', 'access-tag access-order access-pictures', ''],
-    ['Document', 'check-file properties word-count', ''],
+    ['Document', 'check-file check-standard properties word-count', ''],
   ], 'Check'],
   ['help', 'Help', [['Help', 'tools shortcuts about', '']]],
 ];

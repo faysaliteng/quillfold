@@ -4,6 +4,7 @@ mod ffi;
 mod access;
 mod annots;
 mod append;
+mod archive;
 mod arrange;
 mod articles;
 mod attach;
@@ -26,8 +27,10 @@ mod fonts;
 mod formdata;
 mod forms;
 mod frames;
+mod glyphs;
 mod graphics;
 mod guess;
+mod icc;
 mod ids;
 mod layers;
 mod links;
@@ -51,12 +54,15 @@ mod props;
 mod recognise;
 mod redact;
 mod report;
+mod press;
+mod retune;
 mod safety;
 mod seal;
 mod shapes;
 mod shrink;
 mod sign;
 mod split;
+mod standard;
 mod stamps;
 mod sums;
 mod surgery;
@@ -65,12 +71,16 @@ mod talk;
 mod text;
 mod textbox;
 mod trust;
+mod typefaces;
 mod typeset;
+mod usage;
 mod walk;
 mod webfont;
+mod xmp;
 
 pub use access::*;
 pub use annots::*;
+pub use archive::{Copy as ArchiveCopy, Note as ArchiveNote};
 pub use articles::*;
 pub use attach::*;
 pub use bookmarks::*;
@@ -98,6 +108,7 @@ pub use incoming::*;
 pub use layout::*;
 pub use ocr::*;
 pub use pictures::PictureInfo;
+pub use press::{Place as PressPlace, PressRemark, HAIR};
 pub use private::*;
 pub use proof::*;
 pub use props::*;
@@ -108,6 +119,7 @@ pub use shapes::{Copied, Moved, Shape};
 pub use shrink::{Level, Shrunk};
 pub use sign::*;
 pub use split::*;
+pub use standard::{Fault, Help, Standard};
 pub use stamps::*;
 pub use sums::{Calc, FieldFormat};
 pub use tags::*;
@@ -270,6 +282,7 @@ impl Engine {
             rewrite: false,
             sample: None,
             job: None,
+            work: None,
             found: None,
             packed: false,
         })
@@ -491,6 +504,8 @@ pub struct Doc {
     sample: Option<(u64, usize, Box<Doc>)>,
     /// Making the file smaller, while that is going on.
     job: Option<shrink::Job>,
+    /// A copy for archiving, while it is being made.
+    work: Option<archive::Work>,
     /// The pictures that are being saved as files, with the revision they were found in.
     found: Option<(u64, lopdf::Document, Vec<lopdf::ObjectId>)>,
     /// Objects are packed together when the file is written.

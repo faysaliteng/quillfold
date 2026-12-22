@@ -10,6 +10,7 @@ import './features/outside.js';
 import './features/marks.js';
 import './features/forms.js';
 import { filesToPdf } from './features/convert.js';
+import './features/archive.js';
 import './features/secure.js';
 import { addCommands, checkIds, everything, find, refreshRibbon } from './ribbon.js';
 import { kindButtons } from './comment.js';

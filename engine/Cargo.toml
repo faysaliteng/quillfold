@@ -19,6 +19,7 @@ anyhow = "1"
 similar = "2"
 getrandom = { version = "0.4", features = ["sys_rng"] }
 flate2 = "1"
+glyph-names = "0.2"
 der = { version = "0.8", features = ["std", "derive", "oid", "ber", "pem"] }
 cms = "=0.3.0-rc.2"
 x509-cert = { version = "0.3", features = ["builder", "hazmat"] }
