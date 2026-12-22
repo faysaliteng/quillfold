@@ -11,6 +11,7 @@
       "minimumSystemVersion": "13.0",
       "signingIdentity": "-",
       "hardenedRuntime": false
-    }
+    },
+    "licenseFile": null
   }
 }

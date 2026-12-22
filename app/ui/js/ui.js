@@ -23,22 +23,43 @@ export function svg(tag, attrs = {}, ...kids) {
 
 // Drawn on a 20 x 20 grid with a 1.5 stroke.
 const PATHS = {
-  open: 'M2.5 15.5v-11h5l1.5 2h8v2M2.5 15.5l2.5-7h13l-2.5 7z',
-  save: 'M3.5 3.5h10l3 3v10h-13zM6.5 3.5v4h6v-4M6 16.5v-5h8v5',
+  open: 'M2.5 15.5v-11h5l1.5 2h8v2|M2.5 15.5l2.5-7h13l-2.5 7z',
+  save: 'M3.5 3.5h10l3 3v10h-13z|M6.5 3.5v4h6v-4M6 16.5v-5h8v5',
   undo: 'M7 4L3.5 7.5 7 11M3.5 7.5h8a4.5 4.5 0 0 1 0 9H8',
   redo: 'M13 4l3.5 3.5L13 11M16.5 7.5h-8a4.5 4.5 0 0 0 0 9H12',
   select: 'M5 3l10.5 7.2-4.7.9L8.2 15.6z',
-  edit: 'M3 5V3.5h9V5M7.5 3.5v11M5.5 14.5h3M11 16.5l.6-2.6 4.6-4.6 2 2-4.6 4.6z',
-  text: 'M3.5 5V3.5h9V5M8 3.5v13M6 16.5h4M15.5 11v6M12.5 14h6',
-  picture: 'M2.5 4h15v12h-15zM2.5 13.5l4.5-4 3.5 3 2.5-2 4.5 3.5M13 7.2v.1',
-  comment: 'M3 4h14v9.5h-7L6 17v-3.5H3zM6.5 7.5h7M6.5 10h4.5',
-  sign: 'M2.5 16.5h15M4 13c2.5-1 6-8 4.5-9.5S5 8 6.5 11.5s3-2 4-2 .2 2.5 1.5 2.5 1.700-1.800 4.5-1.800',
-  redact: 'M2.5 4h15M2.5 16h15M2.5 8h3M14.5 12h3M7.5 6.800h10v2.400h-10zM2.5 10.800h9.5v2.400H2.5z',
-  pages: 'M3 3h5.5v6H3zM11.5 3H17v6h-5.5zM3 11.5h5.5v5.5H3zM11.5 11.5H17v5.5h-5.5z',
+  edit: 'M3 5V3.5h9V5M7.5 3.5v11M5.5 14.5h3|M11 16.5l.6-2.6 4.6-4.6 2 2-4.6 4.6z',
+  text: 'M3.5 5V3.5h9V5M8 3.5v13M6 16.5h4|M15.5 11v6M12.5 14h6',
+  picture: 'M2.5 4h15v12h-15z|M2.5 13.5l4.5-4 3.5 3 2.5-2 4.5 3.5M13 7.2v.1',
+  comment: 'M3 4h14v9.5h-7L6 17v-3.5H3z|M6.5 7.5h7M6.5 10h4.5',
+  sign: 'M2.5 16.5h15|M4 13c2.5-1 6-8 4.5-9.5S5 8 6.5 11.5s3-2 4-2 .2 2.5 1.5 2.5 1.700-1.800 4.5-1.800',
+  redact: 'M2.5 4h15M2.5 16h15M2.5 8h3M14.5 12h3|M7.5 6.800h10v2.400h-10zM2.5 10.800h9.5v2.400H2.5z',
+  pages: 'M3 3h5.5v6H3zM11.5 11.5H17v5.5h-5.5z|M11.5 3H17v6h-5.5zM3 11.5h5.5v5.5H3z',
   find: 'M8.5 3a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11zM12.5 12.5L17 17',
   sidebar: 'M2.5 3.5h15v13h-15zM7.5 3.5v13M4.5 6.5h1M4.5 9h1',
   more: 'M4.5 10h.1M10 10h.1M15.5 10h.1',
-  tools: 'M3 3.5h4v4H3zM10 5.5h7M3 12.5h4v4H3zM10 14.5h7M10 10h7M3.500 10h3',
+  hand: 'M6.5 10V5a1.200 1.200 0 0 1 2.400 0v4V3.700a1.200 1.200 0 0 1 2.400 0V9 4.700a1.200 1.200 0 0 1 2.400 0V11|M13.700 8a1.200 1.200 0 0 1 2.400 0v4.5c0 3-2 5-5 5-2.5 0-3.600-1-5-3.200l-2-3.300c-.7-1.300 1-2.200 1.800-1.200L6.5 12',
+  marquee: 'M3 6V3h3M10 3h3v3M3 10v3h3|M11.5 8a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7zM14 14l3 3',
+  loupe: 'M8.5 3a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11zM12.5 12.5L17 17|M8.5 6v5M6 8.5h5',
+  snapshot: 'M3 6.5V3h3.500M13.500 3H17v3.500M17 13.500V17h-3.500M6.500 17H3v-3.500|M6 8h2l1-1.500h2L12 8h2v5H6zM10 9.700v1.600',
+  fitwidth: 'M3 3v14M17 3v14|M5.500 10h9M8 7.500L5.500 10 8 12.500M12 7.500l2.500 2.500-2.500 2.500',
+  fitpage: 'M4.500 2.500h11v15h-11z|M10 5.500v9M7.800 7.500L10 5.300l2.200 2.200M7.800 12.500L10 14.700l2.200-2.200',
+  onepage: 'M5 2.500h10v15H5z|M7.500 6.500h5M7.500 9.500h5',
+  scrolled: 'M5 1.500v5h10v-5M5 18.500V10h10v8.500|M7.500 13h5M7.500 3.800h5',
+  twopages: 'M2.500 4h7v12h-7z|M10.500 4h7v12h-7z',
+  cover: 'M10.500 2.500h6v6.500h-6zM3.500 11h6v6.500h-6z|M10.500 11h6v6.500h-6z',
+  shade: 'M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14z|M10 3v14M10 6.500h3.800M10 10h7M10 13.500h3.800',
+  ruler: 'M2.500 7h15v6.500h-15z|M5.500 7v2.500M8.500 7v3.500M11.500 7v2.500M14.500 7v3.500',
+  gridlines: 'M3 3h14v14H3z|M7.700 3v14M12.300 3v14M3 7.700h14M3 12.300h14',
+  autoscroll: 'M5 2.500h10v15H5z|M10 5.500v8M7.500 11l2.500 2.700 2.500-2.700',
+  present: 'M2.500 3.500h15v10h-15zM10 13.500v3M7 17h6|M8.500 6.300l4 2.200-4 2.200z',
+  theme: 'M10 6.500a3.500 3.500 0 1 0 0 7 3.500 3.500 0 0 0 0-7z|M10 2v2M10 16v2M2 10h2M16 10h2M4.300 4.300l1.400 1.400M14.300 14.300l1.400 1.400M15.700 4.300l-1.400 1.400M5.700 14.300l-1.400 1.400',
+  print: 'M5.500 7V3h9v4M5.500 13.500h-3V7h15v6.500h-3|M5.500 11.500h9V17h-9z',
+  first: 'M14.500 5l-5 5 5 5M6 5v10', last: 'M5.500 5l5 5-5 5M14 5v10', back: 'M12.500 5l-5 5 5 5', forward: 'M7.500 5l5 5-5 5',
+  txt: 'M5 2.500h7l3.500 3.500v11.500H5zM12 2.500V6h3.500|M8 10h4.500M10.200 10v4.500',
+  pages2picture: 'M4 2.500h8l3 3V8M4 2.500v13h3|M8.500 10h9v7.500h-9zM8.500 15.500l2.500-2 2 1.500 1.500-1 3 2',
+  pictures2pdf: 'M2.500 3h9v7.500h-9zM2.500 8.500l2.500-2 2 1.500 1.500-1 3 2|M8.500 12.500V17.500h9v-9h-4',
+  tools: 'M10 5.5h7M10 14.5h7M10 10h7|M3 3.5h4v4H3zM3 12.5h4v4H3zM3.500 10h3',
   close: 'M5.5 5.5l9 9M14.5 5.5l-9 9',
   plus: 'M10 4v12M4 10h12',
   minus: 'M4 10h12',
@@ -61,11 +82,12 @@ const PATHS = {
   file: 'M5 2.5h7l3.5 3.5v11.5H5zM12 2.5V6h3.5',
   insert: 'M3 3h8v5M3 3v14h5M10 10h7v7h-7zM13.5 11.700v3.600M11.700 13.5h3.600',
   extract: 'M4 3h7v5M4 3v14h7v-4M9 10.5h8M14 7.5l3 3-3 3',
-  combine: 'M3 3h7v9H3zM7 12v5h10V7h-7',
-  lock: 'M4.5 9h11v8h-11zM7 9V6.5a3 3 0 0 1 6 0V9',
+  combine: 'M3 3h7v9H3z|M7 12v5h10V7h-7',
+  lock: 'M4.5 9h11v8h-11z|M7 9V6.5a3 3 0 0 1 6 0V9M10 12v2',
   check: 'M4 10.5l4 4 8-9',
 };
-export const icon = (name) => svg('svg', { viewBox: '0 0 20 20', class: 'icon', 'aria-hidden': 'true' }, svg('path', { d: PATHS[name] }));
+/** What comes after a bar in a path is drawn in the accent colour. */
+export const icon = (name) => svg('svg', { viewBox: '0 0 20 20', class: 'icon', 'aria-hidden': 'true' }, ...(PATHS[name] ?? PATHS.tools).split('|').map((d, i) => svg('path', i ? { d, class: 'second' } : { d })));
 
 /** A button with an icon, a label, or both. `label` is always read out. */
 export function button(o) {
@@ -227,8 +249,9 @@ export function popupMenu(anchor, items) {
     const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
     if (step) { e.preventDefault(); all.at((all.indexOf(document.activeElement) + step) % all.length)?.focus(); }
   });
-  m.showPopover();
+  // Measured first: opening this may close the popup that the button is in.
   const r = anchor.getBoundingClientRect();
+  m.showPopover();
   m.style.left = `${clamp(r.left, 6, innerWidth - m.offsetWidth - 6)}px`;
   m.style.top = `${r.bottom + 4}px`;
   m.querySelector('button:enabled')?.focus();

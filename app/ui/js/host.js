@@ -33,6 +33,18 @@ export function pickSave(kind, name) {
   return ask({ title: 'Save as', label: 'Path', value: name, ok: 'Save' });
 }
 
+/** The name in the title bar. The web view does not pass on `document.title` by itself. */
+export function setTitle(text) {
+  document.title = text;
+  tauri?.window.getCurrentWindow().setTitle(text);
+}
+
+export async function fullScreen(yes) {
+  if (tauri) return tauri.window.getCurrentWindow().setFullscreen(yes);
+  if (yes) return document.documentElement.requestFullscreen().catch(() => {});
+  if (document.fullscreenElement) await document.exitFullscreen();
+}
+
 export const quit = () => tauri?.core.invoke('quit');
 
 /** Passes on menu choices, dropped files and files opened from the desktop. */
