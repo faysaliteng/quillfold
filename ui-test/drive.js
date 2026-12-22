@@ -97,6 +97,8 @@ const hits = [];
 const called = (el) => el && `${el.localName}${el.id ? `#${el.id}` : ''}${typeof el.className === 'string' && el.className ? `.${el.className.trim().replaceAll(' ', '.')}` : ''}${el.ariaLabel ? ` “${el.ariaLabel}”` : ''}`;
 for (const t of ['pointerdown', 'click', 'change']) addEventListener(t, (e) => { if (e.isTrusted) hits.push(`${t} ${called(e.target)}${t === 'change' ? '' : ` at ${Math.round(e.clientX)},${Math.round(e.clientY)}`}`); }, true);
 
+/** The voice that is speaking, and all it has said. */
+let talk = null;
 const works = new Map();
 window.robotDone = (id) => { works.get(id)(); works.delete(id); };
 const robot = (list) => Promise.race([new Promise((r) => { works.set(++ticket, r); window.robot(JSON.stringify({ id: ticket, list })); }), sleep(30000).then(() => { throw new Error('the mouse does not answer'); })]);
@@ -284,6 +286,35 @@ const STEPS = {
   onto: async (o, from, to, down = 0.5) => { const [a, b] = [from, to].map((s) => document.querySelector(s)); const p = middle(a); const r = b.getBoundingClientRect(); await pull(p, [p[0], r.top + r.height * down]); await rest(); },
   /** What is read of an article, and where its box is in the window. */
   reading: async (o) => { await rest(); await sleep(60); const [b, r, v] = ['.speaker', '.bead-read', '.view'].map((q) => document.querySelector(q)); const at = r?.getBoundingClientRect(); const w = S.view.el.getBoundingClientRect(); (o.reading ??= []).push({ text: b?.innerText ?? null, box: at && [at.left - w.left, at.top - w.top, at.width, at.height], room: [w.width, w.height], page: S.view.current, zoom: S.view.scale, tool: S.tool }); },
+  /** Voices of our own: a test must not speak to the person at this computer, and other computers have other voices. */
+  voices: async (o, how = 'good') => {
+    talk = { how, said: [], now: null };
+    const V = (name, lang, localService = true) => ({ name, lang, localService, voiceURI: name, default: name === 'Ada' });
+    const list = [V('Ada', 'en-GB'), V('Bruno', 'de-DE'), V('Cloud', 'en-US', false)];
+    window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
+    Object.assign(SpeechSynthesis.prototype, {
+      getVoices: () => list,
+      cancel: () => { talk.now = null; },
+      speak: (u) => {
+        talk.now = u;
+        talk.said.push([u.text, u.voice?.name, u.rate]);
+        setTimeout(() => { if (talk.now !== u) return; if (talk.how === 'good') u.onstart({ type: 'start' }); else (talk.how === 'mute' ? u.onend : u.onerror)({ type: talk.how === 'mute' ? 'end' : 'error' }); });
+      },
+    });
+    speechSynthesis.dispatchEvent(new Event('voiceschanged'));
+    await rest();
+  },
+  /** The voice comes to the end of so many sentences. */
+  finish: async (o, times = 1) => { for (let n = 0; n < times; n++) { const u = await until('the voice', () => talk.now); await sleep(5); talk.now = null; u.onend({ type: 'end' }); await rest(); } },
+  spoken: async (o) => {
+    await sleep(120); await rest();
+    const pv = S.view.mounted.get(S.doc.pages[S.view.current]); const at = pv.el.getBoundingClientRect(); const z = S.view.scale;
+    const bar = document.querySelector('.speaker');
+    (o.spoken ??= []).push({ said: talk.said.slice(), talking: !!talk.now, page: S.view.current, bar: bar && [...bar.querySelectorAll('button')].map((b) => b.ariaLabel), voices: bar && [...bar.querySelectorAll('option')].map((x) => x.value),
+      marks: [...document.querySelectorAll('.spoken i')].map((e) => e.getBoundingClientRect()).map((r) => [(r.left - at.left) / z, (r.top - at.top) / z, r.width / z, r.height / z]) });
+  },
+  /** Drags something to a place outside its list. */
+  pullout: async (o, sel, n, to) => { await rest(); await pull(middle(document.querySelectorAll(sel)[n]), middle(document.querySelector(to))); await rest(); },
   /** The sound or video that is open. */
   player: async (o) => { await rest(); await sleep(250); const e = document.querySelector('.player :is(video, audio)'); const r = e?.parentElement.getBoundingClientRect(); (o.player ??= []).push(e && { kind: e.localName, paused: e.paused, time: e.currentTime, loop: e.loop, controls: e.controls, volume: e.volume, size: [e.videoWidth, e.videoHeight], error: !!e.error, box: [r.width, r.height], scale: S.view.scale }); },
   // Editing words and objects on the page.
