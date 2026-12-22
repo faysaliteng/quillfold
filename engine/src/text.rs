@@ -297,7 +297,7 @@ fn glyph_width(p: P, font: FPDF_FONT, u: char) -> Option<f32> {
 /// How far a letter written from left to right moves the next one on. `x` is where it starts and `size` its width scale.
 /// PDFium's box also holds what the letter draws, and an italic f draws far beyond its own width.
 unsafe fn advance(p: P, tp: FPDF_TEXTPAGE, k: i32, font: FPDF_FONT, u: char, x: f32, size: f32, loose: &FS_RECTF) -> f32 {
-    let all = loose.right - x;
+    let all = loose.right - loose.left;
     let (mut l, mut r, mut b, mut t) = (0.0, 0.0, 0.0, 0.0);
     if p.FPDFText_GetCharBox(tp, k, &mut l, &mut r, &mut b, &mut t) == 0 || r <= l || loose.right > r as f32 + 0.0005 * size {
         return all;

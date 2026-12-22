@@ -208,7 +208,7 @@ const STEPS = {
   name: async (o, text) => { const d = await until('the name', () => dialogs().length > 1 && top()); put(d.querySelector('input'), text); main(d).click(); await until('the window to close', () => !d.isConnected); await sleep(20); },
   until: async (o, title) => { await until(`the window “${title}”`, () => top()?.innerText.toLowerCase().includes(title.toLowerCase())); },
   pass: async (o, text) => { const d = top(); put(d.querySelector('input[type=password]'), text); await hit(d, main(d)); },
-  panel: async (o, label, value) => { put(await until(label, () => document.querySelector(`#props input[aria-label="${label}"]`)), value); await sleep(20); },
+  panel: async (o, label, value) => { put(await until(label, () => document.querySelector(`#props :is(input, select, textarea)[aria-label="${label}"]`)), value); await sleep(20); },
   panelclick: async (o, text) => { (await until(text, () => { return [...document.querySelectorAll('#props button:enabled')].find((b) => b.textContent.trim() === text); })).click(); await sleep(20); },
   run: async (o, cmd, args) => { await S.doc.run(cmd, args); },
   choose: async (o, pages) => { await setTool('pages'); await sleep(60); grid.chosen.clear(); for (const i of pages) grid.chosen.add(S.doc.pages[i]); grid.mark?.(); emit('changed', S.doc); },
@@ -263,7 +263,7 @@ const STEPS = {
   },
   /** Types into a field of the panel, whatever it may say to that. */
   edfield: async (o, label, text) => {
-    const el = await until(label, () => document.querySelector(`#props input[aria-label="${label}"]`));
+    const el = await until(label, () => document.querySelector(`#props :is(input, select, textarea)[aria-label="${label}"]`));
     await tap(middle(el), { clicks: 1 }); el.select?.(); await robot([['text', String(text)], ['down', 'Enter'], ['up', 'Enter']]); await sleep(150); await rest();
   },
   /** Sets a control of the panel that the mouse cannot reach, such as the colours of the system. */

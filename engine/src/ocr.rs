@@ -236,7 +236,25 @@ impl Doc {
 /// Reads the picture the right way up, and then once more where it shows lines that were missed.
 /// Vision sometimes leaves out a line that it reads without trouble in a smaller part of the picture.
 fn read_all(p: &Pixels, languages: &[String]) -> Result<(usize, Vec<Row>)> {
-    let (turns, mut rows) = best_way_up(p, languages)?;
+    let (turns, rows) = best_way_up(p, languages)?;
+    complete(p, turns, rows, languages)
+}
+
+/// Looks for the lines that are not in `rows`, which were read in the picture after it was turned.
+fn complete(p: &Pixels, mut turns: usize, mut rows: Vec<Row>, languages: &[String]) -> Result<(usize, Vec<Row>)> {
+    // Vision also reads text that stands sideways, but missed lines are only found where they are level.
+    let aside = if turns == 0 { standing(&rows) } else { 0 };
+    if aside != 0 {
+        let (w, h) = (p.w as f32, p.h as f32);
+        for c in rows.iter_mut().flatten().flat_map(|q| &mut q.at) {
+            *c = match aside {
+                1 => (h - c.1, c.0),
+                2 => (w - c.0, h - c.1),
+                _ => (c.1, w - c.0),
+            };
+        }
+        turns = aside;
+    }
     let turned;
     let p = if turns == 0 {
         p
@@ -485,6 +503,16 @@ fn words_of(row: &Row, k: f32) -> Vec<Word> {
 fn odd_word(s: &str) -> bool {
     let inner = s.trim_matches(|c: char| !c.is_alphanumeric());
     inner.chars().any(char::is_alphabetic) && inner.chars().any(|c| c.is_ascii_digit()) || inner.is_empty()
+}
+
+/// The quarter turns that make most of the text in a picture level.
+fn standing(rows: &[Row]) -> usize {
+    let mut letters = [0; 4];
+    for q in rows.iter().flatten() {
+        let angle = (q.at[1].1 - q.at[0].1).atan2(q.at[1].0 - q.at[0].0).to_degrees();
+        letters[(-angle / 90.0).round().rem_euclid(4.0) as usize] += q.text.chars().count();
+    }
+    (0..4).max_by_key(|&i| letters[i] * 2 + (i == 0) as usize).unwrap()
 }
 
 /// The quarter turns that put most of the text upright.
@@ -825,6 +853,31 @@ mod tests {
         assert_eq!(f.glyph_hor_advance(ttf_parser::GlyphId(1)), Some(500));
         let b = f.glyph_bounding_box(ttf_parser::GlyphId(1)).unwrap();
         assert_eq!((b.x_min, b.y_min, b.x_max, b.y_max), (0, -250, 500, 850));
+    }
+
+    #[test]
+    fn lines_that_were_missed_are_found_on_a_page_on_its_side() {
+        let en = vec!["en-US".to_owned()];
+        if recognise::languages().is_empty() {
+            return;
+        }
+        let e = crate::Engine::new(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../vendor").join(format!("{}pdfium{}", std::env::consts::DLL_PREFIX, std::env::consts::DLL_SUFFIX))).unwrap();
+        let mut d = e.open_bytes(include_bytes!("../../tests-pdf/garden.pdf").to_vec(), None).unwrap();
+        let level = d.pixels(0, 2200).unwrap();
+        let text = |rows: &[Row]| rows.iter().flatten().map(|q| q.text.clone()).collect::<Vec<_>>().join(" ");
+        for way in 0..4 {
+            let p = level.turned(way);
+            // Only the title was read, whatever the system would say.
+            let mut rows = read_in(&p, &en).unwrap();
+            rows.retain(|r| r.iter().any(|q| q.text == "Spring"));
+            assert_eq!(rows.len(), 1, "{way}");
+            let (turns, rows) = complete(&p, 0, rows, &en).unwrap();
+            assert_eq!((turns + way) % 4, 0);
+            let all = text(&rows);
+            for want in ["northern beds", "buckets of compost", "Saturday, 28 March"] {
+                assert!(all.contains(want), "{way} {want}: {all}");
+            }
+        }
     }
 
     #[test]

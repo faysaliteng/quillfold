@@ -92,7 +92,8 @@ Better to know this before you rely on it:
 - **Permissions**, such as "no printing", are a request that other programs can ignore. Quillfold shows them but does not stop
   you from copying or printing.
 - **Printing** goes through Preview on a Mac and Edge on Windows.
-- No 3D models, no barcode fields, no scanning, no shared online reviews, no cloud signing.
+- No 3D models, gradient fills for new shapes, barcode fields, scanning, PDF portfolios, sending by email, or making a PDF from a
+  web address (a saved web page works). No shared online reviews and no cloud signing.
 - Form fields, links and media follow the PDF standard and were checked with other open source programs, but not with Adobe Acrobat.
 
 Found something wrong? Please [open an issue](https://github.com/faysaliteng/quillfold/issues) and say what you did, what
@@ -126,7 +127,7 @@ Edits are surgical: Quillfold changes only the parts of a page that you change, 
 cargo test --workspace               # needs poppler
 ```
 
-On top of these, more than two thousand cases press the buttons of the real window, choose the options of the tools, save, and let
+On top of these, more than three thousand cases press the buttons of the real window, choose the options of the tools, save, and let
 *other* programs judge the file: poppler, pypdf, OpenSSL and LibreOffice. After each change, undo and redo are checked as well.
 See [ui-test/README.md](ui-test/README.md). Both run on macOS and Windows for every change.
 
