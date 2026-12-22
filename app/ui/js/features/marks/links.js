@@ -7,6 +7,7 @@ import { clearSelection, selectedAreas, selectionActions } from '../../text.js';
 import { S, addDecorator, css, hint, setTool, settle, tools } from '../../tools.js';
 import { CANCELLED, askForm, button, dialog, emit, fileName, h, on, plural, progress, safely, toast } from '../../ui.js';
 import '../../viewtools.js';
+import { isTrusted } from '../places.js';
 import { findHeadings } from './bookmarks.js';
 import { FULL_SIZE } from '../../view.js';
 import { drag, goTo } from './parts.js';
@@ -17,13 +18,14 @@ const say = (to) => ({ web: () => to.url, page: () => `Page ${to.page + 1}`, vie
 
 // ---- Following
 
-/** Opens a web or mail address, after showing all of it. */
+/** Opens a web or mail address, after showing all of it. A trusted document opens it at once. False if it was not opened. */
 export async function openWeb(url) {
   let full;
   try { full = await call('web_address', { doc: S.doc.id, text: url }); } catch {
     await dialog({ title: 'This link is not opened', body: ['It leads to something other than a web page or a mail address. That could start a program, so it stays closed.', h('p', { class: 'address' }, url.slice(0, 500))], actions: [{ text: 'Close', value: '', primary: true }] });
-    return;
+    return false;
   }
+  if (await isTrusted(S.doc)) { await openLink(full); return true; }
   const mail = full.startsWith('mailto:');
   // The part that says whose page it is stands out, because the rest can be made to look like anything.
   const host = mail ? full.slice(7).split('?')[0] : new URL(full).host;
@@ -36,6 +38,7 @@ export async function openWeb(url) {
   });
   if (r === 'copy') { await navigator.clipboard.writeText(full); toast('Address copied.'); }
   if (r === 'open') await openLink(full);
+  return r === 'open';
 }
 /** Shows a part of a page in a certain size. */
 async function goView({ page, x, y, zoom }) {

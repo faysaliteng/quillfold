@@ -58,6 +58,10 @@ def shots(path, dpi=36, _t=0):
     return out
 
 @functools.lru_cache(1024)
+def day(path):
+    """The day on which a file was saved. Not today: a run can go on over midnight."""
+    import datetime
+    return datetime.date.fromtimestamp(os.path.getmtime(path))
 def texts(path):
     t = run("pdftotext", "-cropbox", "-layout", path, "-").split("\f")
     return t[:-1]

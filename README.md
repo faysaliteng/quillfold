@@ -82,7 +82,8 @@ fields (QR code, Data Matrix, PDF417) that hold what was filled in, and buttons 
 Redaction that really removes what is underneath. Find private data, remove hidden information. Passwords and permissions
 with AES-256, encryption for certain people. Sign by hand or with a certificate, choose how the signature looks, lock fields when
 signing, and add a time stamp. Check signatures against the certificates that you or your system trust, ask whether one was withdrawn,
-and keep the proof in the file so that it can be checked later.
+and keep the proof in the file so that it can be checked later. Files that hold programs or scripts are pointed out; files and
+folders that you trust open their links without a question.
 
 ### Read
 Bookmarks, layers, named places, search (also in attached files and in a whole folder), read aloud, magnifier, page grid, side by side,
@@ -138,7 +139,7 @@ Edits are surgical: Quillfold changes only the parts of a page that you change, 
 ## How it is tested
 
 ```sh
-cargo test --workspace               # needs poppler
+cargo test --workspace               # needs poppler, and OpenSSL 3 (on a Mac: brew install poppler openssl@3)
 ```
 
 On top of these, more than three thousand cases show the app's window in Chrome, press its buttons with a mouse and keyboard, choose the

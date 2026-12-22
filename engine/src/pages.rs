@@ -51,20 +51,29 @@ impl Doc {
         if order.is_sorted() {
             return Ok(());
         }
+        let labels = self.labels_kept()?.map(|l| order.iter().map(|&i| l[i].clone()).collect());
         self.change("Move pages", crate::lock::ASSEMBLE, |d| {
             d.raw.drop_pages();
             let v: Vec<c_int> = pages.iter().map(|&p| p as c_int).collect();
             if unsafe { d.p.FPDF_MovePages(d.raw.doc, v.as_ptr(), v.len() as _, to as c_int) } == 0 {
                 bail!("The pages could not be moved.");
             }
-            Ok(())
+            d.put_labels(labels)
         })
     }
     pub fn insert_blank(&mut self, at: usize) -> Result<()> {
         let at = at.min(self.page_count());
         let near = at.saturating_sub(1).min(self.page_count() - 1);
         let (w, h) = self.geo(near)?.size();
-        self.change("Insert page", crate::lock::ASSEMBLE, |d| d.new_page(at, w, h))
+        let mut labels = self.labels_kept()?;
+        // The numbers of the others are printed on them, so the new page has none.
+        if let Some(l) = &mut labels {
+            l.insert(at, crate::labels::Label::none());
+        }
+        self.change("Insert page", crate::lock::ASSEMBLE, |d| {
+            d.new_page(at, w, h)?;
+            d.put_labels(labels)
+        })
     }
     pub(crate) fn new_page(&mut self, at: usize, w: f32, h: f32) -> Result<()> {
         self.raw.drop_pages();
@@ -104,7 +113,7 @@ impl Doc {
         // What belongs to the whole document does not go along.
         let names = dict(&f, f.catalog()?, "Names").cloned();
         let c = f.catalog_mut()?;
-        for k in ["PieceInfo", "OpenAction", "AA", "Perms", "Collection", "PageLabels", "AF"] {
+        for k in ["PieceInfo", "OpenAction", "AA", "Perms", "Collection", "AF"] {
             c.remove(k.as_bytes());
         }
         if let Some(mut x) = names {
@@ -147,6 +156,7 @@ pub(crate) fn take_in(f: &mut Document, n: usize, mut o: Document, more: usize) 
     // The order of the pages survives the new numbers, but not the numbers themselves.
     o.renumber_objects_with(f.max_id + 1);
     let new = flat_pages(&mut o, more)?;
+    crate::labels::carry(f, n, &mut o, &new);
     merge(f, o)?;
     Ok((pages, new))
 }

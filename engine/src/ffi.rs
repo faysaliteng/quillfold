@@ -1747,6 +1747,7 @@ pub struct Pdfium {
         flags: ::std::os::raw::c_int,
     ),
     pub FPDF_GetFormType: unsafe extern "C" fn(document: FPDF_DOCUMENT) -> ::std::os::raw::c_int,
+    pub FPDFDoc_GetAttachmentCount: unsafe extern "C" fn(document: FPDF_DOCUMENT) -> ::std::os::raw::c_int,
     pub FORM_SetIndexSelected: unsafe extern "C" fn(
         hHandle: FPDF_FORMHANDLE,
         page: FPDF_PAGE,
@@ -2712,6 +2713,7 @@ impl Pdfium {
             .map(|sym| *sym)?;
         let FPDF_FFLDraw = __library.get(b"FPDF_FFLDraw\0").map(|sym| *sym)?;
         let FPDF_GetFormType = __library.get(b"FPDF_GetFormType\0").map(|sym| *sym)?;
+        let FPDFDoc_GetAttachmentCount = __library.get(b"FPDFDoc_GetAttachmentCount\0").map(|sym| *sym)?;
         let FORM_SetIndexSelected = __library.get(b"FORM_SetIndexSelected\0").map(|sym| *sym)?;
         let FORM_IsIndexSelected = __library.get(b"FORM_IsIndexSelected\0").map(|sym| *sym)?;
         let FORM_GetTextDirection = __library.get(b"FORM_GetTextDirection\0").map(|sym| *sym)?;
@@ -3204,6 +3206,7 @@ impl Pdfium {
             FPDF_RemoveFormFieldHighlight,
             FPDF_FFLDraw,
             FPDF_GetFormType,
+            FPDFDoc_GetAttachmentCount,
             FORM_SetIndexSelected,
             FORM_IsIndexSelected,
             FORM_GetTextDirection,
@@ -5090,6 +5093,9 @@ impl Pdfium {
     }
     pub unsafe fn FPDF_GetFormType(&self, document: FPDF_DOCUMENT) -> ::std::os::raw::c_int {
         (self.FPDF_GetFormType)(document)
+    }
+    pub unsafe fn FPDFDoc_GetAttachmentCount(&self, document: FPDF_DOCUMENT) -> ::std::os::raw::c_int {
+        (self.FPDFDoc_GetAttachmentCount)(document)
     }
     pub unsafe fn FORM_SetIndexSelected(
         &self,

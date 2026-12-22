@@ -310,7 +310,7 @@ function arrangePanel(items) {
   list.push(['Arrange', [
     row('Order', tool('tofront', 'Bring to front', () => reorder(true), { disabled: !one }), tool('toback', 'Send to back', () => reorder(false), { disabled: !one }),
       tool('duplicate', `Duplicate (${key('D')})`, duplicate), tool('trash', 'Delete', removePick)),
-    row('Clipboard', tool('cut', `Cut (${key('X')})`, () => copyPick(true)), tool('copy', `Copy (${key('C')})`, () => copyPick()), pasteTool('paste', `Paste (${key('V')})`, false), pasteTool('pasteplace', `Paste in the same place (${isMac ? '⇧⌘V' : 'Ctrl+Shift+V'})`, true)),
+    row('Clipboard', tool('cut', `Cut (${key('X')})`, () => copyPick(true)), tool('copy', `Copy (${key('C')})`, () => copyPick()), pasteTool('paste', 'Paste what was copied in Quillfold', false), pasteTool('pasteplace', `Paste it in the same place (${isMac ? '⇧⌘V' : 'Ctrl+Shift+V'})`, true)),
     !mixed && row('Turn and mirror', tool('left', 'Turn left', () => turnAll(rotation(-90))), tool('right', 'Turn right', () => turnAll(rotation(90))),
       tool('mirror', 'Mirror left to right', () => turnAll([-1, 0, 0, 1])), tool('flip', 'Mirror top to bottom', () => turnAll([1, 0, 0, -1]))),
     h('div', { class: 'pair' },
@@ -628,7 +628,7 @@ document.addEventListener('contextmenu', (e) => {
   const some = chosen().some((i) => i.kind !== 'text');
   const run = safely;
   popupMenu({ getBoundingClientRect: () => ({ left: e.clientX, bottom: e.clientY - 4 }), focus: () => document.querySelector('.pick')?.focus({ preventScroll: true }) }, [
-    { text: 'Cut', disabled: !any, run: run(() => copyPick(true)) }, { text: 'Copy', disabled: !any, run: run(() => copyPick()) }, { text: 'Paste', disabled: !copyPick.has, run: run(() => pastePick()) }, { text: 'Paste in the same place', disabled: !copyPick.has, run: run(() => pastePick(true)) }, { text: 'Duplicate', disabled: !any, run: run(duplicate) }, null,
+    { text: 'Cut', disabled: !any, run: run(() => copyPick(true)) }, { text: 'Copy', disabled: !any, run: run(() => copyPick()) }, { text: 'Paste what was copied in Quillfold', disabled: !copyPick.has, run: run(() => pastePick()) }, { text: 'Paste it in the same place', disabled: !copyPick.has, run: run(() => pastePick(true)) }, { text: 'Duplicate', disabled: !any, run: run(duplicate) }, null,
     { text: 'Bring to front', disabled: !some, run: run(() => reorder(true)) }, { text: 'Send to back', disabled: !some, run: run(() => reorder(false)) }, null,
     ...(pick?.items.length === 1 && pick.items[0].kind === 'image' ? [{ text: 'Replace…', run: run(replacePicture) }, { text: 'Edit in another app', run: run(() => hooks.openOutside()) }] : []),
     { text: 'Remove clipping', disabled: !chosen().some((i) => i.clip === 'loose'), run: run(unclip) }, null,
