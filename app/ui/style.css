@@ -193,11 +193,11 @@ button.primary .second, .welcome .second { stroke: currentColor; }
 .ed-marks span { font-kerning: none; text-rendering: geometricPrecision; }
 .ed-frame { position: absolute; border: var(--edge) solid #14666b; border-radius: calc(1 * var(--px)); }
 .ed-frame > * { pointer-events: auto; }
-.handle { position: absolute; --c: calc(10 * var(--px)); width: var(--c); height: var(--c); background: #fff; border: var(--edge) solid #14666b; border-radius: calc(2 * var(--px)); }
-.handle.west { left: calc(-12 * var(--px)); top: calc(50% - 5 * var(--px)); cursor: ew-resize; }
-.handle.east { right: calc(-12 * var(--px)); top: calc(50% - 5 * var(--px)); cursor: ew-resize; }
-.handle.turn, .corner.turn { left: calc(50% - 5 * var(--px)); top: calc(-26 * var(--px)); border-radius: 50%; cursor: grab; }
-.handle.turn::after, .corner.turn::after { content: ''; position: absolute; left: 50%; top: 100%; height: calc(15 * var(--px)); border-left: var(--edge) solid #14666b; }
+.wknob { position: absolute; --c: calc(10 * var(--px)); width: var(--c); height: var(--c); background: #fff; border: var(--edge) solid #14666b; border-radius: calc(2 * var(--px)); }
+.wknob.west { left: calc(-12 * var(--px)); top: calc(50% - 5 * var(--px)); cursor: ew-resize; }
+.wknob.east { right: calc(-12 * var(--px)); top: calc(50% - 5 * var(--px)); cursor: ew-resize; }
+.wknob.turn, .corner.turn { left: calc(50% - 5 * var(--px)); top: calc(-26 * var(--px)); border-radius: 50%; cursor: grab; }
+.wknob.turn::after, .corner.turn::after { content: ''; position: absolute; left: 50%; top: 100%; height: calc(15 * var(--px)); border-left: var(--edge) solid #14666b; }
 .editor.busy :is(.ed, .ed-frame > *) { pointer-events: none; }
 
 /* Choosing things on the page */
@@ -272,8 +272,8 @@ dialog .row { margin-bottom: 12px; }
 #side > h2, #props > h2 { display: flex; align-items: center; justify-content: space-between; margin: 0; padding: 0 6px 0 12px; min-height: 34px; font-size: 12.5px; font-weight: 600; flex: none; }
 #side > h2 button { padding: 3px 5px; }
 #side > h2 .icon { width: 13px; height: 13px; }
-.handle { width: 11px; min-height: 0; padding: 0; border: 0; border-radius: 0; background: var(--chrome-2); flex: none; color: var(--soft); }
-.handle .icon { width: 16px; height: 16px; margin: 0 -3px; fill: currentColor; stroke: none; }
+button.handle { width: 11px; min-height: 0; padding: 0; border: 0; border-radius: 0; background: var(--chrome-2); flex: none; color: var(--soft); }
+button.handle .icon { width: 16px; height: 16px; margin: 0 -3px; fill: currentColor; stroke: none; }
 #side-handle { border-right: 1px solid var(--line); }
 #props-handle { border-left: 1px solid var(--line); }
 #props { width: 264px; flex: none; display: flex; flex-direction: column; background: var(--chrome); border-left: 1px solid var(--line); }
