@@ -271,8 +271,8 @@ impl Doc {
             for s in segs.iter().filter(|s| s.rect.overlaps(whole) && long(s)) {
                 let (top, end) = (s.base - s.size, r.y + r.h);
                 if top > r.y + 0.6 * r.h {
-                    r.h = top - r.y;
-                } else if s.base < r.y + 0.3 * r.h {
+                    r.h = r.h.min(top - r.y);
+                } else if s.base > r.y && s.base < r.y + 0.3 * r.h {
                     r = Rect { y: s.base + 0.3 * s.size, h: end - s.base - 0.3 * s.size, ..r };
                 }
             }
