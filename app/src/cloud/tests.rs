@@ -602,7 +602,7 @@ fn onedrive_never_replaces_what_somebody_else_has_saved() {
 }
 #[test]
 fn onedrive_says_why_it_cannot_save() {
-    for (fault, want) in [("full", Trouble::Full), ("denied", Trouble::Denied), ("locked", Trouble::Locked(String::new())), ("break", Trouble::Busy(0))] {
+    for (fault, want) in [("full", Trouble::Full), ("denied", Trouble::Denied), ("locked", Trouble::Locked(String::new())), ("break", Trouble::Offline)] {
         let s = Store::new(fault, 99);
         let f = graph_fake(s.clone());
         let (c, j) = (f.cloud(), job());
@@ -687,7 +687,7 @@ fn a_document_from_the_cloud_stays_open_and_unsaved_until_it_has_arrived() {
     s.lock().unwrap().fault = ("full", 1);
     let e = told(&w, "cloud_save", json!({ "doc": doc, "job": "c" })).unwrap_err();
     assert!(e.contains("not enough room"), "{e}");
-    assert_eq!(told(&w, "document_stored", json!({ "doc": doc, "rev": 0 })).unwrap()["dirty"], true);
+    assert_eq!(told(&w, "document_stored", json!({ "doc": doc, "rev": 0, "name": null })).unwrap()["dirty"], true);
     // Somebody else was faster: it asks.
     s.lock().unwrap().put("Rita Sample", b"%PDF hers".to_vec());
     let r = told(&w, "cloud_save", json!({ "doc": doc, "job": "d" })).unwrap();
@@ -695,7 +695,7 @@ fn a_document_from_the_cloud_stays_open_and_unsaved_until_it_has_arrived() {
     // Keep both: the document lives in the new file from now on.
     let r = told(&w, "cloud_copy", json!({ "doc": doc, "account": account, "folder": "D 1|P", "name": "Contract (my changes).pdf", "free": true, "adopt": true, "job": "e" })).unwrap();
     assert_eq!((r["cloud"]["name"].as_str(), r["cloud"]["id"].as_str()), (Some("Contract (my changes).pdf"), Some("D 1|F!2")));
-    assert_eq!(told(&w, "document_stored", json!({ "doc": doc, "rev": r["rev"] })).unwrap()["dirty"], false);
+    assert_eq!(told(&w, "document_stored", json!({ "doc": doc, "rev": r["rev"], "name": "Contract (my changes).pdf" })).unwrap()["dirty"], false);
     assert!(s.lock().unwrap().made.as_ref().unwrap().1.starts_with(b"%PDF"));
 
     // Nothing secret reaches the window.
@@ -793,4 +793,441 @@ fn sharepoint_shows_sites_and_libraries_and_checks_files_out() {
     assert_eq!(graph::check(&c, file, "in", "New prices").unwrap().locked, None);
     graph::check(&c, file, "out", "").unwrap();
     assert_eq!(graph::check(&c, file, "undo", "").unwrap().locked, None);
+}
+
+// ---- Google Drive
+
+/// Google Drive with one file and all its versions.
+#[derive(Default)]
+struct Shelf {
+    /// Who saved it, and what.
+    versions: Vec<(&'static str, Vec<u8>)>,
+    part: Vec<u8>,
+    open: bool,
+    made: Vec<(String, Vec<u8>)>,
+    fault: (&'static str, u32),
+}
+impl Shelf {
+    fn trips(&mut self, name: &str) -> bool {
+        let yes = self.fault.0 == name && self.fault.1 > 0;
+        self.fault.1 -= yes as u32;
+        yes
+    }
+    fn item(&self) -> Value {
+        let (by, data) = self.versions.last().unwrap();
+        json!({ "id": "G1", "name": "Contract", "mimeType": "application/pdf", "size": data.len().to_string(), "modifiedTime": self.time(self.versions.len()), "lastModifyingUser": { "displayName": by }, "headRevisionId": format!("r{}", self.versions.len()), "parents": ["P"], "md5Checksum": google::hash(data) })
+    }
+    fn time(&self, n: usize) -> String {
+        format!("2026-12-22T10:00:{n:02}.000Z")
+    }
+}
+fn google_error(status: u16, why: &str) -> Resp {
+    say(status, json!({ "error": { "code": status, "errors": [{ "reason": why }], "message": "about it" } }))
+}
+fn google_fake(fault: &'static str, times: u32) -> (Fake, Arc<Mutex<Shelf>>) {
+    let s = Arc::new(Mutex::new(Shelf { versions: vec![("Omar Sample", b"%PDF old".to_vec())], fault: (fault, times), ..Default::default() }));
+    let shared = s.clone();
+    let f = Fake::new(move |r| {
+        if r.path == "oauth2.googleapis.com/token" {
+            assert_eq!(r.field("client_secret"), "from-the-form");
+            return say(200, json!({ "access_token": "ACCESS-1", "refresh_token": "REFRESH-1", "expires_in": 3600, "scope": "https://www.googleapis.com/auth/drive.file" }));
+        }
+        if r.path == "accounts.google.com/o/oauth2/v2/auth" {
+            assert_eq!((r.field("scope"), r.field("access_type")), ("https://www.googleapis.com/auth/drive.file".into(), "offline".into()));
+            let more = if r.field("trigger_onepick") == "true" { "&picked_file_ids=G1,G2" } else { "" };
+            return head(say(302, json!(null)), "Location", format!("{}/?code=CODE-1&state={}{more}", r.field("redirect_uri"), r.field("state")));
+        }
+        let mut s = shared.lock().unwrap();
+        if r.path == "www.googleapis.com/upload/session" {
+            assert!(r.header("authorization").is_empty(), "the address is the permission");
+            if !s.open {
+                return google_error(404, "notFound");
+            }
+            if r.method == "DELETE" {
+                s.open = false;
+                return say(499, json!(null));
+            }
+            let so_far = |s: &Shelf| match s.part.len() {
+                0 => say(308, json!(null)),
+                n => head(say(308, json!(null)), "Range", format!("bytes=0-{}", n - 1)),
+            };
+            if r.header("content-range").starts_with("bytes */") {
+                return so_far(&s);
+            }
+            let (from, to, all) = r.range();
+            if s.trips("break") {
+                s.part.extend(&r.body[..262_144.min(r.body.len() / 2)]);
+                return say(503, json!({}));
+            }
+            if s.trips("gone") {
+                s.open = false;
+                return google_error(404, "notFound");
+            }
+            assert!(from == s.part.len() && to - from + 1 == r.body.len() && (to + 1 == all || r.body.len() % 262_144 == 0));
+            s.part.extend(&r.body);
+            if s.trips("meanwhile") {
+                s.versions.push(("Rita Sample", b"%PDF hers".to_vec()));
+            }
+            if s.part.len() < all {
+                return so_far(&s);
+            }
+            // Between the last look and the end, where nothing can keep it from happening.
+            if s.trips("same moment") {
+                s.versions.push(("Rita Sample", b"%PDF hers".to_vec()));
+            }
+            s.open = false;
+            let data = std::mem::take(&mut s.part);
+            if let Some(m) = s.made.last_mut().filter(|m| m.1.is_empty()) {
+                m.1 = data;
+                return say(200, json!({ "id": "G2", "name": m.0, "headRevisionId": "n1", "parents": ["P"] }));
+            }
+            s.versions.push(("Omar Sample", data));
+            return say(if s.trips("answer") { 502 } else { 200 }, s.item());
+        }
+        if r.path == "oauth2.googleapis.com/revoke" {
+            assert_eq!(r.field("token"), "REFRESH-1");
+            assert!(r.query.is_empty());
+            return say(200, json!({}));
+        }
+        assert_eq!(r.header("authorization"), "Bearer ACCESS-1");
+        match (r.method.as_str(), r.path.trim_start_matches("www.googleapis.com/")) {
+            ("GET", "drive/v3/about") => say(200, json!({ "user": { "permissionId": "77", "emailAddress": "omar@example.org" } })),
+            ("GET", "drive/v3/files") => {
+                let q = r.field("q");
+                assert!(q.starts_with("trashed = false and (mimeType = 'application/pdf' or mimeType = 'application/vnd.google-apps.folder')"), "{q}");
+                match r.field("pageToken").as_str() {
+                    _ if q.contains("name contains") => {
+                        assert!(q.ends_with(r"name contains 'o\'clock \\'"), "{q}");
+                        say(200, json!({ "files": [] }))
+                    }
+                    _ if q.contains("name = ") => say(200, json!({ "files": if q.contains("name = 'Taken.pdf'") { vec![s.item()] } else { vec![] } })),
+                    "" => say(200, json!({ "nextPageToken": "two", "files": [{ "id": "F", "name": "চুক্তি", "mimeType": "application/vnd.google-apps.folder" }, s.item()] })),
+                    "two" => say(200, json!({ "files": [s.item()] })),
+                    t => panic!("{t}"),
+                }
+            }
+            ("GET", "drive/v3/files/G1") if r.field("alt") == "media" => panic!("the version has to be named"),
+            ("GET", "drive/v3/files/G1") => say(200, s.item()),
+            ("GET", "drive/v3/files/G1/revisions") => {
+                let all = s.versions.iter().enumerate().map(|(i, v)| json!({ "id": format!("r{}", i + 1), "modifiedTime": s.time(i + 1), "lastModifyingUser": { "displayName": v.0 } }));
+                say(200, json!({ "revisions": all.skip(if s.fault.0 == "put away" { 1 } else { 0 }).collect::<Vec<_>>() }))
+            }
+            ("GET", p) if p.starts_with("drive/v3/files/G1/revisions/r") => Resp { status: 200, body: s.versions[p.rsplit('r').next().unwrap().parse::<usize>().unwrap() - 1].1.clone(), ..Default::default() },
+            ("PATCH", "upload/drive/v3/files/G1") | ("POST", "upload/drive/v3/files") => {
+                if s.trips("full") {
+                    return google_error(403, "storageQuotaExceeded");
+                }
+                if s.trips("denied") {
+                    return google_error(403, "insufficientFilePermissions");
+                }
+                if s.trips("not chosen") {
+                    return google_error(403, "appNotAuthorizedToFile");
+                }
+                if r.method == "POST" {
+                    assert_eq!(r.json()["parents"], json!(["P"]));
+                    s.made.push((r.json()["name"].as_str().unwrap().into(), vec![]));
+                }
+                (s.open, s.part) = (true, vec![]);
+                head(say(200, json!({})), "Location", "https://www.googleapis.com/upload/session?upload_id=SIGNED")
+            }
+            (m, p) => panic!("nobody asks for {m} {p}"),
+        }
+    });
+    (f, s)
+}
+fn google_account(c: &Cloud) -> String {
+    c.set_up("google", "test-client", Some("from-the-form")).unwrap();
+    c.connect(service("google").unwrap(), &job(), &[]).unwrap()["account"].as_str().unwrap().into()
+}
+#[test]
+fn google_shows_what_was_chosen_and_names_the_choice() {
+    let (f, _) = google_fake("", 0);
+    let (cloud, j) = (f.cloud(), job());
+    let id = google_account(&cloud);
+    let again = cloud.connect(service("google").unwrap(), &j, google::CHOOSE).unwrap();
+    assert_eq!((again["account"].as_str(), again["chosen"].clone()), (Some(&id[..]), json!(["G1", "G2"])));
+    assert_eq!(cloud.state().unwrap()["accounts"][0]["name"], "omar@example.org");
+    let (c, d) = (client(&cloud, &id, &j), service("google").unwrap().drive);
+    let one = d.list(&c, None, None).unwrap();
+    assert_eq!(one.items.iter().map(|i| (i.name.as_str(), i.folder)).collect::<Vec<_>>(), [("চুক্তি", true), ("Contract", false)]);
+    assert_eq!(d.list(&c, None, one.next.as_deref()).unwrap().items.len(), 1);
+    assert!(d.search(&c, None, r"o'clock \", None).unwrap().items.is_empty());
+    assert_eq!(d.fetch(&c, &d.look(&c, "G1").unwrap()).unwrap(), b"%PDF old");
+    // The secret is never told to the window, and disconnecting withdraws the permission.
+    assert!(!cloud.state().unwrap().to_string().contains("from-the-form"));
+    assert_eq!(cloud.disconnect(&id).unwrap()["told"], true);
+}
+#[test]
+fn google_saves_back_in_pieces_and_survives_breaks() {
+    for (fault, times) in [("", 0), ("break", 1), ("break", 3), ("gone", 1), ("answer", 1)] {
+        let (f, s) = google_fake(fault, times);
+        let (cloud, j) = (f.cloud(), job());
+        let id = google_account(&cloud);
+        let (c, d) = (client(&cloud, &id, &j), service("google").unwrap().drive);
+        let (now, between) = d.replace(&c, "G1", "r1", &big(1)).unwrap_or_else(|e| panic!("{fault}: {e:?}"));
+        assert_eq!((now.version.as_str(), between.is_none()), ("r2", true), "{fault}");
+        let s = s.lock().unwrap();
+        assert!(s.versions.len() == 2 && s.versions[1].1 == *big(1), "{fault}");
+    }
+}
+#[test]
+fn google_never_replaces_what_somebody_else_has_saved() {
+    for fault in ["", "meanwhile"] {
+        let (f, s) = google_fake(fault, 1);
+        let (cloud, j) = (f.cloud(), job());
+        let id = google_account(&cloud);
+        let (c, d) = (client(&cloud, &id, &j), service("google").unwrap().drive);
+        if fault.is_empty() {
+            s.lock().unwrap().versions.push(("Rita Sample", b"%PDF hers".to_vec()));
+        }
+        let e = d.replace(&c, "G1", "r1", &big(2)).unwrap_err();
+        assert_eq!(e, Trouble::Changed { by: "Rita Sample".into(), when: "2026-12-22T10:00:02.000Z".into(), version: "r2".into() }, "{fault}");
+        assert_eq!(s.lock().unwrap().versions.last().unwrap().1, b"%PDF hers");
+        assert!(d.replace(&c, "G1", "r2", &big(2)).unwrap().1.is_none());
+    }
+}
+#[test]
+fn google_tells_when_somebody_saved_at_the_same_moment() {
+    let (f, s) = google_fake("same moment", 1);
+    let (cloud, j) = (f.cloud(), job());
+    let id = google_account(&cloud);
+    let (c, d) = (client(&cloud, &id, &j), service("google").unwrap().drive);
+    let (now, b) = d.replace(&c, "G1", "r1", &big(1)).unwrap();
+    let b = b.unwrap();
+    assert_eq!((now.version.as_str(), b.by.as_str(), b.version.as_str()), ("r3", "Rita Sample", "r2"));
+    // Theirs is not lost: it can be put next to the file.
+    let hers = Arc::new(d.fetch_version(&c, "G1", &b.version).unwrap());
+    assert_eq!(*hers, b"%PDF hers");
+    assert_eq!(d.create(&c, "P", "Contract (Rita Sample).pdf", &hers).unwrap().id, "G2");
+    assert_eq!(s.lock().unwrap().made[0].1, b"%PDF hers");
+    // Also if Google has put the version away that was opened.
+    let (f, s) = google_fake("put away", 0);
+    let cloud = f.cloud();
+    let id = google_account(&cloud);
+    let c = client(&cloud, &id, &j);
+    assert!(d.replace(&c, "G1", "r1", &big(1)).unwrap().1.is_none());
+    assert_eq!(s.lock().unwrap().versions.len(), 2);
+}
+#[test]
+fn google_says_why_it_cannot_save_and_asks_about_a_taken_name() {
+    for (fault, want) in [("full", "not enough room"), ("denied", "not allow"), ("not chosen", "choose it in Google Drive"), ("break", "")] {
+        let (f, s) = google_fake(fault, 99);
+        let (cloud, j) = (f.cloud(), job());
+        let id = google_account(&cloud);
+        let (c, d) = (client(&cloud, &id, &j), service("google").unwrap().drive);
+        let e = d.replace(&c, "G1", "r1", &big(3)).unwrap_err().say("Google Drive");
+        assert!(e.contains(want), "{fault}: {e}");
+        assert_eq!(s.lock().unwrap().versions.len(), 1, "{fault}");
+        assert_eq!(d.create(&c, "P", "Taken.pdf", &big(1)).unwrap_err(), Trouble::Taken);
+    }
+}
+
+// ---- Dropbox
+
+/// A Dropbox with one file.
+#[derive(Default)]
+struct Box1 {
+    data: Vec<u8>,
+    version: u32,
+    part: Option<Vec<u8>>,
+    made: Vec<(String, Vec<u8>)>,
+    fault: (&'static str, u32),
+}
+impl Box1 {
+    fn trips(&mut self, name: &str) -> bool {
+        let yes = self.fault.0 == name && self.fault.1 > 0;
+        self.fault.1 -= yes as u32;
+        yes
+    }
+    fn item(&self) -> Value {
+        json!({ ".tag": "file", "id": "id:one", "name": "Contract.pdf", "path_lower": "/work/contract.pdf", "path_display": "/Work/Contract.pdf", "rev": format!("rev{}", self.version), "size": self.data.len(), "server_modified": "2026-12-22T10:00:00Z", "content_hash": dropbox::hash(&self.data) })
+    }
+    /// Takes a whole file, as the last step of any way to send it.
+    fn commit(&mut self, how: &Value, data: Vec<u8>) -> Resp {
+        assert_eq!((how["autorename"].as_bool(), how["strict_conflict"].as_bool()), (Some(false), Some(true)));
+        for (fault, status, says) in [("full", 409, "path/insufficient_space/."), ("denied", 409, "path/no_write_permission/."), ("name", 409, "path/disallowed_name/.")] {
+            if self.trips(fault) {
+                return dropbox_error(status, says);
+            }
+        }
+        if self.trips("meanwhile") {
+            (self.data, self.version) = (b"%PDF hers".to_vec(), self.version + 1);
+        }
+        let v = if how["mode"][".tag"] == "add" {
+            let path = how["path"].as_str().unwrap().to_string();
+            if self.made.iter().any(|m| m.0 == path) || path == "/Work/Contract.pdf" {
+                return dropbox_error(409, "path/conflict/file/.");
+            }
+            self.made.push((path.clone(), data));
+            json!({ "id": "id:two", "name": path.rsplit('/').next(), "path_display": path, "rev": "n1" })
+        } else {
+            assert_eq!(how["path"], "/work/contract.pdf");
+            if how["mode"]["update"] != format!("rev{}", self.version) {
+                return dropbox_error(409, "path/conflict/file/..");
+            }
+            (self.data, self.version) = (data, self.version + 1);
+            let mut v = self.item();
+            v.as_object_mut().unwrap().remove(".tag");
+            v
+        };
+        if self.trips("answer") { say(502, json!({})) } else { say(200, v) }
+    }
+}
+fn dropbox_error(status: u16, summary: &str) -> Resp {
+    say(status, json!({ "error_summary": summary, "error": { ".tag": "path" } }))
+}
+fn dropbox_fake(fault: &'static str, times: u32) -> (Fake, Arc<Mutex<Box1>>) {
+    let s = Arc::new(Mutex::new(Box1 { data: b"%PDF old".to_vec(), version: 1, fault: (fault, times), ..Default::default() }));
+    let shared = s.clone();
+    let f = Fake::new(move |r| {
+        if r.path == "api.dropboxapi.com/oauth2/token" {
+            assert!(r.field("client_secret").is_empty());
+            return say(200, json!({ "access_token": "ACCESS-1", "refresh_token": "REFRESH-1", "expires_in": 14400 }));
+        }
+        if r.path == "www.dropbox.com/oauth2/authorize" {
+            assert_eq!(r.field("token_access_type"), "offline");
+            assert!(["http://localhost:47814/", "http://localhost:47815/"].contains(&&*r.field("redirect_uri")));
+            return head(say(302, json!(null)), "Location", format!("{}?code=CODE-1&state={}", r.field("redirect_uri"), r.field("state")));
+        }
+        assert_eq!(r.header("authorization"), "Bearer ACCESS-1");
+        let mut s = shared.lock().unwrap();
+        let arg = serde_json::from_str::<Value>(r.header("dropbox-api-arg")).unwrap_or_default();
+        assert!(r.header("dropbox-api-arg").is_ascii());
+        if r.path != "api.dropboxapi.com/2/users/get_current_account" {
+            assert_eq!(r.header("dropbox-api-path-root"), r#"{".tag":"root","root":"9"}"#, "the folders of the team");
+        }
+        match r.path.trim_start_matches("api.dropboxapi.com/2/").trim_start_matches("content.dropboxapi.com/2/files/") {
+            "users/get_current_account" => say(200, json!({ "account_id": "dbid:1", "email": "omar@example.org", "root_info": { "root_namespace_id": "9", "home_namespace_id": "3" } })),
+            "auth/token/revoke" => say(200, json!(null)),
+            "files/list_folder" => {
+                assert_eq!(r.json()["path"], "");
+                say(200, json!({ "cursor": "two", "has_more": true, "entries": [s.item(), { ".tag": "file", "id": "id:n", "name": "notes.txt" }, { ".tag": "folder", "id": "id:w", "name": "চুক্তি", "path_lower": "/চুক্তি", "path_display": "/চুক্তি" }, { ".tag": "deleted", "name": "gone.pdf" }] }))
+            }
+            "files/list_folder/continue" => {
+                assert_eq!(r.json()["cursor"], "two");
+                say(200, json!({ "cursor": "three", "has_more": false, "entries": [s.item()] }))
+            }
+            "files/search_v2" => say(200, json!({ "has_more": false, "matches": [{ "metadata": { ".tag": "metadata", "metadata": s.item() } }] })),
+            "files/get_metadata" => match r.json()["path"].as_str().unwrap() {
+                "id:one" => say(200, s.item()),
+                p => match s.made.iter().find(|m| m.0 == p) {
+                    Some(m) => say(200, json!({ ".tag": "file", "id": "id:two", "name": "x.pdf", "rev": "n1", "content_hash": dropbox::hash(&m.1) })),
+                    None => dropbox_error(409, "path/not_found/."),
+                },
+            },
+            "download" => {
+                assert_eq!(arg["path"], format!("rev:rev{}", s.version));
+                Resp { status: 200, body: s.data.clone(), ..Default::default() }
+            }
+            "upload" => {
+                assert_eq!(arg["content_hash"], dropbox::hash(&r.body));
+                s.commit(&arg, r.body.clone())
+            }
+            "upload_session/start" => {
+                s.part = Some(r.body.clone());
+                say(200, json!({ "session_id": "S" }))
+            }
+            what @ ("upload_session/append_v2" | "upload_session/finish") => {
+                let last = what.ends_with("finish");
+                if s.trips("gone") {
+                    s.part = None;
+                }
+                let Some(part) = &mut s.part else { return say(409, json!({ "error_summary": if last { "lookup_failed/not_found/." } else { "not_found/." }, "error": {} })) };
+                let from = arg["cursor"]["offset"].as_u64().unwrap() as usize;
+                if from != part.len() {
+                    let e = json!({ ".tag": "incorrect_offset", "correct_offset": part.len() });
+                    return say(409, json!({ "error_summary": "incorrect_offset/..", "error": if last { json!({ ".tag": "lookup_failed", "lookup_failed": e }) } else { e } }));
+                }
+                part.extend(&r.body);
+                if !last {
+                    // The piece is there, but the answer is lost.
+                    return if s.trips("break") { say(503, json!({})) } else { say(200, json!(null)) };
+                }
+                let data = s.part.take().unwrap();
+                s.commit(&arg["commit"], data)
+            }
+            p => panic!("nobody asks for {p}"),
+        }
+    });
+    (f, s)
+}
+/// The way back has one of two fixed ports, so that these tests take turns.
+static TURN: Mutex<()> = Mutex::new(());
+fn dropbox_account(c: &Cloud) -> String {
+    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+    connected(c, "dropbox")
+}
+#[test]
+fn dropbox_lists_searches_and_opens() {
+    let (f, _) = dropbox_fake("", 0);
+    let (cloud, j) = (f.cloud(), job());
+    let id = dropbox_account(&cloud);
+    let (c, d) = (client(&cloud, &id, &j), service("dropbox").unwrap().drive);
+    let one = d.list(&c, None, None).unwrap();
+    assert_eq!(one.items.iter().map(|i| (i.name.as_str(), i.folder)).collect::<Vec<_>>(), [("চুক্তি", true), ("Contract.pdf", false)]);
+    assert_eq!((one.others, one.here.as_deref(), one.items[1].parent.as_deref()), (1, Some("/"), Some("/Work")));
+    let two = d.list(&c, Some("/"), one.next.as_deref()).unwrap();
+    assert_eq!((two.items.len(), two.next), (1, None));
+    assert_eq!(d.search(&c, None, "contract", None).unwrap().items[0].id, "id:one");
+    assert_eq!(d.fetch(&c, &d.look(&c, "id:one").unwrap()).unwrap(), b"%PDF old");
+    assert_eq!(cloud.disconnect(&id).unwrap()["told"], true);
+}
+#[test]
+fn dropbox_saves_back_at_once_or_in_pieces_and_survives_breaks() {
+    for (fault, times) in [("", 0), ("break", 1), ("break", 3), ("gone", 1), ("answer", 1)] {
+        for data in [big(1), Arc::new(b"%PDF small".to_vec())] {
+            let (f, s) = dropbox_fake(fault, times);
+            let (cloud, j) = (f.cloud(), job());
+            let id = dropbox_account(&cloud);
+            let (c, d) = (client(&cloud, &id, &j), service("dropbox").unwrap().drive);
+            let (now, _) = d.replace(&c, "id:one", "rev1", &data).unwrap_or_else(|e| panic!("{fault}: {e:?}"));
+            assert_eq!((now.version.as_str(), s.lock().unwrap().data == *data), ("rev2", true), "{fault}");
+        }
+    }
+}
+#[test]
+fn dropbox_never_replaces_what_somebody_else_has_saved() {
+    for fault in ["", "meanwhile"] {
+        let (f, s) = dropbox_fake(fault, 1);
+        let (cloud, j) = (f.cloud(), job());
+        let id = dropbox_account(&cloud);
+        let (c, d) = (client(&cloud, &id, &j), service("dropbox").unwrap().drive);
+        if fault.is_empty() {
+            let mut s = s.lock().unwrap();
+            (s.data, s.version) = (b"%PDF hers".to_vec(), 2);
+        }
+        let e = d.replace(&c, "id:one", "rev1", &big(2)).unwrap_err();
+        assert_eq!(e, Trouble::Changed { by: "".into(), when: "2026-12-22T10:00:00Z".into(), version: "rev2".into() }, "{fault}");
+        assert_eq!(s.lock().unwrap().data, b"%PDF hers");
+        assert!(d.replace(&c, "id:one", "rev2", &big(2)).is_ok());
+    }
+}
+#[test]
+fn dropbox_says_why_and_never_takes_a_used_name() {
+    for (fault, want) in [("full", Trouble::Full), ("denied", Trouble::Denied), ("name", Trouble::BadName)] {
+        let (f, s) = dropbox_fake(fault, 99);
+        let (cloud, j) = (f.cloud(), job());
+        let id = dropbox_account(&cloud);
+        let (c, d) = (client(&cloud, &id, &j), service("dropbox").unwrap().drive);
+        assert_eq!(d.replace(&c, "id:one", "rev1", &big(3)).unwrap_err(), want);
+        assert_eq!(s.lock().unwrap().data, b"%PDF old");
+    }
+    // The first answer is lost: the file that is there now is our own.
+    let (f, s) = dropbox_fake("answer", 1);
+    let (cloud, j) = (f.cloud(), job());
+    let id = dropbox_account(&cloud);
+    let (c, d) = (client(&cloud, &id, &j), service("dropbox").unwrap().drive);
+    let data = Arc::new(b"%PDF new".to_vec());
+    assert_eq!(d.create(&c, "/Work", "Contract.pdf", &data).unwrap_err(), Trouble::Taken);
+    assert_eq!(d.create(&c, "/", "চুক্তি \u{1F4C4}.pdf", &data).unwrap().id, "id:two");
+    assert_eq!(s.lock().unwrap().made, [("/চুক্তি \u{1F4C4}.pdf".to_string(), data.to_vec())]);
+}
+#[test]
+fn the_checksum_of_dropbox() {
+    // Of nothing at all, and of a little more than one block, both worked out by hand with sha256.
+    assert_eq!(dropbox::hash(b""), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+    let hex = |b: &[u8]| b.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let data = vec![7u8; (4 << 20) + 3];
+    let two = [Sha256::digest(&data[..4 << 20]).to_vec(), Sha256::digest(&data[4 << 20..]).to_vec()].concat();
+    assert_eq!(dropbox::hash(&data), hex(&Sha256::digest(two)));
 }

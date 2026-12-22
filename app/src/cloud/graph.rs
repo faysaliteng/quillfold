@@ -1,13 +1,12 @@
 //! OneDrive, OneDrive for Business and SharePoint, through Microsoft Graph.
 //! https://learn.microsoft.com/en-us/graph/api/resources/onedrive
-use super::drive::{Between, Client, Drive, Item, Listing, Person};
+use super::drive::{pieces, Between, Client, Drive, Item, Listing, Person, Step, Way};
 use super::net::{enc, plain, Answer, Ask, Res, Trouble};
 use super::signin::{Back, Door, Tokens};
 use base64::{prelude::BASE64_STANDARD, Engine as _};
 use serde_json::{json, Value};
 use std::sync::atomic::Ordering::SeqCst;
 use std::sync::Arc;
-use std::time::Duration;
 
 const API: &str = "https://graph.microsoft.com/v1.0";
 const HOSTS: &[&str] = &["graph.microsoft.com"];
@@ -143,7 +142,13 @@ fn send(c: &Client, session: &str, known: Option<(&str, &str)>, data: &Arc<Vec<u
         }
         let v = good(a)?;
         let url = v["uploadUrl"].as_str().ok_or_else(|| Trouble::other("Microsoft gave no place to send the file to."))?.to_string();
-        match pieces(c, &url, known, data) {
+        let way = Way { url: &url, piece: PIECE, status: |url, _| Ask::get(url), step };
+        // Somebody may have saved while the pieces were on their way.
+        let last = || match known {
+            Some((id, version)) => Some(look(c, id)?.0).filter(|now| now.version != version).map_or(Ok(()), |now| Err(them(now))),
+            None => Ok(()),
+        };
+        match pieces(c, &way, data, &last) {
             Ok(Some(i)) => return Ok(i),
             // The place is gone. If that is because the file arrived, it is there now.
             Ok(None) => {
@@ -160,7 +165,10 @@ fn send(c: &Client, session: &str, known: Option<(&str, &str)>, data: &Arc<Vec<u
                 // Nothing is left lying about there. This may fail as well, and then it ends by itself after some days.
                 let calm = Arc::default();
                 let _ = c.net().ask(Ask::delete(&url), &calm);
-                return Err(e);
+                return Err(match (e, known) {
+                    (Trouble::Changed { version, .. }, Some((id, _))) if version.is_empty() => changed(c, id)?,
+                    (e, _) => e,
+                });
             }
         }
     }
@@ -169,61 +177,16 @@ fn send(c: &Client, session: &str, known: Option<(&str, &str)>, data: &Arc<Vec<u
 fn lost() -> Trouble {
     Trouble::other("The connection broke at the very end, so it is not known whether the file arrived. Look at it in the cloud before you save again.")
 }
-/// None if the service does not know the place any more.
-fn pieces(c: &Client, url: &str, known: Option<(&str, &str)>, data: &Arc<Vec<u8>>) -> Res<Option<Item>> {
-    let (mut from, mut vain) = (0, 0);
-    loop {
-        let to = (from + PIECE).min(data.len());
-        let last = to == data.len();
-        c.job.done.store(from as u64, SeqCst);
-        if last {
-            // Somebody may have saved while the pieces were on their way.
-            if let Some((id, version)) = known {
-                let now = look(c, id)?.0;
-                if now.version != version {
-                    return Err(them(now));
-                }
-            }
-            c.job.check()?;
-        }
-        // The address itself is the permission here. The one of the person is not sent.
-        let ask = Ask::put(url).head("Content-Range", format!("bytes {from}-{}/{}", to - 1, data.len())).pieces(vec![(data.clone(), from..to)]).counts();
-        let r = c.net().ask(if last { ask.commits() } else { ask }, c.job);
-        let next = match r {
-            Ok(a) if matches!(a.status, 200 | 201) => return Ok(Some(item(&a.json()))),
-            Ok(a) if a.status == 202 => expected(&a),
-            Ok(a) if a.status == 404 => return Ok(None),
-            Ok(a) if a.status == 412 => return Err(changed(c, known.map_or("", |k| k.0))?),
-            Ok(a) if a.status == 409 && known.is_none() => return Err(Trouble::Taken),
-            Ok(a) if a.status == 416 || a.status >= 500 && a.status != 507 => None,
-            Ok(a) => return Err(wrong(&a)),
-            Err(Trouble::Offline) => None,
-            Err(e) => return Err(e),
-        };
-        from = match next {
-            Some(n) if n > from => {
-                vain = 0;
-                n
-            }
-            _ => {
-                // It broke. The service says how much has arrived.
-                vain += 1;
-                if vain > 4 {
-                    return Err(Trouble::Offline);
-                }
-                c.job.sleep(Duration::from_millis(if cfg!(test) { 5 } else { 1000 } * vain))?;
-                match c.net().ask(Ask::get(url), c.job) {
-                    Ok(a) if a.ok() => expected(&a).unwrap_or(from),
-                    Ok(a) if a.status == 404 => return Ok(None),
-                    Ok(a) => return Err(wrong(&a)),
-                    Err(Trouble::Offline) => from,
-                    Err(e) => return Err(e),
-                }
-            }
-        };
-        if from >= data.len() {
-            return Ok(None);
-        }
+fn step(a: &Answer, status: bool) -> Step {
+    match a.status {
+        200 if status => expected(a).map_or(Step::Broke, Step::From),
+        200 | 201 => Step::Done(item(&a.json())),
+        202 => expected(a).map_or(Step::Broke, Step::From),
+        404 => Step::Gone,
+        412 => Step::Bad(Trouble::Changed { by: String::new(), when: String::new(), version: String::new() }),
+        507 => Step::Bad(Trouble::Full),
+        416 | 500.. => Step::Broke,
+        _ => Step::Bad(wrong(a)),
     }
 }
 fn expected(a: &Answer) -> Option<usize> {

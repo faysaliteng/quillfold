@@ -6,15 +6,17 @@ from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 D, PORT, PDF = Path(sys.argv[1]), int(sys.argv[2]), Path(sys.argv[3]).read_bytes()
-LOCK, WORLDS = threading.RLock(), {}
+LOCK, WORLDS, CHOSEN = threading.RLock(), {}, set()
 NOW = "2026-12-22T10:00:00Z"
-NAMES = ["Contract.pdf", "Changed.pdf", "No room.pdf", "Not allowed.pdf", "Locked.pdf", "Breaks off.pdf", "Slow.pdf", "Asks for a pause.pdf", "চুক্তি ২০২৬.pdf", "CON.pdf", "a:b?.pdf", "Twice.pdf", "Twice.pdf", "Photo.jpg", "Notes.txt"]
+NAMES = ["Contract.pdf", "Changed.pdf", "Same moment.pdf", "No room.pdf", "Not allowed.pdf", "Locked.pdf", "Breaks off.pdf", "Slow.pdf", "Asks for a pause.pdf", "চুক্তি ২০২৬.pdf", "CON.pdf", "a:b?.pdf", "Twice.pdf", "Twice.pdf", "Photo.jpg", "Notes.txt"]
 
 class File:
     def __init__(self, world, name, folder, data=PDF, by="Omar Sample"):
         world.count += 1
         self.id, self.name, self.folder, self.data, self.by, self.version, self.held = f"f{world.count}", name, folder, data, by, 1, None
-    def put(self, data, by="Omar Sample"): self.data, self.by, self.version = data, by, self.version + 1
+        self.older = []
+    def put(self, data, by="Omar Sample"):
+        self.older.append((self.version, self.data, self.by)); self.data, self.by, self.version = data, by, self.version + 1
 
 class World:
     """What one client ID sees. `mode` is the first word of the ID."""
@@ -31,6 +33,9 @@ class World:
         return self.seen[key] <= times
     def find(self, id): return next((f for f in self.files if f.id == id), None)
     def in_(self, folder): return [f for f in self.files if f.folder == folder]
+    def cutting(self):
+        """In some worlds things go wrong when a document is to be saved."""
+        if self.mode in ("offline", "withdrawn") and self.token == 1: self.cut = True
     def keep(self, f): (self.place / f"{quote(f.name, safe=' ()')}.{f.id}").write_bytes(f.data)
 
 class Answer(http.server.BaseHTTPRequestHandler):
@@ -68,6 +73,7 @@ class Answer(http.server.BaseHTTPRequestHandler):
         if mode == "nobody": return self.say(200, body=b"Sign in", kind="text/html")
         code = base64.urlsafe_b64encode(json.dumps([q["client_id"], q.get("code_challenge")]).encode()).decode()
         back = {"refused": f"error=access_denied&state={q['state']}", "forged": f"code={code}&state=forged"}.get(mode, f"code={code}&state={q['state']}")
+        if q.get("trigger_onepick"): back += "&picked_file_ids=f1,f3"; CHOSEN.add(q["client_id"])
         self.say(302, head=[("Location", f"{q['redirect_uri']}{'' if urlsplit(q['redirect_uri']).path else '/'}?{back}")])
     def tokens(self, scope):
         f = self.form; client = f["client_id"]
@@ -84,9 +90,10 @@ class Answer(http.server.BaseHTTPRequestHandler):
             w.token += 1; n = f"{client}-{w.token}"
         card = base64.urlsafe_b64encode(json.dumps({"oid": "1", "tid": "2", "preferred_username": "omar@example.org"}).encode()).decode().rstrip("=")
         self.say(200, {"access_token": f"ACCESS-{n}", "refresh_token": f"REFRESH-{n}", "expires_in": 3600, "scope": scope, "id_token": f"e30.{card}.x"})
-    def world(self):
+    def world(self, saves=False):
         """The world of this permission, if it still counts."""
         name, _, n = self.pass_.removeprefix("ACCESS-").rpartition("-"); w = WORLDS.get(name)
+        if w and saves: w.cutting()
         if not w or n != str(w.token) or w.cut and w.mode == "withdrawn": return None
         if w.mode == "ended" and w.once("ended", 3) is False and w.token == 1: return None
         return w
@@ -109,7 +116,7 @@ def item(f):
 def graph(a):
     p = a.at.removeprefix("/v1.0")
     with LOCK:
-        w = a.world()
+        w = a.world(p.endswith("createUploadSession"))
         if not w: return fault(a, 401, "InvalidAuthenticationToken")
         if w.cut: return a.drop()
         if p == "/me/drive": return a.say(200, {"id": "D"})
@@ -136,6 +143,7 @@ def graph(a):
         if way == "/checkout": f.held = "Omar Sample"; return a.say(204)
         if way in ("/checkin", "/discardCheckout"): f.held = None; return a.say(204)
         if way == "/createUploadSession":
+            if f.name == "Slow.pdf": LOCK.release(); time.sleep(5); LOCK.acquire()
             if f.name == "Not allowed.pdf": return fault(a, 403, "accessDenied")
             if f.name == "Locked.pdf": return fault(a, 423, "resourceLocked")
             if f.name == "Asks for a pause.pdf" and w.once("pause"): return fault(a, 429, "tooManyRequests", [("Retry-After", "2")])
@@ -153,7 +161,6 @@ def up(a):
     if a.command == "DELETE": w.uploads[key] = None; return a.say(204)
     if a.command == "GET": return a.say(200, {"nextExpectedRanges": [f"{len(u['data'])}-"]})
     f = w.find(u.get("file")); name = f.name if f else u["new"]
-    if name.startswith("Slow"): time.sleep(5)
     with LOCK:
         if name == "No room.pdf": return fault(a, 507, "quotaLimitReached")
         first, _, all_ = map(int, re.split("[-/]", a.headers["Content-Range"].removeprefix("bytes ")))
@@ -169,11 +176,97 @@ def down(a):
     _, client, id = a.at.split("/"); w = WORLDS[unquote(client)]; f = w.find(id)
     if a.pass_ or not f: return a.say(403)
     if f.name.startswith("Slow"): time.sleep(5)
-    # In some worlds things go wrong once a document is open.
-    w.cut = w.mode in ("offline", "withdrawn")
     a.say(200, body=f.data, kind="application/pdf")
 
-HOSTS = {r"login\.microsoftonline\.com": login, r"graph\.microsoft\.com": graph, r"up\.example": up, r"down\.example": down}
+# ---- Google Drive
+
+def google_door(a): a.page() if a.at.endswith("/auth") else a.tokens("https://www.googleapis.com/auth/drive.file") if a.at == "/token" else a.say(200, {})
+def no(a, status, why): a.say(status, {"error": {"code": status, "errors": [{"reason": why}], "message": "words of the service"}})
+def rev(n, by): return {"id": f"r{n}", "modifiedTime": f"2026-12-22T10:00:{n:02}.000Z", "lastModifyingUser": {"displayName": by}}
+def paper(f): return {**rev(f.version, f.by), "id": f.id, "name": f.name, "mimeType": "application/pdf", "size": str(len(f.data)), "headRevisionId": f"r{f.version}", "parents": [f.folder], "md5Checksum": hashlib.md5(f.data).hexdigest()}
+def google(a):
+    p = a.at
+    if p.startswith("/session/"): return google_up(a)
+    with LOCK:
+        w = a.world(p.startswith("/upload/") and a.command == "PATCH")
+        if not w: return no(a, 401, "authError")
+        if w.cut: return a.drop()
+        # Only what was chosen, or made by this app, can be seen.
+        seen = lambda f: w.client in CHOSEN and f.name in ("Contract.pdf", "Same moment.pdf") or getattr(f, "made", False)
+        if p == "/drive/v3/about": return a.say(200, {"user": {"permissionId": "1", "emailAddress": "omar@example.org"}})
+        if p == "/drive/v3/files":
+            q = a.q["q"]; files = [f for f in w.files if seen(f)]
+            if m := re.search(r"name contains '(.*)'$", q): files = [f for f in files if m[1].lower() in f.name.lower()]
+            if m := re.search(r"name = '(.*?)' and", q): files = [f for f in files if f.name == m[1]]
+            return a.say(200, {"files": [paper(f) for f in files]})
+        if a.command in ("PATCH", "POST"):
+            what = json.loads(a.body or b"{}"); f = w.find(p.rsplit("/", 1)[1])
+            key = f"up{len(w.uploads)}"; w.uploads[key] = {"file": f and f.id, "new": what.get("name"), "folder": (what.get("parents") or [None])[0], "data": b""}
+            return a.say(200, {}, [("Location", f"https://www.googleapis.com/session/{quote(w.client)}/{key}?upload_id=SIGNED")])
+        parts = p.removeprefix("/drive/v3/files/").split("/"); f = w.find(parts[0])
+        if not f: return no(a, 404, "notFound")
+        all_ = [*f.older, (f.version, f.data, f.by)]
+        if parts[1:] == ["revisions"]: return a.say(200, {"revisions": [rev(n, by) for n, _, by in all_]})
+        if parts[1:]: return a.say(200, body=next(d for n, d, _ in all_ if f"r{n}" == parts[2]), kind="application/pdf")
+        a.say(200, paper(f))
+def google_up(a):
+    if a.pass_: return no(a, 400, "the permission does not belong here")
+    _, _, client, key = a.at.split("/"); w = WORLDS[unquote(client)]; u = w.uploads.get(key)
+    if not u: return no(a, 404, "notFound")
+    if a.command == "DELETE": w.uploads[key] = None; return a.say(204)
+    more = lambda: a.say(308, head=[("Range", f"bytes=0-{len(u['data']) - 1}")] if u["data"] else [])
+    with LOCK:
+        if a.headers["Content-Range"].startswith("bytes */"): return more()
+        u["data"] += a.body
+        if len(u["data"]) < int(a.headers["Content-Range"].rsplit("/", 1)[1]): return more()
+        w.uploads[key] = None; f = w.find(u["file"])
+        if f:
+            # Somebody else is faster by a moment, too late for the app to see it before.
+            if f.name == "Same moment.pdf": f.put(PDF + b"\n% by Rita", "Rita Sample")
+            f.put(u["data"])
+        else: f = File(w, u["new"], u["folder"], u["data"]); f.made = True; w.files.append(f)
+        w.keep(f); a.say(200, paper(f))
+
+# ---- Dropbox
+
+def dropbox_door(a): a.page()
+def paper2(w, f, path):
+    whole = hashlib.sha256(b"".join(hashlib.sha256(f.data[i:i + (4 << 20)]).digest() for i in range(0, len(f.data), 4 << 20))).hexdigest()
+    return {".tag": "file", "id": f"id:{f.id}", "name": f.name, "path_lower": f"{path}/{f.name}".lower(), "path_display": f"{path}/{f.name}", "rev": f"{f.version:09x}", "size": len(f.data), "server_modified": NOW, "content_hash": whole}
+PATHS = {"": "home", "/reports": "inner", "/many files": "many", "/empty": "empty"}
+def dropbox(a):
+    if a.at == "/oauth2/token": return a.tokens("files.content.write")
+    what = a.at.removeprefix("/2/"); arg = json.loads(a.headers.get("Dropbox-API-Arg") or a.body or b"null") or {}
+    bad = lambda s, status=409: a.say(status, {"error_summary": s, "error": {}})
+    with LOCK:
+        w = a.world(what == "files/upload")
+        if not w: return bad("expired_access_token/.", 401)
+        if w.cut: return a.drop()
+        where = {v: k for k, v in PATHS.items()}; show = lambda f: paper2(w, f, where[f.folder])
+        if what == "users/get_current_account": return a.say(200, {"account_id": "dbid:1", "email": "omar@example.org"})
+        if what == "auth/token/revoke": return a.say(200)
+        if what == "files/list_folder":
+            here = PATHS[arg["path"].lower()]
+            return a.say(200, {"has_more": False, "cursor": "x", "entries": [show(f) for f in w.in_(here)] + [{".tag": "folder", "id": f"id:{i}", "name": n, "path_lower": f"{arg['path']}/{n}".lower(), "path_display": f"{arg['path']}/{n}"} for i, n in w.folders[here]]})
+        if what == "files/search_v2": return a.say(200, {"has_more": False, "matches": [{"metadata": {".tag": "metadata", "metadata": show(f)}} for f in w.files if arg["query"].lower() in f.name.lower() and f.name.endswith(".pdf")]})
+        if what == "files/get_metadata":
+            f = w.find(arg["path"].removeprefix("id:")); w.last = f or w.__dict__.get("last"); return a.say(200, show(f)) if f else bad("path/not_found/.")
+        if what == "files/download": return a.say(200, body=w.last.data, kind="application/pdf")
+        if what == "files/upload":
+            folder, name = arg["path"].rsplit("/", 1); f = next((f for f in w.in_(PATHS[folder.lower()]) if f.name.lower() == name.lower()), None)
+            if name.lower() == "no room.pdf": return bad("path/insufficient_space/.")
+            if name.lower() == "changed.pdf" and arg["mode"][".tag"] == "update" and w.once("changed"): f.put(PDF + b"\n% by Rita", "Rita Sample")
+            if arg["mode"][".tag"] == "add":
+                if f: return bad("path/conflict/file/.")
+                f = File(w, name, PATHS[folder.lower()], a.body); w.files.append(f)
+            elif not f or arg["mode"]["update"] != f"{f.version:09x}": return bad("path/conflict/file/.")
+            else: f.put(a.body)
+            w.keep(f); return a.say(200, show(f))
+        bad("other/.")
+
+HOSTS = {r"login\.microsoftonline\.com": login, r"graph\.microsoft\.com": graph, r"up\.example": up, r"down\.example": down,
+    r"accounts\.google\.com|oauth2\.googleapis\.com": google_door, r"www\.googleapis\.com": google,
+    r"www\.dropbox\.com": dropbox_door, r"(api|content)\.dropboxapi\.com": dropbox}
 
 class Server(http.server.ThreadingHTTPServer):
     daemon_threads, request_queue_size = True, 64

@@ -990,6 +990,10 @@ dialog.cloud-ask { width: min(520px, 94vw); }
 .address { overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
 /* The buttons of the companies are shown as they come, in their own size and with room around them. */
 button.ms, button.ms:hover:enabled { padding: 0; border: 0; border-radius: 0; background: none; margin-right: 8px; }
+button.branded span { display: inline-flex; align-items: center; gap: 9px; }
+button.branded { min-height: 36px; padding: 4px 14px 4px 10px; font-weight: 500; background: #fff; color: #1f1f1f; border-color: #8c8c8c; }
+button.branded:hover:enabled { background: #f3f3f3; }
+button.branded img { width: 24px; height: 24px; }
 button.ms img { width: 215px; height: 41px; }
 .by-day { display: block; }
 .by-night { display: none; }

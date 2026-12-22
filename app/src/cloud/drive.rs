@@ -4,7 +4,9 @@ use super::net::{Answer, Ask, Job, Net, Res, Trouble};
 use super::signin::{Door, Tokens};
 use super::Cloud;
 use serde::Serialize;
+use std::sync::atomic::Ordering::SeqCst;
 use std::sync::Arc;
+use std::time::Duration;
 
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct Item {
@@ -62,6 +64,10 @@ impl Client<'_> {
     pub fn net(&self) -> &Net {
         &self.cloud.net
     }
+    /// The lasting permission, to withdraw it.
+    pub fn token(&self) -> Option<Secret> {
+        self.cloud.account(self.account).ok()?.refresh.map(Secret::new)
+    }
     /// Asks with the permission of the person, and gets a new one if it has run out.
     pub fn ask(&self, make: impl Fn() -> Ask) -> Res<Answer> {
         let mut bad = None;
@@ -98,6 +104,70 @@ impl Client<'_> {
                 }
                 r => return r,
             }
+        }
+    }
+}
+
+/// What an answer means while a file is sent in pieces.
+pub enum Step {
+    Done(Item),
+    /// So many bytes are there.
+    From(usize),
+    /// The service does not know the place any more.
+    Gone,
+    Broke,
+    Bad(Trouble),
+}
+/// How a service takes a file in pieces. The address is the permission, so that the one of the person is not sent.
+pub struct Way<'a> {
+    pub url: &'a str,
+    pub piece: usize,
+    /// Asks how much has arrived, of so many bytes.
+    pub status: fn(&str, usize) -> Ask,
+    /// Reads the answer to a piece, or to that question.
+    pub step: fn(&Answer, bool) -> Step,
+}
+/// Sends a file, and goes on where the connection broke off. `last` looks once more before the last piece makes it final.
+/// None if the place is gone.
+pub fn pieces(c: &Client, way: &Way, data: &Arc<Vec<u8>>, last: &dyn Fn() -> Res<()>) -> Res<Option<Item>> {
+    let (mut from, mut vain) = (0, 0);
+    let ask = |a: Ask, status: bool| match c.net().ask(a, c.job) {
+        Ok(a) => Ok((way.step)(&a, status)),
+        Err(Trouble::Offline) => Ok(Step::Broke),
+        Err(e) => Err(e),
+    };
+    loop {
+        let to = (from + way.piece).min(data.len());
+        let end = to == data.len();
+        c.job.done.store(from as u64, SeqCst);
+        if end {
+            last()?;
+            c.job.check()?;
+        }
+        let put = Ask::put(way.url).head("Content-Range", format!("bytes {from}-{}/{}", to - 1, data.len())).pieces(vec![(data.clone(), from..to)]).counts();
+        match ask(if end { put.commits() } else { put }, false)? {
+            Step::Done(i) => return Ok(Some(i)),
+            Step::Gone => return Ok(None),
+            Step::Bad(e) => return Err(e),
+            Step::From(n) if n > from => (from, vain) = (n, 0),
+            // It broke. The service says how much has arrived.
+            Step::From(_) | Step::Broke => {
+                vain += 1;
+                if vain > 4 {
+                    return Err(Trouble::Offline);
+                }
+                c.job.sleep(Duration::from_millis(if cfg!(test) { 5 } else { 1000 } * vain))?;
+                match ask((way.status)(way.url, data.len()), true)? {
+                    Step::Done(i) => return Ok(Some(i)),
+                    Step::Gone => return Ok(None),
+                    Step::Bad(e) => return Err(e),
+                    Step::From(n) => from = n,
+                    Step::Broke => {}
+                }
+            }
+        }
+        if from >= data.len() {
+            return Ok(None);
         }
     }
 }

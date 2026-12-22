@@ -125,11 +125,38 @@ const SETUP = {
       'On the overview page, copy the Application (client) ID into the field here. Do not make a secret: it is not needed.',
     ],
   },
+  google: {
+    secret: true,
+    page: 'https://console.cloud.google.com/auth/clients',
+    steps: [
+      'Open the page below, sign in, and make a project. Any name will do.',
+      'In its library of APIs, switch on the Google Drive API and the Google Picker API.',
+      ['Under Data access, add this one right:', 'https://www.googleapis.com/auth/drive.file'],
+      'Under Clients, create a client of the type Desktop app. It needs no return address.',
+      'Copy the client ID and the client secret into the fields here. Google hands out a secret for desktop programs too. It stays in the key store of this computer.',
+      'While the project is being tested, only the people on its list of test users can sign in, and Google asks them again every seven days.',
+    ],
+  },
+  dropbox: {
+    page: 'https://www.dropbox.com/developers/apps/create',
+    steps: [
+      'Open the page below, sign in, and create an app with scoped access and full access. Its name must not contain “Dropbox”.',
+      'On its Settings page, allow public clients (Implicit Grant & PKCE).',
+      ['Add both of these return addresses, exactly as they stand here:', 'http://localhost:47814/\nhttp://localhost:47815/'],
+      ['Under Permissions, tick these rights and press Submit:', 'account_info.read  files.metadata.read  files.content.read  files.content.write'],
+      'Copy the App key into the field here. The App secret is not needed.',
+    ],
+  },
 };
 const ABOUT = {
+  dropbox: 'Files in your Dropbox, and folders that others share with you.',
+  google: 'Files that you choose in Google Drive, and files that Quillfold puts there. Google shows Quillfold no others.',
   onedrive: 'Files in your OneDrive, with a personal, work or school account.',
   sharepoint: 'Libraries of your sites, with a work or school account.',
 };
+
+/** Official files, unchanged. See docs/TRADEMARKS.md. */
+const LOGOS = { google: 'logos/google-drive.png', dropbox: 'logos/dropbox.svg' };
 
 let place = null; // Where the person was when the window was closed: {account, path: [{id, name}]}
 
@@ -162,31 +189,33 @@ async function cloud() {
   // -- Connecting
   const signIn = (s, text) => (s.app === 'microsoft'
     ? h('button', { type: 'button', class: 'ms', 'aria-label': 'Sign in with Microsoft', onclick: safely(() => connect(s)) }, h('img', { src: 'logos/ms-signin-light.svg', alt: '', class: 'by-day' }), h('img', { src: 'logos/ms-signin-dark.svg', alt: '', class: 'by-night' }))
-    : button({ class: 'primary', text, onclick: safely(() => connect(s)) }));
+    : button({ class: LOGOS[s.id] ? 'branded' : 'primary', text: [LOGOS[s.id] && h('img', { src: LOGOS[s.id], alt: '' }), text], onclick: safely(() => connect(s)) }));
   function offer(s) {
     show(s.id, h('h3', {}, s.name), h('p', {}, ABOUT[s.id]),
       h('p', {}, 'Your browser opens, and you sign in there. Quillfold never sees your password. The permission that it gets is kept in the key store of this computer.'),
       h('div', { class: 'row' }, signIn(s, `Connect ${s.name}…`), button({ text: 'Set up…', onclick: safely(() => setUp(s)) })));
   }
-  async function connect(s) {
+  async function connect(s, choose = false) {
     const job = newJob();
-    show(s.id, h('h3', {}, s.name), h('p', { role: 'status' }, 'Sign in with your browser. Quillfold waits for you.'), h('progress', { 'aria-label': 'Waiting for the browser' }), h('div', { class: 'row' }, button({ text: 'Stop', onclick: safely(() => call('cloud_stop', { job })) })));
+    show(s.id, h('h3', {}, s.name), h('p', { role: 'status' }, choose ? 'Choose your files in the browser. Quillfold waits for you.' : 'Sign in with your browser. Quillfold waits for you.'), h('progress', { 'aria-label': 'Waiting for the browser' }), h('div', { class: 'row' }, button({ text: 'Stop', onclick: safely(() => call('cloud_stop', { job })) })));
     const mine = turn;
     waiting = job;
     let got;
-    try { got = await call('cloud_connect', { service: s.id, job }); } catch (e) {
-      if (mine === turn) offer(s);
+    try { got = await call('cloud_connect', { service: s.id, job, choose }); } catch (e) {
+      if (mine === turn) { if (choose) await enter(state.accounts.find((a) => a.service === s.id)); else offer(s); }
       throw e.message === 'Stopped.' ? CANCELLED : e;
     } finally { waiting = null; }
     await again();
+    if (choose) toast(got.chosen.length ? `Google Drive has opened ${plural(got.chosen.length, 'entry', 'entries')} for Quillfold.` : 'Nothing was chosen.');
     if (mine === turn) await enter(state.accounts.find((a) => a.id === got.account));
   }
   async function setUp(s) {
-    const { page, steps } = SETUP[s.app];
+    const { page, steps, secret } = SETUP[s.app];
     const id = h('input', { type: 'text', value: s.client ?? '', 'aria-label': 'Client ID', spellcheck: false, autocomplete: 'off', onkeydown: enterMeans(() => keep()) });
+    const word = secret && h('input', { type: 'password', 'aria-label': 'Client secret', placeholder: s.secret ? 'Kept. Type a new one to replace it.' : '', autocomplete: 'off', onkeydown: enterMeans(() => keep()) });
     const keep = safely(async () => {
       if (!id.value.trim() && !s.client) throw new Error('Enter the client ID first.');
-      await call('cloud_setup', { app: s.app, client: id.value });
+      await call('cloud_setup', { app: s.app, client: id.value, secret: word ? word.value : null });
       await again();
       toast(id.value.trim() ? `${s.name} can be connected now.` : 'The client ID is removed.');
       const now = service(s.id);
@@ -197,6 +226,7 @@ async function cloud() {
       h('ol', { class: 'steps' }, steps.map((t) => h('li', {}, [t].flat().map((x, i) => (i ? h('code', {}, x) : x))))),
       h('div', { class: 'row' }, button({ icon: 'weblinks', text: 'Open the Page…', onclick: safely(async () => { if (await dialog({ title: 'Open this page in your browser?', body: h('p', { class: 'address' }, page), actions: [{ text: 'Cancel', value: '' }, { text: 'Open', value: 'ok', primary: true }] })) await openLink(page); }) })),
       h('label', { class: 'field' }, 'Client ID', id),
+      word && h('label', { class: 'field' }, 'Client secret', word),
       h('div', { class: 'row' }, button({ class: 'primary', text: 'Save', onclick: keep }), s.ready && button({ text: 'Back', onclick: () => offer(s) })));
   }
 
@@ -215,7 +245,7 @@ async function cloud() {
     const copy = h('div', { class: 'cloud-copy row', hidden: true });
     show(a.id,
       h('div', { class: 'cloud-head' }, crumbs, button({ icon: 'more', label: `${s.name}: more`, onclick: (e) => popupMenu(e.currentTarget, [{ text: 'Look again', run: () => enter(a, path, found).catch(report) }, { text: 'Disconnect…', run: safely(() => disconnect(a, s)) }]) })),
-      h('div', { class: 'row find' }, search, button({ icon: 'find', label: 'Search', onclick: go })), list, say, more, copy);
+      h('div', { class: 'row find' }, search, button({ icon: 'find', label: 'Search', onclick: go }), s.id === 'google' && button({ text: 'Choose in Google Drive…', title: 'Opens Google’s own page in your browser. Quillfold sees only what you choose there.', onclick: safely(() => connect(s, true)) })), list, say, more, copy);
     const mine = turn;
     place = { account: a.id, path };
     let others = 0;
@@ -229,7 +259,7 @@ async function cloud() {
         if (mine !== turn) return;
         await again();
         const now = state.accounts.find((x) => x.id === a.id);
-        if (now?.asleep) return void show(a.id, h('h3', {}, s.name), h('p', {}, `${s.name} asks you to sign in again. Open documents are not lost.`), h('div', { class: 'row' }, s.app === 'microsoft' ? signIn(s) : button({ class: 'primary', text: 'Sign In Again…', onclick: safely(() => connect(s)) }), button({ text: 'Disconnect…', onclick: safely(() => disconnect(a, s)) })));
+        if (now?.asleep) return void show(a.id, h('h3', {}, s.name), h('p', {}, `${s.name} asks you to sign in again. Open documents are not lost.`), h('div', { class: 'row' }, signIn(s, 'Sign In Again…'), button({ text: 'Disconnect…', onclick: safely(() => disconnect(a, s)) })));
         say.textContent = e.message;
         more.replaceChildren(button({ text: 'Try Again', onclick: safely(() => enter(a, path, found)) }));
         return;
@@ -238,7 +268,7 @@ async function cloud() {
       others += l.others;
       list.append(...l.items.map((i) => entry(a, s, path, i)));
       const left = others && !found ? `${plural(others, 'other file is', 'other files are')} not shown, because Quillfold opens PDFs.` : '';
-      say.textContent = !list.childElementCount && !l.next ? [found ? 'Nothing was found.' : !folder && s.id === 'sharepoint' ? 'You follow no sites. Search for one by its name.' : 'There is no PDF and no folder here.', left].filter(Boolean).join(' ') : left;
+      say.textContent = !list.childElementCount && !l.next ? [found ? 'Nothing was found.' : !folder && s.id === 'sharepoint' ? 'You follow no sites. Search for one by its name.' : !folder && s.id === 'google' ? 'Google shows Quillfold only files that you have chosen for it. Press Choose in Google Drive.' : 'There is no PDF and no folder here.', left].filter(Boolean).join(' ') : left;
       more.replaceChildren(l.next ? button({ text: 'Show More', onclick: safely(() => { more.replaceChildren(); return load(l.next); }) }) : '');
       if (l.here && !found && S.doc && !copy.childElementCount) offerCopy(copy, a, s, l.here, folder?.name ?? s.name);
     };
@@ -289,7 +319,7 @@ async function cloud() {
   if (after) await after();
 }
 
-feature({ id: 'cloud', group: 'Share', title: 'Cloud', text: 'Open PDFs from OneDrive or SharePoint, and save them back.', icon: 'cloud', run: cloud, always: true });
+feature({ id: 'cloud', group: 'Share', title: 'Cloud', text: 'Open PDFs from OneDrive, SharePoint, Google Drive or Dropbox, and save them back.', icon: 'cloud', run: cloud, always: true });
 addCommands({
   'cloud-save': { icon: 'cloudsave', label: 'Save back', title: 'Save the document to the service it came from', off: () => !S.doc?.cloud, run: safely(async () => { const { doc } = S; if (!(await settle())) return; await doc.last; await saveBack(doc); }) },
 });

@@ -450,7 +450,8 @@ export function popupMenu(anchor, items) {
   const m = h('div', { class: 'menu', role: 'menu', popover: 'auto' }, items.map((i) => i
     ? h('button', { type: 'button', role: i.on == null ? 'menuitem' : 'menuitemradio', 'aria-checked': i.on == null ? null : String(i.on), dataset: i.id ? { id: i.id } : {}, disabled: i.disabled, onclick: () => { m.hidePopover(); i.run(); } }, i.icon && icon(i.icon), i.icon ? h('span', {}, i.text) : i.text)
     : h('hr')));
-  document.body.append(m);
+  // An open window lets nothing outside of it be used.
+  (anchor.closest?.('dialog') ?? document.body).append(m);
   m.addEventListener('toggle', (e) => {
     if (e.newState !== 'closed') return;
     m.remove();

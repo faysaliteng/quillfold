@@ -2,6 +2,8 @@
 //! The commands run on threads of their own, so that the editor can be used while a file is on its way.
 mod chest;
 mod drive;
+mod dropbox;
+mod google;
 mod graph;
 mod net;
 mod signin;
@@ -33,18 +35,24 @@ struct Service {
 static SERVICES: &[Service] = &[
     Service { id: "onedrive", name: "OneDrive", app: "microsoft", drive: &graph::OneDrive },
     Service { id: "sharepoint", name: "SharePoint", app: "microsoft", drive: &graph::SharePoint },
+    Service { id: "google", name: "Google Drive", app: "google", drive: &google::Google },
+    Service { id: "dropbox", name: "Dropbox", app: "dropbox", drive: &dropbox::Dropbox },
 ];
 fn service(id: &str) -> Result<&'static Service> {
     SERVICES.iter().find(|s| s.id == id).context("There is no such service.")
 }
 
-/// The ID that a build of Quillfold brings along. The person may enter another one.
-fn built_in(app: &str) -> Option<&'static str> {
-    match app {
-        "microsoft" => option_env!("QUILLFOLD_MICROSOFT_CLIENT"),
-        _ => None,
-    }
-    .filter(|s| !s.is_empty())
+/// The ID that a build of Quillfold brings along, with the secret if the service hands one out for programs like this.
+/// None lies in the source. The person may enter another one.
+fn built_in(app: &str) -> Option<Program> {
+    let (client, secret) = match app {
+        "microsoft" => (option_env!("QUILLFOLD_MICROSOFT_CLIENT"), None),
+        "dropbox" => (option_env!("QUILLFOLD_DROPBOX_CLIENT"), None),
+        "google" => (option_env!("QUILLFOLD_GOOGLE_CLIENT"), option_env!("QUILLFOLD_GOOGLE_SECRET")),
+        _ => (None, None),
+    };
+    let some = |s: Option<&str>| s.filter(|s| !s.is_empty()).map(String::from);
+    Some(Program { client: some(client)?, secret: some(secret).map(Secret::new) })
 }
 
 /// All that is remembered. It lies in the key store of the system, with an entry for each account, and nowhere else.
@@ -212,7 +220,7 @@ impl Cloud {
         let own = self.saved(|s| s.apps.get(app).cloned())?;
         Ok(match own {
             Some(a) => Some(Program { client: a.client, secret: a.secret.map(Secret::new) }),
-            None => built_in(app).map(|c| Program { client: c.into(), secret: None }),
+            None => built_in(app),
         })
     }
 
@@ -291,7 +299,7 @@ impl Cloud {
         if let Some(p) = pass {
             passes.insert(used.clone(), p);
         }
-        Ok(json!({ "account": used, "name": name }))
+        Ok(json!({ "account": used, "name": name, "chosen": google::chosen(&t) }))
     }
     fn disconnect(&self, id: &str) -> Result<Value> {
         let a = self.account(id)?;
@@ -394,7 +402,10 @@ impl Cloud {
         let text = |k: &str| arg::<String>(a, k);
         let maybe = |k: &str| arg::<Option<String>>(a, k);
         if cmd == "cloud_connect" {
-            return self.connect(service(&text("service")?)?, job, &[]);
+            let s = service(&text("service")?)?;
+            // Google shows its page for choosing files as a part of signing in.
+            let choose = s.id == "google" && arg::<Option<bool>>(a, "choose")? == Some(true);
+            return self.connect(s, job, if choose { google::CHOOSE } else { &[] });
         }
         let doc = || arg::<u32>(a, "doc");
         let link = || self.links.lock().unwrap().get(&doc()?).cloned().context("This document does not come from the cloud.");
@@ -434,8 +445,8 @@ impl Cloud {
                         // The folder is known from the time it was opened, and the answer may lack it.
                         link.item = Item { parent: item.parent.clone().or(link.item.parent), ..item };
                         let v = self.about(&link);
+                        stored(worker, doc, rev, &link.item.name)?;
                         self.links.lock().unwrap().insert(doc, link);
-                        stored(worker, doc, rev)?;
                         json!({ "rev": rev, "cloud": v, "between": between })
                     }
                     Err(Trouble::Changed { by, when, version }) => json!({ "changed": { "by": by, "when": when, "version": version } }),
@@ -455,9 +466,9 @@ impl Cloud {
                     Ok(item) if arg::<Option<bool>>(a, "adopt")? == Some(true) => {
                         let link = Link { account: account.clone(), item: Item { parent: Some(folder), ..item } };
                         let v = self.about(&link);
+                        stored(worker, doc, rev, &link.item.name)?;
                         self.links.lock().unwrap().insert(doc, link);
-                        stored(worker, doc, rev)?;
-                        json!({ "rev": rev, "cloud": v, "name": name })
+                        json!({ "rev": rev, "cloud": v })
                     }
                     Ok(item) => json!({ "name": item.name }),
                 }
@@ -496,6 +507,6 @@ fn document(worker: &Worker, doc: u32) -> Result<(u64, Vec<u8>)> {
     Ok((u64::from_le_bytes(rev.try_into().unwrap()), b))
 }
 /// Tells the document that this state of it lies safely somewhere else.
-fn stored(worker: &Worker, doc: u32, rev: u64) -> Result<()> {
-    engine(worker, "document_stored", json!({ "doc": doc, "rev": rev })).map(drop)
+fn stored(worker: &Worker, doc: u32, rev: u64, name: &str) -> Result<()> {
+    engine(worker, "document_stored", json!({ "doc": doc, "rev": rev, "name": tidy(name) })).map(drop)
 }

@@ -125,7 +125,7 @@ impl Ask {
         Ask::new(http::Method::POST, url, false)
     }
     pub fn put(url: impl Into<String>) -> Ask {
-        Ask::new(http::Method::PUT, url, true)
+        Ask::new(http::Method::PUT, url, false)
     }
     pub fn patch(url: impl Into<String>) -> Ask {
         Ask::new(http::Method::PATCH, url, false)

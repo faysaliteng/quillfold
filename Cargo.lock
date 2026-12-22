@@ -3686,6 +3686,7 @@ dependencies = [
  "getrandom 0.4.4",
  "image",
  "keyring-core",
+ "md-5",
  "objc2",
  "serde",
  "serde_json",

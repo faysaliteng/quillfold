@@ -324,7 +324,12 @@ impl Session {
                 b.extend(d.revision().to_le_bytes());
                 return Ok(Reply::Bytes(b));
             }
-            "document_stored" => d.stored(arg(&a, "rev")?),
+            "document_stored" => {
+                d.stored(arg(&a, "rev")?);
+                if let Some(name) = arg::<Option<String>>(&a, "name")? {
+                    d.call_it(&name);
+                }
+            }
             "undo" => drop(d.undo()?),
             "redo" => drop(d.redo()?),
             "edit_block" => d.edit_block(page()?, id()?, &text()?, &arg::<Restyle>(&a, "style")?)?,
