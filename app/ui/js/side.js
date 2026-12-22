@@ -3,13 +3,16 @@ import { KIND_NAMES, pick } from './comment.js';
 import { focusFind, panel as findPanel } from './find.js';
 import { column } from './pages.js';
 import { S, css, redecorate, setTool } from './tools.js';
-import { $, h, on, prefs, safely } from './ui.js';
+import { $, button, h, icon, on, prefs, safely } from './ui.js';
 
 const comments = h('div', { class: 'panel list', 'aria-label': 'Comments' });
-const PANELS = { pages: ['Pages', column.el], comments: ['Comments', comments], find: ['Find', findPanel] };
+/** Panels by id: [name, element, icon]. */
+const PANELS = { pages: ['Pages', column.el, 'pages'], comments: ['Comments', comments, 'comment'], find: ['Find and replace', findPanel, 'find'] };
+const ORDER = ['bookmarks', 'pages', 'comments', 'attachments'];
+const rank = (id) => (ORDER.includes(id) ? ORDER.indexOf(id) : ORDER.length);
 const FILLERS = {};
-/** Adds a panel to the sidebar. `fill()` runs when it is shown, and again after every change while it is open. */
-export function addPanel(id, label, el, fill) { PANELS[id] = [label, el]; FILLERS[id] = safely(fill); }
+/** Adds a panel with a button in the icon strip. `fill()` runs when it is shown, and again after every change while it is open. */
+export function addPanel(id, label, el, fill, picture = id) { PANELS[id] = [label, el, picture]; FILLERS[id] = safely(fill); }
 let open = null;
 
 export function showSide(name) {
@@ -17,18 +20,28 @@ export function showSide(name) {
   if (name !== 'find') prefs.set('side', name);
   const side = $('side');
   side.hidden = !name || !S.doc;
+  $('strip').hidden = $('side-handle').hidden = !S.doc;
+  $('strip').replaceChildren(...Object.entries(PANELS).sort((a, b) => rank(a[0]) - rank(b[0])).map(([k, [label, , picture]]) => {
+    const b = button({ icon: picture, label, onclick: () => showSide(k === open ? null : k) });
+    b.setAttribute('role', 'tab');
+    b.setAttribute('aria-selected', String(k === name));
+    return b;
+  }));
+  const [title, to] = name ? ['Hide the sidebar', 'left-fold'] : ['Show the sidebar', 'right-fold'];
+  $('side-handle').title = title;
+  $('side-handle').setAttribute('aria-label', title);
+  $('side-handle').replaceChildren(icon(to));
   if (side.hidden) { side.replaceChildren(); redecorate(); return; }
-  side.replaceChildren(
-    h('div', { class: 'side-tabs', role: 'tablist', 'aria-label': 'Sidebar' }, Object.entries(PANELS).map(([k, [label]]) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(k === name), onclick: () => showSide(k) }, label))),
-    PANELS[name][1],
-  );
+  side.replaceChildren(h('h2', {}, PANELS[name][0], button({ icon: 'close', label: 'Close', onclick: () => showSide(null) })), PANELS[name][1]);
   if (name === 'pages') { column.sync(S.doc); column.show(S.view.current ?? 0); }
   if (name === 'comments') listComments();
   if (name === 'find') focusFind();
   FILLERS[name]?.();
   redecorate();
 }
-export const toggleSide = () => showSide(open ? null : 'pages');
+let last = 'pages';
+export const toggleSide = () => { if (open) last = open; showSide(open ? null : last); };
+$('side-handle').addEventListener('click', toggleSide);
 
 let reading = 0;
 const listComments = safely(async () => {
