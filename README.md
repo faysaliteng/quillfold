@@ -85,7 +85,8 @@ Better to know this before you rely on it:
 
 - It is a new program. Keep a copy of important documents.
 - **Text recognition** uses the system's own reader. Which languages work depends on your system; on a Mac, Bengali does not.
-- A **longer paragraph** can reach into the one below. Quillfold does not move the rest of the page.
+- A **longer paragraph** can reach into the one below. Quillfold then offers to move the rest of the page down, but text does not
+  flow on to the next page.
 - **Accessibility:** the check finds common problems, but it is no certificate. There is no PDF/A or PDF/UA export.
 - **Signatures:** it does not look up whether a certificate was withdrawn, and does not use smart cards or the system's keychain.
 - **Permissions**, such as "no printing", are a request that other programs can ignore. Quillfold shows them but does not stop
