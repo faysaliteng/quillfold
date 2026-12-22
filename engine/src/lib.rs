@@ -35,6 +35,7 @@ mod guess;
 mod ids;
 mod lasting;
 mod layers;
+mod light;
 mod links;
 mod helper;
 mod incoming;
@@ -140,6 +141,7 @@ pub use textbox::*;
 use anyhow::{anyhow, bail, Context, Result};
 use ffi::*;
 use serde::{Deserialize, Serialize};
+use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::ffi::{c_int, c_void, CString};
 use std::path::{Path, PathBuf};
@@ -264,6 +266,7 @@ impl Engine {
             lock = Some(Rc::new(lock::Lock::of(&file, password, asks)?));
             raw = Raw::load(self.p, Rc::new(save_as(self.p, raw.doc, FPDF_REMOVE_SECURITY)?), None)?;
         }
+        raw.fresh = true;
         // Fields that still wait for a signature do not count.
         let signed = unsafe {
             (0..self.p.FPDF_GetSignatureCount(raw.doc)).any(|i| {
@@ -338,6 +341,10 @@ struct Raw {
     data: Rc<Vec<u8>>,
     /// `data` still is what PDFium holds. Set only after an edit that replaces the whole file.
     clean: bool,
+    /// Nothing has been changed since the file was opened.
+    fresh: bool,
+    /// What `light` has made of a fresh file.
+    light: OnceCell<Option<Rc<Vec<u8>>>>,
 }
 
 impl Raw {
@@ -378,7 +385,7 @@ impl Raw {
             i.FFI_ExecuteNamedAction = Some(cb_named);
             i.FFI_SetTextFieldFocus = Some(cb_focus);
             let form = p.FPDFDOC_InitFormFillEnvironment(doc, &mut info.info);
-            Ok(Raw { p, doc, form, pages, _info: info, data, clean: false })
+            Ok(Raw { p, doc, form, pages, _info: info, data, clean: false, fresh: false, light: OnceCell::new() })
         }
     }
     fn page(&mut self, i: usize) -> Result<FPDF_PAGE> {
@@ -398,6 +405,16 @@ impl Raw {
             self.p.FORM_OnAfterLoadPage(h, self.form);
             Ok(h)
         }
+    }
+    /// To be called when PDFium changes something.
+    fn touch(&mut self) {
+        (self.clean, self.fresh) = (false, false);
+    }
+    fn light(&self) -> Option<&Rc<Vec<u8>>> {
+        if !self.fresh {
+            return None;
+        }
+        self.light.get_or_init(|| light::light(&self.data).map(Rc::new)).as_ref()
     }
     fn drop_pages(&mut self) {
         for (_, h) in self.pages.drain() {
@@ -622,9 +639,10 @@ impl Doc {
         if self.rights & (need | lock::MODIFY) == 0 {
             bail!(RESTRICTED);
         }
+        self.lighten();
         let snap = Snap { bytes: self.bytes()?, rev: self.rev, label: label.into(), scrub: self.scrub, rewrite: self.rewrite, lock: self.lock.clone() };
         self.rewrite |= !matches!(need, lock::FILL | lock::COMMENT);
-        self.raw.clean = false;
+        self.raw.touch();
         self.start = Some(snap.bytes.clone());
         let r = f(self);
         self.start = None;
@@ -728,7 +746,19 @@ impl Doc {
     }
     /// The document as a file. Free of charge if nothing has changed since it was loaded.
     fn bytes(&self) -> Result<Rc<Vec<u8>>> {
-        if self.raw.clean { Ok(self.raw.data.clone()) } else { save_bytes(self.p, self.raw.doc).map(Rc::new) }
+        if self.raw.clean {
+            return Ok(self.raw.data.clone());
+        }
+        match self.raw.light() {
+            Some(b) => Ok(b.clone()),
+            None => save_bytes(self.p, self.raw.doc).map(Rc::new),
+        }
+    }
+    /// Gives PDFium a file that it can write quickly, before it has to.
+    fn lighten(&mut self) {
+        let Some(b) = self.raw.light().cloned() else { return };
+        self.raw.clean = self.reload(b).is_ok();
+        self.raw.fresh = false;
     }
     fn reload(&mut self, bytes: impl Into<Rc<Vec<u8>>>) -> Result<()> {
         self.raw = Raw::load(self.p, bytes.into(), None)?;
@@ -754,6 +784,7 @@ impl Doc {
 
     pub fn to_bytes(&mut self) -> Result<Vec<u8>> {
         unsafe { self.p.FORM_ForceToKillFocus(self.raw.form) };
+        self.lighten();
         if let Some(b) = self.behind_signatures()? {
             return Ok(b);
         }

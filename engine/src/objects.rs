@@ -138,7 +138,7 @@ impl Doc {
             self.p.FPDFPageObj_SetMatrix(o, &m);
             self.p.FPDFPage_InsertObject(h, o);
         }
-        self.raw.clean = false;
+        self.raw.touch();
         if unsafe { self.p.FPDFPage_GenerateContent(h) } == 0 {
             bail!("The picture could not be added.");
         }
