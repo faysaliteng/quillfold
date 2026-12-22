@@ -83,7 +83,7 @@ case("wm angle 45 goes up", W({**flat, "size": 20, "angle": 45, "text": ".......
 for bad in [-181, 181]: case(f"wm angle {bad}", W({"angle": bad}), refused="Angle")
 grey = lambda p: shots(p)[1].getpixel((int(300 / 2), int(396 / 2)))
 case("wm in front", W({**flat, "size": 200, "text": "■", "color": "#ff0000"}), on(ALL, lambda o, p, ms: must(grey(p)[1] < 30, f"box is {grey(p)}")))
-case("wm behind", W({**flat, "size": 200, "text": "■", "color": "#ff0000", "below": "yes"}), on(ALL, lambda o, p, ms: must(rgbnear(grey(p), (217, 217, 217)), f"box is {grey(p)}")))
+case("wm behind", W({**flat, "size": 200, "text": "■■■", "color": "#ff0000", "below": "yes"}), on(ALL, lambda o, p, ms: must(rgbnear(grey(p), (217, 217, 217)), f"box is {grey(p)}")))
 again = {"stamp": {"kind": "watermark", "text": "FIRST", "family": "Helvetica", "bold": False, "italic": False, "size": 30, "color": [0, 0, 0], "opacity": 1, "angle": 0, "place": "tc", "below": False}, "pages": [0, 1, 2], "picture": None, "replace": True}
 def words(p, w): return [i + 1 for i in range(8) if w in raw(p, i)]
 case("wm replace", W({"text": "SECOND", "which": "some", "some": "3-4", "replace": ""}), lambda o, p: must((words(p, "FIRST"), words(p, "SECOND")) == ([], [3, 4]), (words(p, "FIRST"), words(p, "SECOND"))), before=[["run", "stamp", again]])

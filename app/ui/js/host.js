@@ -96,7 +96,7 @@ export function setTitle(text) {
 if (tauri && /Mac/.test(navigator.platform)) document.documentElement.classList.add('mac-app');
 
 export async function fullScreen(yes) {
-  if (tauri) return tauri.window.getCurrentWindow().setFullscreen(yes);
+  if (tauri) return tauri.core.invoke('full_screen', { yes }).catch((e) => { throw new Error(e); });
   if (yes) return document.documentElement.requestFullscreen().catch(() => {});
   if (document.fullscreenElement) await document.exitFullscreen();
 }

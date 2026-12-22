@@ -24,7 +24,7 @@ async function until(what, get, ms = 8000) {
 // The window is at rest when nothing has been asked of the engine for a while.
 let [asked, last] = [0, 0];
 const ask = window.fetch.bind(window);
-window.fetch = async (...a) => { asked++; try { return await ask(...a); } finally { asked--; last = performance.now(); } };
+window.fetch = async (...a) => { asked++; try { const r = await ask(...a); if (window.LATE) await sleep(Math.random() * window.LATE); return r; } finally { asked--; last = performance.now(); } };
 /** Two pictures of the window: a panel that opens moves the page only in the second one. */
 const drawn = () => Promise.race([new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))), sleep(500)]);
 const rest = async () => { await drawn(); await sleep(20); await until('the window to come to rest', () => !asked && performance.now() - last > 45 && !document.querySelector('dialog:not([open])'), 60000); };
@@ -91,6 +91,11 @@ Object.defineProperty(navigator, 'clipboard', { value: {
 } });
 const command = document.execCommand.bind(document);
 document.execCommand = (name, ...a) => (name === 'copy' ? copy() : command(name, ...a));
+
+// What each click has hit. A case that fails says so, because a click on the wrong thing looks like a fault of the app.
+const hits = [];
+const called = (el) => el && `${el.localName}${el.id ? `#${el.id}` : ''}${typeof el.className === 'string' && el.className ? `.${el.className.trim().replaceAll(' ', '.')}` : ''}${el.ariaLabel ? ` “${el.ariaLabel}”` : ''}`;
+for (const t of ['pointerdown', 'click', 'change']) addEventListener(t, (e) => { if (e.isTrusted) hits.push(`${t} ${called(e.target)}${t === 'change' ? '' : ` at ${Math.round(e.clientX)},${Math.round(e.clientY)}`}`); }, true);
 
 const works = new Map();
 window.robotDone = (id) => { works.get(id)(); works.delete(id); };
@@ -351,6 +356,7 @@ const STEPS = {
 const fieldBoxes = (name) => [...document.querySelectorAll('.fbox')].filter((b) => (b.querySelector('.tag')?.textContent ?? b.title) === name);
 
 async function one(c, out) {
+  hits.length = 0;
   const o = { name: c.name };
   clip = null;
   const old = S.doc;
@@ -421,6 +427,7 @@ export async function start(suite, part = 0, parts = 1, filter = '', kept = []) 
   window.testing = { done: results.length, of: list.length };
   for (const c of list.slice(results.length)) {
     const o = await one(c, out);
+    o.hits = hits.slice(-24);
     results.push(o);
     window.testing.done++;
     if (o.fresh && results.length < list.length) return { kept: results };

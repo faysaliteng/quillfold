@@ -26,7 +26,9 @@ def make(name, fields, check, to="new.p12", want="new.p12"):
     def look(o, p):
         k, c, _ = pkcs12.load_key_and_certificates(Path(f).with_name(want).read_bytes(), fields.get("one", WHO["one"]).encode()); c.verify_directly_issued_by(c)
         a = lambda n: ",".join(x.value for x in c.subject.get_attributes_for_oid(n)); check(k, c, a)
-        ok, t = openssl("pkcs12", "-in", Path(f).with_name(want), "-passin", f"pass:{fields.get('one', WHO['one'])}", "-nokeys"); assert ok, t[:100]
+        # Not as an argument: Windows would write it in other letters.
+        word = Path(f).with_name("password.txt"); word.write_bytes(fields.get("one", WHO["one"]).encode())
+        ok, t = openssl("pkcs12", "-in", Path(f).with_name(want), "-passin", f"file:{word}", "-nokeys"); assert ok, t[:100]
         assert not openssl("pkcs12", "-in", Path(f).with_name(want), "-passin", "pass:wrong!", "-nokeys")[0], "opens with a wrong password"
         assert os.name == "nt" or Path(f).with_name(want).stat().st_mode & 0o77 == 0, "others can read the file"
         for w in (fields.get("one", WHO["one"]), "PRIVATE"): assert w not in o["stored"], "a secret is remembered"
@@ -119,9 +121,10 @@ f = made("fromfile", "s.pdf")
 secure("sign with an ID from a file", [["press", "sign-certificate"], ["dialog", "Sign with which"], ["click", "Use a File…"], ["type", str(D / "rita.p12")], ["passw", SECRET], ["dialog", "Sign with a"], ["set", {"where": "none"}], ["ok"], ["type", f], ["passw", SECRET], ["rest"], ["see"]], signed(f, 1, lambda s, o, f: must("Rita" in s[0]["who"][0])), ids=[])
 f2 = made("fromnew", "s.pdf")
 secure("sign with an ID made on the way", [["press", "sign-certificate"], ["dialog", "Sign with which"], ["click", "Make a New One…"], ["set", WHO], ["ok"], ["type", made("fromnew", "n.p12")], ["dialog", "Sign with a"], ["set", {"where": "none"}], ["ok"], ["type", f2], ["passw", "secret"], ["rest"], ["see"]], signed(f2, 1, lambda s, o, f: must("Ada" in s[0]["who"][0])), ids=[])
+# The box starts in the middle of what is seen, and that is narrower where the scroll bars always show.
 def at(s): return s[-1]["at"][0][1]
-case_sign("sign dragged", {"where": "page"}, lambda s, o, f: must(all(near(a, b, 2) for a, b in zip(at(s), [281, 431, 491, 495])), at(s)), place=[["boxdrag", "signature", None, [80, 120]]])
-case_sign("sign by keys and Enter at once", {"where": "page"}, lambda s, o, f: must(all(near(a, b, 1.6) for a, b in zip(at(s), [205, 521, 415, 585])), at(s)), place=[["key", "ArrowDown", ["Shift"], 3], ["key", "ArrowRight", [], 4]], put=[["key", "Enter"]])
+case_sign("sign dragged", {"where": "page"}, lambda s, o, f: must(all(near(a, b, 7) for a, b in zip(at(s), [281, 431, 491, 495])), at(s)), place=[["boxdrag", "signature", None, [80, 120]]])
+case_sign("sign by keys and Enter at once", {"where": "page"}, lambda s, o, f: must(all(near(a, b, 7) for a, b in zip(at(s), [205, 521, 415, 585])), at(s)), place=[["key", "ArrowDown", ["Shift"], 3], ["key", "ArrowRight", [], 4]], put=[["key", "Enter"]])
 case_sign("sign made larger", {"where": "page"}, lambda s, o, f: must(near((at(s)[2] - at(s)[0]) / (at(s)[3] - at(s)[1]), 210 / 64, .1) and at(s)[2] - at(s)[0] > 280, at(s)), place=[["boxdrag", "signature", "se", [90, 20]]])
 case_sign("sign in another shape", {"where": "page"}, lambda s, o, f: must(near(at(s)[2] - at(s)[0], 180, 3) and near(at(s)[3] - at(s)[1], 124, 3), at(s)), place=[["boxshift", "signature", "nw", [30, -60]]])
 case_sign("sign as small as it gets", {"where": "page"}, lambda s, o, f: must(near(at(s)[2] - at(s)[0], 20, 1) and near(at(s)[3] - at(s)[1], 20, 1), at(s)), place=[["boxshift", "signature", "se", [-400, -200]]])

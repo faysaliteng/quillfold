@@ -353,7 +353,7 @@ if OFFICE:
     case("excel without a table", [["press", "to-excel"], ["dialog", "To Excel"], ["set", {"which": "now"}], ["ok"], ["work"], ["type", str(folder("excel-none") / "out.xlsx")], ["work"]], lambda o, p: must(not list(folder("excel-none").iterdir()), "it wrote a file all the same"), file=R, toast="No table was found")
     RS = C + "rich-scan.pdf"; GO = [["press", "to-word"], ["dialog", "To Word"], ["ok"], ["work"], ["read"]]
     case("scan cancelled", GO + [["click", "Cancel"], ["rest"]], lambda o, p: must("1 page without text" in o["read"][0] and not o["changed"], o["read"]), file=RS)
-    def scan_word(name, there): return lambda o, p: must(("in Leeds" in opens(str(folder(name) / "out.docx"))) == there)
+    def scan_word(name, there): return lambda o, p: must(("in Leeds" in " ".join(opens(str(folder(name) / "out.docx")).split())) == there)
     case("scan gone on without", GO + [["click", "Go On Without"], ["type", str(folder("scan-no") / "out.docx")], ["work"]], lambda o, p: (scan_word("scan-no", False)(o, p), must(not o["changed"]), must(len([n for n in office_parts(folder("scan-no") / "out.docx")[1] if "/media/" in n]) == 2, "the scan is not there as a picture")), file=RS)
     if MAC: case("scan recognised first", GO + [["click", "Recognise First"], ["work"], ["later"], ["type", str(folder("scan-yes") / "out.docx")], ["work"]], scan_word("scan-yes", True), file=RS)
     case("convert into a missing folder", [["press", "to-word"], ["dialog", "To Word"], ["ok"], ["work"], ["type", str(MADE / "nowhere" / "out.docx")], ["work"]], toast=".", file=R)
@@ -435,7 +435,7 @@ def FIELDS(paths): return [["press", "from-files"], ["type", files(*paths)], ["d
 case("files only ask what matters: pdf", FIELDS(["two.pdf"]), lambda o, p: must(o["buttons"][0]["fields"] == [], o["buttons"]))
 case("files only ask what matters: picture", FIELDS(["a.png"]), lambda o, p: must(o["buttons"][0]["fields"] == ["size", "turned", "edge"], o["buttons"]))
 case("files only ask what matters: text", FIELDS(["a.txt"]), lambda o, p: must(o["buttons"][0]["fields"] == ["size", "turned", "points", "numbers"], o["buttons"]))
-for n, why in {"bad.png": "read|damaged", "bad.docx": "could not be read", "empty.csv": "no values", "a.xyz": "cannot be turned into a PDF", "bad.pdf": "."}.items(): case(f"file broken {n}", [*F2P([n])], lambda o, p: must(len(o["see"][-1]["tabs"]) == 2 and not o["changed"], o["see"][-1]["tabs"]), toast=why)
+for n, why in {"bad.png": "read|damaged", "bad.docx": "could not be read" if OFFICE else "needs LibreOffice", "empty.csv": "no values", "a.xyz": "cannot be turned into a PDF", "bad.pdf": "."}.items(): case(f"file broken {n}", [*F2P([n])], lambda o, p: must(len(o["see"][-1]["tabs"]) == 2 and not o["changed"], o["see"][-1]["tabs"]), toast=why)
 case("file broken among others", F2P(["a.txt", "bad.png"]), lambda o, p: must(len(o["see"][-1]["tabs"]) == 2 and not o["changed"]), toast="^bad.png: ")
 case("file missing", F2P(["gone.txt"]), lambda o, p: must(len(o["see"][-1]["tabs"]) == 2), toast=".")
 case("file empty", F2P(["empty.txt"]), new(has()), last=True)

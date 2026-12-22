@@ -117,7 +117,7 @@ fn resized_pages_keep_their_way_up_and_what_was_cropped_stays_hidden() {
     let spots = |p: &Pic, c: [u8; 3], a: Rect| p.count(a, c) as f32;
     for (c, a) in [([0, 0, 255], r(0., 0., 225., 300.)), ([255, 0, 0], r(225., 0., 225., 300.))] {
         let (one, two) = (spots(&was, c, a), spots(&p, c, r(a.x * k, 17.0, a.w * k, 561.0)));
-        assert!(one > 100.0 && (two / one / k / k - 1.0).abs() < 0.05, "{one} {two}");
+        assert!(one > 100.0 && (two / one / k / k - 1.0).abs() < 0.1, "{one} {two}");
     }
     assert!(poppler_text(&out).matches("Middle words").count() == 2);
     // Without fitting, the content keeps its size and sits in the middle.

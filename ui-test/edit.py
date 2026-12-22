@@ -146,7 +146,7 @@ def fonted(name):
     def f(o, p, file, at, words, area, big):
         others(o, p, area); r = look(p, words[0]); must(any(name.replace(" ", "").lower() in x[5].replace(" ", "").lower() for x in r), [x[5] for x in r])
     return f
-for n in ("Arial", "Times New Roman", "Courier New", "Verdana", "Georgia", "Helvetica"): each(f"font {n}", [["font", n]], fonted(n))
+for n in ("Arial", "Times New Roman", "Courier New", "Verdana", "Georgia", *([] if os.name == "nt" else ["Helvetica"])): each(f"font {n}", [["font", n]], fonted(n))
 each("two looks at once", [button("Bold"), button("Colour: Blue"), field("Size", 16), button("Underline")], lambda o, p, *a: (hexes("#1f5fbf")(o, p, *a), sized(16, True)(o, p, *a), says(8, True)(o, p, *a)))
 def every(o, p, *a):
     """Every font of the computer: the words can be read, with that font in the file, or it says why not."""

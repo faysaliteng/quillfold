@@ -182,7 +182,8 @@ def verify():
     with ThreadPoolExecutor(4) if sys.platform == "win32" else ProcessPoolExecutor(4, multiprocessing.get_context("fork")) as pool: said = list(pool.map(judge, results, chunksize=4))
     bad = [(o["name"], w) for o, w in zip(results, said) if w]
     print(f"{SUITE}: {len(results) - len(bad)} passed, {len(bad)} failed, {len(CASES) - len(results)} not run")
-    for n, w in bad: print(f"  {n}: {w[:240]}")
+    how = {o["name"]: o.get("hits") or [] for o in results}
+    for n, w in bad: print(f"  {n}: {w[:240]}" + "".join(f"\n      {h[:150]}" for h in how[n][-12:]))
     (OUT / f"passed-{SUITE}.txt").write_text("".join(o["name"] + "\n" for o, w in zip(results, said) if not w))
     return bad
 

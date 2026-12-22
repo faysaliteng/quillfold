@@ -1,5 +1,5 @@
 // Runs sets of cases in a Chrome without a window, and judges the files that come out.
-// Usage: node ui-test/run.mjs [--parts=3] [--only=words] [--port=4840] [set…]      Build the test server first, see README.md.
+// Usage: node ui-test/run.mjs [--parts=3] [--only=words] [--port=4840] [--slow=6] [--late=300] [set…]      Build the test server first, see README.md.
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -18,6 +18,8 @@ const python = process.platform === 'win32' ? 'python' : 'python3';
 const built = (p) => { try { return statSync(p).mtimeMs; } catch { return 0; } };
 const [server] = ['release', 'checks'].map((p) => join(process.env.CARGO_TARGET_DIR ?? join(root, 'target'), `${p}/devserver${process.platform === 'win32' ? '.exe' : ''}`)).sort((a, b) => built(b) - built(a));
 const FIRST = +option('port', 4840);
+const SLOW = +option('slow', 1);
+const LATE = +option('late', 0);
 
 const started = [];
 const profile = mkdtempSync(join(tmpdir(), 'quillfold-test-'));
@@ -99,6 +101,9 @@ const pages = await Promise.all(Array.from({ length: parts }, async (_, k) => {
   await send('Emulation.setTimezoneOverride', { timezoneId: 'Europe/Berlin' }, sessionId);
   // Some machines ask for less motion, and the app then leaves out the page changes that are tested here.
   await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] }, sessionId);
+  // On a slow computer, what comes too late or too early shows itself.
+  if (LATE) await send('Page.addScriptToEvaluateOnNewDocument', { source: `window.LATE = ${LATE}` }, sessionId);
+  if (SLOW > 1) await send('Emulation.setCPUThrottlingRate', { rate: SLOW }, sessionId);
   for (let n = 0; ; n++) { try { await fetch(`http://127.0.0.1:${FIRST + k}/`); break; } catch (e) { if (n > 50) throw e; await new Promise((r) => { setTimeout(r, 100); }); } }
   await open(sessionId, k);
   return sessionId;

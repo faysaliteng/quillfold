@@ -44,6 +44,14 @@ fn open_link(url: String) -> Result<(), String> {
 }
 
 /// Called by the window once unsaved changes are dealt with.
+/// A Mac puts its menu bar away by itself. Elsewhere it belongs to the window, and would stay above the page.
+#[tauri::command]
+fn full_screen(window: tauri::Window, yes: bool) -> Result<(), String> {
+    #[cfg(not(target_os = "macos"))]
+    if yes { window.hide_menu() } else { window.show_menu() }.map_err(|e| e.to_string())?;
+    window.set_fullscreen(yes).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn quit(app: AppHandle) {
     app.exit(0);
@@ -150,7 +158,7 @@ fn main() {
     app.plugin(tauri_plugin_dialog::init())
         .manage(Worker::start(pdfium_path()))
         .manage(Pending(Mutex::new(files)))
-        .invoke_handler(tauri::generate_handler![call, pending, quit, open_link])
+        .invoke_handler(tauri::generate_handler![call, pending, quit, open_link, full_screen])
         .menu(menu)
         .on_menu_event(|app, e| drop(app.emit("menu", e.id().as_ref())))
         .on_window_event(|w, e| {
