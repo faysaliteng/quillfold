@@ -329,7 +329,7 @@ fn calculations() {
     // Only known calls are in the file, and each comes after what it needs.
     let f = load(&out);
     let calls: Vec<String> = f.objects.values().filter_map(|o| o.as_dict().ok()).flat_map(|o| o.get(b"AA").ok().and_then(|a| a.as_dict().ok()).into_iter().flat_map(|a| a.iter().map(|(_, v)| String::from_utf8_lossy(v.as_dict().unwrap().get(b"JS").unwrap().as_str().unwrap()).into_owned()))).collect();
-    assert!(calls.len() >= 12 && calls.iter().all(|c| ["AFSimple_Calculate(", "AFNumber_Format(", "AFDate_FormatEx("].iter().any(|k| c.starts_with(k)) && c.ends_with(");") && c.matches(';').count() == 1), "{calls:#?}");
+    assert!(calls.len() >= 12 && calls.iter().all(|c| ["AFSimple_Calculate(", "AFNumber_Format(", "AFNumber_Keystroke(", "AFDate_FormatEx(", "AFDate_KeystrokeEx("].iter().any(|k| c.starts_with(k)) && c.ends_with(");") && c.matches(';').count() == 1), "{calls:#?}");
     // Names are followed; a field that is gone leaves the sum.
     let a = at(&mut d, "row 2");
     set(&mut d, &[a], json!({ "name": "extra \"x\"" })).unwrap();
