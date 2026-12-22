@@ -158,8 +158,9 @@ case("labels extract", [["choose", [1, 4, 7]], ["press", "extract-pages"], ["typ
 NUM = lambda **f: [["press", "number-pages"], ["dialog", "Number pages"], *[["set", {k: v}] for k, v in f.items()], ["ok"], ["done"]]
 N3 = dict(which="some", some="1-3", style="romanSmall")
 lab("number", NUM(**N3), "i ii iii 4 5 6 7 8", ALL, ["i", "(1 of 8)"], file="sample.pdf", undo="Number pages")
-lab("number twice", NUM(**N3) + NUM(which="some", some="4-", style="digits", prefix="A-", start=5), "i ii iii A-5 A-6 A-7 A-8 A-9", ALL, file="sample.pdf")
-lab("number letters", NUM(style="lettersLarge", start=25), "Y Z AA BB CC DD EE FF", ALL, file="sample.pdf")
+lab("number twice", NUM(**N3) + NUM(which="some", some="4-", style="digits", prefix="A-", start=5), "i ii iii A-5 A-6 A-7 A-8 A-9", ALL, file="sample.pdf", changes=2)
+# After Z the format counts AA, BB, CC (ISO 32000, page labels). pypdf goes on with AB, so what the file itself says is read here.
+case("labels number letters", NUM(style="lettersLarge", start=25) + [["called"]], lambda o, p: eq_([str(reader(p).trailer["/Root"]["/PageLabels"]["/Nums"]), o["called"][0][2]], ["[0, {'/S': '/A', '/St': 25}]", "Y Z AA BB CC DD EE FF"]))
 lab("number only text", NUM(which="now", style="nothing", prefix="Cover"), "Cover 2 3 4 5 6 7 8", ALL, file="sample.pdf")
 lab("number taken away", NUM(), "1 2 3 4 5 6 7 8", ALL, ["1", "of 8"])
 case("labels number says what comes", [["press", "number-pages"], ["dialog", "Number pages"], ["set", {"style": "romanLarge"}], ["set", {"start": 4}], ["read"], ["shut"]], lambda o, p: must("called IV, V, …, XI." in o["read"][0] and not o["changed"], o["read"][0]))
