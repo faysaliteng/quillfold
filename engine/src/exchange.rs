@@ -1,11 +1,11 @@
 //! Comments on their own in a file, to be sent around without the document: FDF and XFDF.
 //! FDF is written like a PDF and keeps everything. XFDF is XML, and has no place for the pictures of stamps.
 use crate::annots::NewAnnot;
-use crate::shapes::{Outline, Shape};
+use crate::shapes::{Extent, Outline, Shape};
 use crate::textbox::three;
 use crate::{annot_dict, drawn::*, file::*, lock, Doc, Rect};
 use anyhow::{bail, Context, Result};
-use lopdf::{dictionary, text_string, Dictionary, Document, Object, ObjectId};
+use lopdf::{dictionary, text_string, Dictionary, Document, Object, ObjectId, Stream};
 use serde::Serialize;
 use std::collections::BTreeMap;
 
@@ -164,6 +164,26 @@ impl Doc {
         let &[l, b, r, t] = &r[..] else { bail!("no area") };
         let rect = geo.view_rect(l, b, r, t);
         let quads = || floats(&f, &x, "QuadPoints").chunks_exact(8).filter_map(|q| around(&points(q))).collect::<Vec<Rect>>();
+        // Measured lines carry their value.
+        let measured = match name(&f, &x, "IT").as_str() {
+            "LineDimension" => Some((Extent::Distance, "L")),
+            "PolyLineDimension" => Some((Extent::Path, "Vertices")),
+            "PolygonDimension" => Some((Extent::Area, "Vertices")),
+            _ => None,
+        };
+        let said = string(&f, &x, "Contents");
+        if let (Some((extent, key)), false) = (measured, said.trim().is_empty()) {
+            self.put_measured(0, extent, &points(&floats(&f, &x, key)), ink, width, said.lines().next().unwrap_or(""), None)?;
+            return self.lend_look(id);
+        }
+        // Answers are read in the list, and do not show on the page.
+        if x.has(b"IRT") && name(&f, &x, "RT") != "Group" {
+            return self.surgery(|f| {
+                let none = f.add_object(Stream::new(dictionary! { "Type" => "XObject", "Subtype" => "Form", "BBox" => reals([0.0; 4]), "Resources" => Dictionary::new() }, vec![]));
+                annot_dict(f, 0, id)?.set("AP", dictionary! { "N" => none });
+                Ok(())
+            });
+        }
         let made = match kind.as_str() {
             // PDFium draws these well by itself.
             "Square" | "Circle" => return Ok(()),
@@ -483,5 +503,8 @@ fn from_xml(data: &[u8]) -> Result<(Document, Vec<(usize, ObjectId)>)> {
             x.set("RT", if group { "Group" } else { "R" });
         }
     }
+    // References are only kept up to date in what hangs from the root.
+    let keep = f.add_object(dictionary! { "Keep" => out.iter().map(|o| o.1.into()).collect::<Vec<Object>>() });
+    f.trailer.set("Root", keep);
     Ok((f, out))
 }

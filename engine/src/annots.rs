@@ -131,7 +131,8 @@ impl Doc {
         let p = self.p;
         let mut out = vec![];
         for id in 0..unsafe { p.FPDFPage_GetAnnotCount(h) } as usize {
-            let a = self.annot(page, id)?;
+            // Damaged lists have entries that are no comments.
+            let Ok(a) = self.annot(page, id) else { continue };
             unsafe {
                 let t = p.FPDFAnnot_GetSubtype(a.1);
                 let Some(kind) = name(t) else { continue };
@@ -195,6 +196,7 @@ impl Doc {
     /// Adds a comment as part of a larger change. It becomes the last one of the page.
     pub(crate) fn put_annot(&mut self, page: usize, new: &NewAnnot) -> Result<()> {
         let d = self;
+        d.raw.clean = false;
         let mut own = None;
         let geo = d.geo(page)?;
         let h = d.raw.page(page)?;
@@ -309,6 +311,7 @@ impl Doc {
 
     /// Makes PDFium add the pictures of comments that have none, so that other viewers show them too.
     pub(crate) fn draw_annots(&mut self, page: usize) -> Result<()> {
+        self.raw.clean = false;
         self.raw.drop_pages();
         self.render(page, 0.05, None).map(|_| ())
     }

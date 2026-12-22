@@ -227,15 +227,16 @@ pub fn comparison_report(e: &Engine, names: (&str, &str), c: &Comparison, looks:
                 Kind::Added => (format!("Added, page {} of the second document", page(&d.new)), say(&d.new.as_ref().unwrap_or(&NONE).text)),
                 Kind::Removed => (format!("Removed, page {} of the first document", page(&d.old)), say(&d.old.as_ref().unwrap_or(&NONE).text)),
                 Kind::Changed => {
-                    let words = d.words.iter().map(|(t, w)| {
+                    let words = d.words.iter().enumerate().map(|(i, (t, w))| {
+                        let gap = if *t == 1 && i > 0 && d.words[i - 1].0 == -1 && !d.words[i - 1].1.ends_with(' ') { " " } else { "" };
                         // Blanks stay outside of the brackets.
                         let (body, end) = (w.trim_end(), &w[w.trim_end().len()..]);
                         match t {
                             _ if body.is_empty() => w.clone(),
                             -1 if md_out => format!("~~{}~~{end}", say(body)),
-                            1 if md_out => format!("**{}**{end}", say(body)),
+                            1 if md_out => format!("{gap}**{}**{end}", say(body)),
                             -1 => format!("[removed: {body}]{end}"),
-                            1 => format!("[added: {body}]{end}"),
+                            1 => format!("{gap}[added: {body}]{end}"),
                             _ => say(w),
                         }
                     });

@@ -177,80 +177,90 @@ impl Doc {
         let k = new.scale.per_point()? * self.page_unit(page)?;
         let unit = new.scale.real_unit.trim();
         let said = if area { format!("{:.2} {unit}\u{b2}", sweep(&p).abs() / 2.0 * k * k) } else { format!("{:.2} {unit}", length(&p) * k) };
-        let label = self.words(&said, 1000.0, &Restyle { size: Some(10.0), bold: Some(true), color: Some(new.color), ..Restyle::default() })?;
-        self.change("Measure", lock::COMMENT, |d| {
-            let geo = d.geo(page)?;
-            let (lw, lh) = label.size();
-            let (w, h) = (lw + 6.0, lh + 2.0);
-            let end = |a: Pt, b: Pt| {
-                let far = (b.0 - a.0).hypot(b.1 - a.1).max(0.01);
-                ((b.0 - a.0) / far, (b.1 - a.1) / far)
-            };
-            // The middle of the label: beside the line, above it if possible, or in the middle of an area.
-            let at = if area {
-                middle(&p)
-            } else {
-                let i = (1..p.len()).max_by(|&a, &b| length(&p[a - 1..=a]).total_cmp(&length(&p[b - 1..=b]))).unwrap();
-                let (a, b) = (p[i - 1], p[i]);
-                let (dx, dy) = end(a, b);
-                let (nx, ny) = if dx > 0.0 || dx == 0.0 && dy > 0.0 { (dy, -dx) } else { (-dy, dx) };
-                let off = w / 2.0 * nx.abs() + h / 2.0 * ny.abs() + 3.0 + width;
-                ((a.0 + b.0) / 2.0 + nx * off, (a.1 + b.1) / 2.0 + ny * off)
-            };
-            let (pw, ph) = geo.size();
-            let tag = Rect { x: (at.0 - w / 2.0).clamp(0.0, (pw - w).max(0.0)), y: (at.1 - h / 2.0).clamp(0.0, (ph - h).max(0.0)), w, h };
-            let tick = 4.0 + width;
-            let frame = Frame { rect: around(&p).unwrap().grow(tick + width).union(tag), geo };
-
-            let mut ops = format!("{} RG {} rg {width:.2} w 0 J 1 j ", rgb(new.color), rgb(new.color));
-            if area {
-                ops += &format!("/G0 gs {}f /G1 gs {}S ", frame.path(&p, true), frame.path(&p, true));
-            } else {
-                ops += &format!("{}S ", frame.path(&p, false));
-                for (a, b) in [(p[0], p[1]), (p[p.len() - 1], p[p.len() - 2])] {
-                    let (dx, dy) = end(a, b);
-                    ops += &format!("{}S ", frame.path(&[(a.0 - dy * tick, a.1 + dx * tick), (a.0 + dy * tick, a.1 - dx * tick)], false));
-                }
-            }
-            let (x0, y0) = frame.at((tag.x, tag.y + tag.h));
-            ops += &format!("/G2 gs 1 g {x0:.2} {y0:.2} {w:.2} {h:.2} re f /G1 gs {}", label.show("T", (x0 + 3.0, y0 + 1.0)));
-
-            let flat = reals(p.iter().flat_map(|p| <[f32; 2]>::from(geo.page(p.0, p.1))));
-            let (kind, what, points) = match new.extent {
-                Extent::Distance => ("Line", "LineDimension", "L"),
-                Extent::Path => ("PolyLine", "PolyLineDimension", "Vertices"),
-                Extent::Area => ("Polygon", "PolygonDimension", "Vertices"),
-            };
-            let form = |u: String, c: f32| Object::Array(vec![dictionary! { "Type" => "NumberFormat", "U" => text_string(&u), "C" => c, "D" => 100, "F" => "D" }.into()]);
-            let mut x = dictionary! {
-                "Subtype" => kind,
-                "IT" => what,
-                "Rect" => frame.place(),
-                "C" => color(new.color),
-                "BS" => dictionary! { "W" => width, "S" => "S" },
-                "Contents" => text_string(&said),
-                "Subj" => text_string(&format!("Measurement, {}", new.scale.say())),
-                "Measure" => dictionary! {
-                    "Type" => "Measure", "Subtype" => "RL", "R" => text_string(&new.scale.say()),
-                    "X" => form(unit.into(), k), "D" => form(unit.into(), 1.0), "A" => form(format!("{unit}\u{b2}"), 1.0)
-                }
-            };
-            x.set(points, flat);
-            if !area {
-                x.set("LE", vec![Object::from("Butt"), "Butt".into()]);
-            }
-            d.sign_off(&mut x, true);
-            d.surgery(|f| {
-                let label = label.put(f)?;
-                let seen = |a: f32| Object::from(dictionary! { "Type" => "ExtGState", "ca" => a, "CA" => 1 });
-                let res = dictionary! {
-                    "XObject" => dictionary! { "T" => label },
-                    "ExtGState" => dictionary! { "G0" => seen(0.12), "G1" => seen(1.0), "G2" => seen(0.85) }
-                };
-                x.set("AP", frame.picture(f, ops, res));
-                hang(f, page, x).map(|_| ())
-            })
-        })?;
+        self.change("Measure", lock::COMMENT, |d| d.put_measured(page, new.extent, &p, new.color, width, &said, Some((&new.scale, k))))?;
         Ok(said)
+    }
+    /// Draws lines with the value beside them. The scale comes with the length of one point.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn put_measured(&mut self, page: usize, extent: Extent, p: &[Pt], ink: [u8; 3], width: f32, said: &str, scale: Option<(&Scale, f32)>) -> Result<()> {
+        let area = extent == Extent::Area;
+        if p.len() < if area { 3 } else { 2 } {
+            bail!("This needs more points.");
+        }
+        let label = self.words(said, 1000.0, &Restyle { size: Some(10.0), bold: Some(true), color: Some(ink), ..Restyle::default() })?;
+        let geo = self.geo(page)?;
+        let (lw, lh) = label.size();
+        let (w, h) = (lw + 6.0, lh + 2.0);
+        let end = |a: Pt, b: Pt| {
+            let far = (b.0 - a.0).hypot(b.1 - a.1).max(0.01);
+            ((b.0 - a.0) / far, (b.1 - a.1) / far)
+        };
+        // The middle of the label: beside the line, above it if possible, or in the middle of an area.
+        let at = if area {
+            middle(p)
+        } else {
+            let i = (1..p.len()).max_by(|&a, &b| length(&p[a - 1..=a]).total_cmp(&length(&p[b - 1..=b]))).unwrap();
+            let (a, b) = (p[i - 1], p[i]);
+            let (dx, dy) = end(a, b);
+            let (nx, ny) = if dx > 0.0 || dx == 0.0 && dy > 0.0 { (dy, -dx) } else { (-dy, dx) };
+            let off = w / 2.0 * nx.abs() + h / 2.0 * ny.abs() + 3.0 + width;
+            ((a.0 + b.0) / 2.0 + nx * off, (a.1 + b.1) / 2.0 + ny * off)
+        };
+        let (pw, ph) = geo.size();
+        let tag = Rect { x: (at.0 - w / 2.0).clamp(0.0, (pw - w).max(0.0)), y: (at.1 - h / 2.0).clamp(0.0, (ph - h).max(0.0)), w, h };
+        let tick = 4.0 + width;
+        let frame = Frame { rect: around(p).unwrap().grow(tick + width).union(tag), geo };
+
+        let mut ops = format!("{} RG {} rg {width:.2} w 0 J 1 j ", rgb(ink), rgb(ink));
+        if area {
+            ops += &format!("/G0 gs {}f /G1 gs {}S ", frame.path(p, true), frame.path(p, true));
+        } else {
+            ops += &format!("{}S ", frame.path(p, false));
+            for (a, b) in [(p[0], p[1]), (p[p.len() - 1], p[p.len() - 2])] {
+                let (dx, dy) = end(a, b);
+                ops += &format!("{}S ", frame.path(&[(a.0 - dy * tick, a.1 + dx * tick), (a.0 + dy * tick, a.1 - dx * tick)], false));
+            }
+        }
+        let (x0, y0) = frame.at((tag.x, tag.y + tag.h));
+        ops += &format!("/G2 gs 1 g {x0:.2} {y0:.2} {w:.2} {h:.2} re f /G1 gs {}", label.show("T", (x0 + 3.0, y0 + 1.0)));
+
+        let flat = reals(p.iter().flat_map(|p| <[f32; 2]>::from(geo.page(p.0, p.1))));
+        let (kind, what, points) = match extent {
+            Extent::Distance => ("Line", "LineDimension", "L"),
+            Extent::Path => ("PolyLine", "PolyLineDimension", "Vertices"),
+            Extent::Area => ("Polygon", "PolygonDimension", "Vertices"),
+        };
+        let mut x = dictionary! {
+            "Subtype" => kind,
+            "IT" => what,
+            "Rect" => frame.place(),
+            "C" => color(ink),
+            "BS" => dictionary! { "W" => width, "S" => "S" },
+            "Contents" => text_string(said),
+        };
+        if let Some((scale, k)) = scale {
+            let unit = scale.real_unit.trim();
+            let form = |u: String, c: f32| Object::Array(vec![dictionary! { "Type" => "NumberFormat", "U" => text_string(&u), "C" => c, "D" => 100, "F" => "D" }.into()]);
+            x.set("Subj", text_string(&format!("Measurement, {}", scale.say())));
+            x.set("Measure", dictionary! {
+                "Type" => "Measure", "Subtype" => "RL", "R" => text_string(&scale.say()),
+                "X" => form(unit.into(), k), "D" => form(unit.into(), 1.0), "A" => form(format!("{unit}\u{b2}"), 1.0)
+            });
+        }
+        x.set(points, flat);
+        if !area {
+            x.set("LE", vec![Object::from("Butt"), "Butt".into()]);
+        }
+        self.sign_off(&mut x, true);
+        self.surgery(|f| {
+            let label = label.put(f)?;
+            let seen = |a: f32| Object::from(dictionary! { "Type" => "ExtGState", "ca" => a, "CA" => 1 });
+            let res = dictionary! {
+                "XObject" => dictionary! { "T" => label },
+                "ExtGState" => dictionary! { "G0" => seen(0.12), "G1" => seen(1.0), "G2" => seen(0.85) }
+            };
+            x.set("AP", frame.picture(f, ops, res));
+            hang(f, page, x).map(|_| ())
+        })
     }
 }
