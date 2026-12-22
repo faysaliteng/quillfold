@@ -2,25 +2,44 @@
 #[allow(warnings, clippy::all)]
 mod ffi;
 mod annots;
+mod arrange;
+mod clean;
 mod cut;
 mod file;
+mod flatten;
 mod fonts;
 mod forms;
+mod frames;
 mod graphics;
+mod layers;
 mod lock;
 mod objects;
 mod pages;
+mod pictures;
+mod props;
 mod redact;
 mod shapes;
+mod shrink;
+mod split;
+mod stamps;
 mod surgery;
 mod text;
+mod typeset;
+mod walk;
 mod webfont;
 
 pub use annots::*;
+pub use clean::{Hidden, HIDDEN_KINDS};
 pub use fonts::FontStore;
 pub use forms::*;
+pub use frames::*;
 pub use objects::*;
+pub use pictures::PictureInfo;
+pub use props::*;
 pub use shapes::{Copied, Moved, Shape};
+pub use shrink::{Level, Shrunk};
+pub use split::*;
+pub use stamps::*;
 pub use text::*;
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -166,6 +185,10 @@ impl Engine {
             plain_fonts: false,
             start: None,
             signed,
+            sample: None,
+            job: None,
+            found: None,
+            packed: false,
         })
     }
     pub fn blank(&self, w: f32, h: f32) -> Result<Doc> {
@@ -363,6 +386,14 @@ pub struct Doc {
     signed: bool,
     /// Rewrites text only with system fonts, for documents whose own fonts turn out to be unusable.
     plain_fonts: bool,
+    /// One page on its own, to try things on, with the revision and the page it was taken from.
+    sample: Option<(u64, usize, Box<Doc>)>,
+    /// Making the file smaller, while that is going on.
+    job: Option<shrink::Job>,
+    /// The pictures that are being saved as files, with the revision they were found in.
+    found: Option<(u64, lopdf::Document, Vec<lopdf::ObjectId>)>,
+    /// Objects are packed together when the file is written.
+    packed: bool,
 }
 
 #[derive(Serialize)]
@@ -592,6 +623,7 @@ impl Doc {
         let b = if self.scrub { redact::scrub(&b)? } else { b };
         match &self.lock {
             Some(l) => l.close(&b),
+            None if self.packed => Ok(split::pack(&b).unwrap_or(b)),
             None => Ok(b),
         }
     }

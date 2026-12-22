@@ -4,6 +4,7 @@ use crate::webfont::{Outline, Seg};
 use crate::P;
 use anyhow::{anyhow, bail, Result};
 use fontdb::{Database, Style, Weight, ID};
+use lopdf::{dictionary, Dictionary, Document, Object, ObjectId, Stream};
 use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
 use std::ffi::CString;
@@ -204,6 +205,10 @@ impl FontStore {
         self.fallback.borrow_mut().insert((c, l.bold, l.italic), found);
         found
     }
+    /// How far a glyph moves on by itself, in units of the font size.
+    pub fn advance(&self, id: ID, gid: u16) -> f32 {
+        self.db().with_face_data(id, |d, i| ttf_parser::Face::parse(d, i).ok().map(|f| f.glyph_hor_advance(ttf_parser::GlyphId(gid)).unwrap_or(0) as f32 / f.units_per_em() as f32)).flatten().unwrap_or(0.0)
+    }
     pub fn shape(&self, id: ID, text: &str) -> Result<Vec<Glyph>> {
         self.db()
             .with_face_data(id, |d, i| {
@@ -257,7 +262,8 @@ impl Subset {
         self.cids.insert(key, c);
         c
     }
-    pub fn embed(&self, store: &FontStore, p: P, doc: FPDF_DOCUMENT, id: ID) -> Result<FPDF_FONT> {
+    /// The font with only these glyphs, the glyph that each code means, and a table with the text of each code.
+    fn pack(&self, store: &FontStore, id: ID) -> Result<(Vec<u8>, Vec<u8>, String)> {
         let mut map = subsetter::GlyphRemapper::new();
         let mut gids = vec![0u8, 0];
         for (g, _) in &self.order {
@@ -275,6 +281,10 @@ impl Subset {
             cmap += "endbfchar\n";
         }
         cmap += "endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend";
+        Ok((data, gids, cmap))
+    }
+    pub fn embed(&self, store: &FontStore, p: P, doc: FPDF_DOCUMENT, id: ID) -> Result<FPDF_FONT> {
+        let (data, gids, cmap) = self.pack(store, id)?;
         let cmap = CString::new(cmap)?;
         let f = unsafe { p.FPDFText_LoadCidType2Font(doc, data.as_ptr(), data.len() as u32, cmap.as_ptr(), gids.as_ptr(), gids.len() as u32) };
         if f.is_null() {
@@ -282,4 +292,48 @@ impl Subset {
         }
         Ok(f)
     }
+    /// Writes the font into a file without the help of PDFium, as the object `to`.
+    pub fn write(&self, store: &FontStore, d: &mut Document, id: ID, to: ObjectId) -> Result<()> {
+        let (data, gids, cmap) = self.pack(store, id)?;
+        let name = store.db().face(id).map(|f| f.post_script_name.clone()).unwrap_or_default();
+        let (widths, [ascent, descent, cap], bbox) = store
+            .db()
+            .with_face_data(id, |d, i| {
+                let f = ttf_parser::Face::parse(d, i).ok()?;
+                let k = |v: i16| (v as f32 * 1000.0 / f.units_per_em() as f32).round() as i64;
+                let w: Vec<Object> = self.order.iter().map(|(g, _)| Object::Real((f.glyph_hor_advance(ttf_parser::GlyphId(*g)).unwrap_or(0) as f64 * 1e5 / f.units_per_em() as f64).round() / 100.0)).collect();
+                let b = f.global_bounding_box();
+                Some((w, [k(f.ascender()), k(f.descender()), k(f.capital_height().unwrap_or(f.ascender()))], [k(b.x_min), k(b.y_min), k(b.x_max), k(b.y_max)]))
+            })
+            .flatten()
+            .ok_or_else(|| anyhow!("A system font could not be read."))?;
+        // Six letters in front of the name say that it is only a part of the font.
+        let mut sum = self.order.iter().fold(id_sum(&name), |s, (g, t)| s.wrapping_mul(31).wrapping_add(*g as u32 + t.len() as u32));
+        let tag: String = (0..6).map(|_| { let c = (b'A' + (sum % 26) as u8) as char; sum /= 26; c }).collect();
+        let name = format!("{tag}+{}", name.replace(' ', ""));
+        let mut packed = |dict: Dictionary, data: Vec<u8>| {
+            let mut s = Stream::new(dict, data);
+            let _ = s.compress();
+            d.add_object(s)
+        };
+        let file = packed(dictionary! { "Length1" => data.len() as i64 }, data);
+        let map = packed(Dictionary::new(), gids);
+        let text = packed(Dictionary::new(), cmap.into_bytes());
+        let about = d.add_object(dictionary! {
+            "Type" => "FontDescriptor", "FontName" => Object::Name(name.clone().into()), "Flags" => 4, "FontBBox" => bbox.map(Object::Integer).to_vec(),
+            "ItalicAngle" => 0, "Ascent" => ascent, "Descent" => descent, "CapHeight" => cap, "StemV" => 80, "FontFile2" => file
+        });
+        let system = dictionary! { "Registry" => Object::string_literal("Adobe"), "Ordering" => Object::string_literal("Identity"), "Supplement" => 0 };
+        let kid = d.add_object(dictionary! {
+            "Type" => "Font", "Subtype" => "CIDFontType2", "BaseFont" => Object::Name(name.clone().into()), "CIDSystemInfo" => system,
+            "FontDescriptor" => about, "DW" => 0, "W" => vec![1.into(), Object::Array(widths)], "CIDToGIDMap" => map
+        });
+        d.set_object(to, dictionary! {
+            "Type" => "Font", "Subtype" => "Type0", "BaseFont" => Object::Name(name.into()), "Encoding" => "Identity-H", "DescendantFonts" => vec![kid.into()], "ToUnicode" => text
+        });
+        Ok(())
+    }
+}
+fn id_sum(s: &str) -> u32 {
+    s.bytes().fold(7, |a, b| a.wrapping_mul(31).wrapping_add(b as u32))
 }

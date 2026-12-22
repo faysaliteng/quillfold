@@ -340,3 +340,61 @@ progress { width: 100%; accent-color: var(--accent); }
 .present #stage, .present .page { background-color: #000; }
 .present .page { box-shadow: none; }
 .present .page, .present .page * { cursor: none !important; }
+
+/* Page and file tools */
+button.plain { border-color: var(--line); background: var(--raised); }
+dialog.previewed { width: min(880px, 94vw); }
+.previewed > form { position: relative; display: flex; flex-direction: column; min-height: 505px; padding-left: 340px; }
+.previewed > form > h2 { margin-left: -340px; }
+.previewed > form > .preview { position: absolute; left: 0; top: 30px; width: 320px; }
+.previewed > form > footer { margin-top: auto; padding-top: 14px; }
+.previewed .fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.previewed .fields .tick { grid-column: auto; align-self: end; min-height: 26px; }
+.thirds .fields { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.fields :is(input:not([type=checkbox], [type=color]), select, textarea) { width: 100%; min-width: 0; }
+.preview { display: grid; gap: 6px; justify-items: center; }
+.preview-paper { display: grid; place-items: center; width: 100%; height: 420px; padding: 10px; border-radius: 8px; background: var(--desk); }
+.preview img { max-width: 100%; max-height: 400px; background: #fff; box-shadow: 0 1px 6px #0004; }
+.preview img:not([src]) { visibility: hidden; }
+.preview-say { min-height: 18px; margin: 0; text-align: center; color: var(--danger); }
+.insert { flex-wrap: wrap; }
+.crop-shade { position: absolute; inset: 0; background: #0b16198c; pointer-events: none !important; }
+.crop-frame, .crop-frame:is(:hover, :focus) { background: none; box-shadow: 0 0 0 var(--edge) #14666b; }
+.crop-frame .corner { display: block; }
+#props .fields { max-height: none; padding: 0; }
+#props .field { width: 100%; margin: 0 0 6px; }
+#props .field :is(input, select) { width: 100%; min-width: 0; }
+.measures { display: grid; gap: 8px; margin: 6px 0 14px; }
+.measure { display: grid; grid-template-columns: 52px 1fr 70px; align-items: center; gap: 8px; }
+.measure i { height: 14px; border-radius: 4px; background: var(--soft); }
+.measure:last-child i { background: var(--accent); }
+.measure b { text-align: right; }
+dialog.properties { width: min(620px, 94vw); }
+.about-file { max-height: 220px; margin-top: 6px; padding-top: 10px; overflow: auto; border-top: 1px solid var(--line); }
+.facts { display: grid; grid-template-columns: 130px 1fr; gap: 4px 12px; margin: 0; user-select: text; -webkit-user-select: text; }
+.facts dt { color: var(--soft); }
+.facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.counts { width: 100%; margin-bottom: 14px; border-collapse: collapse; }
+.counts :is(td, th) { padding: 5px 6px; border-bottom: 1px solid var(--line); text-align: right; font-variant-numeric: tabular-nums; }
+.counts th { font-weight: 500; color: var(--soft); }
+.counts th[scope=row] { text-align: left; }
+.found-list { max-height: 52vh; margin-bottom: 12px; overflow: auto; }
+.found { padding: 7px 2px; border-bottom: 1px solid var(--line); }
+.found .field { margin: 0; }
+.found details { margin: 3px 0 0 22px; font-size: 12px; }
+.found ul { margin: 4px 0 0; padding-left: 18px; user-select: text; -webkit-user-select: text; overflow-wrap: anywhere; }
+dialog.batch { width: min(820px, 94vw); }
+.batch h3 { margin: 0 0 6px; font-size: 12px; color: var(--soft); }
+.two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; margin-bottom: 16px; }
+.batch .files { height: 210px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); }
+.batch .files li { padding: 2px 4px 2px 9px; min-height: 32px; }
+.batch .files li button { padding: 3px 4px; }
+.files .none { color: var(--soft); }
+:is(.steps, .results) span { white-space: normal; }
+:is(.steps, .results) :is(b, small) { display: block; font-weight: 600; overflow-wrap: anywhere; }
+:is(.steps, .results) small { font-weight: 400; }
+.batch section select { width: 100%; margin-bottom: 8px; }
+.batch section .row select { flex: 1; margin: 0; }
+.results li { gap: 8px; padding: 6px 2px; }
+.results .good .icon { color: var(--accent); }
+.results .bad .icon { color: var(--danger); }
