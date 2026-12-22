@@ -212,6 +212,7 @@ fn a_page_that_is_only_a_picture() {
 #[test]
 fn words_in_the_reading_order_have_spaces() {
     let v = sample("report.pdf").reading_order(0).unwrap();
+    assert!(["$12.50", "$125.00", "Quarterly Report"].iter().all(|t| v.iter().any(|u| u.text.contains(t))), "{v:?}");
     assert_eq!(v[0].text, "Quarterly Report");
     assert!(v[1].text.starts_with("This is an important paragraph about our results."), "{}", v[1].text);
 }

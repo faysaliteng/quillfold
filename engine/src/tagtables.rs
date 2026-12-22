@@ -112,7 +112,7 @@ fn join<'a>(marks: impl Iterator<Item = &'a (Rect, String)>) -> String {
     let mut out = String::new();
     let mut last: Option<Rect> = None;
     for (r, t) in marks.filter(|m| !m.1.trim().is_empty()) {
-        let apart = last.is_some_and(|l| (r.y - l.y).abs() > l.h / 2.0 || r.x - l.x - l.w > 0.2 * r.h || r.x < l.x);
+        let apart = last.is_some_and(|l| (r.y - l.y).abs() > l.h / 2.0 || r.x - l.x - l.w > 0.34 * r.h || r.x < l.x);
         out += if apart && !out.ends_with(char::is_whitespace) && !t.starts_with(char::is_whitespace) { " " } else { "" };
         out += t;
         last = Some(*r);
