@@ -527,7 +527,7 @@ const none = (n = 1) => () => !!editor || !S.doc || S.tool !== 'edit' || filter.
 const list = (items) => (el) => popupMenu(el, items().map((i) => i && { ...i, run: safely(i.run) }));
 const FACES = { all: 'everything', text: 'edittext', image: 'picture', path: 'shapes', shading: 'shading' };
 addCommands({
-  edit: { icon: 'edit', label: 'Edit', title: 'Edit text, pictures and drawings', on: editing2('all'), run: () => work('all') },
+  'edit-all': { icon: 'edit', label: 'Edit', title: 'Edit text, pictures and drawings', on: editing2('all'), run: () => work('all') },
   'edit-text': { icon: 'edittext', label: 'Edit text', title: 'Only text reacts to clicks', on: editing2('text'), run: () => work('text') },
   'edit-objects': { icon: 'editobjects', label: 'Edit objects', title: 'Choose text boxes, pictures, shapes or shadings to move and change them', on: editing2('objects'),
     menu: list(() => FILTERS.map(([k, text]) => ({ text, icon: FACES[k], on: editing2('objects')() && filter.now === k, run: () => work('objects', k) }))) },

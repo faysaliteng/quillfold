@@ -20,7 +20,7 @@ const TABS = [
   ['home', 'Home', [
     ['Use', 'hand select', 'snapshot marquee loupe'],
     ['View', 'zoom', 'fit-width fit-page zoom-100'],
-    ['Change', 'edit text picture', ''],
+    ['Change', 'edit-all text picture', ''],
     ['Mark', 'mark-highlight', 'mark-note mark-pen mark-arrow'],
     ['Pages', 'pages', 'insert-pdf rotate-right delete-pages'],
     ['Finish', 'sign redact', ''],

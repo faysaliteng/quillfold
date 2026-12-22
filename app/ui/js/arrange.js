@@ -46,7 +46,7 @@ export function clearPick() {
   told();
 }
 /** Chooses things again by their places once the page has been drawn. */
-export const chooseLater = (page, list) => { wanted = { page, list }; };
+export const chooseLater = (page, list) => { wanted = { page, list, ver: page.ver }; };
 
 /** Everything on a page that can be chosen, the topmost last. */
 async function things(pv) {
@@ -79,7 +79,8 @@ addDecorator(async (pv, ok) => {
   if (wanted?.page === pv.page) {
     const near = (a, b) => ['x', 'y', 'w', 'h'].every((k) => Math.abs(a[k] - b[k]) < 3);
     const items = wanted.list.map((w) => all.findLast((i) => i.kind === w.kind && near(i.rect, w.rect))).filter(Boolean);
-    wanted = null;
+    // The page may still be as it was before the change that brings them.
+    if (items.length || pv.page.ver !== wanted.ver) wanted = null;
     pick = items.length ? { page: pv.page, items } : null;
     told();
   } else if (pick?.page === pv.page) {

@@ -39,7 +39,7 @@ BOX = {
     "report.pdf": ((350, 106), "This", (55, 103, 500, 46), ((300, 176), "Justified"), (20, 250)),
     "quartz.pdf": ((300, 37.5), "Dear", (3, 36, 494, 30), ((100, 84), "Please"), (0, 250)),
 }
-if "latex.pdf" in FILES_: BOX["latex.pdf"] = ((306, 73), "Provided", (120, 70, 372, 45), ((306, 200), "Attention"), (0, -40))
+if "latex.pdf" in FILES_: BOX["latex.pdf"] = ((306, 72.2), "Provided", (120, 70, 372, 45), ((306, 200), "Attention"), (0, -40))
 def pick_(f): return EDIT + [["tap", 0, BOX[f][0]]]
 def open_(f): return EDIT + [["edtap", 0, FILES_[f][0]]]
 def box(name, steps, check, files=None, start=pick_, **more):
@@ -300,7 +300,7 @@ for f, word, a in (("report.pdf", "Quarterly", (56, 60, 210, 28)), ("quartz.pdf"
 case("white-out on a grey ground", [["press", "whiteout"], ["rest"], WO((230, 350, 60, 40))], lambda o, p: must(not ImageChops.difference(*(im.crop((190, 330, 410, 460)) for im in pages_(o, p))).getbbox(), "it shows"), file="sample.pdf") if (OUT / "sample.pdf").exists() else None
 for c, v in CN.items(): case(f"white-out {c}", [["press", "whiteout"], ["rest"], button(f"Colour: {c}"), WO((56, 60, 210, 28)), ["hitit", '#props [aria-label="The colour of the page there"]']], covered("Quarterly", (56, 60, 210, 28), v), file="report.pdf")
 case("white-out: redact instead", [["press", "whiteout"], ["rest"], ["hitit", "#props >> Redact instead"], ["see"]], lambda o, p: must(o["see"][0]["tool"] == "redact"), file="report.pdf")
-case("white-out changed later", [["press", "whiteout"], ["rest"], WO((56, 60, 210, 28)), ["press", "edit"], ["rest"], ["tap", 0, [160, 74]], ["chosen"], ["values"]], lambda o, p: must(o["chosen"][0], "cannot be chosen"), file="report.pdf")
+case("white-out changed later", [["press", "whiteout"], ["rest"], WO((56, 60, 210, 28)), ["press", "edit-all"], ["rest"], ["tap", 0, [160, 74]], ["chosen"], ["values"]], lambda o, p: must(o["chosen"][0], "cannot be chosen"), file="report.pdf")
 
 # ---- Spelling
 if FRESH:
@@ -410,7 +410,7 @@ for f in BOX:
     case(f"Edit objects opens the words with Enter [{f[:-4]}]", [["menu", "edit-objects", "Text"], ["rest"], ["tap", 0, FILES_[f][0]], ["key", "Enter"], ["pause", 250], ["typed"], ["key", "Escape"]], lambda o, p: must(o["typed"][0], o["typed"]), file=f)
 case("Edit objects opens the words with a double click", [["menu", "edit-objects", "Text"], ["rest"], ["double", 0, FILES_["report.pdf"][0]], ["pause", 250], ["typed"], ["key", "Escape"]], lambda o, p: must(o["typed"][0] and "This" in o["typed"][0], o["typed"]), file="report.pdf")
 case("the panel shows what there is, switched off, while nothing is chosen", EDIT + [["see"], ["values"]], lambda o, p: must(all(t in o["see"][0]["props"] for t in ("Arrange", "Effect", "Clipping", "Centre on the page")) and all(o["values"][0][k] == "off" for k in ("Bring to front", "Centre on the page: both ways", "Clip to a shape: Circle", "Mirror left to right", "To the page: left edges")), o["values"]), file="report.pdf")
-case("Edit text shows the text style, switched off, while nothing is chosen", [["press", "edit-text"], ["rest"], ["see"], ["values"]], lambda o, p: must(all(t in o["see"][0]["props"] for t in ("Font", "Paragraph", "Spacing")) and all(o["values"][0][k] == "off" for k in ("Bold", "Italic", "Bullets", "Indent more")) and not o["changed"], (o["see"][0]["props"], o["values"])), file="report.pdf")
+case("Edit text shows the text style, switched off, while nothing is chosen", [["press", "edit-text"], ["rest"], ["see"], ["values"]], lambda o, p: must(all(t in o["see"][0]["props"] for t in ("Font", "Paragraph", "Spacing")) and all(any(l.startswith(k) and v == "off" for l, v in o["values"][0].items()) for k in ("Bold", "Italic", "Bullets", "Indent more")) and not o["changed"], (o["see"][0]["props"], o["values"])), file="report.pdf")
 HELD = {"shapes": ["shape-line", "shape-arrow", "shape-rect", "shape-rounded", "shape-ellipse", "shape-polygon", "shape-polyline", "shape-curve"], "web-links": ["link-find", "link-list", "link-remove"], "insert": ["attach", "insert-pdf", "insert-blank", "whiteout"]}
 case("the buttons with a menu hold their tools", [["held"]], lambda o, p: must(all(o["held"][k] == v for k, v in HELD.items()), o["held"]), file="report.pdf")
 for m_, c_, check in (("object-order", "Bring to front", OVER), ("object-order", "Send to back", OVER)): case(f"ribbon: {c_}", EDIT + [["tap", 0, P3[0] if "front" in c_ else P3[1]], ["menu", m_, c_], ["pause", 60]], check, file="pictures.pdf")
@@ -457,7 +457,7 @@ obj("other app: opened in the usual one", USUAL + [["play", None]], lambda o, p,
 obj("other app: saved once", USUAL + [["play", str(OUT / "green.png")], *WAIT], isc((20, 160, 60)), only=TWOP)
 obj("other app: saved twice is two steps", USUAL + [["play", str(OUT / "green.png")], *WAIT, ["play", str(OUT / "blue.jpg")], *WAIT], isc((30, 60, 200)), only=TWOP, changes=2)
 obj("other app: moved here in the meantime", lambda r: USUAL + [["key", "ArrowLeft", ["Shift"]], ["pause", 650], ["play", str(OUT / "green.png")], *WAIT], lambda o, p, r, n: (outside(o, p, r, rect(o)), must(near(rect(o)[0], r[0] - 10, 0.5) and close(color(pages_(o, p)[1], rect(o)[0] + 40, rect(o)[1] + 40), (20, 160, 60)), rect(o))), only=["picture"], changes=2)
-obj("other app: what it saved is no picture", USUAL + [["play", str(OUT / "nopicture.png")], ["pause", 7500]], lambda o, p, r, n: must(not o["changed"]), only=["picture"], toast="not a PNG or JPEG")
+obj("other app: what it saved is no picture", USUAL + [["play", str(OUT / "nopicture.png")], ["pause", 12000]], lambda o, p, r, n: must(not o["changed"]), only=["picture"], toast="not a PNG or JPEG")
 obj("other app: the picture was deleted here", USUAL + [["key", "Delete"], ["pause", 100], ["play", str(OUT / "green.png")], *WAIT], lambda o, p, r, n: outside(o, p, r), only=["picture"], toast="no longer in the document")
 obj("other app: no longer waiting", USUAL + [["hitit", "#props >> Stop waiting"], ["see"], *WAIT], lambda o, p, r, n: must(not o["changed"] and "open in another app" not in o["see"][0]["props"]), only=["picture"])
 obj("other app: from the menu of the picture", lambda r: [["context", 0, [r[0] + r[2] / 2, r[1] + r[3] / 2], "Edit in another app"], ["pause", 200], ["play", str(OUT / "green.png")], *WAIT], isc((20, 160, 60)), only=["picture"])

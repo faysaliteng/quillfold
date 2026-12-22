@@ -74,7 +74,7 @@ def ruled(path, ws, low, high, i=0):
     return False
 
 # ---- Steps
-EDIT = [["press", "edit"], ["rest"]]
+EDIT = [["press", "edit-all"], ["rest"]]
 APPLY = [["hitit", "#props >> Apply"], ["pause", 60]]
 def button(label): return ["hitit", f'#props [aria-label^="{label}"]']
 def T(name, file, steps, check, mark=None, all_=False, tag="", **more):
