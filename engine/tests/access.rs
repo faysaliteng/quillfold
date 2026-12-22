@@ -236,3 +236,46 @@ fn describes_pictures_outside_of_the_tags() {
     assert!(t.contains("First red square") && t.contains("Second red square"), "{t}");
     assert_eq!(d.access_page(1).unwrap().loose, 0);
 }
+#[test]
+fn counts_pictures_with_marks_but_without_a_structure() {
+    let png = { let mut b = std::io::Cursor::new(vec![]); image::RgbImage::from_pixel(8, 8, image::Rgb([200, 0, 0])).write_to(&mut b, image::ImageFormat::Png).unwrap(); b.into_inner() };
+    let mut m = Mk::new();
+    m.page(&text_at(50, 700, "Words"), helv(), dictionary! {});
+    let mut d = open(&m.done());
+    d.add_image(0, &png, r(100., 100., 60., 60.)).unwrap();
+    let mut file = lopdf::Document::load_mem(&d.to_bytes().unwrap()).unwrap();
+    // As programs do that mark their pages, but leave the structure out.
+    let p = file.page_iter().next().unwrap();
+    let old = file.get_page_content(p);
+    file.change_page_content(p, [b"/P <</MCID 0>> BDC\n".as_slice(), &old, b"\nEMC\n"].concat()).unwrap();
+    let mut out = vec![];
+    file.save_to(&mut out).unwrap();
+    assert_eq!(open(&out).access_page(0).unwrap().pictures, 1);
+}
+/// A form as people draw it: a title that is on every sheet, labels, and tick boxes in one row.
+#[test]
+fn tags_a_form_in_the_order_in_which_it_is_filled_in() {
+    let mut m = Mk::new();
+    for n in 1..=3 {
+        let mut c = format!("BT /F1 20 Tf 50 740 Td (Membership) Tj ET\n{}", lines(50, 660, 30, &["First name:", "Last name:"]));
+        for (i, w) in ["Adult", "Student", "Family"].iter().enumerate() {
+            c += &lines(70 + 120 * i as i32, 600, 0, &[w]);
+        }
+        c += &lines(50, 560, 30, &["Quantity", "Price"]);
+        c += &lines(50, 30, 0, &[&format!("Page {n}")]);
+        m.page(&c, dictionary! { "Font" => fonts() }, dictionary! {});
+    }
+    let mut d = open(&m.done());
+    let at = |y: f32| 792.0 - y - 14.0;
+    let text = |x: f32, y: f32, n: &str| serde_json::json!({ "page": 0, "kind": "text", "rect": r(x, at(y), 120., 16.), "name": n, "tip": n });
+    let tick = |x: f32, n: &str| serde_json::json!({ "page": 0, "kind": "check", "rect": r(x, at(600.), 12., 12.), "name": n, "tip": n });
+    let v = serde_json::json!([text(130., 660., "first"), text(130., 630., "last"), tick(52., "adult"), tick(172., "student"), tick(292., "family"), text(130., 560., "quantity"), text(130., 530., "price")]);
+    d.add_fields(&serde_json::from_value::<Vec<_>>(v).unwrap()).unwrap();
+    let sum = tag(&mut d);
+    assert_eq!(sum.repeated, 5, "the title is read once");
+    let named: Vec<String> = d.reading_order(0).unwrap().into_iter().filter(|u| u.kind == "Form").map(|u| u.text).collect();
+    assert_eq!(named, ["first", "last", "adult", "student", "family", "quantity", "price"]);
+    let t = structure(&d.to_bytes().unwrap());
+    let short: Vec<&str> = t.lines().map(str::trim).filter(|l| l.starts_with('"') || l.starts_with("Object")).map(|l| if l.starts_with('"') { l } else { "field" }).take(15).collect();
+    assert_eq!(short, ["\"Membership\"", "\"First name:\"", "field", "\"Last name:\"", "field", "field", "\"Adult\"", "field", "\"Student\"", "field", "\"Family\"", "\"Quantity\"", "field", "\"Price\"", "field"], "{t}");
+}

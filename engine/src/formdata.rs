@@ -2,7 +2,7 @@
 use crate::fields::*;
 use crate::file::{dict, list};
 use crate::lock::FILL;
-use crate::{design, sums, Doc, Rect};
+use crate::{design, sums, Doc, Engine, Rect};
 use anyhow::{bail, Context, Result};
 use lopdf::{text_string, Document, Object, ObjectId};
 use serde::{Deserialize, Serialize};
@@ -157,33 +157,37 @@ impl Doc {
     pub fn reset_form(&mut self) -> Result<()> {
         self.reform("Reset form", FILL, |d, e| {
             without_copy(d)?;
-            let mut redraw = BTreeSet::new();
-            for n in nodes(d).iter().filter(|n| !n.places.is_empty()) {
-                let what = kind(d, n.id);
-                if helper(d, n.id) || matches!(what, "button" | "picture" | "signature" | "") {
-                    continue;
-                }
-                let start = inherited(d, n.id, "DV");
-                if matches!(what, "check" | "radio") {
-                    turn(d, n, &start.map(|v| text(&v)).unwrap_or("Off".into()))?;
-                    continue;
-                }
-                let x = d.get_dictionary_mut(n.id)?;
-                match start {
-                    Some(v) => x.set("V", v),
-                    None => drop(x.remove(b"V")),
-                }
-                x.remove(b"I");
-                x.remove(b"RV");
-                // A value of a group above would show through.
-                if inherited(d, n.id, "V").is_some() && !d.get_dictionary(n.id)?.has(b"V") {
-                    d.get_dictionary_mut(n.id)?.set("V", text_string(""));
-                }
-                redraw.insert(n.id);
-            }
-            design::settle(d, e, redraw)
+            start_over(d, e, &|_| true)
         })
     }
+}
+/// Sets fields back to their value at the start.
+pub(crate) fn start_over(d: &mut Document, e: &Engine, which: &dyn Fn(&Node) -> bool) -> Result<()> {
+    let mut redraw = BTreeSet::new();
+    for n in nodes(d).iter().filter(|n| !n.places.is_empty() && which(n)) {
+        let what = kind(d, n.id);
+        if helper(d, n.id) || matches!(what, "button" | "picture" | "signature" | "") {
+            continue;
+        }
+        let start = inherited(d, n.id, "DV");
+        if matches!(what, "check" | "radio") {
+            turn(d, n, &start.map(|v| text(&v)).unwrap_or("Off".into()))?;
+            continue;
+        }
+        let x = d.get_dictionary_mut(n.id)?;
+        match start {
+            Some(v) => x.set("V", v),
+            None => drop(x.remove(b"V")),
+        }
+        x.remove(b"I");
+        x.remove(b"RV");
+        // A value of a group above would show through.
+        if inherited(d, n.id, "V").is_some() && !d.get_dictionary(n.id)?.has(b"V") {
+            d.get_dictionary_mut(n.id)?.set("V", text_string(""));
+        }
+        redraw.insert(n.id);
+    }
+    design::settle(d, e, redraw)
 }
 /// Takes out the second copy of the form, which Adobe programs would show instead of the new values.
 fn without_copy(d: &mut Document) -> Result<()> {
@@ -418,7 +422,7 @@ fn read_json(t: &str) -> Result<Vec<Row>> {
             }
         }
     }
-    let v: Value = serde_json::from_str(t).context("This JSON file could not be read.")?;
+    let v: Value = serde_json::from_str(t).ok().context("This JSON file could not be read.")?;
     let all = match v {
         Value::Array(a) => a,
         v => vec![v],
@@ -431,7 +435,7 @@ fn read_json(t: &str) -> Result<Vec<Row>> {
 }
 fn read_xfdf(t: &str) -> Result<Row> {
     // Parts that are fetched or defined elsewhere are not allowed by the reader, so nothing is loaded from outside.
-    let x = roxmltree::Document::parse(t).context("This XFDF file could not be read.")?;
+    let x = roxmltree::Document::parse(t).ok().context("This XFDF file could not be read.")?;
     fn go(n: roxmltree::Node, up: &str, out: &mut Row, depth: usize) {
         for f in n.children().filter(|c| c.tag_name().name() == "field") {
             let part = f.attribute("name").unwrap_or_default();
@@ -488,7 +492,7 @@ fn read_csv(t: &str) -> Result<Vec<Row>> {
     }
     table.retain(|r| r.iter().any(|c| !c.is_empty()));
     if table.len() < 2 {
-        bail!("This table needs a line with the names of the fields, and at least one line with values.");
+        bail!("No form data was found. A table needs a line with the names of the fields, and at least one line with values.");
     }
     let names = table.remove(0);
     Ok(table.into_iter().map(|r| names.iter().zip(r).filter(|(n, _)| !n.trim().is_empty() && *n != FILE_COLUMN).map(|(n, v)| (n.trim().to_owned(), vec![v])).collect()).collect())
@@ -516,7 +520,7 @@ fn read_fdf(b: &[u8]) -> Result<Row> {
     }
     let root = at.keys().next().context("This FDF file could not be read.")?;
     pdf.extend(format!("trailer\n<</Size {}/Root {root} 0 R>>\nstartxref\n{end}\n%%EOF\n", at.keys().last().unwrap_or(&0) + 1).bytes());
-    let d = Document::load_mem(&pdf).context("This FDF file could not be read.")?;
+    let d = Document::load_mem(&pdf).ok().context("This FDF file could not be read.")?;
     fn go(d: &Document, o: &Object, up: &str, out: &mut Row, depth: usize) {
         let Some(x) = d.dereference(o).ok().and_then(|o| o.1.as_dict().ok()) else { return };
         let part = text_of(d, x, "T");

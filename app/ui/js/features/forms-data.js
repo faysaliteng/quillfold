@@ -146,7 +146,7 @@ export async function repeatPage() {
   const { doc } = S;
   const count = doc.pages.length;
   const v = await askForm({
-    title: 'Repeat a form page', ok: 'Add', note: h('p', { class: 'small' }, 'Adds copies of the page right behind it. Their fields get new names, so every copy can be filled in by itself.'),
+    title: 'Repeat a form page', ok: 'Add', note: h('p', { class: 'small' }, 'Adds copies of the page right behind it. Their fields are empty and get new names, so every copy can be filled in by itself.'),
     fields: [{ id: 'page', label: 'Page', type: 'number', value: (doc.view.current ?? 0) + 1, min: 1, max: count, step: 1 }, { id: 'times', label: 'Copies', type: 'number', value: 1, min: 1, max: 100, step: 1 }],
     check: (x) => (x.page && x.times ? null : 'Give the page and the number of copies.'),
   });
@@ -167,5 +167,5 @@ on('push', safely(async ({ page, id }) => {
   else if (f?.action?.kind === 'web') {
     const ok = await dialog({ title: 'Open this address?', body: [h('p', {}, 'The button opens this in your web browser:'), h('p', { class: 'address' }, f.action.url)], actions: [{ text: 'Cancel', value: '' }, { text: 'Open', value: 'ok', primary: true }] });
     if (ok) await call('open_web', { doc: S.doc.id, url: f.action.url });
-  } else toast('This button does nothing that Quillfold can do. Quillfold does not run scripts from documents.');
+  } else toast(f?.action?.kind === 'other' ? 'Quillfold cannot do what this button asks for. It does not run scripts from documents.' : 'Nothing happens when this button is clicked. You can set that with the Form fields tool.');
 }));

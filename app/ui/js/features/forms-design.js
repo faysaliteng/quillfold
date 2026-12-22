@@ -92,7 +92,8 @@ function fieldBox(pv, f) {
     e.stopPropagation();
     e.preventDefault();
     const { c } = e.target.dataset;
-    const add = e.shiftKey || mod(e);
+    // Shift on a handle is about the shape.
+    const add = !c && (e.shiftKey || mod(e));
     if (add && D.chosen.has(keyOf(f))) { D.chosen.delete(keyOf(f)); mark(); refresh(); return; }
     if (add || !D.chosen.has(keyOf(f))) choose([f], add);
     el.focus({ preventScroll: true });
@@ -265,8 +266,10 @@ function fillPanel(body, list) {
   const all = (...kinds) => list.every((x) => kinds.includes(x.kind));
   const set = async (what) => {
     const kept = Object.fromEntries(Object.entries(what).filter(([k]) => LOOK.includes(k)));
-    if (Object.keys(kept).length && !all('button')) prefs.set('field-look', { ...look(), ...kept });
-    try { await change('change_fields', { at: atOf(chosen()), set: what }); } catch (e) { report(e); }
+    try {
+      await change('change_fields', { at: atOf(chosen()), set: what });
+      if (Object.keys(kept).length && !all('button')) prefs.set('field-look', { ...look(), ...kept });
+    } catch (e) { report(e); }
   };
   const text = (id, props = {}) => h('input', { type: 'text', dataset: { id }, value: same((x) => x[id]) ? f[id] : '', placeholder: same((x) => x[id]) ? '' : 'Different', onchange: (e) => set({ [id]: e.target.value }), ...props });
   const area = (id, value, change, props = {}) => h('textarea', { dataset: { id }, value, onchange: (e) => change(e.target.value), ...props });
@@ -276,7 +279,12 @@ function fillPanel(body, list) {
     return h('label', { class: 'prop check' }, el, h('span', {}, label));
   };
   const choice = (id, options, value, change) => h('select', { dataset: { id }, onchange: (e) => change(e.target.value) }, value == null && h('option', { value: '', selected: true, disabled: true }, 'Different'), options.map(([v, t]) => h('option', { value: v, selected: v === value }, t)));
-  const number = (id, value, change, props = {}) => h('input', { type: 'number', dataset: { id }, value: value ?? '', onchange: (e) => change(e.target.value === '' ? null : +e.target.value), ...props });
+  const number = (id, value, change, props = {}) => h('input', { type: 'number', dataset: { id }, value: value ?? '', onchange: ({ target: t }) => {
+    const [lo, hi] = [props.min, props.max];
+    const v = t.value === '' ? null : +t.value;
+    if (t.validity.badInput || (v != null && (v < lo || v > hi || (props.step == null && v % 1)))) { report(new Error(`Give a ${props.step == null ? 'whole ' : ''}number ${hi == null ? `of ${lo} or more` : `from ${lo} to ${hi}`}.`)); return panel(); }
+    change(v);
+  }, ...props });
   const colour = (id, label, none) => {
     const value = same((x) => x[id]) ? f[id] : [255, 255, 255];
     const pick = h('input', { type: 'color', dataset: { id }, 'aria-label': label, value: hex(value), disabled: none && !value, onchange: (e) => set({ [id]: rgb(e.target.value) }) });
@@ -296,9 +304,9 @@ function fillPanel(body, list) {
   // ---- What goes in
   const inside = [];
   if (all('text')) {
-    if (one) inside.push(f.multiline ? wide('Value at the start', area('value', f.value, (v) => set({ value: v }), { rows: 2 })) : row('Value at the start', text('value')));
+    if (one && !f.password) inside.push(f.multiline ? wide('Value at the start', area('value', f.value, (v) => set({ value: v }), { rows: 2 })) : row('Value at the start', text('value')));
     inside.push(tick('multiline', 'Several lines'),
-      row('Most characters', number('max_len', same((x) => x.max_len) ? f.max_len : null, (v) => set(v ? { max_len: v } : { max_len: null, comb: false }), { min: 1, max: 32000, placeholder: 'No limit' })),
+      row('Most characters', number('max_len', same((x) => x.max_len) ? f.max_len : null, (v) => set(v ? { max_len: v } : { max_len: null, comb: false }), { min: 1, max: 32000, placeholder: same((x) => x.max_len) ? 'No limit' : 'Different' })),
       tick('comb', 'A box for each character'), tick('password', 'Hide what is typed'),
       row('Position', choice('align', [['0', 'Left'], ['1', 'Centre'], ['2', 'Right']], same((x) => x.align) ? String(f.align) : null, (v) => set({ align: +v }))));
   }
@@ -312,7 +320,7 @@ function fillPanel(body, list) {
     inside.push(row('Sign', choice('mark', [['check', 'Tick'], ['cross', 'Cross'], ['circle', 'Dot'], ['square', 'Square'], ['diamond', 'Diamond'], ['star', 'Star']], same((x) => x.mark) ? f.mark : null, (v) => set({ mark: v }))));
     if (one) inside.push(row('Stands for', text('export', { title: 'This is stored in the form when it is ticked' })));
     if (one) inside.push(h('label', { class: 'prop check' }, h('input', { type: 'checkbox', dataset: { id: 'value' }, checked: f.value === 'true', onchange: (e) => set({ value: String(e.target.checked) }) }), h('span', {}, 'On at the start')));
-    if (f.kind === 'radio') inside.push(h('p', { class: 'small' }, 'Only one button of a group can be on. While one is selected, new ones that you draw join its group.'));
+    if (f.kind === 'radio') inside.push(h('p', { class: 'small' }, 'Only one button of a group can be on. While one is selected, new ones that you draw join its group. To rename a whole group, select all its buttons.'));
   }
   if (one && f.kind === 'button') {
     const kind = f.action.kind;
@@ -334,12 +342,12 @@ function fillPanel(body, list) {
   if (!all('signature', 'picture')) {
     if (!all('check', 'radio')) {
       style.push(row('Font', choice('font', [['Helvetica', 'Helvetica'], ['Times', 'Times'], ['Courier', 'Courier']], same((x) => x.font) ? f.font : null, (v) => set({ font: v }))),
-        row('Size', number('size', same((x) => x.size) ? f.size || null : null, (v) => set({ size: v ?? 0 }), { min: 0, max: 300, step: 0.5, placeholder: 'Fits by itself' })));
+        row('Size', number('size', same((x) => x.size) ? f.size || null : null, (v) => set({ size: v ?? 0 }), { min: 0, max: 300, step: 0.5, placeholder: same((x) => x.size) ? 'Fits by itself' : 'Different' })));
     }
     style.push(colour('color', all('check', 'radio') ? 'Sign colour' : 'Text colour'));
   }
   style.push(colour('fill', 'Background', true), colour('border', 'Frame', true),
-    row('Frame width', number('width', same((x) => x.width) ? f.width : null, (v) => set({ width: v ?? 1 }), { min: 0, max: 12, step: 0.5 })), tick('dashed', 'Dashed frame'));
+    row('Frame width', number('width', same((x) => x.width) ? f.width : null, (v) => set({ width: v ?? 1 }), { min: 0, max: 12, step: 0.5, placeholder: 'Different' })), tick('dashed', 'Dashed frame'));
   body.append(part('Look', style));
 
   // ---- Where it is
@@ -369,7 +377,7 @@ function formatPart(list, same, set, { row, choice, number }) {
 }
 function calcPart(f, set, choice) {
   const c = f.calc;
-  const usable = [...new Set(D.list.filter((x) => ['text', 'combo'].includes(x.kind) && x.name !== f.name && x.format.kind !== 'date').map((x) => x.name))];
+  const usable = [...new Set(D.list.filter((x) => ['text', 'combo'].includes(x.kind) && x.name !== f.name && !x.password && x.format.kind !== 'date').map((x) => x.name))];
   const kind = c?.op ?? draft.get(f.name) ?? 'none';
   const out = [row('Work out', choice('calc', [['none', 'Nothing'], ['sum', 'The sum'], ['product', 'The product'], ['average', 'The average'], ['difference', 'The difference'], ['min', 'The smallest'], ['max', 'The largest'], ...(c?.op === 'other' ? [['other', 'Set by another program']] : [])], kind, (v) => {
     // Until fields are chosen there is nothing to calculate, so the choice is only remembered.
@@ -507,7 +515,7 @@ export async function findFields() {
       found.push(...(await call('guess_fields', { doc: doc.id, page: i, date: datePattern() })));
     }
   });
-  if (!found.length) return toast('No places to fill in were found. You can draw fields yourself with the Form fields tool.');
+  if (!found.length) return toast(`No ${(await fieldsOf(doc)).length ? 'other ' : ''}places to fill in were found. You can draw fields yourself with the Form fields tool.`);
   if (S.doc !== doc || (S.tool !== 'fields' && !(await setTool('fields')))) return;
   Object.assign(D, { found, order: null, kind: null });
   D.chosen.clear();
@@ -556,7 +564,7 @@ function controls() {
       button({ text: 'Row by row', title: 'Orders this page from left to right and from top to bottom', onclick: byRule('rows') }), button({ text: 'Column by column', title: 'Orders this page from top to bottom and from left to right', onclick: byRule('columns') })];
   }
   if (!chosen().length) return [];
-  return [button({ text: 'Align', class: 'more', onclick: alignMenu }), button({ icon: 'copy', label: 'Duplicate', onclick: safely(() => again()) }), button({ text: 'To other pages…', disabled: S.doc.pages.length < 2, onclick: safely(overPages) }), button({ icon: 'trash', label: 'Delete', onclick: safely(remove) })];
+  return [button({ text: 'Align', class: 'more', onclick: alignMenu }), button({ icon: 'copy', label: 'Duplicate', onclick: safely(() => again()) }), button({ text: 'Other pages…', title: 'Copies these fields to other pages', disabled: S.doc.pages.length < 2, onclick: safely(overPages) }), button({ icon: 'trash', label: 'Delete', onclick: safely(remove) })];
 }
 
 tools.fields = {

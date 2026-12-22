@@ -227,13 +227,17 @@ impl Doc {
                     }
                 }
             }
-            for a in annots {
+            for &a in &annots {
                 if let Some([l, b, r, t]) = d.get_dictionary(a).ok().and_then(|x| fields::rect(&d, x)) {
                     join(geo.view_rect(l, b, r, t));
                 }
             }
             if text.is_empty() {
                 text = all[u].alt.clone();
+            }
+            // A field is known by what is read out for it.
+            if let Some(&a) = annots.first().filter(|_| text.is_empty()) {
+                text = ["TU", "T"].iter().filter_map(|k| fields::inherited(&d, a, k)).map(|v| fields::text(&v)).find(|t| !t.trim().is_empty()).unwrap_or_default();
             }
             out.push(Unit { id: all[u].id.0, kind: all[u].kind.clone(), rect, text: text.chars().take(120).collect() });
         }
@@ -294,7 +298,6 @@ impl Doc {
         let (w, h) = self.geo(page)?.size();
         let sheet = Rect { x: 0.0, y: 0.0, w, h };
         let mut out: Vec<Figure> = vec![];
-        let mut used = HashSet::new();
         for (i, e) in all.iter().enumerate().filter(|(_, e)| e.kind == "Figure") {
             // What is inside of the picture's element belongs to it, too.
             let inside = |mut j: usize| loop {
@@ -307,13 +310,14 @@ impl Doc {
                 }
             };
             let marks: Vec<i64> = (i..all.len()).filter(|&j| inside(j)).flat_map(|j| &all[j].marks).filter(|m| m.0 == page).map(|m| m.1).collect();
-            used.extend(marks.iter().copied());
             if let Some(rect) = marks.iter().filter_map(|m| shown.marks.get(m)).map(|m| m.0).reduce(Rect::union) {
                 out.push(Figure { page, rect: rect.meet(sheet), alt: e.alt.clone(), id: Some(e.id.0), picture: None });
             }
         }
+        // Without a structure the marks of a page mean nothing.
+        let bare = all.is_empty();
         for (k, rect, mark, off) in shown.pictures {
-            if !off && mark.is_none_or(|m| !used.contains(&m)) && mark.is_none() && k != usize::MAX && rect.w > 8.0 && rect.h > 8.0 {
+            if (bare || !off && mark.is_none()) && k != usize::MAX && rect.w > 8.0 && rect.h > 8.0 {
                 out.push(Figure { page, rect: rect.meet(sheet), alt: String::new(), id: None, picture: Some(k) });
             }
         }
@@ -712,10 +716,13 @@ fn in_order(r: &[Rect], picture: &[bool], of: Vec<usize>) -> Vec<usize> {
                 let span = |v: &[usize]| (v.iter().map(top).fold(f32::MAX, f32::min), v.iter().map(low).fold(f32::MIN, f32::max));
                 let (p, q) = (span(&a), span(&b));
                 // Pairs that stand side by side, like a label and its value, are read line by line.
-                let pairs = a.iter().filter(|i| b.iter().any(|j| low(i).min(low(j)) - top(i).max(top(j)) > 0.6 * r[**i].h.max(r[*j].h))).count();
+                let level_with = |i: &usize, j: &usize| low(i).min(low(j)) - top(i).max(top(j)) > 0.6 * r[*i].h.max(r[*j].h);
+                let pairs = a.iter().filter(|i| b.iter().any(|j| level_with(i, j))).count();
+                // One row alone is no column, like the last tick boxes of a line of them.
+                let one = |v: &[usize], o: &[usize]| v.iter().all(|i| level_with(i, &v[0]) && o.iter().any(|j| level_with(i, j)));
                 // Pictures beside the text are not a column of their own. They are read where they stand.
                 let beside = (a.iter().all(|i| picture[*i]) || b.iter().all(|i| picture[*i])) && !level(&down(of)).is_empty();
-                if p.0 < q.1 && q.0 < p.1 && !beside && !(pairs == a.len() && a.len() == b.len()) {
+                if p.0 < q.1 && q.0 < p.1 && !beside && !one(&a, &b) && !one(&b, &a) && !(pairs == a.len() && a.len() == b.len()) {
                     return Some((a, b));
                 }
             }
@@ -877,7 +884,8 @@ impl Doc {
         let geos = self.geos(0..plans.len())?;
         let mut plans = plans.to_vec();
         let mut sum = Tagged { lumps: plans.iter().map(|p| p.lumps).sum(), ..Tagged::default() };
-        // The same line in the same place on most pages is a header or footer.
+        // The same line in the same place on most pages is a header or footer. A header is read once, where it comes first:
+        // it can be the title.
         let sign = |p: &PagePlan, x: &Part| (x.text.chars().map(|c| if c.is_ascii_digit() { '#' } else { c }).collect::<String>().replace("##", "#"), (x.rect.y / 4.0).round() as i32, x.rect.y + x.rect.h < 0.12 * p.height || x.rect.y > 0.88 * p.height);
         let mut often: HashMap<(String, i32, bool), HashSet<usize>> = HashMap::new();
         for p in &plans {
@@ -887,7 +895,7 @@ impl Doc {
         }
         let need = (plans.len() / 2).max(2);
         for p in &mut plans {
-            let same: Vec<bool> = p.parts.iter().map(|x| { let s = sign(p, x); x.kind == "text" && s.2 && often[&s].len() >= need }).collect();
+            let same: Vec<bool> = p.parts.iter().map(|x| { let s = sign(p, x); x.kind == "text" && s.2 && often[&s].len() >= need && (x.rect.y > 0.5 * p.height || often[&s].iter().any(|q| *q < p.page)) }).collect();
             sum.repeated += same.iter().filter(|s| **s).count();
             let mut i = 0;
             p.parts.retain(|_| { i += 1; !same[i - 1] });
@@ -934,6 +942,8 @@ impl Doc {
                     };
                     let mut list = None;
                     let mut made: Vec<(ObjectId, Rect)> = vec![];
+                    let mut placed: HashSet<ObjectId> = HashSet::new();
+                    let start = under.len();
                     for (i, p) in plan.parts.iter().enumerate() {
                         if p.kind != "item" {
                             list = None;
@@ -1009,7 +1019,9 @@ impl Doc {
                             add(d, up, e)?;
                             continue;
                         }
-                        let after = made.iter().rev().find(|m| m.1.y + m.1.h / 2.0 < mid.1 + 2.0 && m.1.x < at.x + at.w).or(made.iter().rev().find(|m| m.1.y < mid.1)).map(|m| m.0);
+                        // The nearest text that is not below or right of the field, best in the same row.
+                        let far = |m: &Rect| (at.x - m.x - m.w).max(0.0).hypot((at.y - m.y - m.h).max(0.0) * 6.0);
+                        let after = made.iter().filter(|m| m.1.y + m.1.h / 2.0 < at.y + at.h && m.1.x < mid.0).min_by(|m, n| far(&m.1).total_cmp(&far(&n.1))).map(|m| m.0);
                         // An item stands inside of its list.
                         let outer = |mut e: ObjectId| loop {
                             match d.get_dictionary(e).ok().and_then(|x| x.get(b"P").ok()?.as_reference().ok()) {
@@ -1018,9 +1030,13 @@ impl Doc {
                             }
                         };
                         let after = after.map(outer);
-                        let spot = after.and_then(|a| under.iter().position(|o| o.as_reference().ok() == Some(a))).map_or(under.len(), |i| i + 1);
+                        let mut spot = after.and_then(|a| under.iter().position(|o| o.as_reference().ok() == Some(a))).map_or(start, |i| i + 1);
+                        // Fields after the same text keep their order.
+                        while under.get(spot).and_then(|o| o.as_reference().ok()).is_some_and(|o| placed.contains(&o)) {
+                            spot += 1;
+                        }
                         under.insert(spot, e.into());
-                        made.push((e, at));
+                        placed.insert(e);
                     }
                     let p = d.get_dictionary_mut(page)?;
                     p.set("StructParents", plan.page as i64);

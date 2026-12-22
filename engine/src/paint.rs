@@ -293,8 +293,9 @@ fn written(d: &mut Document, e: &Engine, field: ObjectId, widget: ObjectId, what
         }
     }
     let all: Vec<(String, String)> = if what == "list" { options(d, field) } else { vec![] };
+    let first = if what == "list" { first_row(d, field, &all, h, if look.size > 0.0 { look.size } else { 12.0 }) } else { 0 };
     if !words.chars().chain(all.iter().flat_map(|o| o.1.chars())).all(|c| c == '\n' || code(c).is_some()) {
-        let (more, res) = shaped(d, e, &look, what, &words, &all, side, many, pad, (w, h), chosen(d, field), comb.then_some(max))?;
+        let (more, res) = shaped(d, e, &look, what, &words, &all[first..], side, many, pad, (w, h), chosen(d, field), comb.then_some(max))?;
         out.extend(more);
         return Ok((out, res));
     }
@@ -312,7 +313,6 @@ fn written(d: &mut Document, e: &Engine, field: ObjectId, widget: ObjectId, what
     if what == "list" {
         let size = if look.size > 0.0 { look.size } else { 12.0 };
         let on = chosen(d, field);
-        let first = inherited(d, field, "TI").and_then(|t| t.as_i64().ok()).unwrap_or(0).max(0) as usize;
         for (i, o) in all.iter().skip(first).enumerate() {
             let row = h - 2.0 - size * 1.2 * (i as f32 + 1.0);
             if row < -size {
@@ -368,6 +368,23 @@ pub(crate) fn chosen(d: &Document, field: ObjectId) -> Vec<String> {
         Some(o) => vec![text(&o)],
         None => vec![],
     }
+}
+
+/// The first line of a list that shows. It moves so far that what is chosen can be seen.
+fn first_row(d: &mut Document, field: ObjectId, all: &[(String, String)], h: f32, size: f32) -> usize {
+    let was = inherited(d, field, "TI").and_then(|t| usize::try_from(t.as_i64().ok()?).ok()).filter(|t| *t < all.len()).unwrap_or(0);
+    let fit = (((h - 2.0) / (size * 1.2)) as usize).max(1);
+    let on = chosen(d, field);
+    let now = match all.iter().position(|o| on.contains(&o.0)) {
+        Some(i) if i < was || i >= was + fit => (i + 1).saturating_sub(fit),
+        _ => was,
+    };
+    if now != was {
+        if let Ok(x) = d.get_dictionary_mut(field) {
+            x.set("TI", now as i64);
+        }
+    }
+    now
 }
 
 /// Text that the standard fonts do not have. It is shaped with fonts of this computer, which are put into the file.

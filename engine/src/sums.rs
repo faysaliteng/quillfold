@@ -233,7 +233,9 @@ pub(crate) fn set_format(d: &mut Document, id: ObjectId, f: &Format) -> Result<(
 
 /// A number as it is stored: with a dot, and nothing else.
 pub(crate) fn plain(v: f64) -> String {
-    let s = format!("{v:.10}");
+    // Ten decimals hide the small errors of sums. A number that was typed is short already.
+    let short = v.to_string();
+    let s = if short.split_once('.').is_none_or(|p| p.1.len() <= 10) { format!("{short}.") } else { format!("{v:.10}") };
     let s = s.trim_end_matches('0').trim_end_matches('.');
     if s == "-0" || s.is_empty() { "0".into() } else { s.into() }
 }
@@ -496,7 +498,7 @@ pub(crate) fn set_calc(d: &mut Document, id: ObjectId, c: Option<&Calc>) -> Resu
     };
     let me = all.iter().find(|n| n.id == id).context("That form field is no longer there.")?;
     let of: Vec<String> = c.of.iter().filter(|n| !n.trim().is_empty()).cloned().collect();
-    if of.is_empty() || c.op == "difference" && of.len() < 2 {
+    if of.is_empty() {
         bail!("Choose the fields to calculate with.");
     }
     for n in &of {
@@ -703,7 +705,7 @@ mod tests {
             assert_eq!(read_number(t, false, ""), None, "{t}");
         }
         assert_eq!([show_number(1234567.891, 2, 0), show_number(1234567.891, 0, 1), show_number(-0.5, 1, 2), show_number(1000.0, 2, 2), show_number(2.675, 2, 1), show_number(1.005, 2, 3)], ["1,234,567.89", "1234568", "0,5", "1.000,00", "2.68", "1,01"]);
-        assert_eq!([plain(0.1 + 0.2), plain(-0.0), plain(1e6), plain(1.0 / 3.0)], ["0.3", "0", "1000000", "0.3333333333"]);
+        assert_eq!([plain(0.1 + 0.2), plain(-0.0), plain(1e6), plain(1.0 / 3.0), plain(1234567.891), plain(-0.05)], ["0.3", "0", "1000000", "0.3333333333", "1234567.891", "-0.05"]);
     }
 
     #[test]

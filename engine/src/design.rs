@@ -4,7 +4,7 @@ use crate::file::{self, dict, get, list, name, own, refs, Ids};
 use crate::lock::MODIFY;
 use crate::paint::{self, Type};
 use crate::surgery::num;
-use crate::{sums, Calc, Doc, Engine, Format, Geo, Rect};
+use crate::{formdata, sums, Calc, Doc, Engine, Format, Geo, Rect};
 use anyhow::{bail, Context, Result};
 use lopdf::{dictionary, text_string, Dictionary, Document, Object, ObjectId};
 use serde::{Deserialize, Serialize};
@@ -205,6 +205,9 @@ fn write(d: &mut Document, field: ObjectId, widget: ObjectId, s: &Spec, keys: &H
         if s.multiline && s.password && (has("multiline") || has("password")) {
             bail!("A password field has only one line.");
         }
+        if s.password && has("value") && !s.value.is_empty() {
+            bail!("A password field starts empty, because anybody could read the password in the file.");
+        }
     }
     if what == "combo" {
         bit("custom", EDIT, s.custom);
@@ -216,12 +219,21 @@ fn write(d: &mut Document, field: ObjectId, widget: ObjectId, s: &Spec, keys: &H
     if ff != old || !x.has(b"Ff") && ff != 0 {
         x.set("Ff", ff);
     }
+    if has("password") && s.password && what == "text" {
+        x.remove(b"V");
+        x.remove(b"DV");
+    }
     if has("tip") {
         if s.tip.trim().is_empty() { drop(x.remove(b"TU")) } else { x.set("TU", text_string(s.tip.trim())) }
     }
     if has("max_len") && what == "text" {
         match s.max_len {
-            Some(n) if n > 0 && n <= 32000 => x.set("MaxLen", n as i64),
+            Some(n) if n > 0 && n <= 32000 => {
+                if ["V", "DV"].iter().any(|k| x.get(k.as_bytes()).is_ok_and(|v| text(v).encode_utf16().count() > n)) {
+                    bail!("The field already holds more than {n} characters. Shorten them first.");
+                }
+                x.set("MaxLen", n as i64);
+            }
             Some(_) => bail!("The number of characters is out of range."),
             None => drop(x.remove(b"MaxLen")),
         }
@@ -581,7 +593,7 @@ impl Doc {
                 for k in &keys {
                     v[*k] = set[*k].clone();
                 }
-                let s: Spec = serde_json::from_value(v).context("This setting cannot be used.")?;
+                let s: Spec = serde_json::from_value(v).ok().context("This setting cannot be used.")?;
                 write(d, n.id, p.id, &s, &keys)?;
                 if keys.contains("format") && s.format != was.format {
                     // The values take on the new form, or go if they do not fit.
@@ -589,7 +601,8 @@ impl Doc {
                     for key in ["V", "DV"] {
                         if let Some(v) = get(d, &x, key).map(text).filter(|v| !v.is_empty()) {
                             let new = sums::accept(d, n.id, &v, true).unwrap_or_default();
-                            d.get_dictionary_mut(n.id)?.set(key, text_string(&new));
+                            let x = d.get_dictionary_mut(n.id)?;
+                            if new.is_empty() { drop(x.remove(key.as_bytes())) } else { x.set(key, text_string(&new)) }
                         }
                     }
                 }
@@ -958,7 +971,8 @@ impl Doc {
                 let geos = BTreeMap::from([(page, geo), (page + i, geo)]);
                 copy(d, e, &ids, page + i, false, (0.0, 0.0), &geos)?;
             }
-            Ok(())
+            // The new pages are there to be filled in.
+            formdata::start_over(d, e, &|n| n.places.iter().all(|p| (page + 1..=page + times).contains(&p.page)))
         })
     }
 }

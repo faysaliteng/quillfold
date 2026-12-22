@@ -104,7 +104,7 @@ function drawFindings() {
   const count = (s) => seen.list.filter((f) => f.state === s).length;
   const item = (f) => h('li', { class: `finding ${f.state}` }, h('b', {}, f.title), f.text && h('p', {}, f.text),
     f.pale && h('div', { class: 'goals' }, f.pale.slice(0, 40).map((x) => h('button', { type: 'button', onclick: () => S.doc.view.goTo(x.page, x.rect) }, h('b', {}, x.text.trim().slice(0, 60)), h('small', {}, `Page ${x.page + 1}, ${x.ratio.toFixed(1)} of ${x.need}`))), f.pale.length > 40 && h('p', {}, `and ${f.pale.length - 40} more`)),
-    f.fixes.length > 0 && h('div', { class: 'row' }, f.fixes.map((x) => button({ text: x.text, onclick: safely(async () => { const { rev } = S.doc.info; await x.run(); if (asideIs('access') && S.doc.info.rev !== rev) await checkAccess(); }) }))));
+    f.fixes.length > 0 && h('div', { class: 'row' }, f.fixes.map((x) => button({ text: x.text, onclick: safely(async () => { const { rev } = S.doc.info; await x.run(); if (asideIs('access') && S.tool !== 'reading' && S.doc.info.rev !== rev) await checkAccess(); }) }))));
   const body = h('div', { class: 'props report' },
     h('p', { class: count('bad') ? 'small' : 'fine' }, count('bad') ? `${plural(count('bad'), 'thing')} to fix, ${count('look')} to look at yourself.` : 'Nothing to fix was found.'),
     old && h('div', { class: 'stale' }, h('span', {}, 'The document has changed since this check.'), button({ text: 'Check again', onclick: safely(checkAccess) })),
@@ -140,7 +140,7 @@ export async function tagDocument() {
   const parts = [['heading', t.headings], ['paragraph', t.paragraphs], ['list', t.lists], ['table', t.tables], ['picture', t.pictures]].filter(([, n]) => n).map(([w, n]) => plural(n, w));
   const next = await dialog({
     title: 'The document has tags now', wide: true,
-    body: [h('p', {}, `Found: ${parts.join(', ') || 'no text'}.`), t.repeated > 0 && h('p', {}, `${plural(t.repeated, 'line')} that repeat at the top or bottom of the pages are marked as page decoration and are not read out.`), t.lumps > 0 && h('p', {}, `${plural(t.lumps, 'piece')} of text could only be tagged as a whole, because of the way they are drawn. Look at their order.`), h('p', {}, 'Nobody has looked at the result yet. Check the reading order, and describe the pictures.')].filter(Boolean),
+    body: [h('p', {}, `Found: ${parts.join(', ') || 'no text'}.`), t.repeated > 0 && h('p', {}, `${plural(t.repeated, 'line')} that repeat at the top or bottom of the pages are marked as page decoration. A repeated heading is read out once, the others are not.`), t.lumps > 0 && h('p', {}, `${plural(t.lumps, 'piece')} of text could only be tagged as a whole, because of the way they are drawn. Look at their order.`), h('p', {}, 'Nobody has looked at the result yet. Check the reading order, and describe the pictures.')].filter(Boolean),
     actions: [{ text: 'Close', value: '' }, ...(t.pictures ? [{ text: 'Describe Pictures', value: 'pictures' }] : []), { text: 'Look at the Order', value: 'order', primary: true }],
   });
   if (next === 'order') await readingOrder();
@@ -219,7 +219,7 @@ function drawOrder() {
   body.append(h('p', { class: 'small' }, R.units.length ? 'Page ' + (R.page + 1) + ' is read out in this order.' : `Nothing on page ${R.page + 1} is read out.`),
     h('ol', { class: 'units' }, R.units.map((u, i) => h('li', { class: u.id === R.on ? 'on' : '', onclick: () => pick(u.id) },
       h('span', { class: 'number-badge' }, String(i + 1)),
-      h('div', {}, h('small', {}, KINDS[u.kind] ?? u.kind), h('span', {}, u.text.trim().slice(0, 90) || (u.kind === 'Figure' ? 'No description' : 'No text'))),
+      h('div', {}, h('small', {}, KINDS[u.kind] ?? u.kind), h('span', {}, u.text.trim().slice(0, 90) || (u.kind === 'Figure' ? 'No description' : u.kind === 'Form' ? 'No tooltip' : 'No text'))),
       h('span', { class: 'group' }, button({ icon: 'up', label: 'Earlier', disabled: !i, onclick: safely((e) => { e.stopPropagation(); return shift(i, -1); }) }), button({ icon: 'down', label: 'Later', disabled: i + 1 === R.units.length, onclick: safely((e) => { e.stopPropagation(); return shift(i, 1); }) }))))));
   openAside('reading', 'Reading order', body, () => { if (S.tool === 'reading') setTool('select'); }, orderButtons());
   body.scrollTop = top;

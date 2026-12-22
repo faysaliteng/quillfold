@@ -387,10 +387,13 @@ fn a_page_again_with_new_fields() {
     d.add_fields(&new(all())).unwrap();
     let a = at(&mut d, "one line");
     d.add_fields(&new(json!([{ "page": 0, "rect": r(300., 50., 80., 18.), "name": "n" }, { "page": 0, "rect": r(300., 80., 80., 18.), "name": "twice", "calc": { "op": "sum", "of": ["n", "n"] } }]))).unwrap();
+    // What is filled in stays on the first page.
+    d.set_field(a.0, a.1, "only on the first").unwrap();
     d.repeat_page(0, 2).unwrap();
     let out = d.to_bytes().unwrap();
     let mut e = open(&out);
     assert_eq!(e.page_count(), 4);
+    assert_eq!([value(&mut e, "one line"), value(&mut e, "one line 2"), value(&mut e, "one line 3")], ["only on the first", "Start", "Start"]);
     let v = e.design().unwrap();
     assert_eq!((0..4).map(|p| v.iter().filter(|f| f.page == p).count()).collect::<Vec<_>>(), [14, 14, 14, 0]);
     let on = |p: usize| v.iter().filter(|f| f.page == p).map(|f| f.spec.name.clone()).collect::<Vec<_>>();
@@ -404,4 +407,57 @@ fn a_page_again_with_new_fields() {
     assert!(d.repeat_page(0, 0).is_err());
     d.undo().unwrap();
     assert_eq!(d.page_count(), 2);
+}
+
+/// Settings that do not go together are refused in plain words, and change nothing.
+#[test]
+fn settings_that_do_not_fit() {
+    let mut d = open(&one("", dictionary! {}));
+    d.add_fields(&new(json!([{ "page": 0, "rect": r(50., 50., 150., 20.), "kind": "text", "name": "a", "value": "Hello" }, { "page": 0, "rect": r(50., 80., 150., 20.), "kind": "text", "name": "b" }]))).unwrap();
+    let (a, b) = (at(&mut d, "a"), at(&mut d, "b"));
+    for (v, why) in [(json!({ "max_len": 3 }), "more than 3"), (json!({ "max_len": -5 }), "cannot be used"), (json!({ "max_len": 1.5 }), "cannot be used"), (json!({ "max_len": 32001 }), "out of range"), (json!({ "size": 301 }), "out of range"), (json!({ "size": -4 }), "out of range"), (json!({ "width": 13 }), "out of range"), (json!({ "comb": true }), "number of characters first")] {
+        let e = format!("{:#}", set(&mut d, &[a], v.clone()).unwrap_err());
+        assert!(e.contains(why) && !e.contains("usize"), "{v}: {e}");
+    }
+    set(&mut d, &[a], json!({ "max_len": 5 })).unwrap();
+    // Everybody could read a password that is in the file.
+    set(&mut d, &[a], json!({ "password": true })).unwrap();
+    assert!(set(&mut d, &[a], json!({ "value": "again" })).is_err());
+    let bytes = d.to_bytes().unwrap();
+    assert!(!lopdf::Document::load_mem(&bytes).unwrap().objects.values().any(|o| o.as_dict().is_ok_and(|x| x.has(b"V") || x.has(b"DV"))));
+    // Words do not stay in a field for numbers, and long numbers stay as they are.
+    set(&mut d, &[b], json!({ "value": "abc" })).unwrap();
+    set(&mut d, &[b], json!({ "format": { "kind": "number", "decimals": 2, "style": 0, "symbol": "", "before": true } })).unwrap();
+    assert_eq!(value(&mut d, "b"), "");
+    fill(&mut d, "b", "1,234,567.891").unwrap();
+    assert_eq!(value(&mut d, "b"), "1234567.891");
+}
+
+/// The first field of a difference can be chosen before the ones to take away.
+#[test]
+fn a_difference_step_by_step() {
+    let mut d = open(&one("", dictionary! {}));
+    d.add_fields(&new(json!([{ "page": 0, "rect": r(50., 50., 150., 20.), "kind": "text", "name": "a", "value": "10" }, { "page": 0, "rect": r(50., 80., 150., 20.), "kind": "text", "name": "b", "value": "4" }, { "page": 0, "rect": r(50., 110., 150., 20.), "kind": "text", "name": "c" }]))).unwrap();
+    let c = at(&mut d, "c");
+    for (of, want) in [(json!(["a"]), "10"), (json!(["a", "b"]), "6"), (json!(["b"]), "4")] {
+        let calc = json!({ "op": "difference", "of": of });
+        set(&mut d, &[c], json!({ "calc": calc })).unwrap();
+        assert_eq!(value(&mut d, "c"), want);
+        assert_eq!(serde_json::to_value(&by(&d.design().unwrap(), "c").spec.calc).unwrap(), calc);
+    }
+}
+
+/// A long list shows the choice, also when it is far down.
+#[test]
+fn a_list_scrolls_to_its_choice() {
+    for words in [["One", "Two", "Three", "Four", "Five", "Six"], ["এক", "দুই", "তিন", "চার", "পাঁচ", "ছয়"]] {
+        let mut d = open(&one("", dictionary! {}));
+        d.add_fields(&new(json!([{ "page": 0, "rect": r(50., 50., 150., 45.), "kind": "list", "name": "l", "options": words, "value": words[5], "size": 11 }]))).unwrap();
+        let bytes = d.to_bytes().unwrap();
+        // The dark bar is in the last line that has room.
+        let pic = poppler(&bytes, 0);
+        let (c, top) = (pic.at(190., 85.), pic.at(190., 60.));
+        assert!(c[2] as i32 > c[0] as i32 + 60, "{words:?} {c:?}");
+        assert!(like(top, PAPER), "{words:?} {top:?}");
+    }
 }
