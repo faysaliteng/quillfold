@@ -114,6 +114,12 @@ async function pageOf(i, ...points) {
 const pull = (a, b, held) => robot([['move', ...a, { held }], ['press', ...a, { held }],
   ...[0.02, 0.2, 0.4, 0.6, 0.8, 0.95, 1, 1].map((t) => ['move', a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, { held, button: 'held' }]), ['release', ...b, { held }]]);
 const middle = (el) => { el.scrollIntoView({ block: 'nearest' }); const r = el.getBoundingClientRect(); if (!r.width) throw new Error('that is not on the screen'); return [r.left + r.width / 2, r.top + r.height / 2]; };
+/** Waits until something has not moved for three looks. */
+const still = async (find) => {
+  const at = () => { const r = find()?.getBoundingClientRect(); return r && `${r.x} ${r.y} ${r.width}`; };
+  let same = 0;
+  await until('things to stand still', () => { const was = still.at; still.at = at(); same = still.at === was ? same + 1 : 0; return same >= 3; });
+};
 const tap = (at, o = {}) => robot([['move', ...at, o], ['press', ...at, o], ['release', ...at, o]]);
 /** What a person would see of the state of the window. */
 const state = () => {
@@ -222,7 +228,8 @@ const STEPS = {
   sleep: async () => rest(),
   // Form fields and accessibility: the panel on the right, and fields by their names.
   setting: async (o, id, value) => { put(await until(`the setting ${id}`, () => document.querySelector(`.inspector [data-id=${JSON.stringify(id)}]`)), value); await rest(); },
-  pickfield: async (o, name, held, n = 0) => { await rest(); await tap(middle(await until(`the field ${name}`, () => fieldBoxes(name)[n])), { held: hold(held) }); await rest(); },
+  /** The page slides when the panel beside it opens. A person clicks once it stands still. */
+  pickfield: async (o, name, held, n = 0) => { await rest(); await until(`the field ${name}`, () => fieldBoxes(name)[n]); await still(() => fieldBoxes(name)[n]); await tap(middle(fieldBoxes(name)[n]), { held: hold(held) }); await rest(); },
   pullfield: async (o, name, corner, by, held) => { await rest(); const el = await until(`the field ${name}`, () => fieldBoxes(name)[0]); const from = middle(corner ? el.querySelector(`.handle.${corner}`) : el); await pull(from, by.map((v, i) => from[i] + v * S.view.scale), hold(held)); await rest(); },
   fill: async (o, name, value) => {
     const el = await until(`the field ${name}`, () => [...document.querySelectorAll('.field-input')].find((x) => x.field?.name === name));
@@ -230,6 +237,15 @@ const STEPS = {
     for (const x of el.options) x.selected = value.includes(x.value);
     el.dispatchEvent(new Event('change', { bubbles: true }));
     await rest();
+  },
+  /** Presses a button and lets go of it after the window has drawn it anew. */
+  slowpress: async (o, name) => {
+    const find = () => [...document.querySelectorAll('button')].find((b) => b.ariaLabel === name || b.innerText.trim() === name);
+    const [b, at] = [await until(name, find), middle(find())];
+    await robot([['move', ...at], ['press', ...at]]);
+    emit('changed', S.doc); emit('view');
+    (o.anew ??= []).push(!b.isConnected);
+    await sleep(60); await robot([['release', ...at]]); await rest();
   },
   /** Clicks a field of a form that lies under a message. */
   undertoast: async (o, name) => {

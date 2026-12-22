@@ -162,15 +162,19 @@ fn every_font_is_read_as_it_was_written() {
     // Letters of these stand on top of each other.
     let ornate = ["Al Tarikh", "Diwan", "Farah", "Farisi", "Mishafi", "Nastaliq", "Sana", "Waseem"];
     let (plain, signs) = (["السلام عليكم ورحمة الله", "لا إله، الكتاب 1,250", "שלום עולם (כן) 12.5%"], ["הַשָּׁלוֹם", "אָמַר לוֹ: \"כֵּן\"", "مُحَمَّد"]);
-    let mut n = 0;
+    let (mut n, mut bad) = (0, vec![]);
     for font in eng().fonts().families().into_iter().filter(|f| !ornate.iter().any(|o| f.contains(o))) {
         let common = ["Arial", "Times New Roman", "Tahoma", "Microsoft Sans Serif", "Segoe UI"].contains(&font.as_str());
         for t in plain.iter().chain(signs.iter().filter(|_| common)) {
             let mut d = open(&one("", dictionary! {}));
             d.add_text(0, 100.0, 100.0, None, t, &Restyle { family: Some(font.clone()), ..Default::default() }).unwrap();
-            assert_eq!(texts(&mut d), [*t], "{font}");
+            let got = texts(&mut d);
+            if got != [*t] {
+                bad.push(format!("{font}: {got:?} in place of {t:?}"));
+            }
             n += common as usize;
         }
     }
     assert!(n >= 6, "none of the common fonts is here");
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
