@@ -3,15 +3,26 @@ import { S, addDecorator, redecorate, refreshBar, tools } from './tools.js';
 import { clamp, emit, h, mod, on, report, safely, svg, toast } from './ui.js';
 import { editor } from './rich.js';
 
-/** What is chosen: {page, items: [{kind: 'text' | 'image' | 'path', id, rect, ...}]}, or null. */
+/** What is chosen: {page, items: [{kind: 'text' | 'image' | 'path' | 'shading', id, rect, ...}]}, or null. */
 export let pick = null;
-/** Which things a click reaches: all, text, image or path. */
-export const filter = { now: 'all' };
+/**
+ * How the Edit tool works, and which things a click reaches (all, text, image, path or shading).
+ * all: a click opens text and chooses the rest. text: only text answers. objects: a click chooses a text box as a whole too.
+ * join: each click adds a text box or leaves it out.
+ */
+export const filter = { mode: 'all', now: 'all' };
+const reaches = () => (filter.mode === 'text' || filter.mode === 'join' ? 'text' : filter.now);
+/** Lets clicks reach things of this kind, for something that was just put on the page. */
+export function reachAlso(kind) { if (reaches() !== 'all' && reaches() !== kind) Object.assign(filter, { mode: 'all', now: 'all' }); }
+/** Lines, areas and shadings: without a frame until the mouse is over them. */
+const drawn = (i) => i.kind === 'path' || i.kind === 'shading';
 /** What a click on a paragraph and a finished crop do. Filled by the Edit tool. */
 export const hooks = { openText: null };
 /** After a change, whatever is at these places is chosen again. */
 let wanted = null;
 
+/** The panel and the ribbon show what fits what is chosen. */
+function told() { refreshBar(); emit('pick'); }
 const EDGE = 5;
 export const union = (rs) => {
   const [x, y] = [Math.min(...rs.map((r) => r.x)), Math.min(...rs.map((r) => r.y))];
@@ -25,14 +36,14 @@ export function choose(pv, items, quiet) {
   pick = items.length ? { page: pv.page, items } : null;
   if (quiet) return;
   frame(pv);
-  refreshBar();
+  told();
 }
 export function clearPick() {
   if (!pick) return;
   const pv = viewOf(pick.page);
   pick = null;
   if (pv) frame(pv);
-  refreshBar();
+  told();
 }
 /** Chooses things again by their places once the page has been drawn. */
 export const chooseLater = (page, list) => { wanted = { page, list }; };
@@ -55,7 +66,7 @@ function hit(pv, { x, y }) {
 
 const large = (pv, i) => i.rect.w * i.rect.h > 0.8 * pv.page.w * pv.page.h;
 /** Whether a click can choose something. The paper itself is often a white rectangle, which is only reached when shapes are asked for. */
-const reach = (pv, i) => (filter.now === 'all' ? i.kind !== 'path' || !large(pv, i) : filter.now === i.kind);
+const reach = (pv, i) => (reaches() === 'all' ? !drawn(i) || !large(pv, i) : reaches() === i.kind);
 
 // ---- Frames
 
@@ -70,12 +81,12 @@ addDecorator(async (pv, ok) => {
     const items = wanted.list.map((w) => all.findLast((i) => i.kind === w.kind && near(i.rect, w.rect))).filter(Boolean);
     wanted = null;
     pick = items.length ? { page: pv.page, items } : null;
-    refreshBar();
+    told();
   } else if (pick?.page === pv.page) {
     // After undo, numbers may belong to something else.
     const items = pick.items.map((p) => all.find((i) => key(i) === key(p) && Math.abs(i.rect.x - p.rect.x) + Math.abs(i.rect.y - p.rect.y) + Math.abs(i.rect.w - p.rect.w) < 3)).filter(Boolean);
     pick = items.length ? { page: pv.page, items } : null;
-    refreshBar();
+    told();
   }
   frame(pv);
 });
@@ -85,7 +96,7 @@ function frame(pv) {
   if (S.tool !== 'edit' || !pv.things) return;
   const had = pv.over.contains(document.activeElement);
   const mine = pick?.page === pv.page ? pick.items : [];
-  const spots = pv.things.filter((i) => i.kind !== 'path').map((i) => {
+  const spots = pv.things.filter((i) => !drawn(i) && reach(pv, i)).map((i) => {
     const start = i.block?.lines[0].text.slice(0, 60);
     const label = i.kind === 'image' ? 'Picture. Enter chooses it.' : i.locked ? 'Text that cannot be edited' : `Paragraph: ${start}. Enter edits it.`;
     const el = h('div', { class: `spot ${i.kind}${i.locked ? ' locked' : ''}`, tabIndex: 0, role: 'button', 'aria-label': label, title: i.locked ? 'This text cannot be edited: its font has no usable letters, or it is drawn as part of a graphic.' : null });
@@ -93,7 +104,9 @@ function frame(pv) {
       if (e.key !== 'Enter' || e.target !== el) return;
       e.preventDefault();
       e.stopPropagation();
-      if (i.kind === 'text' && !i.locked) hooks.openText(pv, i.block, null); else choose(pv, [i]);
+      if (filter.mode === 'join') toggle(pv, i);
+      else if (i.kind === 'text' && !i.locked && filter.mode !== 'objects') hooks.openText(pv, i.block, null);
+      else choose(pv, [i]);
     });
     place(el, i.rect);
     return el;
@@ -192,7 +205,7 @@ export async function removePick() {
   if (items.some((i) => i.locked)) return toast('This text cannot be edited.');
   pick = null;
   await S.doc.run('delete_things', { page: pv.i, ids: items.filter((i) => i.kind !== 'text').map((i) => i.id), texts: items.filter((i) => i.kind === 'text').map((i) => i.id) }, { pages: [pv.i] });
-  refreshBar();
+  told();
 }
 const objects = () => chosen().filter((i) => i.kind !== 'text');
 let pasted = 0;
@@ -242,14 +255,17 @@ export async function reorder(front) {
 
 let nudge = null;
 function keys(pv, e) {
-  if (e.target.classList.contains('pick') === false) return;
+  if (e.target !== document.body && !e.target.classList.contains('pick')) return;
   const arrow = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
   const run = (fn) => Promise.resolve(fn()).catch(report);
   if (arrow && !mod(e)) {
     const step = e.shiftKey ? 10 : 1;
     // Several presses in a row are one step.
     nudge ??= { d: [0, 0], show: ghost(pv, pick.items) };
-    nudge.d = [nudge.d[0] + arrow[0] * step, nudge.d[1] + arrow[1] * step];
+    // As it looks on the screen, even if the view is turned.
+    const by = step * pv.view.scale;
+    const [dx, dy] = pv.way({ clientX: 0, clientY: 0 }, { clientX: arrow[0] * by, clientY: arrow[1] * by }).map(Math.round);
+    nudge.d = [nudge.d[0] + dx, nudge.d[1] + dy];
     nudge.show(slide(...nudge.d));
     clearTimeout(nudge.timer);
     nudge.timer = setTimeout(async () => {
@@ -267,6 +283,12 @@ function keys(pv, e) {
   e.preventDefault();
   e.stopPropagation();
 }
+// After a button of the panel or a menu was used, nothing has the focus. The keys still belong to what is chosen.
+document.addEventListener('keydown', (e) => {
+  if (e.target !== document.body || !pick || editor || S.tool !== 'edit' || hooks.busy?.() || document.querySelector('dialog[open], :popover-open')) return;
+  const pv = viewOf(pick.page);
+  if (pv) keys(pv, e);
+}, true);
 const free = (e) => S.doc && S.tool === 'edit' && !editor && !e.target.closest?.('input, textarea, [contenteditable]');
 for (const type of ['copy', 'cut']) document.addEventListener(type, (e) => {
   if (!free(e) || !pick) return;
@@ -321,7 +343,7 @@ function dragPick(pv, e, click) {
   const show = ghost(pv, items);
   let m = null;
   follow(e, (p) => {
-    let [dx, dy] = [(p.clientX - e.clientX) / pv.view.scale, (p.clientY - e.clientY) / pv.view.scale];
+    let [dx, dy] = pv.way(e, p);
     if (p.shiftKey) if (Math.abs(dx) > Math.abs(dy)) dy = 0; else dx = 0;
     const r = union(items.map((i) => i.rect));
     // Something always stays on the page, so that it can be dragged back.
@@ -378,7 +400,7 @@ export async function setShape(change, alpha) {
   const pv = viewOf(pick.page);
   await S.doc.run('set_shape', { page: pv.i, id: item.id, shape: { ...item.shape, ...change }, alpha: alpha ?? item.alpha }, { pages: [pv.i] });
   const now = (await S.doc.get('objects', pv.i)).find((o) => o.id === item.id);
-  if (now) chooseLater(pv.page, [{ kind: 'path', rect: now.rect }]);
+  if (now) chooseLater(pv.page, [{ kind: now.kind, rect: now.rect }]);
   await pv.painted();
 }
 
@@ -412,6 +434,7 @@ document.addEventListener('pointerdown', (e) => {
   const point = pv.toPoint(e.clientX, e.clientY);
   const item = hit(pv, point);
   const mine = pick?.page === pv.page ? pick.items : [];
+  if (filter.mode === 'join') return item ? follow(e, () => {}, () => {}, () => toggle(pv, item)) : rubber(pv, e, mine, () => clearPick());
   const has = item && mine.some((i) => key(i) === key(item));
   if (e.shiftKey && item) return choose(pv, has ? mine.filter((i) => key(i) !== key(item)) : [...mine, item]);
   // Inside what is chosen, a drag moves all of it.
@@ -423,6 +446,8 @@ document.addEventListener('pointerdown', (e) => {
     const r = item.rect;
     const border = x < r.x + d * 0.3 || y < r.y + d * 0.3 || x > r.x + r.w - d * 0.3 || y > r.y + r.h - d * 0.3;
     const open = (u) => hooks.openText(pv, item.block, u);
+    // What is chosen already keeps its frame: a new one would swallow the double click.
+    if (filter.mode === 'objects') { if (!has) choose(pv, [item]); return dragPick(pv, e); }
     if (!border && !has) return follow(e, () => {}, () => open(e), open);
     choose(pv, [item]);
     return dragPick(pv, e, border ? null : open);
@@ -433,6 +458,13 @@ document.addEventListener('pointerdown', (e) => {
   if (!item.locked) dragPick(pv, e);
   else toast('This text cannot be edited: its font has no usable letters, or it is drawn as part of a graphic.');
 }, true);
+/** Adds a text box to what is chosen, or leaves it out. */
+function toggle(pv, item) {
+  if (item.locked) return toast('This text cannot be edited.');
+  const mine = pick?.page === pv.page ? pick.items : [];
+  const has = mine.some((i) => key(i) === key(item));
+  choose(pv, has ? mine.filter((i) => key(i) !== key(item)) : [...mine, item]);
+}
 /** A click next to an open text applies that, and then opens what was clicked. */
 async function after(pv, e) {
   e.preventDefault();
@@ -455,7 +487,7 @@ document.addEventListener('pointermove', (e) => {
 });
 document.addEventListener('dblclick', (e) => {
   const [i] = chosen();
-  if (S.tool === 'edit' && !editor && chosen().length === 1 && i.kind === 'text' && !i.locked && e.target.closest?.('.page')) hooks.openText(viewOf(pick.page), i.block, e);
+  if (S.tool === 'edit' && filter.mode !== 'join' && !editor && chosen().length === 1 && i.kind === 'text' && !i.locked && e.target.closest?.('.page')) hooks.openText(viewOf(pick.page), i.block, e);
 });
-on('tool', () => { if (S.tool !== 'edit') { pick = null; for (const pv of S.view?.mounted.values() ?? []) pv.things = null; } });
+on('tool', () => { if (S.tool !== 'edit') { pick = null; emit('pick'); for (const pv of S.view?.mounted.values() ?? []) pv.things = null; } });
 on('active', () => { pick = null; wanted = null; });

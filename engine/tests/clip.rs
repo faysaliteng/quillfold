@@ -184,11 +184,11 @@ fn a_picture_goes_to_another_program_and_back() {
     // Moved in the meantime, it is still found by what it is.
     let mark = d.picture_mark(0, o.id).unwrap();
     d.arrange(0, &[Moved { id: o.id, m: [1.0, 0.0, 0.0, 1.0, 200.0, 0.0] }], &[]).unwrap();
-    assert_eq!(d.find_picture(0, &[mark.clone()], o.rect).unwrap(), Some(o.id));
+    assert_eq!(d.find_picture(0, &[mark.clone()], o.rect).unwrap(), [o.id]);
     let mut new = vec![];
     image::RgbImage::from_pixel(20, 10, image::Rgb([0, 160, 0])).write_to(&mut std::io::Cursor::new(&mut new), image::ImageFormat::Png).unwrap();
     d.replace_picture(0, o.id, &new).unwrap();
-    assert_eq!(d.find_picture(0, &[mark.clone()], o.rect).unwrap(), None);
+    assert_eq!(d.find_picture(0, &[mark.clone()], o.rect).unwrap(), [0usize; 0]);
     assert_ne!(d.picture_mark(0, o.id).unwrap(), mark);
     let p = saved(&mut d);
     // Still half solid, in the same place and inside the same circle.

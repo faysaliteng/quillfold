@@ -27,7 +27,8 @@ function baseline(pv, big) {
     const mark = h('i', { style: { display: 'inline-block', width: '1px', height: '0' } });
     const line = h('div', { class: 'ln', style: { position: 'absolute', visibility: 'hidden', fontSize: `${big}px`, height: `${tallness(big)}px`, lineHeight: `${tallness(big)}px` } }, mark);
     pv.live.append(line);
-    bases.set(big, (mark.getBoundingClientRect().bottom - line.getBoundingClientRect().top) / pv.view.scale);
+    const [top, foot] = [pv.toRect(line.getBoundingClientRect()), pv.toRect(mark.getBoundingClientRect())];
+    bases.set(big, foot.y + foot.h - top.y);
     line.remove();
   }
   return bases.get(big);
@@ -235,11 +236,14 @@ export class Editor {
     else this.select(click ? this.#nearest(click) : this.layout.length);
   }
   /** The place closest to a point on screen. */
-  #nearest({ x, y }) {
-    const rects = this.divs.map((d) => d.getBoundingClientRect());
-    const i = rects.reduce((best, r, k) => (Math.abs((r.top + r.bottom) / 2 - y) < Math.abs((rects[best].top + rects[best].bottom) / 2 - y) ? k : best), 0);
+  #nearest(at) {
+    // On the page, so that it does not matter how the view is turned.
+    const { x, y } = this.pv.toPoint(at.x, at.y);
+    const rects = this.divs.map((d) => this.pv.toRect(d.getBoundingClientRect()));
+    const far = (r) => Math.abs(r.y + r.h / 2 - y);
+    const i = rects.reduce((best, r, k) => (far(r) < far(rects[best]) ? k : best), 0);
     const row = this.layout.rows()[i];
-    return x < rects[i].left + 2 ? row.start : row.start + (row.last ? row.line.chars.length : Math.max(0, trimmed(row.line.chars).length));
+    return x < rects[i].x + 2 / this.pv.view.scale ? row.start : row.start + (row.last ? row.line.chars.length : Math.max(0, trimmed(row.line.chars).length));
   }
 
   // ---- Changes, each of which can be undone
@@ -571,13 +575,12 @@ export class Editor {
     if (!how || e.button) return;
     e.preventDefault();
     e.stopPropagation();
-    const { scale } = this.pv.view;
     const start = { shift: { ...this.shift }, turn: this.turn, w: this.layout.fixed ? this.layout.w : this.edge.x1 - this.layout.x };
     const rad = ((this.angle + this.turn) * Math.PI) / 180;
     let moved = false;
     if (how === 'turn') { if (!this.turn) this.about = null; this.#pivot(); }
     const move = (m) => {
-      const [dx, dy] = [(m.clientX - e.clientX) / scale, (m.clientY - e.clientY) / scale];
+      const [dx, dy] = this.pv.way(e, m);
       if (!moved && Math.hypot(m.clientX - e.clientX, m.clientY - e.clientY) < 3) return;
       if (!moved) { this.#step(); moved = true; }
       if (how === 'move') { this.shift = { x: start.shift.x + dx, y: start.shift.y + dy }; this.#place(); } else if (how === 'turn') {

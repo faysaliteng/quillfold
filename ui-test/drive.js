@@ -256,6 +256,14 @@ const STEPS = {
   path: async (o, i, points) => { const q = await pageOf(i, ...points); await robot([['move', ...q[0]], ['press', ...q[0]], ...q.map((p) => ['move', ...p, { button: 'held' }]), ['release', ...q.at(-1)]]); await sleep(60); await rest(); },
   chosen: async (o) => { const { pick } = await import('/js/arrange.js'); (o.chosen ??= []).push((pick?.items ?? []).map((x) => [x.kind, x.rect.x, x.rect.y, x.rect.w, x.rect.h, x.shape ?? null])); },
   view: async (o, zoom) => { S.view.zoomTo(zoom); await rest(); },
+  /** Presses twice at a place. */
+  double: async (o, i, at) => { const [p] = await pageOf(i, at); await tap(p); await tap(p, { clicks: 2 }); await sleep(80); await rest(); },
+  /** Chooses from the menu that is open. */
+  menuitem: async (o, text) => { const m = await until('the menu', () => document.querySelector('.menu:popover-open')); const b = [...m.querySelectorAll('button')].find((x) => x.innerText.replace('✓', '').trim().startsWith(text)); if (!b) throw new Error(`the menu has no ${text}`); await tap(middle(b)); await rest(); },
+  /** What cannot be pressed in the panel. */
+  off: async (o) => { await rest(); (o.off ??= []).push([...document.querySelectorAll('#props button:disabled')].map((b) => b.textContent.trim() || b.ariaLabel)); },
+  /** Plays the other app: saves a file over the picture that was opened last, and tells what was opened. */
+  play: async (o, file) => { (o.play ??= []).push(await call('play_outside', { doc: S.doc.id, with: file })); },
   context: async (o, i, at, text) => { await STEPS.tap(o, i, at, { button: 'right' }); const m = await until('the menu', () => document.querySelector('.menu:popover-open')); const b = [...m.querySelectorAll('button')].find((x) => x.innerText.trim() === text); if (!b) throw new Error(`the menu has no ${text}`); if (b.disabled) throw new Error(`${text} is off`); await tap(middle(b)); await sleep(100); await rest(); },
   compose: async (o, parts, end) => { await robot([...parts.map((t) => ['compose', t]), ['text', end]]); await rest(); },
 };

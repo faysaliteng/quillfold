@@ -33,7 +33,8 @@ const TABS = [
   ], 'Convert'],
   ['edit', 'Edit', [
     ['Use', 'hand select', ''],
-    ['Change', 'edit', ''],
+    ['Change', 'edit edit-text edit-objects edit-join', ''],
+    ['Chosen object', '', 'object-order object-align object-turn object-clip object-outside'],
     ['Add', 'text picture', ''],
     ['Shapes', 'shape-rect shape-ellipse shape-line', 'shape-arrow shape-rounded shape-polygon shape-polyline shape-curve'],
     ['Cover', 'whiteout', ''],
@@ -209,3 +210,4 @@ export function refreshRibbon() {
 }
 new ResizeObserver(refreshRibbon).observe($('ribbon-tabs'));
 on('view', refreshRibbon);
+on('pick', refreshRibbon);

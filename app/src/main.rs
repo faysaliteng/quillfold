@@ -155,7 +155,7 @@ fn main() {
                 app.state::<Pending>().0.lock().unwrap().extend(urls.iter().filter_map(|u| u.to_file_path().ok()));
                 let _ = app.emit("pending", ());
             }
-            RunEvent::Exit => drop(std::fs::remove_dir_all(print_dir())),
+            RunEvent::Exit => [print_dir(), editor::outside::dir()].iter().for_each(|d| drop(std::fs::remove_dir_all(d))),
             _ => {}
         });
 }

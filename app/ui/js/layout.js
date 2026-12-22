@@ -293,6 +293,12 @@ export class Layout {
     this.pars.forEach((p, k) => { if (k >= from) p.box = box; });
     this.noted = true;
   }
+  /** Gives each paragraph a box of its own, or with `lines` even each line. Everything stays where it is. */
+  apart(lines) {
+    if (lines) this.pars = this.pars.flatMap((p) => p.lines.map((l, i) => (i ? { ...p, num: undefined, list: null, first: 0, before: 0, mark: l.chars[0]?.s ?? p.mark, lines: [l] } : { ...p, lines: [l] })));
+    this.pars.forEach((p, k) => { if (k) p.box = fresh(); });
+    this.noted = true;
+  }
   resize(w) {
     Object.assign(this, { w: Math.max(w, 10), fixed: true, noted: true });
     this.pars.forEach((p) => this.wrap(p));

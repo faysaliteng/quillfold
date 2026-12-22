@@ -4,6 +4,9 @@ from common import *
 from edit import EDIT, APPLY, FRESH, FILES_, button, field, find, grown, look, places, rows, runs, spaceless, within
 for x in (CASES, CHECKS): x.clear()
 B = lambda n: CHECKS[n]["file"]
+_case = case
+# A colon cannot be in the name of a file.
+def case(name, *a, **k): _case(name.replace(":", " -"), *a, **k)
 
 # ---- Pictures to work with
 if FRESH:
@@ -18,11 +21,11 @@ if FRESH:
 
 # ---- Looking at the page
 def pages_(o, p, i=0, dpi=72): return shots(B(o["name"]), dpi)[i], shots(p, dpi)[i]
-def outside(o, p, *areas, text=True, i=0):
+def outside(o, p, *areas, text=True, i=0, least=40):
     """Nothing but these areas looks different, and no letter is lost."""
     if text: gone = spaceless(B(o["name"]), i) - spaceless(p, i); assert not gone, f"letters are gone: {dict(gone)}"
     a, b = pages_(o, p, i); assert a.size == b.size
-    d = ImageChops.difference(a, b).convert("L").point(lambda v: 255 if v > 40 else 0); assert d.getbbox(), "nothing looks different"
+    d = ImageChops.difference(a, b).convert("L").point(lambda v: 255 if v > least else 0); assert d.getbbox(), "nothing looks different"
     g = ImageDraw.Draw(d)
     for r in areas: r = grown(r, 2.5); g.rectangle([r[0], r[1], r[0] + r[2], r[1] + r[3]], fill=0)
     n = d.histogram()[255]; assert n <= 3, f"{n} other points changed, in {d.getbbox()}"
@@ -36,7 +39,7 @@ BOX = {
     "report.pdf": ((350, 106), "This", (55, 103, 500, 46), ((300, 176), "Justified"), (20, 250)),
     "quartz.pdf": ((300, 37.5), "Dear", (3, 36, 494, 30), ((100, 84), "Please"), (0, 250)),
 }
-if "latex.pdf" in FILES_: BOX["latex.pdf"] = ((200, 73), "Provided", (120, 70, 372, 45), ((306, 200), "Attention"), (0, -40))
+if "latex.pdf" in FILES_: BOX["latex.pdf"] = ((306, 73), "Provided", (120, 70, 372, 45), ((306, 200), "Attention"), (0, -40))
 def pick_(f): return EDIT + [["tap", 0, BOX[f][0]]]
 def open_(f): return EDIT + [["edtap", 0, FILES_[f][0]]]
 def box(name, steps, check, files=None, start=pick_, **more):
@@ -148,7 +151,7 @@ def rect(o, k=-1): c = o["chosen"][k]; assert len(c) == 1, f"{len(c)} things cho
 def now(fn, by=1.0, text=True):
     """The chosen thing is where it should be, by its frame and by the picture of the page."""
     def g(o, p, r, n):
-        want = fn(*rect(o, 0)); got = rect(o); must(all(near(a, b, by) for a, b in zip(got, want)), (got, want)); outside(o, p, rect(o, 0), want, text=text)
+        want = fn(*rect(o, 0)); got = rect(o); must(all(near(a, b, by) for a, b in zip(got, want)), (got, want)); outside(o, p, rect(o, 0), want, text=text, least=20 if n == "drawing" else 40)
     return g
 PW = {"pictures.pdf": (612, 792), "form.pdf": (612, 792), "turned.pdf": (500, 400)}
 obj("click chooses it, Escape lets go", [["key", "Escape"]], lambda o, p, r, n: must(len(o["chosen"][0]) == 1 and all(near(a, b, 1.5) for a, b in zip(rect(o, 0), r)) and o["chosen"][1] == [] and not o["changed"], o["chosen"]))
@@ -191,7 +194,8 @@ obj("menu Duplicate", lambda r: [["context", 0, [r[0] + r[2] / 2, r[1] + r[3] / 
 obj("menu Copy and Paste", lambda r: [["context", 0, [r[0] + r[2] / 2, r[1] + r[3] / 2], "Copy"], ["context", 0, [r[0] + r[2] / 2, r[1] + r[3] / 2], "Paste"], ["pause", 100]], twice, only=["picture"])
 EDGES = {"left edges": lambda P, x, y, w, h: (0, y, w, h), "centres, side to side": lambda P, x, y, w, h: (P[0] / 2 - w / 2, y, w, h), "right edges": lambda P, x, y, w, h: (P[0] - w, y, w, h), "top edges": lambda P, x, y, w, h: (x, 0, w, h), "middles, up and down": lambda P, x, y, w, h: (x, P[1] / 2 - h / 2, w, h), "bottom edges": lambda P, x, y, w, h: (x, P[1] - h, w, h)}
 for e, fn in EDGES.items(): obj(f"to the page, {e}", [button(f"To the page: {e}")], lambda o, p, r, n, fn=fn: now(lambda *a: fn(PW[OBJ[n][0]], *a), 0.8)(o, p, r, n))
-obj("centred on the page", [["hitit", "#props >> Centre on the page"]], lambda o, p, r, n: now(lambda x, y, w, h: (PW[OBJ[n][0]][0] / 2 - w / 2, PW[OBJ[n][0]][1] / 2 - h / 2, w, h), 0.8)(o, p, r, n))
+CENTRES = {"side to side": (1, 0), "up and down": (0, 1), "both ways": (1, 1)}
+for c_, (a_, d_) in CENTRES.items(): obj(f"centred on the page, {c_}", [button(f"Centre on the page: {c_}")], lambda o, p, r, n, a_=a_, d_=d_: now(lambda x, y, w, h: (PW[OBJ[n][0]][0] / 2 - w / 2 if a_ else x, PW[OBJ[n][0]][1] / 2 - h / 2 if d_ else y, w, h), 0.8)(o, p, r, n))
 def alpha(v):
     def g(o, p, r, n):
         outside(o, p, r); (a, b), (x, y) = pages_(o, p), (r[0] + r[2] * 0.3, r[1] + r[3] * 0.3); q = color(a, x, y); want = [255 - (255 - c) * v / 100 for c in q]; must(close(color(b, x, y), want, 12), (q, color(b, x, y), want))
@@ -227,12 +231,12 @@ three("chosen with Shift", [], lambda o, p: must(len(rects(o)) == 3)); three("on
 for e, g in SAME.items():
     three(f"to each other, {e}", [button(f"To each other: {e}")], lambda o, p, g=g: (all_out(o, p), must(max(map(g, rects(o))) - min(map(g, rects(o))) < 0.5, rects(o))))
     three(f"to the page, {e}", [button(f"To the page: {e}")], lambda o, p, e=e: (all_out(o, p), must(near(SAME[e](hull(rects(o))), SAME[e]((0, 0, 612, 792)), 0.8), hull(rects(o)))))
-def evenly(i): return lambda o, p: (all_out(o, p), (lambda a: must(near(a[1][i] - a[0][i] - a[0][i + 2], a[2][i] - a[1][i] - a[1][i + 2], 0.5), a))(sorted(rects(o), key=lambda r: r[i])))
+def evenly(i): return lambda o, p: (all_out(o, p), (lambda a: must(near(a[1][i] - a[0][i] - a[0][i + 2], a[2][i] - a[1][i] - a[1][i + 2], 0.5), a))([rects(o)[k] for k in sorted(range(3), key=lambda k: rects(o, 0)[k][i])]))
 three("spread side to side", [button("Same room between, side to side")], evenly(0)); three("spread up and down", [button("Same room between, up and down")], evenly(1))
 case("two pictures cannot be spread", THREE + [["tap", 0, P3[2], {"held": ["Shift"]}], ["values"]], lambda o, p: must(o["values"][0]["Same room between, side to side"] == "off", o["values"]), file="pictures.pdf")
 three("moved together", [["drag", 0, P3[0], [115, 220]]], lambda o, p: (all_out(o, p), must(all(near(b[0] - a[0], 15, 1) and near(b[1] - a[1], 20, 1) for a, b in zip(rects(o, 0), rects(o)))))); three("made smaller together", [field("Width", 202.5)], lambda o, p: (all_out(o, p), must(near(hull(rects(o))[2], 202.5, 0.5))))
 three("deleted together", [["key", "Delete"]], lambda o, p: outside(o, p, *rects(o, 0))); three("copied together", [button("Duplicate"), ["pause", 100]], all_out); three("opacity 50 together", [["setit", "#props input[type=range]", 50]], lambda o, p: outside(o, p, *rects(o)))
-three("centred together", [["hitit", "#props >> Centre on the page"]], lambda o, p: (all_out(o, p), must(near(hull(rects(o))[0] + hull(rects(o))[2] / 2, 306, 0.8))))
+for c_, (a_, d_) in CENTRES.items(): three(f"centred together, {c_}", [button(f"Centre on the page: {c_}")], lambda o, p, a_=a_, d_=d_: (all_out(o, p), (lambda a, b: must(near(b[0] + b[2] / 2, 306 if a_ else a[0] + a[2] / 2, 0.8) and near(b[1] + b[3] / 2, 396 if d_ else a[1] + a[3] / 2, 0.8), (a, b)))(hull(rects(o, 0)), hull(rects(o)))))
 case("a frame chooses what is in it", EDIT + [["drag", 0, [52, 118], [480, 300]], ["chosen"]], lambda o, p: must(len(o["chosen"][0]) == 3 and not o["changed"], o["chosen"]), file="pictures.pdf")
 case("choose all by key", EDIT + [["tap", 0, P3[2]], ["key", "a", ["Mod"]], ["chosen"]], lambda o, p: must(len(o["chosen"][0]) > 8, len(o["chosen"][0])), file="pictures.pdf")
 for l, k, n in (("Text", "text", 5), ("Pictures", "image", 3), ("Shapes", "path", 5)): case(f"only {l} can be chosen", EDIT + [["hitit", f"#props >> {l}"], ["drag", 0, [20, 20], [590, 700]], ["chosen"], ["key", "Escape"], ["hitit", "#props >> All"]], lambda o, p, k=k, n=n: must({c[0] for c in o["chosen"][0]} == {k} and len(o["chosen"][0]) >= n, o["chosen"]), file="pictures.pdf")
@@ -322,7 +326,7 @@ def find_(name, words, opts, check, steps=(), file="report.pdf", **more):
     case(f"find {name} [{file[:-4]}]", [["press", "find"], ["rest"], *[["hitit", f'.find [data-option="{x}"]'] for x in opts], ["hitit", '.find [aria-label="Find in document"]'], ["write", words], ["pause", 350], ["see"], *steps, *[["hitit", f'.find [data-option="{x}"]'] for x in reversed(opts)]], check, file=file, **more)
 def hits(n): return lambda o, p: must(re.search(rf"\b\d+ of {n}\b" if n else "Nothing found", o["see"][0]["side"]), o["see"][0]["side"][:200])
 find_("plain", "words", [], hits(3)); find_("small letters stand for capitals", "THIS", [], hits(1)); find_("with capitals", "THIS", ["case"], hits(0)); find_("part of a word", "sent", [], hits(1)); find_("whole words", "sent", ["words"], hits(0))
-find_("over the end of a line", "that the text wraps", [], hits(1)); find_("a wildcard", "sent*s", ["wild"], hits(1)); find_("a pattern", r"\$\d+\.\d\d", ["pattern"], hits(4)); find_("a broken pattern", "(ab", ["pattern"], lambda o, p: must("of" not in o["see"][0]["side"].split("\n")[0] or True)); find_("Bengali", "বাংলা", [], hits(1)); find_("nothing", "zebra", [], hits(0))
+find_("over the end of a line", "that the text wraps", [], hits(1)); find_("a wildcard", "sent*s", ["wild"], hits(1)); find_("a pattern", r"\$\d+\.\d\d", ["pattern"], hits(4)); find_("a broken pattern", "(ab", ["pattern"], lambda o, p: must("pattern is not complete" in o["see"][0]["side"], o["see"][0]["side"][:200])); find_("Bengali", "বাংলা", [], hits(1)); find_("nothing", "zebra", [], hits(0))
 RW = lambda t, b: [["hitit", '.find [aria-label="Replace with"]'], ["write", t], ["hitit", f".find >> {b}"], ["pause", 250], ["see"]]
 def replaced(want, n=None): return lambda o, p: must(want in P0(p) and (n is None or P0(p).count(want) == n), P0(p)[:400])
 find_("and replace one", "words", [], lambda o, p: must(P0(p).count("terms") == 1, P0(p)[:300]), steps=RW("terms", "Replace")); find_("and replace all", "words", [], lambda o, p: must(P0(p).count("terms") == 3 and "3 matches replaced" in o["toast"], (P0(p)[:300], o["toast"])), steps=RW("terms", "Replace all"))
@@ -330,5 +334,131 @@ find_("and replace over the end of a line", "that the text wraps", [], replaced(
 def style_kept(o, p): r = look(p, "crimson"); must(r[0][7] == "#cc0000", r)
 find_("and replace keeps the look", "red", ["words"], style_kept, steps=RW("crimson", "Replace"))
 find_("in another program’s file", "order", [], replaced("parcel"), steps=RW("parcel", "Replace"), file="quartz.pdf"); find_("a price", "€1,250.00", [], replaced("€990.00"), steps=RW("€990.00", "Replace"), file="quartz.pdf")
+
+
+# ---- Clipping to a shape. Every shape is drawn over the object with the mouse, in the window that the panel or the ribbon opens.
+CLIPS = {"Circle": "drag", "Ellipse": "drag", "Rectangle": "drag", "Polygon": "taps", "Connected lines": "taps", "Free curve": "path"}
+def over(k, r):
+    x, y, w, h = r
+    if CLIPS[k] == "drag": return [["drag", 0, [x + 0.2 * w, y + 0.2 * h], [x + 0.8 * w, y + 0.8 * h]]]
+    if CLIPS[k] == "taps": return [["tap", 0, [x + 0.5 * w, y + 0.2 * h]], ["tap", 0, [x + 0.8 * w, y + 0.8 * h]], ["tap", 0, [x + 0.2 * w, y + 0.8 * h]], ["key", "Enter"]]
+    return [["path", 0, [[x + w * (0.5 + 0.3 * math.cos(a / 4)), y + h * (0.5 + 0.3 * math.sin(a / 4))] for a in range(26)]]]
+def seen(r, least=40):
+    """Nothing outside of the shape is left, what is inside looks as before, and the frame is as small as the shape."""
+    def g(o, p, *_):
+        outside(o, p, r, least=least); a, b = pages_(o, p); x, y, w, h = r
+        for u, v in ((0.08, 0.08), (0.92, 0.08), (0.08, 0.92), (0.92, 0.92), (0.5, 0.1), (0.1, 0.5)): must(color(b, x + u * w, y + v * h) == (255, 255, 255), f"something is left at {u}, {v}")
+        must(close(color(b, x + 0.5 * w, y + 0.55 * h), color(a, x + 0.5 * w, y + 0.55 * h), 30), (color(b, x + 0.5 * w, y + 0.55 * h), color(a, x + 0.5 * w, y + 0.55 * h)))
+        q = rect(o); must(q[2] < 0.66 * w and q[3] < 0.66 * h and len(o["chosen"][-1]) == 1, q)
+    return g
+UNCLIP = [["hitit", "#props >> Remove clipping"], ["pause", 120]]
+# The round picture is itself clipped in its file: all of it is shown then.
+def whole(o, p, r, n):
+    if n == "picture": r = (357.75, 141.75, 120, 90); outside(o, p, r); must(all(near(x, y, 1) for x, y in zip(rect(o), r)) and color(pages_(o, p)[1], 361, 145) != (255, 255, 255), rect(o)); return
+    a, b = pages_(o, p); d = ImageChops.difference(a, b).convert("L").point(lambda v: 255 if v > 40 else 0); must(d.histogram()[255] <= 3, d.getbbox()); must(all(near(x, y, 1) for x, y in zip(rect(o), r)), (rect(o), r))
+for k in CLIPS:
+    obj(f"clipped to a shape, {k}", lambda r, k=k: [button(f"Clip to a shape: {k}"), ["pause", 60], *over(k, r), ["pause", 150]], lambda o, p, r, n: seen(r, 20)(o, p), only=BIG)
+    obj(f"clipped from the ribbon, {k}", lambda r, k=k: [["menu", "object-clip", k], ["pause", 60], *over(k, r), ["pause", 150]], lambda o, p, r, n: seen(r)(o, p), only=["picture"])
+    obj(f"clipping taken away, {k}", lambda r, k=k: [button(f"Clip to a shape: {k}"), ["pause", 60], *over(k, r), ["pause", 150], *UNCLIP], whole, only=BIG, changes=2)
+obj("clipping taken away from the ribbon", lambda r: [button("Clip to a shape: Circle"), ["pause", 60], *over("Circle", r), ["pause", 150], ["menu", "object-clip", "Remove clipping"], ["pause", 120]], whole, only=["picture"], changes=2)
+obj("clipping taken away from the menu", lambda r: [button("Clip to a shape: Circle"), ["pause", 60], *over("Circle", r), ["pause", 150], ["context", 0, [r[0] + r[2] / 2, r[1] + r[3] / 2], "Remove clipping"], ["pause", 120]], whole, only=["picture"], changes=2)
+obj("a circle is as wide as high", lambda r: [button("Clip to a shape: Circle"), ["pause", 60], ["drag", 0, [r[0] + 5, r[1] + 5], [r[0] + 65, r[1] + 45]], ["pause", 150]], lambda o, p, r, n: must(near(rect(o)[2], rect(o)[3], 0.6), rect(o)), only=["picture"])
+for n_, s_ in (("Escape", [["key", "Escape"]]), ("Cancel", [["hitit", "#props >> Cancel"]])): obj(f"clipping given up with {n_}", lambda r, s_=s_: [button("Clip to a shape: Rectangle"), ["pause", 60], *s_, ["pause", 100]], lambda o, p, r, n: must(not o["changed"] and len(o["chosen"][-1]) == 1, o["chosen"]), only=["picture"])
+obj("clipping beside the object is refused", lambda r: [button("Clip to a shape: Rectangle"), ["pause", 60], ["drag", 0, [r[0] + r[2] + 20, 30], [r[0] + r[2] + 60, 60]]], lambda o, p, r, n: must(not o["changed"]), only=["picture"], toast="shape")
+three("clipped together", [button("Clip to a shape: Ellipse"), ["pause", 60], ["drag", 0, [150, 150], [440, 280]], ["pause", 150]], lambda o, p: (outside(o, p, *R3), must(len(rects(o)) == 3 and near(hull(rects(o))[0], 150, 1) and near(hull(rects(o))[1], 150, 6), rects(o))))
+three("clipping taken away together", [button("Clip to a shape: Ellipse"), ["pause", 60], ["drag", 0, [150, 150], [440, 280]], ["pause", 150], *UNCLIP], lambda o, p: must(all(near(a, b, 1) for x, y in zip(rects(o), R3[:2] + [(357.75, 141.75, 120, 90)]) for a, b in zip(x, y)), rects(o)), changes=2)
+case("a clipped shape keeps its clipping when its colour changes", [["press", "shape-rect"], ["rest"], *base_look("rect"), *draw("rect", 100, 420), ["chosen"], button("Clip to a shape: Ellipse"), ["pause", 60], ["drag", 0, [110, 430], [200, 490]], ["pause", 150], button("Fill: Blue"), ["pause", 150]], lambda o, p: (outside(o, p, AREA("report.pdf")), must(color(pages_(o, p)[1], 104, 424) == (255, 255, 255) and close(color(pages_(o, p)[1], 155, 460), (31, 95, 191), 6))), file="report.pdf", changes=3)
+
+# Clippings that other programs made: around one picture (safe), and around a group in a form (it has to stay).
+if FRESH:
+    def program(name, content, **forms):
+        w = pypdf.PdfWriter(); w.append(str(SAMPLES / "report.pdf")); pg = w.pages[0]; res = pg["/Resources"].get_object(); xo = res.get("/XObject", DictionaryObject()).get_object()
+        x = DecodedStreamObject(); x.set_data(im_.tobytes()); x.update({N("/Type"): N("/XObject"), N("/Subtype"): N("/Image"), N("/Width"): NumberObject(40), N("/Height"): NumberObject(30), N("/ColorSpace"): N("/DeviceRGB"), N("/BitsPerComponent"): NumberObject(8)}); xo[N("/Zpic")] = w._add_object(x)
+        for k, c in forms.items():
+            s = DecodedStreamObject(); s.set_data(c); s.update({N("/Type"): N("/XObject"), N("/Subtype"): N("/Form"), N("/BBox"): ArrayObject([NumberObject(v) for v in (100, 300, 160, 380)]), N("/Resources"): DictionaryObject()}); xo[N("/" + k)] = w._add_object(s)
+        res[N("/XObject")] = xo
+        res[N("/Shading")] = DictionaryObject({N("/Zs"): DictionaryObject({N("/ShadingType"): NumberObject(2), N("/ColorSpace"): N("/DeviceRGB"), N("/Coords"): ArrayObject([NumberObject(v) for v in (300, 0, 420, 0)]), N("/Function"): DictionaryObject({N("/FunctionType"): NumberObject(2), N("/Domain"): ArrayObject([NumberObject(0), NumberObject(1)]), N("/C0"): ArrayObject([NumberObject(v) for v in (1, 0, 0)]), N("/C1"): ArrayObject([NumberObject(v) for v in (0, 0, 1)]), N("/N"): NumberObject(1)})})})
+        s = DecodedStreamObject(); s.set_data(b"q " + pg.get_contents().get_data() + b"\nQ " + content); pg[N("/Contents")] = w._add_object(s); w.write(OUT / name)
+    im_ = im.convert("RGB").resize((40, 30))
+    program("clipped.pdf", b"q 120 310 80 50 re W n 160 0 0 120 80 280 cm /Zpic Do Q")
+    program("group.pdf", b"/Zf Do", Zf=b"0.8 0.1 0.1 rg 90 290 40 60 re f 0.1 0.3 0.8 rg 140 320 50 50 re f")
+    program("shading.pdf", b"q 300 300 120 80 re W n /Zs sh Q")
+case("a clipping from another program is taken away", EDIT + [["tap", 0, [150, 460]], ["chosen"], *UNCLIP, ["chosen"]], lambda o, p: (outside(o, p, (80, 392, 160, 120)), must(near(rect(o, 0)[2], 80, 1) and near(rect(o)[2], 160, 1) and near(rect(o)[3], 120, 1), o["chosen"]), must(color(pages_(o, p)[1], 86, 398) != (255, 255, 255))), file="clipped.pdf")
+case("a clipping around a group stays, and the panel says why", EDIT + [["tap", 0, [115, 460]], ["values"], ["see"]], lambda o, p: must(not o["changed"] and "belongs to a group" in o["see"][0]["props"], o["see"][0]["props"]), file="group.pdf")
+case("an object of a group can be clipped", EDIT + [["tap", 0, [115, 460]], ["chosen"], button("Clip to a shape: Rectangle"), ["pause", 60], ["drag", 0, [105, 450], [120, 480]], ["pause", 150], ["chosen"]], lambda o, p: (outside(o, p, (99, 440, 33, 54)), must(near(rect(o)[2], 15, 1.2) and near(rect(o)[3], 30, 1.2), rect(o))), file="group.pdf")
+
+# Shadings are things of their own.
+SH = (300, 412, 120, 80)
+def shade(name, steps, check, **more): case(f"shading: {name}", EDIT + [["menu", "edit-objects", "Shadings"], ["tap", 0, [360, 450]], ["chosen"], *steps, ["pause", 80], ["chosen"]], check, file="shading.pdf", **more)
+shade("chosen", [], lambda o, p: must(not o["changed"] and o["chosen"][0][0][0] == "shading" and all(near(a, b, 1) for a, b in zip(rect(o), SH)), o["chosen"]))
+shade("moved", [["drag", 0, [330, 440], [310, 500]]], lambda o, p: (outside(o, p, SH, rect(o)), must(near(rect(o)[0], 280, 1.8) and near(rect(o)[1], 472, 1.8), rect(o))))
+shade("width 60", [field("Width", 60)], lambda o, p: (outside(o, p, SH), must(near(rect(o)[2], 60, 0.5) and color(pages_(o, p)[1], 356, 450)[2] > 200, rect(o))))
+shade("deleted", [["key", "Delete"]], lambda o, p: (outside(o, p, SH), must(color(pages_(o, p)[1], 360, 450) == (255, 255, 255))))
+shade("opacity 50", [["setit", "#props input[type=range]", 50]], lambda o, p: (outside(o, p, SH), must(min(color(pages_(o, p)[1], 360, 450)) > 115)))
+shade("clipped to a circle", [button("Clip to a shape: Circle"), ["pause", 60], ["drag", 0, [320, 420], [380, 480]], ["pause", 150]], lambda o, p: (outside(o, p, SH), must(near(rect(o)[2], 60, 1) and color(pages_(o, p)[1], 303, 415) == (255, 255, 255), rect(o))))
+
+# ---- The tools of the ribbon: what each one reaches
+def reached(kinds): return lambda o, p: must({c[0] for c in o["chosen"][0]} == kinds and not o["changed"], o["chosen"][0])
+ALLOF = [["drag", 0, [20, 20], [590, 700]], ["chosen"]]
+for l, kinds in (("All", {"text", "image", "path"}), ("Text", {"text"}), ("Pictures", {"image"}), ("Shapes", {"path"})): case(f"Edit objects reaches {l}", [["menu", "edit-objects", l], ["rest"], *ALLOF], reached(kinds), file="pictures.pdf")
+case("Edit objects reaches Shadings", [["menu", "edit-objects", "Shadings"], ["rest"], *ALLOF], reached({"shading"}), file="shading.pdf")
+case("Edit text leaves pictures alone", [["press", "edit-text"], ["rest"], ["tap", 0, P3[2]], ["chosen"]], lambda o, p: must(o["chosen"] == [[]] and not o["changed"], o["chosen"]), file="pictures.pdf")
+for f in BOX:
+    case(f"Edit text opens the words [{f[:-4]}]", [["press", "edit-text"], ["rest"], ["edtap", 0, FILES_[f][0]], *END, ["write", " Fin"], *APPLY], lambda o, p, f=f: (E.others(o, p, BOX[f][2]), must("Fin" in raw(p, 0))), file=f)
+    case(f"Edit objects chooses a text box as a whole [{f[:-4]}]", [["menu", "edit-objects", "All"], ["rest"], ["tap", 0, FILES_[f][0]], ["typed"], ["chosen"]], lambda o, p: must(o["typed"] == [None] and o["chosen"][0][0][0] == "text" and not o["changed"], o), file=f)
+    case(f"Edit objects drags a text box by its words [{f[:-4]}]", [["menu", "edit-objects", "All"], ["rest"], ["drag", 0, FILES_[f][0], [FILES_[f][0][0] + BOX[f][4][0], FILES_[f][0][1] + BOX[f][4][1]]]], lambda o, p, f=f: moved(lambda f: BOX[f][4], None, 1.5)(o, p, f), file=f)
+    case(f"Edit objects opens the words with Enter [{f[:-4]}]", [["menu", "edit-objects", "Text"], ["rest"], ["tap", 0, FILES_[f][0]], ["key", "Enter"], ["pause", 250], ["typed"], ["key", "Escape"]], lambda o, p: must(o["typed"][0], o["typed"]), file=f)
+case("Edit objects opens the words with a double click", [["menu", "edit-objects", "Text"], ["rest"], ["double", 0, FILES_["report.pdf"][0]], ["pause", 250], ["typed"], ["key", "Escape"]], lambda o, p: must(o["typed"][0] and "This" in o["typed"][0], o["typed"]), file="report.pdf")
+case("the panel shows what there is, switched off, while nothing is chosen", EDIT + [["see"], ["values"]], lambda o, p: must(all(t in o["see"][0]["props"] for t in ("Arrange", "Effect", "Clipping", "Centre on the page")) and all(o["values"][0][k] == "off" for k in ("Bring to front", "Centre on the page: both ways", "Clip to a shape: Circle", "Mirror left to right", "To the page: left edges")), o["values"]), file="report.pdf")
+for m_, c_, check in (("object-order", "Bring to front", OVER), ("object-order", "Send to back", OVER)): case(f"ribbon: {c_}", EDIT + [["tap", 0, P3[0] if "front" in c_ else P3[1]], ["menu", m_, c_], ["pause", 60]], check, file="pictures.pdf")
+for c_, (a_, d_) in CENTRES.items(): obj(f"ribbon: Centre on the page: {c_}", [["menu", "object-align", f"Centre on the page: {c_}"], ["pause", 60]], lambda o, p, r, n, a_=a_, d_=d_: now(lambda x, y, w, h: (306 - w / 2 if a_ else x, 396 - h / 2 if d_ else y, w, h), 0.8)(o, p, r, n), only=["picture"])
+for e, fn in EDGES.items(): obj(f"ribbon: To the page: {e}", [["menu", "object-align", f"To the page: {e}"], ["pause", 60]], lambda o, p, r, n, fn=fn: now(lambda *a: fn((612, 792), *a), 0.8)(o, p, r, n), only=["picture"])
+for e, g in SAME.items(): three(f"ribbon: To each other: {e}", [["menu", "object-align", f"To each other: {e}"]], lambda o, p, g=g: (all_out(o, p), must(max(map(g, rects(o))) - min(map(g, rects(o))) < 0.5, rects(o))))
+three("ribbon: spread side to side", [["menu", "object-align", "Same room between, side to side"]], evenly(0)); three("ribbon: spread up and down", [["menu", "object-align", "Same room between, up and down"]], evenly(1))
+for c_ in ("Turn left", "Turn right"): obj(f"ribbon: {c_}", [["menu", "object-turn", c_], ["pause", 60]], now(SPIN, 1.2), only=["picture", "turned picture"])
+for c_, a_ in (("Mirror left to right", True), ("Mirror top to bottom", False)): obj(f"ribbon: {c_}", [["menu", "object-turn", c_], ["pause", 60]], mirrored(a_), only=["picture"])
+
+# ---- Link and join
+JOIN = [["press", "edit-join"], ["rest"]]
+TWO = {"report.pdf": ([300, 125], [300, 200]), "quartz.pdf": ([200, 50], [100, 84])}
+if "latex.pdf" in FILES_: TWO["latex.pdf"] = ([306, 94], [300, 157])
+def kept(o, p): gone = spaceless(B(o["name"])) - spaceless(p); must(o["changed"] and not gone, gone)
+for f, (a, b) in TWO.items():
+    BOTH = JOIN + [["tap", 0, a], ["tap", 0, b], ["chosen"]]
+    def join(name, steps, check, start=BOTH, f=f, **more): case(f"link and join: {name} [{f[:-4]}]", start + steps, check, file=f, **more)
+    join("clicks add boxes and leave them out", [["tap", 0, a], ["chosen"]], lambda o, p: must([len(c) for c in o["chosen"]] == [2, 1] and not o["changed"], o["chosen"]))
+    join("joined as one paragraph", [["hitit", "#props >> Join as one paragraph"], ["pause", 200], ["chosen"]], lambda o, p: (kept(o, p), must(len(o["chosen"][1]) == 1, o["chosen"])))
+    join("linked as one box", [["hitit", "#props >> Link as one box"], ["pause", 200], ["chosen"]], lambda o, p: (kept(o, p), must(len(o["chosen"][1]) == 1, o["chosen"])))
+    join("linked, then unlinked", [["hitit", "#props >> Link as one box"], ["pause", 250], ["chosen"], ["hitit", "#props >> Unlink the paragraphs"], ["pause", 250], ["key", "Escape"], ["tap", 0, a], ["chosen"]], lambda o, p: (kept(o, p), must(len(o["chosen"][1]) == 1 and o["chosen"][2][0][4] < o["chosen"][1][0][4] - 15, o["chosen"])), changes=2)
+    join("split into lines", [["hitit", "#props >> Split into lines"], ["pause", 250], ["key", "Escape"], ["tap", 0, a], ["chosen"]], lambda o, p: (kept(o, p), must(len(o["chosen"][1]) == 1 and o["chosen"][1][0][4] < 20 < o["chosen"][0][0][4], o["chosen"])), start=JOIN + [["tap", 0, a], ["chosen"]])
+case("link and join: buttons are off until there is something to do", JOIN + [["see"], ["off"], ["tap", 0, TWO["report.pdf"][0]], ["off"]], lambda o, p: must({"Join as one paragraph", "Link as one box", "Unlink the paragraphs", "Split into lines"} <= set(o["off"][0]) and "Split into lines" not in o["off"][1] and "Link as one box" in o["off"][1], o["off"]), file="report.pdf")
+case("link and join: a frame chooses boxes", JOIN + [["drag", 0, [30, 90], [580, 230]], ["chosen"]], lambda o, p: must(len(o["chosen"][0]) == 2 and {c[0] for c in o["chosen"][0]} == {"text"}, o["chosen"]), file="report.pdf")
+
+# ---- In a view that is turned: the mouse and the arrow keys go where they go on the screen
+for t in (1, 2, 3):
+    TURN = [["press", "view-right"]] * t + [["rest"]]
+    case(f"turned view {t}: picture dragged", TURN + EDIT + [["tap", 0, [410, 150]], ["chosen"], ["drag", 0, [380, 180], [350, 230]], ["pause", 60], ["chosen"]], lambda o, p: now(lambda x, y, w, h: (x - 30, y + 50, w, h), 1.8)(o, p, R3[2], "picture"), file="pictures.pdf")
+    case(f"turned view {t}: arrow key", TURN + EDIT + [["tap", 0, [410, 150]], ["chosen"], ["key", "ArrowRight", ["Shift"]], ["pause", 650], ["chosen"]], lambda o, p, t=t: now(lambda x, y, w, h: (x + (0, 0, -10, 0)[t], y + (0, -10, 0, 10)[t], w, h), 0.2)(o, p, R3[2], "picture"), file="pictures.pdf")
+    case(f"turned view {t}: text box dragged by its edge", TURN + EDIT + [["drag", 0, [350, 106], [370, 356]]], lambda o, p: moved(20, 250, 1.5)(o, p, "report.pdf"), file="report.pdf")
+    case(f"turned view {t}: open text box dragged", TURN + EDIT + [["edtap", 0, FILES_["report.pdf"][0]], ["handle", ".grip.s", [0, 50]], *APPLY], lambda o, p, t=t: moved(*((0, 0), (50, 0), (0, -50), (-50, 0))[t], 1.5)(o, p, "report.pdf"), file="report.pdf")
+    case(f"turned view {t}: words typed at the click", TURN + EDIT + [["edtap", 0, FILES_["report.pdf"][0]], ["write", "zz"], *APPLY], lambda o, p: (E.others(o, p, BOX["report.pdf"][2]), must("zz" in raw(p, 0))), file="report.pdf")
+    case(f"turned view {t}: clipped to a circle", TURN + EDIT + [["tap", 0, [410, 150]], ["chosen"], button("Clip to a shape: Circle"), ["pause", 60], *over("Circle", R3[2]), ["pause", 150], ["chosen"]], lambda o, p: seen(R3[2])(o, p), file="pictures.pdf")
+
+# ---- In another app. The server only notes what it would open, and plays the app that saves the file.
+if FRESH: (OUT / "nopicture.png").write_bytes(b"this is no picture"); Image.new("RGB", (90, 90), (20, 160, 60)).save(OUT / "green.png"); Image.new("RGB", (90, 90), (30, 60, 200)).save(OUT / "blue.jpg")
+USUAL = [["hitit", "#props .fill[aria-haspopup=menu]:enabled"], ["menuitem", "The usual app for pictures"], ["pause", 200]]
+def isc(c): return lambda o, p, r, n: (outside(o, p, r), must(close(color(pages_(o, p)[1], r[0] + r[2] / 2, r[1] + r[3] / 2), c, 14), color(pages_(o, p)[1], r[0] + r[2] / 2, r[1] + r[3] / 2)))
+WAIT = [["pause", 3300]]
+TWOP = ["picture", "turned picture"]
+obj("other app: opened in the usual one", USUAL + [["play", None]], lambda o, p, r, n: must(not o["changed"] and o["play"][0][1] == "" and o["play"][0][0].endswith((".png", ".jpg")), o["play"]), only=TWOP)
+obj("other app: saved once", USUAL + [["play", str(OUT / "green.png")], *WAIT], isc((20, 160, 60)), only=TWOP)
+obj("other app: saved twice is two steps", USUAL + [["play", str(OUT / "green.png")], *WAIT, ["play", str(OUT / "blue.jpg")], *WAIT], isc((30, 60, 200)), only=TWOP, changes=2)
+obj("other app: moved here in the meantime", lambda r: USUAL + [["key", "ArrowLeft", ["Shift"]], ["pause", 650], ["play", str(OUT / "green.png")], *WAIT], lambda o, p, r, n: (outside(o, p, r, rect(o)), must(near(rect(o)[0], r[0] - 10, 0.5) and close(color(pages_(o, p)[1], rect(o)[0] + 40, rect(o)[1] + 40), (20, 160, 60)), rect(o))), only=["picture"], changes=2)
+obj("other app: what it saved is no picture", USUAL + [["play", str(OUT / "nopicture.png")], ["pause", 7500]], lambda o, p, r, n: must(not o["changed"]), only=["picture"], toast="not a PNG or JPEG")
+obj("other app: the picture was deleted here", USUAL + [["key", "Delete"], ["pause", 100], ["play", str(OUT / "green.png")], *WAIT], lambda o, p, r, n: outside(o, p, r), only=["picture"], toast="no longer in the document")
+obj("other app: no longer waiting", USUAL + [["hitit", "#props >> Stop waiting"], ["see"], *WAIT], lambda o, p, r, n: must(not o["changed"] and "open in another app" not in o["see"][0]["props"]), only=["picture"])
+obj("other app: from the menu of the picture", lambda r: [["context", 0, [r[0] + r[2] / 2, r[1] + r[3] / 2], "Edit in another app"], ["pause", 200], ["play", str(OUT / "green.png")], *WAIT], isc((20, 160, 60)), only=["picture"])
+obj("other app: chosen by the person", [["menu", "object-outside", "Choose an app…"], ["type", "/Applications/Paint Example.app"], ["pause", 200], ["play", str(OUT / "green.png")], *WAIT, ["see"], ["menu", "object-outside", "Paint Example"], ["pause", 200], ["play", None], ["hitit", "#props >> Stop waiting"], *USUAL], lambda o, p, r, n: (isc((20, 160, 60))(o, p, r, n), must(o["play"][0][1] == o["play"][1][1] == "/Applications/Paint Example.app" and "Edit in Paint Example" in o["see"][0]["props"], (o["play"], o["see"][0]["props"]))), only=["picture"])
+case("other app: a picture of the page's own format goes out as it is", EDIT + [["hitit", "#props >> Add picture"], ["type", str(OUT / "swap.jpg")], ["pause", 200], *USUAL, ["play", None]], lambda o, p: must(o["play"][0][0].endswith(".jpg"), o["play"]), file="report.pdf")
 
 if __name__ == "__main__": main()

@@ -1,11 +1,11 @@
 // Drawing shapes, covering areas, and checking the spelling.
-import { chooseLater, chosen, follow, pick } from '../arrange.js';
+import { chooseLater, chosen, follow, hooks, pick, reachAlso } from '../arrange.js';
 import { shapeSection, colours, nearest } from '../edit.js';
 import { call } from '../host.js';
 import { Editor, read } from '../rich.js';
 import { addCommands } from '../ribbon.js';
 import { selection } from '../text.js';
-import { S, css, hint, refreshBar, setTool, settle, tools } from '../tools.js';
+import { S, addDecorator, css, hint, refreshBar, setTool, settle, tools } from '../tools.js';
 import { button, clamp, dialog, h, on, plural, prefs, report, safely, svg, toast } from '../ui.js';
 
 // ---- Shapes
@@ -21,11 +21,13 @@ const SHAPES = {
   curve: ['Free curve', 'curve', 'Draw while holding the button.'],
 };
 let kind = 'rect';
+/** Chosen objects that wait for a shape to be clipped to: {page, items, before}. */
+let waiting = null;
 const BASE = { fill: [207, 230, 228], fill2: null, angle: 90, border: [20, 102, 107], width: 1.5, dash: 'solid', radius: 10, start: false, end: false };
 const looks = prefs.get('shape-looks', {});
 const closed = () => ['rect', 'rounded', 'ellipse', 'polygon'].includes(kind);
-const lookNow = () => ({ ...BASE, alpha: 1, ...(kind === 'arrow' && { end: true }), ...looks[kind] });
-const real = () => (kind === 'arrow' ? 'line' : kind);
+const lookNow = () => (waiting ? { ...BASE, alpha: 1, fill: null, border: [217, 99, 42], width: 1, dash: 'dashed' } : { ...BASE, alpha: 1, ...(kind === 'arrow' && { end: true }), ...looks[kind] });
+const real = () => ({ arrow: 'line', circle: 'ellipse' }[kind] ?? kind);
 function setLook(c) {
   looks[kind] = { ...looks[kind], ...c };
   prefs.set('shape-looks', looks);
@@ -37,6 +39,7 @@ function shapeOf(points) {
   return { ...s, kind: real(), points, cover: false, ...(!closed() && { fill: null, fill2: null, border: s.border ?? BASE.border }) };
 }
 async function add(pv, shape, alpha = 1) {
+  if (waiting) return clipTo(pv, shape);
   const xs = shape.points.map((p) => p[0]);
   const ys = shape.points.map((p) => p[1]);
   if (Math.max(...xs) - Math.min(...xs) + Math.max(...ys) - Math.min(...ys) < 3) return;
@@ -46,8 +49,43 @@ async function add(pv, shape, alpha = 1) {
   // The new shape is chosen, so that its look can be changed at once.
   const made = (await S.doc.get('objects', pv.i)).slice(before);
   if (made.length) chooseLater(pv.page, made.map((o) => ({ kind: o.kind, rect: o.rect })));
+  reachAlso('path');
   await setTool('edit');
 }
+
+// ---- Clipping: the same drawing, but the shape decides what can be seen of the chosen objects
+
+hooks.clip = async (k) => {
+  const { page, items } = pick;
+  const own = items.filter((i) => i.kind !== 'text');
+  if (!own.length || !(await settle())) return;
+  waiting = { page, items: own, before: kind };
+  kind = k;
+  await setTool('shape');
+};
+function endWaiting() {
+  if (!waiting) return;
+  kind = waiting.before;
+  waiting = null;
+}
+/** Back to the Edit tool, with the same things chosen. */
+async function leaveClip(rects) {
+  const { page, items } = waiting;
+  stopClicks();
+  chooseLater(page, items.map((i, n) => ({ kind: i.kind, rect: rects?.[n] ?? i.rect })));
+  endWaiting();
+  await setTool('edit');
+}
+async function clipTo(pv, shape) {
+  const { items } = waiting;
+  await S.doc.run('clip_objects', { page: pv.i, ids: items.map((i) => i.id), shape }, { pages: [pv.i] });
+  const now = await S.doc.get('objects', pv.i);
+  await leaveClip(items.map((i) => now.find((o) => o.id === i.id)?.rect));
+}
+addDecorator(async (pv) => {
+  if (S.tool !== 'shape' || waiting?.page !== pv.page) return;
+  pv.over.replaceChildren(...waiting.items.map(({ rect: r }) => h('div', { class: 'part', style: { left: `${r.x}px`, top: `${r.y}px`, width: `${r.w}px`, height: `${r.h}px` } })));
+});
 const corners = (a, b) => { const [x0, x1] = [Math.min(a[0], b[0]), Math.max(a[0], b[0])]; const [y0, y1] = [Math.min(a[1], b[1]), Math.max(a[1], b[1])]; return [[x0, y0], [x1, y0], [x0, y1]]; };
 
 /** A drawing of the shape while it is made. */
@@ -88,7 +126,7 @@ function drag(pv, e, a) {
       if (Math.hypot(b[0] - last[0], b[1] - last[1]) > 1) points.push(b);
     } else if (real() === 'line') points = [a, m.shiftKey ? straight(a, b) : b];
     else {
-      if (m.shiftKey) { const n = Math.min(Math.abs(b[0] - a[0]), Math.abs(b[1] - a[1])); b = [a[0] + n * Math.sign(b[0] - a[0]), a[1] + n * Math.sign(b[1] - a[1])]; }
+      if (m.shiftKey || kind === 'circle') { const n = Math.min(Math.abs(b[0] - a[0]), Math.abs(b[1] - a[1])); b = [a[0] + n * Math.sign(b[0] - a[0]), a[1] + n * Math.sign(b[1] - a[1])]; }
       points = corners(a, b);
     }
     s.show(points, true);
@@ -114,6 +152,12 @@ function thin(p, off) {
   return far <= off ? [a, b] : [...thin(p.slice(0, at + 1), off).slice(0, -1), ...thin(p.slice(at), off)];
 }
 
+const CLIP_HINTS = {
+  circle: 'Drag a circle over the object.', ellipse: 'Drag an ellipse over the object.', rect: 'Drag a rectangle over the object.',
+  polygon: 'Click each corner over the object. Click the first one again, double-click or press Enter to finish.',
+  polyline: 'Click each point over the object. Double-click or press Enter to finish; the last point is joined to the first.',
+  curve: 'Draw around the part to keep while holding the button. The ends are joined.',
+};
 /** Corners that have been clicked so far. */
 let clicked = null;
 function stopClicks() {
@@ -126,7 +170,7 @@ async function endClicks() {
   const { pv, points, s } = clicked;
   clicked = null;
   try {
-    if (points.length > (kind === 'polygon' ? 2 : 1)) { await add(pv, shapeOf(points), lookNow().alpha); await pv.painted(); }
+    if (points.length > (kind === 'polygon' || waiting ? 2 : 1)) { await add(pv, shapeOf(points), lookNow().alpha); await pv.painted(); }
   } catch (e) { report(e); } finally { s.end(); }
 }
 function click(pv, e, p) {
@@ -146,6 +190,7 @@ document.addEventListener('pointermove', (e) => {
   clicked.s.show([...clicked.points, p]);
 });
 document.addEventListener('keydown', (e) => {
+  if (waiting && !clicked && e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); leaveClip().catch(report); return; }
   if (!clicked || (e.key !== 'Enter' && e.key !== 'Escape' && e.key !== 'Backspace')) return;
   e.preventDefault();
   e.stopPropagation();
@@ -153,23 +198,28 @@ document.addEventListener('keydown', (e) => {
   else if (e.key === 'Escape' || clicked.points.length < 2) stopClicks();
   else { clicked.points.pop(); clicked.s.show(clicked.points); }
 }, true);
-on('tool', () => { if (S.tool !== 'shape') stopClicks(); });
-on('active', stopClicks);
+on('tool', () => { if (S.tool !== 'shape') { stopClicks(); endWaiting(); } });
+on('active', () => { stopClicks(); endWaiting(); });
 
 tools.shape = {
-  get label() { return SHAPES[kind][0]; }, icon: 'square', title: 'Draw lines and shapes', cursor: 'crosshair',
+  get label() { return waiting ? 'Clip' : SHAPES[kind][0]; }, icon: 'square', title: 'Draw lines and shapes', cursor: 'crosshair',
   panel() {
+    if (waiting) return [['Clip', [
+      h('p', { class: 'small' }, `${CLIP_HINTS[kind]} Only what lies inside can be seen then. The rest is hidden, not removed from the file.`),
+      button({ text: 'Cancel', class: 'fill', title: 'Cancel (Escape)', onclick: safely(() => leaveClip()) }),
+    ]], ['', [hint(CLIP_HINTS[kind])]]];
     const { alpha, ...s } = lookNow();
     return [shapeSection({ ...s, kind: real() }, alpha, setLook, (a) => setLook({ alpha: a })), ['', [hint(SHAPES[kind][2])]]];
   },
   press(pv, e, { x, y }) {
     e.preventDefault();
+    if (waiting && waiting.page !== pv.page) return toast('Draw on the page with the chosen object.');
     if (kind === 'polygon' || kind === 'polyline') click(pv, e, [x, y]); else drag(pv, e, [x, y]);
   },
 };
 addCommands(Object.fromEntries(Object.entries(SHAPES).map(([k, [label, icon, title]]) => [`shape-${k}`, {
-  icon, label, title, on: () => S.tool === 'shape' && kind === k,
-  run: safely(async () => { stopClicks(); kind = k; if (await setTool('shape')) refreshBar(); }),
+  icon, label, title, on: () => S.tool === 'shape' && !waiting && kind === k,
+  run: safely(async () => { stopClicks(); endWaiting(); kind = k; if (await setTool('shape')) refreshBar(); }),
 }])));
 
 // ---- Covering an area

@@ -28,6 +28,13 @@ export async function pickFiles(kind, multiple = false) {
   return typed.split(',').map((s) => s.trim()).filter(Boolean);
 }
 
+/** Lets the person choose a program. Returns its path, or null. */
+export function pickApp() {
+  const mac = /Mac/.test(navigator.platform);
+  if (tauri) return tauri.dialog.open({ filters: [{ name: 'Apps', extensions: [mac ? 'app' : 'exe'] }], defaultPath: mac ? '/Applications' : 'C:\\Program Files' });
+  return ask({ title: 'Choose an app', label: 'Path of the app' });
+}
+
 /** Lets the person choose a folder. Returns its path, or null. */
 export function pickFolder() {
   if (tauri) return tauri.dialog.open({ directory: true });
