@@ -1299,6 +1299,7 @@ dependencies = [
  "cbc",
  "chrono",
  "cms",
+ "core-foundation",
  "csv",
  "der",
  "des",
