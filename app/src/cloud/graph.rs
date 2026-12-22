@@ -23,6 +23,7 @@ const fn door(scope: &'static str) -> Door {
         scope,
         extra: &[("prompt", "select_account"), ("response_mode", "query")],
         pkce: true,
+        secret: false,
     }
 }
 static ONEDRIVE: Door = door("openid profile offline_access Files.ReadWrite");

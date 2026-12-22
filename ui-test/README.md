@@ -11,7 +11,7 @@ which ends by itself after a quiet hour. All its certificates and passwords are 
 
 ```sh
 (cd app && cargo build --profile checks --features devserver --bin devserver)
-node ui-test/run.mjs marks order files batch core view window cloud secure annotate edit objects convert forms     # everything
+node ui-test/run.mjs marks order files batch core view window cloud secure annotate edit objects convert forms output     # everything
 node ui-test/run.mjs --parts=1 speed                       # how smooth editing is, alone, so that nothing else slows it
 node ui-test/run.mjs --only='^redact' core                 # only cases whose name fits
 ```
@@ -19,7 +19,7 @@ node ui-test/run.mjs --only='^redact' core                 # only cases whose na
 | File | What it covers |
 | --- | --- |
 | `marks.py` | Watermark, header and footer, Bates numbers, background, removing marks |
-| `order.py` | Crop, resize, turn, duplicate, reverse, swap, replace, interleave, insert, delete, extract, split |
+| `order.py` | Crop, resize, turn, duplicate, reverse, swap, replace, interleave, insert, delete, extract, split, own numbers of pages |
 | `files.py` | Pages and pictures as picture files, making a file smaller, hidden data, flattening, properties, word count |
 | `batch.py` | The same steps for many files |
 | `core.py` | Opening, saving, passwords, combining, finding, redacting, forms, comments, signatures |
@@ -31,6 +31,7 @@ node ui-test/run.mjs --only='^redact' core                 # only cases whose na
 | `annotate.py` | Text boxes, shapes, marks on text, stamps, measuring, answers, links, bookmarks, attached files, reports, comparing, articles, sound and video |
 | `convert.py` | Text recognition, saving as Word, Excel, PowerPoint, web page, Markdown, rich and plain text, files of other kinds to PDF, new documents, the clipboard, the file check. LibreOffice reads and makes the office files, and `openpyxl` is needed for the sheets |
 | `cloud.py` | Files in the cloud: signing in, folders, search, opening, saving back, conflicts, copies, breaks and refusals. `clouds.py` plays all services on this computer; no real one is asked |
+| `output.py` | Printing: the finished sheets and what the printer would be told, portfolios, the message with the file attached, pages of the web. Nothing is sent to a printer or a mail program. The web page comes from the test server itself |
 | `view.py` | Zoom, layouts, colours, magnifier, snapshot, full screen, the page grid, the keyboard, search and help |
 | `window.py` | Work that survives a crash, documents that open where they were left, settings and keys, layers, back and forward, guides, panels, page changes and finding in several files |
 

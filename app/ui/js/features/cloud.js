@@ -147,8 +147,20 @@ const SETUP = {
       'Copy the App key into the field here. The App secret is not needed.',
     ],
   },
+  box: {
+    secret: true,
+    page: 'https://account.box.com/developers/console',
+    steps: [
+      'Open the page below, sign in, choose New App, and take the type User. Any name will do.',
+      ['On its Configuration page, add this return address:', 'http://127.0.0.1/box'],
+      'Tick the right to read and write all files and folders, and save the changes.',
+      'Copy the client ID and the client secret into the fields here. The secret stays in the key store of this computer. Give it to nobody outside your firm.',
+      'In a firm, an administrator of Box may have to allow the app first.',
+    ],
+  },
 };
 const ABOUT = {
+  box: 'Files and folders that you can see in Box.',
   dropbox: 'Files in your Dropbox, and folders that others share with you.',
   google: 'Files that you choose in Google Drive, and files that Quillfold puts there. Google shows Quillfold no others.',
   onedrive: 'Files in your OneDrive, with a personal, work or school account.',
@@ -319,7 +331,7 @@ async function cloud() {
   if (after) await after();
 }
 
-feature({ id: 'cloud', group: 'Share', title: 'Cloud', text: 'Open PDFs from OneDrive, SharePoint, Google Drive or Dropbox, and save them back.', icon: 'cloud', run: cloud, always: true });
+feature({ id: 'cloud', group: 'Share', title: 'Cloud', text: 'Open PDFs from OneDrive, SharePoint, Google Drive, Dropbox or Box, and save them back.', icon: 'clouds', run: cloud, always: true });
 addCommands({
   'cloud-save': { icon: 'cloudsave', label: 'Save back', title: 'Save the document to the service it came from', off: () => !S.doc?.cloud, run: safely(async () => { const { doc } = S; if (!(await settle())) return; await doc.last; await saveBack(doc); }) },
 });

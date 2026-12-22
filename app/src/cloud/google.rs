@@ -22,6 +22,8 @@ static DOOR: Door = Door {
     scope: "https://www.googleapis.com/auth/drive.file",
     extra: &[("access_type", "offline"), ("prompt", "consent")],
     pkce: true,
+    // Google hands one out for desktop programs and wants to see it.
+    secret: true,
 };
 /// Shows Google's own page for choosing files, right after the sign-in. The answer names them.
 /// https://developers.google.com/workspace/drive/picker/guides/overview-desktop

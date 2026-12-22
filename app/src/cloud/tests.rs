@@ -145,7 +145,7 @@ fn login(r: &Req) -> Option<Resp> {
 /// Connects one account and returns its id.
 fn connected(c: &Cloud, name: &str) -> String {
     let s = service(name).unwrap();
-    c.set_up(s.app, "test-client", None).unwrap();
+    c.set_up(s.app, "test-client", s.drive.door().secret.then_some("from-the-form")).unwrap();
     c.connect(s, &job(), &[]).unwrap()["account"].as_str().unwrap().into()
 }
 fn client<'a>(cloud: &'a Cloud, account: &'a str, job: &'a Arc<Job>) -> Client<'a> {
@@ -1230,4 +1230,221 @@ fn the_checksum_of_dropbox() {
     let data = vec![7u8; (4 << 20) + 3];
     let two = [Sha256::digest(&data[..4 << 20]).to_vec(), Sha256::digest(&data[4 << 20..]).to_vec()].concat();
     assert_eq!(dropbox::hash(&data), hex(&Sha256::digest(two)));
+}
+
+// ---- Box
+
+/// A Box with one file. Pieces go to a host of its own, as Box says it may be.
+#[derive(Default)]
+struct Crate {
+    data: Vec<u8>,
+    version: u32,
+    parts: Vec<Vec<u8>>,
+    made: Vec<(String, Vec<u8>)>,
+    token: u32,
+    fault: (&'static str, u32),
+}
+impl Crate {
+    fn trips(&mut self, name: &str) -> bool {
+        let yes = self.fault.0 == name && self.fault.1 > 0;
+        self.fault.1 -= yes as u32;
+        yes
+    }
+    fn item(&self) -> Value {
+        json!({ "type": "file", "id": "11", "name": "Contract.pdf", "etag": self.version.to_string(), "size": self.data.len(), "sha1": sha1::Sha1::digest(&self.data).iter().map(|b| format!("{b:02x}")).collect::<String>(), "modified_at": "2026-12-22T10:00:00-08:00", "modified_by": { "name": if self.data == b"%PDF hers" { "Rita Sample" } else { "Omar Sample" } }, "parent": { "id": "5" } })
+    }
+    fn commit(&mut self, new: Option<String>, version: &str, data: Vec<u8>) -> Resp {
+        if self.trips("full") {
+            return box_error(403, "storage_limit_exceeded");
+        }
+        if self.trips("denied") {
+            return box_error(403, "access_denied_insufficient_permissions");
+        }
+        if self.trips("locked") {
+            return box_error(403, "access_denied_item_locked");
+        }
+        if self.trips("meanwhile") {
+            (self.data, self.version) = (b"%PDF hers".to_vec(), self.version + 1);
+        }
+        let v = match new {
+            Some(name) => {
+                if name == "Contract.pdf" || self.made.iter().any(|m| m.0 == name) {
+                    return box_error(409, "item_name_in_use");
+                }
+                self.made.push((name.clone(), data));
+                json!({ "type": "file", "id": "12", "name": name, "etag": "0", "parent": { "id": "5" } })
+            }
+            None => {
+                if version != self.version.to_string() {
+                    return box_error(412, "precondition_failed");
+                }
+                (self.data, self.version) = (data, self.version + 1);
+                self.item()
+            }
+        };
+        if self.trips("answer") { say(502, json!({})) } else { say(201, json!({ "total_count": 1, "entries": [v] })) }
+    }
+}
+fn box_error(status: u16, code: &str) -> Resp {
+    say(status, json!({ "type": "error", "status": status, "code": code, "message": "about it" }))
+}
+fn box_fake(fault: &'static str, times: u32) -> (Fake, Arc<Mutex<Crate>>) {
+    let s = Arc::new(Mutex::new(Crate { data: b"%PDF old".to_vec(), version: 1, fault: (fault, times), ..Default::default() }));
+    let shared = s.clone();
+    let f = Fake::new(move |r| {
+        let mut s = shared.lock().unwrap();
+        if r.path == "account.box.com/api/oauth2/authorize" {
+            assert!(r.field("redirect_uri").ends_with("/box") && r.field("code_challenge").is_empty());
+            return head(say(302, json!(null)), "Location", format!("{}?code=CODE-1&state={}", r.field("redirect_uri"), r.field("state")));
+        }
+        if r.path == "api.box.com/oauth2/token" {
+            assert_eq!(r.field("client_secret"), "from-the-form");
+            // Each of them can be used once.
+            if r.field("grant_type") == "refresh_token" && r.field("refresh_token") != format!("REFRESH-{}", s.token) {
+                return say(400, json!({ "error": "invalid_grant" }));
+            }
+            s.token += 1;
+            return say(200, json!({ "access_token": format!("ACCESS-{}", s.token), "refresh_token": format!("REFRESH-{}", s.token), "expires_in": 3600 }));
+        }
+        if r.path == "api.box.com/oauth2/revoke" {
+            assert_eq!((r.field("token"), r.field("client_secret")), (format!("REFRESH-{}", s.token), "from-the-form".into()));
+            return say(200, json!({}));
+        }
+        if r.path == "dl.boxcloud.com/f" {
+            assert!(r.header("authorization").is_empty());
+            return Resp { status: 200, body: s.data.clone(), ..Default::default() };
+        }
+        if r.header("authorization") != format!("Bearer ACCESS-{}", s.token) || s.trips("ran out") {
+            return say(401, json!({}));
+        }
+        let whole = |r: &Req| format!("sha={}", base64::prelude::BASE64_STANDARD.encode(sha1::Sha1::digest(&r.body)));
+        match (r.method.as_str(), r.path.as_str()) {
+            ("GET", "api.box.com/2.0/users/me") => say(200, json!({ "id": "1", "login": "omar@example.org" })),
+            ("GET", "api.box.com/2.0/folders/0/items") => match r.field("offset").as_str() {
+                "0" => say(200, json!({ "total_count": 201, "entries": [{ "type": "folder", "id": "5", "name": "চুক্তি" }, { "type": "web_link", "id": "6", "name": "link.pdf" }, { "type": "file", "id": "7", "name": "notes.txt" }, s.item()] })),
+                _ => say(200, json!({ "total_count": 201, "entries": [s.item()] })),
+            },
+            ("GET", "api.box.com/2.0/search") => {
+                assert_eq!((r.field("query"), r.field("ancestor_folder_ids")), ("a & b".into(), "5".into()));
+                say(200, json!({ "total_count": 1, "entries": [s.item()] }))
+            }
+            ("GET", "api.box.com/2.0/files/11") => say(200, s.item()),
+            ("GET", "api.box.com/2.0/files/11/content") => head(say(302, json!(null)), "Location", "https://dl.boxcloud.com/f?token=SIGNED"),
+            ("POST", p @ ("upload.box.com/api/2.0/files/11/content" | "upload.box.com/api/2.0/files/content")) => {
+                let line = r.header("content-type").split_once("boundary=").unwrap().1.to_string();
+                let find = |b: &[u8], w: &str| b.windows(w.len()).position(|x| x == w.as_bytes()).unwrap();
+                let start = find(&r.body, "application/pdf\r\n\r\n") + 19;
+                let data = r.body[start..r.body.len() - format!("\r\n--{line}--\r\n").len()].to_vec();
+                let about = &r.body[find(&r.body, "\r\n\r\n") + 4..];
+                let about: Value = serde_json::from_slice(&about[..find(about, "\r\n--")]).unwrap();
+                s.commit(p.ends_with("files/content").then(|| about["name"].as_str().unwrap().into()), r.header("if-match"), data)
+            }
+            ("POST", "upload.box.com/api/2.0/files/11/upload_sessions") => {
+                s.parts.clear();
+                let at = |w: &str| format!("https://upload.eu.box.com/session{w}");
+                say(201, json!({ "id": "S", "part_size": 8 << 20, "session_endpoints": { "upload_part": at(""), "commit": at("/commit"), "abort": at("") } }))
+            }
+            ("PUT", "upload.eu.box.com/session") => {
+                assert_eq!(r.header("digest"), whole(r));
+                if s.trips("break") {
+                    return say(500, json!({}));
+                }
+                let part = json!({ "part_id": s.parts.len().to_string(), "offset": r.range().0, "size": r.body.len() });
+                s.parts.push(r.body.clone());
+                say(200, json!({ "part": part }))
+            }
+            ("DELETE", "upload.eu.box.com/session") => {
+                s.parts.clear();
+                say(204, json!(null))
+            }
+            ("POST", "upload.eu.box.com/session/commit") => {
+                if s.trips("wait") {
+                    return head(say(202, json!(null)), "Retry-After", 1);
+                }
+                let data = s.parts.concat();
+                assert_eq!(r.json()["parts"].as_array().unwrap().len(), s.parts.len());
+                assert_eq!(r.header("digest"), format!("sha={}", base64::prelude::BASE64_STANDARD.encode(sha1::Sha1::digest(&data))));
+                s.commit(None, r.header("if-match"), data)
+            }
+            (m, p) => panic!("nobody asks for {m} {p}"),
+        }
+    });
+    (f, s)
+}
+fn box_account(c: &Cloud) -> String {
+    connected(c, "box")
+}
+/// Large enough for Box to take it in pieces.
+fn huge() -> Arc<Vec<u8>> {
+    Arc::new((0..21u32 << 20).map(|i| (i / 7) as u8).collect())
+}
+#[test]
+fn box_lists_searches_and_opens() {
+    let (f, s) = box_fake("", 0);
+    let (cloud, j) = (f.cloud(), job());
+    // Without its secret, Box does not even start.
+    cloud.set_up("box", "test-client", None).unwrap();
+    assert!(cloud.connect(service("box").unwrap(), &j, &[]).unwrap_err().to_string().contains("secret"));
+    assert!(f.paths().is_empty());
+    let id = box_account(&cloud);
+    let (c, d) = (client(&cloud, &id, &j), service("box").unwrap().drive);
+    s.lock().unwrap().fault = ("ran out", 1);
+    let one = d.list(&c, None, None).unwrap();
+    assert_eq!(one.items.iter().map(|i| (i.name.as_str(), i.folder)).collect::<Vec<_>>(), [("চুক্তি", true), ("Contract.pdf", false)]);
+    assert_eq!((one.others, one.here.as_deref(), one.next.as_deref()), (1, Some("0"), Some("200")));
+    assert_eq!(d.list(&c, None, one.next.as_deref()).unwrap().next, None);
+    assert_eq!(d.search(&c, Some("5"), "a & b", None).unwrap().items.len(), 1);
+    assert_eq!(d.fetch(&c, &d.look(&c, "11").unwrap()).unwrap(), b"%PDF old");
+    // The new token, which can be used once, was kept: the next renewal works as well.
+    assert_eq!(cloud.pass(&id, &j, Some(&Secret::new("ACCESS-2"))).unwrap().show(), "ACCESS-3");
+    assert_eq!(cloud.disconnect(&id).unwrap()["told"], true);
+}
+#[test]
+fn box_saves_back_at_once_or_in_pieces_and_survives_breaks() {
+    for (fault, times) in [("", 0), ("break", 3), ("wait", 2), ("answer", 1)] {
+        for data in [huge(), Arc::new(b"%PDF small".to_vec())] {
+            let (f, s) = box_fake(fault, times);
+            let (cloud, j) = (f.cloud(), job());
+            let id = box_account(&cloud);
+            let (c, d) = (client(&cloud, &id, &j), service("box").unwrap().drive);
+            let (now, _) = d.replace(&c, "11", "1", &data).unwrap_or_else(|e| panic!("{fault}: {e:?}"));
+            assert_eq!((now.version.as_str(), s.lock().unwrap().data == *data), ("2", true), "{fault}");
+        }
+    }
+}
+#[test]
+fn box_never_replaces_what_somebody_else_has_saved() {
+    for (fault, data) in [("", huge()), ("meanwhile", huge()), ("meanwhile", big(1))] {
+        let (f, s) = box_fake(fault, 1);
+        let (cloud, j) = (f.cloud(), job());
+        let id = box_account(&cloud);
+        let (c, d) = (client(&cloud, &id, &j), service("box").unwrap().drive);
+        if fault.is_empty() {
+            let mut s = s.lock().unwrap();
+            (s.data, s.version) = (b"%PDF hers".to_vec(), 2);
+        }
+        let e = d.replace(&c, "11", "1", &data).unwrap_err();
+        assert_eq!(e, Trouble::Changed { by: "Rita Sample".into(), when: "2026-12-22T10:00:00-08:00".into(), version: "2".into() }, "{fault}");
+        assert_eq!(s.lock().unwrap().data, b"%PDF hers");
+    }
+}
+#[test]
+fn box_says_why_and_never_takes_a_used_name() {
+    for (fault, want) in [("full", Trouble::Full), ("denied", Trouble::Denied), ("locked", Trouble::Locked(String::new()))] {
+        let (f, s) = box_fake(fault, 99);
+        let (cloud, j) = (f.cloud(), job());
+        let id = box_account(&cloud);
+        let (c, d) = (client(&cloud, &id, &j), service("box").unwrap().drive);
+        assert_eq!(d.replace(&c, "11", "1", &big(3)).unwrap_err(), want);
+        assert_eq!(s.lock().unwrap().data, b"%PDF old");
+    }
+    let (f, s) = box_fake("", 0);
+    let (cloud, j) = (f.cloud(), job());
+    let id = box_account(&cloud);
+    let (c, d) = (client(&cloud, &id, &j), service("box").unwrap().drive);
+    let data = Arc::new(b"%PDF new".to_vec());
+    assert_eq!(d.create(&c, "5", "Contract.pdf", &data).unwrap_err(), Trouble::Taken);
+    assert_eq!(d.create(&c, "5", "\u{1F4C4}.pdf", &data).unwrap_err(), Trouble::BadName);
+    assert_eq!(d.create(&c, "5", "চুক্তি.pdf", &data).unwrap().id, "12");
+    assert_eq!(s.lock().unwrap().made, [("চুক্তি.pdf".to_string(), data.to_vec())]);
 }

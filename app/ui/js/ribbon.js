@@ -12,12 +12,13 @@ const TABS = [
   ['file', 'File', [
     ['Document', 'open save save-as', 'print close'],
     ['Cloud', 'cloud', ''],
-    ['Make a PDF', 'from-files new-blank', 'combine pictures from-clipboard'],
+    ['Make a PDF', 'from-files new-blank web-page', 'combine pictures from-clipboard portfolio-new'],
     ['Save in another form', 'to-word export-png', ''],
+    ['Send', 'send-mail', 'portfolio-show'],
     ['Protect', 'password', ''],
     ['About the file', 'properties', 'word-count smaller'],
-    ['Many files', 'batch', ''],
-  ]],
+    ['Many files', 'batch print-files', ''],
+  ], 'Share'],
   ['home', 'Home', [
     ['Use', 'hand select', 'snapshot marquee loupe'],
     ['View', 'zoom', 'fit-width fit-page zoom-100'],
@@ -30,9 +31,9 @@ const TABS = [
   ['convert', 'Convert', [
     ['Scans', 'ocr ocr-quick ocr-check', ''],
     ['Save in another form', 'to-word to-excel to-slides', 'to-html to-markdown to-rtf to-text page-pictures all-pictures'],
-    ['Make a PDF', 'from-files from-clipboard', 'combine pictures'],
+    ['Make a PDF', 'from-files web-page from-clipboard', 'combine pictures portfolio-new'],
     ['New', 'new-blank new-template', ''],
-    ['Files', 'smaller batch', ''],
+    ['Files', 'smaller batch', 'space'],
   ], 'Convert'],
   ['edit', 'Edit', [
     ['Use', 'hand select', ''],
@@ -49,7 +50,7 @@ const TABS = [
     ['Turn', '', 'rotate-left rotate-right'],
     ['Order', 'split', 'duplicate replace-pages swap reverse interleave'],
     ['Size', 'crop resize', ''],
-    ['Page marks', 'watermark header-footer bates background', 'unmark'],
+    ['Page marks', 'watermark header-footer bates background', 'number-pages unmark'],
   ], 'Pages'],
   ['comment', 'Comment', [
     ['Use', 'hand select', ''],
@@ -83,15 +84,16 @@ const TABS = [
     ['Remove', 'redact find-private whiteout clean-up', 'redact-pages safety-check flatten'],
     ['Lock', 'password permissions encrypt-people', 'saved-protection'],
     ['Sign', 'sign sign-certificate certify', 'time-stamp digital-ids signature-looks'],
-    ['Check', 'check-signatures lasting', ''],
+    ['Check', 'check-signatures lasting trusted-places', ''],
   ], 'Protect and sign'],
   ['share', 'Share', [
     ['Cloud', 'cloud cloud-save', ''],
+    ['Send', 'send-mail', ''],
   ], 'Share'],
   ['check', 'Accessibility', [
     ['Check', 'access-setup access-check', ''],
     ['Tags', 'access-tag access-order access-pictures access-tables', ''],
-    ['Document', 'check-file properties word-count', ''],
+    ['Document', 'check-file properties word-count', 'space'],
   ], 'Check'],
   ['help', 'Help', [['Help', 'tools shortcuts settings about', '']]],
 ];

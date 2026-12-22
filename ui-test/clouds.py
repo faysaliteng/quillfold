@@ -80,7 +80,7 @@ class Answer(http.server.BaseHTTPRequestHandler):
         with LOCK:
             if f["grant_type"] == "authorization_code":
                 who, proof = json.loads(base64.urlsafe_b64decode(f["code"]))
-                if who != client or base64.urlsafe_b64encode(hashlib.sha256(f["code_verifier"].encode()).digest()).decode().rstrip("=") != proof: return self.say(400, {"error": "invalid_grant"})
+                if who != client or proof and base64.urlsafe_b64encode(hashlib.sha256(f["code_verifier"].encode()).digest()).decode().rstrip("=") != proof: return self.say(400, {"error": "invalid_grant"})
                 w = WORLDS.get(client)
                 if not w: w = WORLDS[client] = World(client)
                 w.cut = False
@@ -264,9 +264,46 @@ def dropbox(a):
             w.keep(f); return a.say(200, show(f))
         bad("other/.")
 
+# ---- Box
+
+def crate(f): return {"type": "file", "id": f.id, "name": f.name, "etag": str(f.version), "size": len(f.data), "sha1": hashlib.sha1(f.data).hexdigest(), "modified_at": NOW, "modified_by": {"name": f.by}, "parent": {"id": "0" if f.folder == "home" else f.folder}}
+def box_door(a): a.page()
+def box(a):
+    bad = lambda status, code: a.say(status, {"type": "error", "status": status, "code": code})
+    if a.at == "/oauth2/token": return a.tokens("root_readwrite") if a.form.get("client_secret") == "made-up" else a.say(400, {"error": "invalid_client"})
+    if a.at == "/oauth2/revoke": return a.say(200, {})
+    if a.host == "dl.boxcloud.com": return bad(400, "a permission in the wrong place") if a.pass_ else a.say(200, body=WORLDS[a.q["w"]].find(a.at[1:]).data, kind="application/pdf")
+    with LOCK:
+        w = a.world(a.command == "POST"); p = a.at.removeprefix("/api").removeprefix("/2.0")
+        if not w: return bad(401, "unauthorized")
+        if w.cut: return a.drop()
+        if p == "/users/me": return a.say(200, {"id": "1", "login": "omar@example.org"})
+        if p == "/search": rows = [crate(f) for f in w.files if a.q["query"].lower() in f.name.lower() and f.name.endswith(".pdf")]
+        elif m := re.fullmatch("/folders/([^/]+)/items", p):
+            here = "home" if m[1] == "0" else m[1]; rows = [{"type": "folder", "id": i, "name": n} for i, n in w.folders[here]] + [crate(f) for f in w.in_(here)]
+        else: rows = None
+        if rows is not None: at, n = int(a.q["offset"]), int(a.q["limit"]); return a.say(200, {"total_count": len(rows), "entries": rows[at:at + n]})
+        f = w.find(p.split("/")[2])
+        if a.command == "GET":
+            if not f: return bad(404, "not_found")
+            return a.say(302, head=[("Location", f"https://dl.boxcloud.com/{f.id}?w={w.client}")]) if p.endswith("/content") else a.say(200, crate(f))
+        line = b"--" + a.headers["Content-Type"].split("boundary=")[1].encode(); _, about, data, _ = a.body.split(line)
+        about = json.loads(about.split(b"\r\n\r\n", 1)[1]); data = data.split(b"\r\n\r\n", 1)[1][:-2]
+        if p == "/files/content":
+            here = "home" if about["parent"]["id"] == "0" else about["parent"]["id"]
+            if any(x.name.lower() == about["name"].lower() for x in w.in_(here)): return bad(409, "item_name_in_use")
+            f = File(w, about["name"], here, data); w.files.append(f)
+        else:
+            if f.name == "No room.pdf": return bad(403, "storage_limit_exceeded")
+            if f.name == "Changed.pdf" and w.once("changed"): f.put(PDF + b"\n% by Rita", "Rita Sample")
+            if a.headers["If-Match"] != str(f.version): return bad(412, "precondition_failed")
+            f.put(data)
+        w.keep(f); a.say(201, {"total_count": 1, "entries": [crate(f)]})
+
 HOSTS = {r"login\.microsoftonline\.com": login, r"graph\.microsoft\.com": graph, r"up\.example": up, r"down\.example": down,
     r"accounts\.google\.com|oauth2\.googleapis\.com": google_door, r"www\.googleapis\.com": google,
-    r"www\.dropbox\.com": dropbox_door, r"(api|content)\.dropboxapi\.com": dropbox}
+    r"www\.dropbox\.com": dropbox_door, r"(api|content)\.dropboxapi\.com": dropbox,
+    r"account\.box\.com": box_door, r"(api|upload)\.box\.com|dl\.boxcloud\.com": box}
 
 class Server(http.server.ThreadingHTTPServer):
     daemon_threads, request_queue_size = True, 64

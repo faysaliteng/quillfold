@@ -120,6 +120,16 @@ dropbox("dropbox, no room", [*OPEN("No room.pdf"), *CHANGE, *SAVE, ["see"]], lam
 dropbox("dropbox, changed, keep both", [*OPEN("Changed.pdf"), *CHANGE, *SAVE, ["dialog", "“Changed.pdf” was changed"], ["read"], ["click", "Keep Both"], ["rest"], ["see"]], lambda o, p: (must("Somebody saved it" in o["read"][0]), tab(o, "sample.pdf", "Changed (my changes).pdf*"), turned(saved("dropbox, changed, keep both")["Changed (my changes).pdf"])))
 dropbox("dropbox, copy", [["cloudrow", "Reports"], ["cloudlist"], *COPY("Mine"), ["see"]], lambda o, p: must("Saved in Dropbox as “Mine.pdf”" in o["see"][0]["toast"], o["see"][0]["toast"]))
 
+# ---- Box
+def box(name, steps, check, **more): cloud(name, steps, check, service="Box", **more)
+box("box, secret needed", [["click", "BoxNeeds setting up"], ["read"], ["set", {"Client ID": world("box, secret needed")}], ["click", "Save"], ["rest"], ["read"], ["click", "Connect Box…"], ["rest"], ["see"], ["click", "Set up…"], ["set", {"Client secret": "made-up"}], ["click", "Save"], ["rest"], ["click", "Connect Box…"], ["cloudlist"], ["read"], ["click", "Close"]],
+    lambda o, p: (heard("http://127.0.0.1/box", "Contract.pdf")(o, p), must("client secret" in o["see"][0]["toast"], o["see"][0]["toast"]), must(not any("made-up" in r for r in o["read"]))), start=[["clouds", ""], ["shut"], ["press", "cloud"]])
+box("box, many files", [["cloudrow", "Many files"], ["cloudlist"], ["texts", ".cloud-row"], ["click", "Show More"], ["cloudlist"], ["texts", ".cloud-row"], ["click", "Close"]], lambda o, p: must([len(t) for t in o["texts"]] == [200, 250], [len(t) for t in o["texts"]]))
+box("box, save back", [*OPEN("Contract.pdf"), *CHANGE, *SAVE, ["see"]], back("box, save back", service="Box"))
+box("box, no room", [*OPEN("No room.pdf"), *CHANGE, *SAVE, ["see"]], lambda o, p: (must("not enough room" in o["see"][0]["toast"], o["see"][0]["toast"]), tab(o, "sample.pdf", "No room.pdf*!")))
+box("box, changed, replace theirs", [*OPEN("Changed.pdf"), *CHANGE, *SAVE, ["dialog", "“Changed.pdf” was changed"], ["read"], ["click", "Replace Theirs"], ["rest"], ["see"]], lambda o, p: (must("Rita Sample saved it" in o["read"][0]), tab(o, "sample.pdf", "Changed.pdf*"), turned(saved("box, changed, replace theirs")["Changed.pdf"])))
+box("box, copy", [*COPY("Mine"), ["see"]], lambda o, p: must("Saved in Box as “Mine.pdf”" in o["see"][0]["toast"], o["see"][0]["toast"]))
+
 # ---- Nothing secret is written down anywhere
 def quiet(o, p):
     said = json.dumps(o) + "".join(f.read_text(errors="replace") for f in [D / "asked.txt", *OUT.glob("results-cloud-*.json")])

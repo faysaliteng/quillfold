@@ -26,6 +26,8 @@ pub struct Door {
     pub scope: &'static str,
     pub extra: &'static [(&'static str, &'static str)],
     pub pkce: bool,
+    /// The service lets no program in without a secret of its own.
+    pub secret: bool,
 }
 /// The program as the service knows it.
 #[derive(Clone, Debug, Default)]

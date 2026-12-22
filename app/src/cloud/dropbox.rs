@@ -22,6 +22,7 @@ static DOOR: Door = Door {
     scope: "account_info.read files.metadata.read files.content.read files.content.write",
     extra: &[("token_access_type", "offline")],
     pkce: true,
+    secret: false,
 };
 /// The window shows these addresses in the steps for setting up.
 pub const PORTS: &[u16] = &[47814, 47815];

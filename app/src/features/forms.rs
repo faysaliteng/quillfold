@@ -1,7 +1,7 @@
 //! Designing forms, their data, and the accessibility check.
 use super::{Done, Made};
 use crate::arg;
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result};
 use engine::{read_form_data, At, Barcode, Doc, Engine, DataKind, NewField, PagePlan, Rect, Row};
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -48,10 +48,6 @@ pub fn run(engine: &Engine, d: &mut Doc, cmd: &str, a: &Value) -> Result<Option<
             Done::Told(json!(engine::send(&arg::<String>(a, "url")?, &l)?))
         }
         "unrun" => told(d.unrun()?)?,
-        "open_web" => {
-            open_web(&arg::<String>(a, "url")?)?;
-            Done::Told(Value::Null)
-        }
         // ---- Data
         "form_data" => told(d.form_data()?)?,
         "export_form" => {
@@ -112,31 +108,4 @@ fn read(p: &Path) -> Result<Vec<u8>> {
 fn write(p: &Path, data: &[u8]) -> Result<Done> {
     std::fs::write(p, data).with_context(|| format!("Could not write {}", p.display()))?;
     Ok(Done::Told(Value::Null))
-}
-
-/// Opens an address from a button in the usual web or mail program. The window has asked before.
-fn open_web(url: &str) -> Result<()> {
-    let low = url.to_lowercase();
-    // The address goes to the system as it is, so nothing but plain web and mail addresses gets through.
-    if !["http://", "https://", "mailto:"].iter().any(|p| low.starts_with(p)) || !url.chars().all(|c| c.is_ascii_graphic() && !matches!(c, '"' | '<' | '>' | '\\' | '^' | '`' | '{' | '|' | '}')) {
-        bail!("This address cannot be opened.");
-    }
-    let (program, args): (&str, &[&str]) = if cfg!(target_os = "macos") {
-        ("open", &[])
-    } else if cfg!(windows) {
-        ("rundll32", &["url.dll,FileProtocolHandler"])
-    } else {
-        ("xdg-open", &[])
-    };
-    std::process::Command::new(program).args(args).arg(url).spawn().context("The web browser could not be opened.")?;
-    Ok(())
-}
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn only_web_addresses_are_opened() {
-        for bad in ["file:///etc/passwd", "/bin/ls", "-a Calculator", "https://a b", "https://a\"b", "javascript:x", ""] {
-            assert!(super::open_web(bad).is_err(), "{bad}");
-        }
-    }
 }

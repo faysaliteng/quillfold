@@ -4,8 +4,14 @@ use crate::walk::{images, reach};
 use crate::{ffi::*, file::*, lock, Doc, Engine};
 use anyhow::{bail, Context, Result};
 use image::codecs::jpeg::{JpegEncoder, PixelDensity};
+use image::RgbImage;
 use lopdf::{dictionary, Document, Object, ObjectId, Stream};
 use serde::Serialize;
+use std::cell::RefCell;
+use std::io::{Seek, Write};
+use std::rc::Rc;
+use tiff::encoder::{colortype::RGB8, Compression, DeflateLevel, Predictor, Rational, TiffEncoder};
+use tiff::tags::ResolutionUnit;
 
 #[derive(Serialize, Debug, Clone, PartialEq)]
 pub struct PictureInfo {
@@ -28,6 +34,40 @@ fn png_with_size(png: Vec<u8>, dpi: f32) -> Vec<u8> {
     [&png[..first], &9u32.to_be_bytes(), &part, &crc.sum().to_be_bytes(), &png[first..]].concat()
 }
 
+/// A TIFF, which can hold many pages. Each is written as it is added.
+pub struct Tiff<W: Write + Seek>(TiffEncoder<Shared<W>>, Shared<W>);
+/// The encoder never gives back what it writes to, so that is held twice.
+struct Shared<W>(Rc<RefCell<W>>);
+impl<W: Write> Write for Shared<W> {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        self.0.borrow_mut().write(b)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.borrow_mut().flush()
+    }
+}
+impl<W: Seek> Seek for Shared<W> {
+    fn seek(&mut self, to: std::io::SeekFrom) -> std::io::Result<u64> {
+        self.0.borrow_mut().seek(to)
+    }
+}
+impl<W: Write + Seek> Tiff<W> {
+    pub fn new(to: W) -> Result<Tiff<W>> {
+        let to = Rc::new(RefCell::new(to));
+        Ok(Tiff(TiffEncoder::new(Shared(to.clone()))?.with_compression(Compression::Deflate(DeflateLevel::Balanced)).with_predictor(Predictor::Horizontal), Shared(to)))
+    }
+    /// Without this, a full disk would go unnoticed.
+    pub fn finish(mut self) -> Result<()> {
+        Ok(self.1.flush()?)
+    }
+    pub fn add(&mut self, d: &mut Doc, page: usize, dpi: f32) -> Result<()> {
+        let i = d.page_dots(page, dpi)?;
+        let mut e = self.0.new_image::<RGB8>(i.width(), i.height())?;
+        e.resolution(ResolutionUnit::Inch, Rational { n: (dpi * 100.0).round() as u32, d: 100 });
+        e.write_data(&i).context("The picture could not be written. A TIFF can hold 4 GB at most.")
+    }
+}
+
 impl Doc {
     pub(crate) fn may_copy(&self) -> Result<()> {
         if self.rights & (COPY | lock::MODIFY) == 0 {
@@ -35,8 +75,8 @@ impl Doc {
         }
         Ok(())
     }
-    /// A page as a picture: a JPEG of this quality, or a PNG.
-    pub fn page_picture(&mut self, page: usize, dpi: f32, jpeg: Option<u8>) -> Result<Vec<u8>> {
+    /// The dots of a page: width, height, and three bytes for each dot.
+    fn page_dots(&mut self, page: usize, dpi: f32) -> Result<RgbImage> {
         self.check(&[page])?;
         self.may_copy()?;
         if !(10.0..=1200.0).contains(&dpi) {
@@ -49,10 +89,14 @@ impl Doc {
             px.copy_within(4 * k..4 * k + 3, 3 * k);
         }
         px.truncate(3 * dots);
-        let i = image::RgbImage::from_raw(w, h, px).context("The picture could not be made.")?;
+        RgbImage::from_raw(w, h, px).context("The picture could not be made.")
+    }
+    /// A page as a picture: a JPEG of this quality, or a PNG.
+    pub fn page_picture(&mut self, page: usize, dpi: f32, jpeg: Option<u8>) -> Result<Vec<u8>> {
+        let i = self.page_dots(page, dpi)?;
         let mut out = std::io::Cursor::new(vec![]);
         if let Some(q) = jpeg {
-            if w > 65500 || h > 65500 {
+            if i.width() > 65500 || i.height() > 65500 {
                 bail!("Page {} is too large for a JPEG with this many dots per inch.", page + 1);
             }
             let mut e = JpegEncoder::new_with_quality(&mut out, q.clamp(20, 100));
@@ -62,6 +106,16 @@ impl Doc {
         }
         i.write_to(&mut out, image::ImageFormat::Png)?;
         Ok(png_with_size(out.into_inner(), dpi))
+    }
+    /// A page as a BMP.
+    pub fn page_bitmap(&mut self, page: usize, dpi: f32) -> Result<Vec<u8>> {
+        let mut out = std::io::Cursor::new(vec![]);
+        self.page_dots(page, dpi)?.write_to(&mut out, image::ImageFormat::Bmp)?;
+        let mut out = out.into_inner();
+        // How many dots a metre has, across and down, stands at this place of the first part.
+        let n = ((dpi / 0.0254).round() as u32).to_le_bytes();
+        out.get_mut(38..46).context("The picture could not be made.")?.copy_from_slice(&[n, n].concat());
+        Ok(out)
     }
     /// Draws a page as it is on paper: with the answers in the fields, but without what helps to find the fields.
     fn on_paper(&mut self, page: usize, scale: f32) -> Result<(u32, u32, Vec<u8>)> {

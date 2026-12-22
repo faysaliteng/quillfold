@@ -34,6 +34,7 @@ mod gradient;
 mod graphics;
 mod guess;
 mod ids;
+mod labels;
 mod lasting;
 mod layers;
 mod links;
@@ -54,6 +55,8 @@ mod paint;
 mod people;
 mod places;
 mod pictures;
+mod portfolio;
+mod print;
 mod private;
 mod proof;
 mod props;
@@ -66,6 +69,7 @@ mod shapes;
 mod show;
 mod shrink;
 mod sign;
+mod space;
 mod split;
 mod stamps;
 mod sums;
@@ -83,6 +87,7 @@ mod webfont;
 mod withdrawn;
 
 pub use access::*;
+pub use labels::Numerals;
 pub use actions::{send, Action, Letter, Unrun};
 pub use annots::*;
 pub use articles::*;
@@ -118,8 +123,10 @@ pub use lasting::*;
 pub use keep::Copy;
 pub use layout::*;
 pub use ocr::*;
-pub use pictures::PictureInfo;
+pub use pictures::{PictureInfo, Tiff};
 pub use places::Named;
+pub use portfolio::*;
+pub use print::*;
 pub use private::*;
 pub use proof::*;
 pub use props::*;
@@ -128,7 +135,8 @@ pub use safety::*;
 pub use seal::*;
 pub use shapes::{Copied, Moved, Shape};
 pub use show::Turn;
-pub use shrink::{Level, Shrunk};
+pub use shrink::{Fine, Level, Limits, Shrunk};
+pub use space::Space;
 pub use sign::*;
 pub use split::*;
 pub use stamps::*;
@@ -547,6 +555,10 @@ pub struct Info {
     pub password: bool,
     /// The author does not let readers change the file without the owner's password.
     pub restricted: bool,
+    /// How many files are attached to the whole document.
+    pub files: usize,
+    /// What the pages are called, if that is not just their position.
+    pub labels: Vec<String>,
 }
 
 /// Undo keeps whole copies of the document, up to this many bytes.
@@ -576,6 +588,8 @@ impl Doc {
             signed: self.signed,
             password: self.lock.as_ref().is_some_and(|l| l.asks()),
             restricted: self.rights & lock::MODIFY == 0,
+            files: unsafe { self.p.FPDFDoc_GetAttachmentCount(self.raw.doc) }.max(0) as usize,
+            labels: self.labels(),
         }
     }
     pub fn dirty(&self) -> bool {

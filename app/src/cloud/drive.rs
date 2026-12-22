@@ -64,6 +64,10 @@ impl Client<'_> {
     pub fn net(&self) -> &Net {
         &self.cloud.net
     }
+    /// Whether a host belongs to the service. A name that begins with a dot stands for all hosts below it.
+    fn knows(&self, host: &str) -> bool {
+        self.hosts.iter().any(|h| if h.starts_with('.') { host.ends_with(h) } else { host == *h })
+    }
     /// The lasting permission, to withdraw it.
     pub fn token(&self) -> Option<Secret> {
         self.cloud.account(self.account).ok()?.refresh.map(Secret::new)
@@ -74,7 +78,7 @@ impl Client<'_> {
         loop {
             let ask = make();
             // An address may come from an answer of the service, or from the window. The permission goes to the service only.
-            if !ask.host().is_some_and(|h| self.hosts.contains(&h)) {
+            if !ask.host().is_some_and(|h| self.knows(h)) {
                 return Err(Trouble::other("The address does not belong to the service, so nothing was sent there."));
             }
             let pass = self.cloud.pass(self.account, self.job, bad.as_ref())?;
@@ -91,7 +95,7 @@ impl Client<'_> {
         loop {
             let r = self.net().file(self.job, || {
                 let ask = make();
-                if !ask.host().is_some_and(|h| self.hosts.contains(&h)) {
+                if !ask.host().is_some_and(|h| self.knows(h)) {
                     return Err(Trouble::other("The address does not belong to the service, so nothing was sent there."));
                 }
                 last = self.cloud.pass(self.account, self.job, None)?;

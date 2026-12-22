@@ -1,5 +1,7 @@
 //! Files in the cloud. Nothing here goes online by itself: each request belongs to something that the person has just asked for.
 //! The commands run on threads of their own, so that the editor can be used while a file is on its way.
+#[path = "box.rs"]
+mod box_com;
 mod chest;
 mod drive;
 mod dropbox;
@@ -37,6 +39,7 @@ static SERVICES: &[Service] = &[
     Service { id: "sharepoint", name: "SharePoint", app: "microsoft", drive: &graph::SharePoint },
     Service { id: "google", name: "Google Drive", app: "google", drive: &google::Google },
     Service { id: "dropbox", name: "Dropbox", app: "dropbox", drive: &dropbox::Dropbox },
+    Service { id: "box", name: "Box", app: "box", drive: &box_com::BoxCom },
 ];
 fn service(id: &str) -> Result<&'static Service> {
     SERVICES.iter().find(|s| s.id == id).context("There is no such service.")
@@ -266,6 +269,9 @@ impl Cloud {
     fn connect(&self, service: &'static Service, job: &Arc<Job>, extra: &[(&str, &str)]) -> Result<Value> {
         let say = |t: Trouble| anyhow!(t.say(service.name));
         let program = self.program(service.app)?.with_context(|| format!("{} needs setting up first.", service.name))?;
+        if service.drive.door().secret && program.secret.is_none() {
+            bail!("{} wants to see the client secret as well. Enter it in Set Up.", service.name);
+        }
         let t = signin::sign_in(&self.net, job, service.drive.door(), &program, extra, &*self.browser).map_err(say)?;
         // The account is new as long as nobody knows who it is.
         let id = format!("{}-{}", service.id, chrono::Utc::now().timestamp_micros());
