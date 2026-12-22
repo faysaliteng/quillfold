@@ -33,6 +33,7 @@ pub struct Field {
 impl Doc {
     pub fn fields(&mut self, page: usize) -> Result<Vec<Field>> {
         let geo = self.geo(page)?;
+        let locked = self.locked_fields();
         let h = self.raw.page(page)?;
         let (p, form) = (self.p, self.raw.form);
         let mut out = vec![];
@@ -58,10 +59,10 @@ impl Doc {
                         // The stored value of a choice can differ from what is shown.
                         let several = kind == "list" && flags & FPDF_FORMFLAG_CHOICE_MULTI_SELECT as i32 != 0;
                         let chosen: Vec<&str> = (0..options.len()).filter(|&i| p.FPDFAnnot_IsOptionSelected(form, a, i as c_int) != 0).map(|i| options[i].as_str()).take(if several { options.len() } else { 1 }).collect();
+                        let name = read_wide(|b, n| p.FPDFAnnot_GetFormFieldName(form, a, b, n as _) as u64);
                         out.push(Field {
                             id: id as usize,
                             kind: kind.into(),
-                            name: read_wide(|b, n| p.FPDFAnnot_GetFormFieldName(form, a, b, n as _) as u64),
                             hint: read_wide(|b, n| p.FPDFAnnot_GetFormFieldAlternateName(form, a, b, n as _) as u64),
                             value: if chosen.is_empty() { read_wide(|b, n| p.FPDFAnnot_GetFormFieldValue(form, a, b, n as _) as u64).replace("\r\n", "\n").replace('\r', "\n") } else { chosen.join("\n") },
                             checked: p.FPDFAnnot_IsChecked(form, a) != 0,
@@ -69,9 +70,10 @@ impl Doc {
                             several,
                             custom: kind == "combo" && flags & (1 << 18) != 0,
                             multiline: kind == "text" && flags & (1 << 12) != 0,
-                            readonly: flags & 1 != 0,
+                            readonly: flags & 1 != 0 || locked.contains(&name),
                             required: flags & 2 != 0,
                             password: kind == "text" && flags & (1 << 13) != 0,
+                            name,
                             max_len: {
                                 let mut n = 0.0;
                                 (kind == "text" && p.FPDFAnnot_GetNumberValue(a, c"MaxLen".as_ptr(), &mut n) != 0 && n > 0.0).then_some(n as usize)

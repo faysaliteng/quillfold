@@ -120,6 +120,7 @@ impl Doc {
     }
     /// Fills the form with these values. What does not fit is left as it was, and reported.
     pub fn import_form(&mut self, row: &Row) -> Result<Imported> {
+        let locked = self.locked_fields();
         self.reform("Import form data", FILL, |d, e| {
             let all = nodes(d);
             if all.is_empty() {
@@ -134,6 +135,10 @@ impl Doc {
                     continue;
                 };
                 if matches!(kind(d, n.id), "button" | "picture" | "signature" | "barcode" | "") {
+                    continue;
+                }
+                if locked.contains(name) {
+                    out.refused.push((name.clone(), "A signature locks this field.".into()));
                     continue;
                 }
                 match put(d, n, values) {
@@ -155,9 +160,10 @@ impl Doc {
     }
     /// Puts every field back to what it held at the start.
     pub fn reset_form(&mut self) -> Result<()> {
+        let locked = self.locked_fields();
         self.reform("Reset form", FILL, |d, e| {
             without_copy(d)?;
-            start_over(d, e, &|_| true)
+            start_over(d, e, &|n| !locked.contains(&n.name))
         })
     }
 }

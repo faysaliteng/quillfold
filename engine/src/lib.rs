@@ -10,6 +10,7 @@ mod articles;
 mod attach;
 mod barcode;
 mod bookmarks;
+mod chain;
 mod check;
 mod filecheck;
 mod clean;
@@ -32,6 +33,7 @@ mod frames;
 mod graphics;
 mod guess;
 mod ids;
+mod lasting;
 mod layers;
 mod links;
 mod helper;
@@ -72,6 +74,7 @@ mod trust;
 mod typeset;
 mod walk;
 mod webfont;
+mod withdrawn;
 
 pub use access::*;
 pub use actions::{send, Action, Letter, Unrun};
@@ -80,6 +83,7 @@ pub use articles::*;
 pub use attach::*;
 pub use barcode::Barcode;
 pub use bookmarks::*;
+pub use chain::{certificate_details, Details, Own};
 pub use check::*;
 pub use filecheck::*;
 pub use clean::{Hidden, HIDDEN_KINDS};
@@ -102,6 +106,7 @@ pub use compose::{read_text, Paper, Source};
 pub use export::*;
 pub use helper::Helper;
 pub use incoming::*;
+pub use lasting::*;
 pub use layout::*;
 pub use ocr::*;
 pub use pictures::PictureInfo;
@@ -273,6 +278,8 @@ impl Engine {
             plain_fonts: false,
             start: None,
             signed,
+            answers: vec![],
+            locked: None,
             author: String::new(),
             disk: signed.then_some(file),
             rewrite: false,
@@ -485,6 +492,10 @@ pub struct Doc {
     /// The file at the beginning of the change that is being made.
     start: Option<Rc<Vec<u8>>>,
     signed: bool,
+    /// What issuers of certificates answered when they were asked whether one was withdrawn.
+    answers: Vec<Rc<withdrawn::Evidence>>,
+    /// The names of form fields that signatures lock, once somebody wanted to know.
+    locked: Option<Rc<std::collections::BTreeSet<String>>>,
     /// The file as it was opened, if it is signed. Its bytes stay in front of whatever is saved, or the signatures break.
     disk: Option<Rc<Vec<u8>>>,
     /// Something was changed that a signature does not allow, so the file is written anew.

@@ -1,5 +1,6 @@
 //! Makes and checks the signed messages (CMS, RFC 5652) that a signature in a PDF consists of, and time stamps (RFC 3161).
 use crate::ids::{called, Cert, DigitalId, Key};
+use crate::withdrawn::Evidence;
 use anyhow::{anyhow, bail, Context, Result};
 use cms::cert::IssuerAndSerialNumber;
 use cms::content_info::{CmsVersion, ContentInfo};
@@ -27,9 +28,11 @@ const SIGNING_TIME: ObjectIdentifier = oid("1.2.840.113549.1.9.5");
 const SIGNING_CERT: ObjectIdentifier = oid("1.2.840.113549.1.9.16.2.12");
 const SIGNING_CERT_V2: ObjectIdentifier = oid("1.2.840.113549.1.9.16.2.47");
 const TIME_STAMP: ObjectIdentifier = oid("1.2.840.113549.1.9.16.2.14");
+/// Answers and lists about withdrawn certificates that some programs put into the signature.
+const PROOF: ObjectIdentifier = oid("1.2.840.113583.1.1.8");
 const TST_INFO: ObjectIdentifier = oid("1.2.840.113549.1.9.16.1.4");
-const SHA1: ObjectIdentifier = oid("1.3.14.3.2.26");
-const SHA256: ObjectIdentifier = oid("2.16.840.1.101.3.4.2.1");
+pub(crate) const SHA1: ObjectIdentifier = oid("1.3.14.3.2.26");
+pub(crate) const SHA256: ObjectIdentifier = oid("2.16.840.1.101.3.4.2.1");
 const SHA384: ObjectIdentifier = oid("2.16.840.1.101.3.4.2.2");
 const SHA512: ObjectIdentifier = oid("2.16.840.1.101.3.4.2.3");
 const RSA: ObjectIdentifier = oid("1.2.840.113549.1.1.1");
@@ -160,6 +163,11 @@ pub(crate) fn sign(id: &DigitalId, parts: &[&[u8]], when: Option<i64>, stamp: Op
     Ok(ContentInfo { content_type: SIGNED_DATA, content: Any::from_der(&signed.to_der()?)? }.to_der()?)
 }
 
+/// What talks to servers. It gives up after some seconds, and lets a server pass the question on this many times.
+pub(crate) fn agent(seconds: u64, passed_on: u32) -> ureq::Agent {
+    let tls = ureq::tls::TlsConfig::builder().provider(ureq::tls::TlsProvider::NativeTls).root_certs(ureq::tls::RootCerts::PlatformVerifier).build();
+    ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(seconds))).max_redirects(passed_on).tls_config(tls).build().into()
+}
 /// Asks a time stamp server to confirm that these bytes exist now. It gets to see only a digest of them.
 pub(crate) fn ask_stamp(url: &str, parts: &[&[u8]]) -> Result<Vec<u8>> {
     let url = url.trim();
@@ -172,9 +180,7 @@ pub(crate) fn ask_stamp(url: &str, parts: &[&[u8]]) -> Result<Vec<u8>> {
     // A positive number without needless zeros.
     nonce[1] = nonce[1] & 0x7F | 0x40;
     let ask = StampRequest { version: 1, imprint: Imprint { method: plain(SHA256), hash: OctetString::new(digest)? }, nonce: Int::new(&nonce[1..])?, want_cert: true }.to_der()?;
-    let tls = ureq::tls::TlsConfig::builder().provider(ureq::tls::TlsProvider::NativeTls).root_certs(ureq::tls::RootCerts::PlatformVerifier).build();
-    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(20))).tls_config(tls).build().into();
-    let mut reply = agent.post(url).header("Content-Type", "application/timestamp-query").send(&ask[..]).map_err(|e| anyhow!("The time stamp server did not answer ({e}). Nothing was signed."))?;
+    let mut reply = agent(20, 10).post(url).header("Content-Type", "application/timestamp-query").send(&ask[..]).map_err(|e| anyhow!("The time stamp server did not answer ({e}). Nothing was signed."))?;
     let mut body = vec![];
     reply.body_mut().as_reader().take(1 << 20).read_to_end(&mut body).context("The answer of the time stamp server could not be read. Nothing was signed.")?;
     let odd = "The time stamp server sent an answer that is not right. Nothing was signed.";
@@ -216,6 +222,8 @@ pub(crate) struct Checked {
     /// The time that the signer's computer wrote into the signature.
     pub when: Option<i64>,
     pub stamp: Option<Result<Stamp, Fault>>,
+    /// Lists and answers about withdrawn certificates that lie in the signature, not yet checked.
+    pub proof: Vec<Evidence>,
     /// Made with a method that is no longer safe.
     pub weak: Option<String>,
 }
@@ -223,6 +231,7 @@ pub(crate) struct Stamp {
     pub when: i64,
     pub by: String,
     pub certs: Vec<Vec<u8>>,
+    pub proof: Vec<Evidence>,
 }
 
 /// How the content belongs to the signature.
@@ -322,9 +331,20 @@ pub(crate) fn check(cms: &[u8], parts: &[&[u8]], kind: Kind) -> Result<Checked, 
         return bad("The signature was not made with the key that belongs to its certificate.");
     }
     let stamp = who.unsigned_attrs.as_ref().and_then(|a| a.iter().find(|a| a.oid == TIME_STAMP)?.values.get(0)).map(|t| check_stamp(&t.to_der().unwrap_or_default(), &[signature]));
+    let mut proof: Vec<Evidence> = s.revoked.iter().flat_map(|r| r.iter()).filter_map(|r| Evidence::list(&r.to_der().ok()?)).collect();
+    if let Some(v) = who.signed_attrs.as_ref().and_then(|a| a.iter().find(|a| a.oid == PROOF)?.values.get(0)) {
+        // Lists have the number 0, answers 1.
+        for part in Vec::<Any>::from_ber(&v.to_der().unwrap_or_default()).unwrap_or_default() {
+            let Tag::ContextSpecific { number, .. } = part.tag() else { continue };
+            for one in Vec::<Any>::from_ber(part.value()).unwrap_or_default() {
+                let raw = one.to_der().unwrap_or_default();
+                proof.extend(match number.value() { 0 => Evidence::list(&raw), 1 => Evidence::answer(&raw), _ => None });
+            }
+        }
+    }
     let short = weak_key(key);
     let weak = if method == SHA1 || kind == Kind::Sha1Inside { Some("It was made with SHA-1, an old method that no longer protects against forgery.".into()) } else { short };
-    Ok(Checked { cert: read[0].1.clone(), certs: read.into_iter().map(|c| c.0).collect(), when, stamp, weak })
+    Ok(Checked { cert: read[0].1.clone(), certs: read.into_iter().map(|c| c.0).collect(), when, stamp, proof, weak })
 }
 /// Whether the certificate is the one that the signer meant, if the signature says so.
 fn names_cert(a: &Attributes, cert: &[u8]) -> Result<bool, Fault> {
@@ -344,7 +364,7 @@ fn names_cert(a: &Attributes, cert: &[u8]) -> Result<bool, Fault> {
     Ok(true)
 }
 
-fn verify(key: &SubjectPublicKeyInfoOwned, how: &AlgorithmIdentifierOwned, method: ObjectIdentifier, parts: &[&[u8]], signature: &[u8]) -> Result<bool, Fault> {
+pub(crate) fn verify(key: &SubjectPublicKeyInfoOwned, how: &AlgorithmIdentifierOwned, method: ObjectIdentifier, parts: &[&[u8]], signature: &[u8]) -> Result<bool, Fault> {
     const KIND: &str = "The signature uses a kind of key or method that cannot be checked here.";
     let method = match how.oid {
         RSA_SHA1 | EC_SHA1 => SHA1,
@@ -466,5 +486,5 @@ pub(crate) fn check_stamp(token: &[u8], parts: &[&[u8]]) -> Result<Stamp, Fault>
     if usage.is_none_or(|(_, u)| !u.0.contains(&oid("1.3.6.1.5.5.7.3.8"))) {
         return bad("The time stamp was made with a certificate that is not meant for time stamps.");
     }
-    Ok(Stamp { when: info.when, by: called(c.cert.tbs_certificate().subject()), certs: c.certs })
+    Ok(Stamp { when: info.when, by: called(c.cert.tbs_certificate().subject()), certs: c.certs, proof: c.proof })
 }

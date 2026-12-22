@@ -281,6 +281,10 @@ const STEPS = {
   within: async (o, who, text) => { await rest(); const d = top(); const r = [...d.querySelectorAll('article, .find-row')].find((x) => x.innerText.includes(who)); const b = r && named(r, text); if (!b) throw new Error(`no ${text} for ${who}`); await hit(d, b); await rest(); },
   ticks: async (o) => { await rest(); (o.ticks ??= []).push([...top().querySelectorAll('input[type=checkbox]')].map((t) => [t.id.slice(2) || t.closest('.find-row, h3').innerText, t.checked, t.disabled])); },
   choices: async (o, id) => { (o.choices ??= []).push([...(await until('the choices', () => top()?.querySelector(`#f-${id}`))).options].map((x) => x.text)); },
+  /** Chooses a kept look by what it is called. */
+  chooselook: async (o, title) => { const s = (await until('the looks', () => top()?.querySelector('#f-look'))); put(s, [...s.options].find((x) => x.text === title)?.value); },
+  /** Whether the first field of the form can not be filled in. */
+  cityoff: async (o) => { (o.off ??= []).push((await until('the field', () => document.querySelector('.field-input'))).disabled); },
   boxshift: async (o, cls, corner, by) => { const c = middle(document.querySelector(`.box.${cls} [data-corner=${corner}]`)); await pull(c, [c[0] + by[0] * S.view.scale, c[1] + by[1] * S.view.scale], ['Shift']); await rest(); },
   yes: async (o) => { const d = await until('the question', () => top()?.getAttribute('aria-label').startsWith('This PDF is digitally signed') && top()); await hit(d, main(d)); await rest(); },
   fields: async (o) => { await rest(); o.fields = Object.fromEntries([...top().querySelectorAll('[id^=f-]')].map((e) => [e.id.slice(2), e.type === 'checkbox' ? e.checked : e.value])); },
@@ -493,7 +497,9 @@ export async function start(suite, part = 0, parts = 1, filter = '', kept = []) 
   const t = performance.now();
   window.testing = { done: results.length, of: list.length };
   for (const c of list.slice(results.length)) {
+    const began = performance.now();
     const o = await one(c, out);
+    o.ms = Math.round(performance.now() - began);
     o.hits = hits.slice(-24);
     results.push(o);
     window.testing.done++;

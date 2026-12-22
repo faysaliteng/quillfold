@@ -54,6 +54,7 @@ rxing = { version = "0.9", default-features = false, features = ["encoding_rs", 
 
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "3"
+core-foundation = "0.10"
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSData", "NSDictionary", "NSEnumerator", "NSError", "NSObject", "NSRange", "NSString"] }
 objc2-vision = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "VNObservation", "VNRecognizeTextRequest", "VNRequest", "VNRequestHandler", "VNTypes"] }
