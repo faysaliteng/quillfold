@@ -525,6 +525,17 @@ const STEPS = {
   /** Which buttons of the window can be pressed, and what is hidden. */
   buttons: async (o) => { const d = top(); (o.buttons ??= []).push({ on: [...d.querySelectorAll('button:enabled')].map((b) => b.innerText.trim() || b.ariaLabel), off: [...d.querySelectorAll('button:disabled')].map((b) => b.innerText.trim() || b.ariaLabel), fields: [...d.querySelectorAll('.field')].filter((f) => !f.closest('[hidden]')).map((f) => f.querySelector('input, select')?.id.slice(2)), value: d.querySelector('input[type=text]')?.value }); },
 };
+// The assistant.
+Object.assign(STEPS, {
+  /** Waits until the newest answer has come to its end. */
+  answered: async () => { await until('the answer', () => { const all = document.querySelectorAll('.assistant .entry'); return all.length && !all[all.length - 1].querySelector('.waiting') && [...document.querySelectorAll('.assistant button.primary')].some((b) => b.textContent === 'Send'); }, 60000); await rest(); },
+  /** Waits until the newest answer says this. */
+  hears: async (o, words) => { await until(words, () => [...document.querySelectorAll('.assistant .entry')].at(-1)?.innerText.includes(words), 20000); },
+  /** Waits until the window for the settings says this. */
+  tells: async (o, words) => { await until(words, () => top()?.querySelector('.ai-result').textContent.includes(words), 20000); },
+  /** What the answers are made of. */
+  parts: async (o) => { await rest(); o.parts = [...document.querySelectorAll('.assistant .entry *')].map((e) => [e.localName, e.textContent]); },
+});
 const fieldBoxes = (name) => [...document.querySelectorAll('.fbox')].filter((b) => (b.querySelector('.tag')?.textContent ?? b.title) === name);
 
 /** Runs one case. `half` is a case that has restarted the server or the window: what it has seen, and the step to go on with. */

@@ -14,6 +14,7 @@ import './features/output.js';
 import './features/portfolio.js';
 import './features/archive.js';
 import './features/secure.js';
+import './features/ai.js';
 import './features/places.js';
 import './features/layers.js';
 import './features/panels.js';
@@ -399,7 +400,7 @@ async function shortcuts() {
   if (r) await settings('keyboard');
 }
 async function about() {
-  await dialog({ title: `About ${APP}`, body: [h('img', { src: 'icon.svg', alt: '', class: 'logo' }), h('p', {}, 'A free, open-source PDF editor. Everything stays on your computer: no account, no upload, no subscription.')], actions: [{ text: 'Close', value: '', primary: true }] });
+  await dialog({ title: `About ${APP}`, body: [h('img', { src: 'icon.svg', alt: '', class: 'logo' }), h('p', {}, 'A free, open-source PDF editor. Everything stays on your computer: no account, no upload, no subscription. Only the assistant sends text to a provider, if you set it up and ask it.')], actions: [{ text: 'Close', value: '', primary: true }] });
 }
 
 function tabs() {

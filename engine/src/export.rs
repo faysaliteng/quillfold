@@ -42,9 +42,14 @@ pub struct Leaf {
 }
 
 impl Doc {
+    /// Whether the author lets the text be taken out of the document.
+    pub fn may_take_text(&self) -> bool {
+        self.rights & lock::COPY != 0
+    }
+
     /// Reads a page for a kind of file.
     pub fn export_page(&mut self, page: usize, to: SaveAs) -> Result<Leaf> {
-        if self.rights & lock::COPY == 0 {
+        if !self.may_take_text() {
             bail!("The author does not allow copying text out of this file. Open it with the owner's password to convert it.");
         }
         let sheet = self.structure(page, to != SaveAs::Slides && to != SaveAs::Excel && to != SaveAs::Text)?;

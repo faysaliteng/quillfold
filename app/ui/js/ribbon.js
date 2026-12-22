@@ -91,6 +91,12 @@ const TABS = [
     ['Tags', 'access-tag access-order access-pictures access-tables', ''],
     ['Document', 'check-file check-standard properties word-count', 'space'],
   ], 'Check'],
+  ['assistant', 'Assistant', [
+    ['Use', 'hand select', ''],
+    ['Ask', 'assistant-open ai-summary ai-explain ai-points', ''],
+    ['Other words', 'ai-change ai-translate', ''],
+    ['Set up', 'ai-settings', ''],
+  ], 'Assistant'],
   ['help', 'Help', [['Help', 'tools shortcuts settings about', '']]],
 ];
 
