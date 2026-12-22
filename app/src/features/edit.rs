@@ -87,6 +87,11 @@ pub fn run(_engine: &Engine, d: &mut Doc, cmd: &str, a: &Value) -> Result<Option
             let c = COPIED.with(|x| x.borrow().clone());
             extra = json!({ "at": d.paste(page()?, &c, arg(a, "dx")?, arg(a, "dy")?)? });
         }
+        // What was copied before stays as it is.
+        "duplicate" => {
+            let c = d.copy_objects(page()?, &ids()?, &texts()?)?;
+            extra = json!({ "at": d.paste(page()?, &c, arg(a, "dx")?, arg(a, "dy")?)? });
+        }
         "add_shape" => d.add_shape(page()?, &arg::<Shape>(a, "shape")?, arg(a, "alpha")?)?,
         "set_shape" => d.set_shape(page()?, id()?, &arg::<Shape>(a, "shape")?, arg(a, "alpha")?)?,
         "replace_found" => extra = json!({ "count": d.replace(&arg::<Query>(a, "query")?, &arg::<String>(a, "with")?, arg(a, "only")?)? }),

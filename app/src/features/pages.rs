@@ -27,7 +27,7 @@ fn safe_name(name: &str) -> String {
     if short.is_empty() { "File".into() } else if device { format!("{short}_") } else { short.into() }
 }
 /// Writes a new file into a folder, and never over one that is there. Returns its path.
-fn add_file(folder: &Path, name: &str, ending: &str, data: &[u8]) -> Result<PathBuf> {
+pub(super) fn add_file(folder: &Path, name: &str, ending: &str, data: &[u8]) -> Result<PathBuf> {
     if !folder.is_dir() {
         bail!("The folder {} is not there.", folder.display());
     }

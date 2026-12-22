@@ -84,6 +84,139 @@ fn front_and_back() {
     }
 }
 
+/// Squares of 100, each 30 further to the right and up, so that each covers a part of those before it.
+fn stairs(n: usize) -> String {
+    ["1 0 0", "0 0.784 0", "0 0 1", "1 0 1"][..n].iter().enumerate().map(|(i, c)| format!("q {c} rg {} {} 100 100 re f Q\n", 100 + i * 30, 500 + i * 30)).collect()
+}
+const PINK: [u8; 3] = [255, 0, 255];
+/// The colours where all three squares, the first two, and the last two are.
+fn seen(p: &Pic) -> [[u8; 3]; 3] {
+    [p.at(180., 212.), p.at(140., 240.), p.at(220., 175.)].map(|c| [RED, GREEN, BLUE, PINK, WHITE].into_iter().find(|w| like(c, *w)).unwrap_or(c))
+}
+fn all_see(d: &mut Doc, want: [[u8; 3]; 3]) {
+    for p in both(d) {
+        assert_eq!(seen(&p), want);
+    }
+}
+
+#[test]
+fn one_step_forward_and_back() {
+    for more in [dictionary! {}, dictionary! { "MediaBox" => ints(&[0, 0, 700, 900]), "CropBox" => ints(&[0, 0, 612, 792]) }] {
+        let mut d = open(&one(&format!("{}{}", stairs(3), text_at(300, 300, "Words stay")), more));
+        all_see(&mut d, [BLUE, GREEN, BLUE]);
+        assert_eq!(d.step_order(0, &[0], true).unwrap(), [1]);
+        all_see(&mut d, [BLUE, RED, BLUE]);
+        assert_eq!(d.step_order(0, &[1], true).unwrap(), [2]);
+        all_see(&mut d, [RED, RED, BLUE]);
+        // There is nothing left to pass, and that is no change.
+        assert!(d.step_order(0, &[2], true).unwrap_err().to_string().contains("Nothing lies over"));
+        assert_eq!(d.step_order(0, &[2], false).unwrap(), [1]);
+        all_see(&mut d, [BLUE, RED, BLUE]);
+        assert!(poppler_text(&d.to_bytes().unwrap()).contains("Words stay"));
+        for want in [[RED, RED, BLUE], [BLUE, RED, BLUE], [BLUE, GREEN, BLUE]] {
+            assert!(d.undo().unwrap());
+            all_see(&mut d, want);
+        }
+        assert!(!d.undo().unwrap());
+    }
+}
+#[test]
+fn a_step_passes_only_what_overlaps() {
+    // The second square is far away from the others.
+    let mut d = open(&one("1 0 0 rg 100 500 100 100 re f 0 0 0 rg 400 100 50 50 re f 0 0.784 0 rg 130 530 100 100 re f", dictionary! {}));
+    assert_eq!(d.step_order(0, &[0], true).unwrap(), [2]);
+    assert!(both(&mut d).iter().all(|p| like(p.at(180., 212.), RED) && like(p.at(425., 667.), [0; 3])));
+    assert!(d.step_order(0, &[1], false).unwrap_err().to_string().contains("under"), "nothing lies under it");
+    // The colour of the page is no thing to lie under.
+    let mut d = open(&one("0 0 1 rg 0 0 612 792 re f 1 0 0 rg 100 600 100 100 re f", dictionary! {}));
+    assert!(d.step_order(0, &[1], false).is_err() && !d.undo().unwrap());
+}
+#[test]
+fn several_objects_step_together() {
+    let mut d = open(&one(&stairs(4), dictionary! {}));
+    // Red and green pass blue, and green stays over red.
+    assert_eq!(d.step_order(0, &[1, 0], true).unwrap(), [2, 1]);
+    all_see(&mut d, [GREEN, GREEN, PINK]);
+    assert_eq!(d.step_order(0, &[1, 2], false).unwrap(), [0, 1]);
+    all_see(&mut d, [BLUE, GREEN, PINK]);
+    // Red comes to the pink one, which is chosen too. They never pass each other.
+    assert_eq!(d.step_order(0, &[0, 3], true).unwrap(), [1, 3]);
+    assert_eq!(d.step_order(0, &[1, 3], true).unwrap(), [2, 3]);
+    assert!(d.step_order(0, &[2, 3], true).is_err());
+    all_see(&mut d, [RED, RED, PINK]);
+}
+#[test]
+fn a_step_past_a_clipped_drawing_cuts_nothing() {
+    // Green can only be seen in a small part. What passes it keeps all of itself.
+    let mut d = open(&one("1 0 0 rg 100 500 100 100 re f q 140 540 40 40 re W n 0 0.784 0 rg 130 530 100 100 re f Q", dictionary! {}));
+    assert_eq!(d.step_order(0, &[0], true).unwrap(), [1]);
+    for p in both(&mut d) {
+        assert!(like(p.at(110., 285.), RED) && like(p.at(160., 232.), RED) && like(p.at(190., 200.), RED));
+    }
+    // Green also limits everything after it, and goes on doing so.
+    let mut d = open(&one("1 0 0 rg 100 500 100 100 re f 0 0.784 0 rg 130 530 100 100 re W f 0 0 1 rg 0 540 612 20 re f", dictionary! {}));
+    assert_eq!(d.step_order(0, &[0], true).unwrap(), [1]);
+    for p in both(&mut d) {
+        assert!(like(p.at(180., 200.), RED) && like(p.at(220., 200.), GREEN) && like(p.at(220., 242.), BLUE) && like(p.at(400., 242.), WHITE) && like(p.at(110., 242.), RED));
+    }
+}
+
+/// A page with a group of squares that is drawn as it is and once more at half the size, between other things.
+fn grouped(before: &str, group: &str, after: &str, more: Dictionary) -> Vec<u8> {
+    let mut f = lopdf::Document::load_mem(&one(&format!("{before}\nq /G Do Q\nq 0.5 0 0 0.5 300 0 cm /G Do Q\n{after}"), dictionary! {})).unwrap();
+    let mut form = dictionary! { "Type" => "XObject", "Subtype" => "Form", "BBox" => ints(&[0, 0, 612, 792]) };
+    more.into_iter().for_each(|(k, v)| form.set(k, v));
+    let id = f.add_object(lopdf::Stream::new(form, group.as_bytes().to_vec()));
+    let page = f.page_iter().next().unwrap();
+    f.get_dictionary_mut(page).unwrap().set("Resources", dictionary! { "XObject" => dictionary! { "G" => id }, "ExtGState" => dictionary! { "Half" => dictionary! { "ca" => 0.5 } } });
+    let mut out = vec![];
+    f.save_to(&mut out).unwrap();
+    out
+}
+/// The same places in the smaller copy of the group.
+fn small(p: &Pic) -> [[u8; 3]; 3] {
+    [(180., 212.), (140., 240.), (220., 175.)].map(|(x, y)| p.at(300. + x / 2., 396. + y / 2.)).map(|c| [RED, GREEN, BLUE, PINK, WHITE].into_iter().find(|w| like(c, *w)).unwrap_or(c))
+}
+#[test]
+fn steps_inside_of_a_group() {
+    let mut d = open(&grouped("", &stairs(3), "", dictionary! {}));
+    assert_eq!(d.objects(0).unwrap().len(), 6);
+    assert_eq!(d.step_order(0, &[0], true).unwrap(), [1]);
+    for p in both(&mut d) {
+        assert_eq!((seen(&p), small(&p)), ([BLUE, RED, BLUE], [BLUE, GREEN, BLUE]), "only the one that was chosen");
+    }
+    assert_eq!(d.step_order(0, &[5], false).unwrap(), [4]);
+    for p in both(&mut d) {
+        assert_eq!((seen(&p), small(&p)), ([BLUE, RED, BLUE], [GREEN, GREEN, GREEN]));
+    }
+    assert!(d.undo().unwrap() && d.undo().unwrap() && !d.undo().unwrap());
+    // What is see-through as a whole would become fainter twice.
+    let see = dictionary! { "Group" => dictionary! { "S" => "Transparency" } };
+    let mut d = open(&grouped("/Half gs", &stairs(3), "", see));
+    let was = both(&mut d);
+    match d.step_order(0, &[0], true) {
+        Ok(_) => both(&mut d).iter().zip(&was).for_each(|(p, w)| assert_eq!(p.at(110., 285.), w.at(110., 285.))),
+        Err(e) => assert!(e.to_string().contains("see-through") && !d.undo().unwrap(), "{e}"),
+    }
+}
+#[test]
+fn steps_past_a_whole_group() {
+    let pink = "1 0 1 rg 100 500 160 160 re f";
+    // From under the group to over all of it, and back.
+    let mut d = open(&grouped(pink, &stairs(3), "", dictionary! {}));
+    assert_eq!(d.step_order(0, &[0], true).unwrap(), [3]);
+    all_see(&mut d, [PINK; 3]);
+    assert_eq!(d.step_order(0, &[3], false).unwrap(), [0]);
+    all_see(&mut d, [BLUE, GREEN, BLUE]);
+    // Something of the group leaves it when it passes something that is outside.
+    let mut d = open(&grouped("", &stairs(3), pink, dictionary! {}));
+    let n = d.objects(0).unwrap().len();
+    assert_eq!(d.step_order(0, &[2], true).unwrap(), [n - 1]);
+    for p in both(&mut d) {
+        assert_eq!((seen(&p), small(&p)), ([BLUE, PINK, BLUE], [BLUE, GREEN, BLUE]));
+    }
+}
+
 #[test]
 fn crops_and_replaces_pictures() {
     let mut d = sample("pictures.pdf");

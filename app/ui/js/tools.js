@@ -72,10 +72,16 @@ export function refreshBar() {
   handle.replaceChildren(icon(name));
   if ($('props').hidden) return;
   const full = kept.filter(([, nodes]) => nodes.length);
+  // The panel is made anew, but whoever has scrolled it down stays there as long as it is about the same.
+  const about = [S.tool, ...full.map(([title]) => title)].join('|');
+  const was = about === shown ? $('props').querySelector('.props-list')?.scrollTop : 0;
+  shown = about;
   $('props').replaceChildren(h('h2', {}, 'Format'), h('div', { class: 'props-list' }, full.length
     ? full.map(([title, nodes]) => h('details', { open: !shut.has(title), ontoggle: (e) => shut[e.target.open ? 'delete' : 'add'](title) }, h('summary', {}, title), h('div', { class: 'props-items' }, nodes)))
     : h('p', { class: 'small' }, hints.map((n) => n.textContent).join(' '))));
+  if (was) $('props').querySelector('.props-list').scrollTop = was;
 }
+let shown = '';
 const shut = new Set();
 $('props-handle').addEventListener('click', () => { prefs.set('props-folded', !prefs.get('props-folded', false)); refreshBar(); });
 export const hint = (text) => h('span', { class: 'hint' }, text);
