@@ -39,6 +39,32 @@ V("layout book", [["press", "cover"], ["rows"]], lambda o: must(o["rows"][0] == 
 V("layout by the status bar", [["hitit", "#status [aria-label='Two pages']"], ["rows"]], lambda o: must(len(o["rows"][0]) == 4, o["rows"]))
 V("layout two pages one at a time", [["press", "two-pages"], ["press", "one-page"], ["hitit", "Next page"], ["see"]], lambda o: must(see(o)["shown"] == [2, 3], see(o)["shown"]))
 
+# ---- A view that is turned, while the file is not
+for n in (1, 2, 3):
+    T = [["press", "view-right"]] * n + [["rest"]]
+    V(f"turned {n}", T + [["see"]], lambda o, n=n: must(near(see(o)["box"][2] / see(o)["box"][3], 792 / 612 if n % 2 else 612 / 792, .01), see(o)["box"]))
+    def square(o, p):
+        a = [x.get_object() for x in reader(p).pages[0]["/Annots"]]; m = Mark(shots(S0, 72)[0], shots(p, 72)[0], 72)
+        assert len(a) == 1 and all(near(x, y, 3) for x, y in zip(m.box, (98, 498, 222, 562))), m.box
+    case(f"turned {n} draw", T + [["press", "mark-square"], ["panel", "Line width", "4"], ["drag", 0, [100, 500], [220, 560]]], square)
+    case(f"turned {n} draw and move", T + [["press", "mark-square"], ["panel", "Line width", "4"], ["drag", 0, [140, 400], [260, 460]], ["press", "select"], ["tap", 0, [200, 430]], ["drag", 0, [200, 430], [160, 530]]], square, changes=2)
+    V(f"turned {n} copy text", T + [["drag", 0, [73, 259], [164, 259]], ["key", "c", ["Mod"]], ["clip"]], lambda o: must(o["clip"].strip() == "Plain words on this", o["clip"]))
+    V(f"turned {n} zoom to an area", T + [["press", "marquee"], ["drag", 0, [200, 330], [400, 460]], ["see"]], lambda o: must(z(o) > 150 and see(o)["page"] == 0, z(o)))
+    V(f"turned {n} snapshot", T + [["press", "snapshot"], ["drag", 0, [210, 340], [390, 450]], ["rest"], ["clip"]], lambda o: must(near(o["clip"][0] / o["clip"][1], 180 / 110, .03) and o["clip"][2] == [217, 217, 217, 255], o["clip"]))
+V("turned back", [["press", "view-right"], ["press", "view-left"], ["rest"], ["see"]], lambda o: must(see(o)["box"][2] < see(o)["box"][3], see(o)["box"]))
+
+# ---- Two panes
+def P(o, k=-1): return o["pane"][k]
+V("split side by side", [["menu", "split", "Side by side"], ["pane"], ["see"]], lambda o: must(P(o)["ink"] and P(o)["text"] == 0 and P(o)["name"] == "sample.pdf" and near(P(o)["main"][2], P(o)["box"][2], 3) and P(o)["main"][0] + P(o)["main"][2] <= P(o)["box"][0], P(o)))
+V("split one above the other", [["menu", "split", "One above the other"], ["pane"]], lambda o: must(P(o)["ink"] and near(P(o)["main"][3], P(o)["box"][3], 3) and P(o)["main"][1] + P(o)["main"][3] <= P(o)["box"][1], P(o)))
+V("split off", [["menu", "split", "Side by side"], ["menu", "split", "Not split"], ["pane"]], lambda o: must(P(o) is None))
+V("split closed by its button", [["menu", "split", "Side by side"], ["hitit", "Close the second view"], ["pane"]], lambda o: must(P(o) is None))
+V("split divider", [["menu", "split", "Side by side"], ["pane"], ["panepull", ".divider", [-120, 0]], ["pane"], ["panepull", ".divider", [120, 0]]], lambda o: must(P(o)["box"][2] > P(o, 0)["box"][2] + 80, [q["box"] for q in o["pane"]]))
+V("split scrolls on its own", [["menu", "split", "Side by side"], ["see"], ["pane"], ["panepull", ".pane .page", [0, -120]], ["pane"], ["see"]], lambda o: must(P(o)["scroll"] > P(o, 0)["scroll"] + 60 and see(o)["scroll"] == see(o, 0)["scroll"], (P(o, 0)["scroll"], P(o)["scroll"])))
+V("split with another document", [["open", str(SAMPLES / "report.pdf")], ["menu", "split", "Beside sample.pdf"], ["pane"], ["see"]], lambda o: must(P(o)["name"] == "sample.pdf" and see(o)["name"] == "report.pdf", P(o)))
+V("split ends when its document closes", [["open", str(SAMPLES / "report.pdf")], ["menu", "split", "Beside sample.pdf"], ["hitit", "Close sample.pdf"], ["pane"]], lambda o: must(P(o) is None))
+case("split shows changes", [["menu", "split", "Side by side"], ["press", "mark-square"], ["drag", 0, [100, 300], [220, 360]], ["pane"]], lambda o, p: must(P(o)["ink"]))
+
 # ---- Look
 for t, v in (("Cream", "cream"), ("Soft green", "green"), ("Grey", "grey"), ("Night", "night"), ("As it is", "")): V(f"paper {t}", [["menu", "shade", t], ["see"], ["paperpixel"]], lambda o, v=v: must(see(o)["paper"] == v and (o["filter"] != "none") == bool(v), (see(o)["paper"], o["filter"])))
 for t, v in (("Light", "light"), ("Dark", "dark"), ("Like the computer", "")): V(f"theme {t}", [["menu", "theme", t], ["see"]], lambda o, v=v: must(see(o)["scheme"] == v and (v != "dark" or sum(map(int, re.findall(r"\d+", see(o)["back"])[:3])) < 200) and (v != "light" or sum(map(int, re.findall(r"\d+", see(o)["back"])[:3])) > 600), (see(o)["scheme"], see(o)["back"])))
@@ -63,6 +89,8 @@ case("pages dragged together", G + [["hitit", "#grid .thumb", 0], ["hitit", "#gr
 case("pages moved by key", G + [["hitit", "#grid .thumb", 2], ["key", "ArrowLeft", ["Alt"]]], lambda o, p: must(sheets(p) == [1, 3, 2, 4, 5, 6, 7, 8], sheets(p)))
 case("pages deleted by key", G + [["hitit", "#grid .thumb", 2], ["key", "Delete"]], lambda o, p: must(sheets(p) == [1, 2, 4, 5, 6, 7, 8], sheets(p)), toast="1 page deleted")
 V("pages all deleted is refused", G + [["key", "a", ["Mod"]], ["hitit", "#grid .thumb", 0], ["key", "a", ["Mod"]], ["key", "Delete"], ["see"]], lambda o: must(see(o)["toast"], "says nothing"))
+
+for t, a in (("Fade", "fade"), ("Slide", "slide"), ("Rise", "rise"), ("Grow", "grow"), ("None", "none")): V(f"page change {t}", [["menu", "effect", t], ["present"], ["key", "ArrowRight"], ["effect"], ["see"], ["key", "Escape"], ["pause", 200]], lambda o, a=a: must(o["effect"] == [a] and see(o)["page"] == 1, o["effect"]))
 
 # ---- Keys
 def K(name, key, held, check, before=(), **more): V(f"key {name}", [*before, ["focusview"], ["key", key, held], ["see"]], check, **more)

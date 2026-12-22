@@ -2,10 +2,10 @@
 import { $, clamp, emit, h, icon, on, prefs } from './ui.js';
 
 /** The active document, its page view and the active tool. */
-export const S = { doc: null, view: null, tool: 'select' };
+export const S = { doc: null, view: null, tool: 'select', /** All open documents. */ docs: [] };
 
 /**
- * Tools by id: {label, icon, title, bar(), text, enter(), leave(), press(pv, event, point)}.
+ * Tools by id: {label, icon, title, bar(), text, enter(), again() for a second press, leave(), press(pv, event, point)}.
  * `bar` returns the controls for the options bar, `text` says whether page text can be selected.
  */
 export const tools = {};
@@ -22,7 +22,7 @@ export async function setTool(id) {
     for (const pv of S.view.mounted.values()) pv.over.replaceChildren();
     S.tool = id;
     tools[id].enter?.();
-  }
+  } else tools[id].again?.();
   emit('tool');
   redecorate();
   return true;
@@ -105,6 +105,7 @@ function position({ pv, rect, node, below }) {
   const page = pv.el.getBoundingClientRect();
   const stage = $('views').getBoundingClientRect();
   const s = pv.view.scale;
+  rect = pv.view.placeOf(pv.i, rect);
   const [top, bottom] = [page.top + rect.y * s, page.top + (rect.y + rect.h) * s];
   const tall = node.offsetHeight;
   const under = below ? bottom + 8 + tall < stage.bottom : top - 8 - tall < stage.top;
