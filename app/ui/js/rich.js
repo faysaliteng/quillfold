@@ -365,11 +365,7 @@ export class Editor {
   /** The panel follows once the typing pauses, so that no letter has to wait for it. */
   #tell() {
     clearTimeout(this.soon);
-    this.soon = setTimeout(() => {
-      if (editor !== this) return;
-      // A button that is being pressed must not be replaced by a new one, or its click is lost.
-      if (document.querySelector('#props :active')) this.#tell(); else refreshBar();
-    }, 90);
+    this.soon = setTimeout(() => { if (editor === this) refreshBar(); }, 90);
   }
   #erase(type) {
     let { a, b } = this.range;
