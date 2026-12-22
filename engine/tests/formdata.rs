@@ -39,7 +39,7 @@ fn every_format_there_and_back() {
     let report = a.import_form(&filled()).unwrap();
     assert!(report.unknown.is_empty() && report.refused.is_empty() && report.set == 10, "{report:?}");
     assert_eq!(a.form_row().unwrap(), filled());
-    for kind in [Kind::Fdf, Kind::Xfdf, Kind::Csv, Kind::Json] {
+    for kind in [DataKind::Fdf, DataKind::Xfdf, DataKind::Csv, DataKind::Json] {
         let data = a.export_form(kind).unwrap();
         let rows = read_form_data(&data).unwrap();
         assert_eq!(rows.len(), 1, "{kind:?}");
@@ -56,7 +56,7 @@ fn every_format_there_and_back() {
             assert!(t.contains(w), "{kind:?}: {w} in {t}");
         }
     }
-    assert!(!String::from_utf8_lossy(&a.export_form(Kind::Json).unwrap()).contains("pin"));
+    assert!(!String::from_utf8_lossy(&a.export_form(DataKind::Json).unwrap()).contains("pin"));
 }
 
 #[test]

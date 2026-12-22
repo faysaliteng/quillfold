@@ -36,8 +36,10 @@ const TABS = [
     ['Change', 'edit', ''],
     ['Add', 'text picture', ''],
     ['Shapes', 'shape-rect shape-ellipse shape-line', 'shape-arrow shape-rounded shape-polygon shape-polyline shape-curve'],
-    ['Cover', 'whiteout', ''],
-    ['Words', 'find spelling', ''],
+    ['Words', 'spelling find', ''],
+    ['Links', 'link-add link-cross', 'link-find link-list link-remove'],
+    ['Bookmarks', 'bookmark-add bookmark-headings', ''],
+    ['Insert', 'attach whiteout', ''],
   ], 'Edit'],
   ['pages', 'Organise', [
     ['Use', 'hand select', ''],
@@ -50,16 +52,19 @@ const TABS = [
   ], 'Pages'],
   ['comment', 'Comment', [
     ['Use', 'hand select', ''],
-    ['Mark text', MARKS[0], ''],
-    ['Notes', MARKS[1], ''],
-    ['Draw', MARKS[2], ''],
+    ['Mark text', `${MARKS[0]} mark-area`, 'mark-squiggly mark-replace mark-caret'],
+    ['Notes', `${MARKS[1]} mark-textbox mark-callout pin`, ''],
+    ['Draw', MARKS[2], 'mark-polygon mark-cloud mark-polyline mark-eraser'],
+    ['Stamp', 'stamps ticks', ''],
+    ['Measure', 'measure-distance measure-path measure-area', ''],
+    ['Manage', 'compare', 'comments-report comments-export comments-import comments-name keep-tool'],
   ], 'Comment and mark'],
   ['view', 'View', [
-    ['Layout', 'one-page scrolled two-pages cover split', ''],
+    ['Layout', 'one-page scrolled two-pages cover split-view', ''],
     ['Turn', '', 'view-left view-right'],
     ['Zoom', 'zoom', 'fit-width fit-page zoom-100'],
     ['Look closer', 'marquee loupe', ''],
-    ['Reading', 'autoscroll present', 'effect word-count'],
+    ['Reading', 'speak autoscroll present', 'effect word-count'],
     ['Paper', 'shade', 'ruler gridlines'],
     ['Window', 'theme', 'sidebar format'],
   ]],
@@ -87,6 +92,12 @@ const TABS = [
 /** Commands with a button: {name: {icon, label, title, off(), on(), menu}}. */
 const commands = {};
 export const addCommands = (more) => Object.assign(commands, more);
+/** Two tools with one id would hide each other. */
+export function checkIds() {
+  const ids = [...Object.keys(commands), ...Object.keys(tools), ...all.map((f) => f.id)];
+  for (const id of ids.filter((x, i) => ids.indexOf(x) !== i)) console.error(`Two tools are called ${id}.`);
+  for (const id of TABS.flatMap(([, , groups]) => groups.flatMap(([, big, small]) => `${big} ${small}`.split(' ')))) if (id && !ids.includes(id)) console.error(`The ribbon names ${id}, which does not exist.`);
+}
 
 /** What a button for this id looks like and does, or null if nothing has this id. */
 export function find(id) {

@@ -577,7 +577,7 @@ export class Editor {
     let moved = false;
     if (how === 'turn') { if (!this.turn) this.about = null; this.#pivot(); }
     const move = (m) => {
-      const [dx, dy] = [(m.clientX - e.clientX) / scale, (m.clientY - e.clientY) / scale];
+      const [dx, dy] = this.pv.way(e, m);
       if (!moved && Math.hypot(m.clientX - e.clientX, m.clientY - e.clientY) < 3) return;
       if (!moved) { this.#step(); moved = true; }
       if (how === 'move') { this.shift = { x: start.shift.x + dx, y: start.shift.y + dy }; this.#place(); } else if (how === 'turn') {

@@ -2,7 +2,7 @@
 use super::Done;
 use crate::arg;
 use anyhow::{bail, Context, Result};
-use engine::{read_form_data, At, Doc, Engine, Kind, NewField, PagePlan, Rect, Row};
+use engine::{read_form_data, At, Doc, Engine, DataKind, NewField, PagePlan, Rect, Row};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -34,7 +34,7 @@ pub fn run(engine: &Engine, d: &mut Doc, cmd: &str, a: &Value) -> Result<Option<
         // ---- Data
         "form_data" => told(d.form_data()?)?,
         "export_form" => {
-            let data = d.export_form(arg::<Kind>(a, "kind")?)?;
+            let data = d.export_form(arg::<DataKind>(a, "kind")?)?;
             write(&path()?, &data)?
         }
         "read_form_data" => told(read_form_data(&read(&path()?)?)?)?,

@@ -13,23 +13,28 @@ export async function call(cmd, args = {}) {
   return r.headers.get('content-type') === 'application/json' ? r.json() : r.arrayBuffer();
 }
 
+/** The kind `any` is not listed: it has no filter. */
 const KINDS = {
   pdf: { name: 'PDF', extensions: ['pdf'] },
   picture: { name: 'Pictures', extensions: ['png', 'jpg', 'jpeg'] },
   png: { name: 'PNG picture', extensions: ['png'] },
   jpeg: { name: 'JPEG picture', extensions: ['jpg', 'jpeg'] },
   text: { name: 'Text', extensions: ['txt'] },
-  fdf: { name: 'FDF form data', extensions: ['fdf'] },
-  xfdf: { name: 'XFDF form data', extensions: ['xfdf'] },
-  csv: { name: 'CSV table', extensions: ['csv'] },
+  markdown: { name: 'Markdown', extensions: ['md'] },
+  csv: { name: 'Table', extensions: ['csv'] },
   json: { name: 'JSON', extensions: ['json'] },
+  fdf: { name: 'FDF file', extensions: ['fdf'] },
+  xfdf: { name: 'XFDF file', extensions: ['xfdf'] },
   formdata: { name: 'Form data', extensions: ['fdf', 'xfdf', 'csv', 'json'] },
+  remarks: { name: 'Comments', extensions: ['fdf', 'xfdf'] },
 };
+
+const filters = (kind) => (KINDS[kind] ? [KINDS[kind]] : []);
 
 /** Lets the person choose files. Returns a list of paths, empty if they changed their mind. */
 export async function pickFiles(kind, multiple = false) {
-  if (tauri) return [await tauri.dialog.open({ multiple, filters: [KINDS[kind]] })].flat().filter(Boolean);
-  const typed = await ask({ title: 'Choose files', label: `Path of the ${KINDS[kind].name} (separate several with a comma)` });
+  if (tauri) return [await tauri.dialog.open({ multiple, filters: filters(kind) })].flat().filter(Boolean);
+  const typed = await ask({ title: 'Choose files', label: `Path of the ${KINDS[kind]?.name ?? 'file'} (separate several with a comma)` });
   return typed.split(',').map((s) => s.trim()).filter(Boolean);
 }
 
@@ -41,7 +46,7 @@ export function pickFolder() {
 
 /** Lets the person choose where to save. Returns a path, or null. */
 export function pickSave(kind, name) {
-  if (tauri) return tauri.dialog.save({ defaultPath: name, filters: [KINDS[kind]] });
+  if (tauri) return tauri.dialog.save({ defaultPath: name, filters: filters(kind) });
   return ask({ title: 'Save as', label: 'Path', value: name, ok: 'Save' });
 }
 
@@ -59,6 +64,9 @@ export async function fullScreen(yes) {
   if (yes) return document.documentElement.requestFullscreen().catch(() => {});
   if (document.fullscreenElement) await document.exitFullscreen();
 }
+
+/** Opens an address in the browser or the mail program. Ask first, and show the whole address. */
+export const openLink = (url) => (tauri ? tauri.core.invoke('open_link', { url }).catch((e) => { throw new Error(e); }) : void window.open(url, '_blank', 'noopener'));
 
 export const quit = () => tauri?.core.invoke('quit');
 

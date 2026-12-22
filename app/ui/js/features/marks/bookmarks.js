@@ -1,0 +1,256 @@
+// The bookmarks panel: a tree to go by, and to change.
+import { call } from '../../host.js';
+import { feature } from '../../features.js';
+import { addPanel, showSide } from '../../side.js';
+import { clearSelection, selection, selectionActions } from '../../text.js';
+import { S, settle } from '../../tools.js';
+import { button, dialog, h, icon, plural, popupMenu, progress, safely, toast } from '../../ui.js';
+import { check, follow, goTo, place } from './parts.js';
+import { openWeb } from './links.js';
+
+const list = h('div', { class: 'list tree', role: 'tree', 'aria-label': 'Bookmarks', tabIndex: -1 });
+const bar = h('div', { class: 'panel-bar' });
+const panel = h('div', { class: 'panel' }, bar, list);
+
+let all = [];
+/** The path of the chosen bookmark, as text such as 0.2.1 */
+let chosen = null;
+/** Bookmarks that were opened or folded by hand, by document. */
+const flipped = new WeakMap();
+const keyOf = (b) => `${b.title}|${b.page}`;
+const flips = () => { if (!flipped.has(S.doc)) flipped.set(S.doc, new Set()); return flipped.get(S.doc); };
+const isOpen = (b) => b.open !== flips().has(keyOf(b));
+const numbers = (path) => (path ? path.split('.').map(Number) : []);
+const run = (cmd, args) => S.doc.run(cmd, args, { pages: [] });
+
+async function go(path, b) {
+  if (b.url) return openWeb(b.url);
+  if (b.page == null) return toast('This bookmark does not lead to a page of this document.');
+  const to = await call('bookmark_place', { doc: S.doc.id, path: numbers(path) });
+  await goTo(to?.page ?? b.page, to?.y);
+}
+
+/** Every bookmark that shows, from top to bottom: [{b, path, depth}]. */
+function shown(marks = all, up = '', depth = 0) {
+  return marks.flatMap((b, i) => {
+    const path = up ? `${up}.${i}` : String(i);
+    return [{ b, path, depth }, ...(isOpen(b) ? shown(b.kids, path, depth + 1) : [])];
+  });
+}
+const find = (path) => numbers(path).reduce((b, i) => (b ? b.kids : all)[i], null);
+
+function draw() {
+  const rows = shown();
+  if (!rows.some((r) => r.path === chosen)) chosen = null;
+  list.replaceChildren(...(rows.length ? rows.map(line) : [h('p', { class: 'small' }, 'No bookmarks yet. Add one for this page, or make them from the headings.')]));
+}
+function line({ b, path, depth }) {
+  const fold = h('span', { class: 'twist', onclick: (e) => { e.stopPropagation(); flip(b); } }, b.kids.length ? icon(isOpen(b) ? 'down' : 'forward') : '');
+  const el = h('div', {
+    class: 'leaf', role: 'treeitem', tabIndex: path === (chosen ?? '0') ? 0 : -1, dataset: { path }, title: b.title, 'aria-level': depth + 1, 'aria-selected': String(path === chosen), 'aria-expanded': b.kids.length ? String(isOpen(b)) : null,
+    style: { paddingLeft: `${4 + depth * 14}px` },
+    onclick: safely(async () => { choose(path); await go(path, b); }), ondblclick: () => rename(path), onkeydown: keys, onpointerdown: (e) => move(e, path),
+    oncontextmenu: (e) => { e.preventDefault(); choose(path); menu(el, path, b); },
+  }, fold, h('span', { class: 'name' }, b.title), h('small', {}, b.page == null ? '' : b.page + 1),
+  button({ icon: 'more', label: `Change ${b.title}`, class: 'dots', onclick: (e) => { e.stopPropagation(); choose(path); menu(e.currentTarget, path, b); } }));
+  return el;
+}
+function flip(b) { const f = flips(); if (!f.delete(keyOf(b))) f.add(keyOf(b)); draw(); }
+/** Opens a bookmark that gets one more below it. One that had none is opened by the engine. */
+const unfold = (b) => { if (b.kids.length && !isOpen(b)) flip(b); };
+function choose(path) {
+  chosen = path;
+  for (const el of list.querySelectorAll('.leaf')) {
+    el.setAttribute('aria-selected', String(el.dataset.path === path));
+    el.tabIndex = el.dataset.path === path ? 0 : -1;
+  }
+}
+const lineAt = (path) => list.querySelector(`[data-path="${path}"]`);
+
+function keys(e) {
+  if (e.target !== e.currentTarget) return;
+  const rows = shown();
+  const at = rows.findIndex((r) => r.path === e.currentTarget.dataset.path);
+  const { b, path } = rows[at];
+  const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: rows.length - 1 }[e.key];
+  if (to != null) { if (rows[to]) { choose(rows[to].path); lineAt(chosen).focus(); } }
+  else if (e.key === 'ArrowRight' && b.kids.length && !isOpen(b)) { flip(b); lineAt(path).focus(); }
+  else if (e.key === 'ArrowLeft' && b.kids.length && isOpen(b)) { flip(b); lineAt(path).focus(); }
+  else if (e.key === 'Enter') e.currentTarget.click();
+  else if (e.key === 'F2') rename(path);
+  else if (e.key === 'Delete' || e.key === 'Backspace') remove(path, b);
+  else return;
+  e.preventDefault();
+  e.stopPropagation();
+}
+
+/** Turns the name into a text field. */
+function rename(path) {
+  const el = lineAt(path);
+  const name = el?.querySelector('.name');
+  if (!name) return;
+  const old = find(path).title;
+  let done = false;
+  const end = safely(async (keep) => {
+    if (done) return;
+    done = true;
+    const text = input.value.trim();
+    if (keep && text && text !== old) await run('rename_bookmark', { path: numbers(path), text });
+    else draw();
+    lineAt(path)?.focus();
+  });
+  const input = h('input', { type: 'text', value: old, 'aria-label': 'Name of the bookmark', onblur: () => end(true), onclick: (e) => e.stopPropagation(), ondblclick: (e) => e.stopPropagation(), onkeydown: (e) => {
+    if (e.key === 'Enter') end(true);
+    else if (e.key === 'Escape') end(false);
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+  } });
+  name.replaceWith(input);
+  input.focus();
+  input.select();
+}
+
+const remove = safely(async (path, b) => {
+  let below = false;
+  if (b.kids.length) {
+    const r = await dialog({ title: `Delete “${b.title}”?`, body: `There ${b.kids.length === 1 ? 'is a bookmark' : 'are bookmarks'} below it.`, actions: [{ text: 'Cancel', value: '' }, { text: 'Delete All of Them', value: 'all' }, { text: 'Delete Only This One', value: 'one', primary: true }] });
+    if (!r) return;
+    below = r === 'all';
+  }
+  await run('delete_bookmark', { path: numbers(path), all: below });
+});
+
+function menu(anchor, path, b) {
+  const at = numbers(path);
+  const i = at.at(-1);
+  const up = at.slice(0, -1);
+  const near = up.length ? find(up.join('.')).kids : all;
+  const to = (parent, n) => safely(async () => { await run('move_bookmark', { path: at, up: parent, at: n }); choose([...parent, n].join('.')); });
+  popupMenu(anchor, [
+    { text: 'Rename', run: () => rename(path) },
+    { text: 'Point to what is on screen', run: safely(async () => { await run('aim_bookmark', { path: at, to: place() }); toast('The bookmark leads to this place now.'); }) },
+    { text: 'Add one below it', run: () => add(at, b.kids.length) }, null,
+    { text: 'Move up', disabled: i === 0, run: to(up, i - 1) },
+    { text: 'Move down', disabled: i === near.length - 1, run: to(up, i + 1) },
+    { text: 'Move in, below the one before', disabled: i === 0, run: () => { const p = [...up, i - 1]; unfold(near[i - 1]); to(p, near[i - 1].kids.length)(); } },
+    { text: 'Move out', disabled: !up.length, run: to(up.slice(0, -1), (up.at(-1) ?? 0) + 1) }, null,
+    { text: 'Delete', run: () => remove(path, b) },
+  ]);
+}
+
+/** Dragging: near the edge of a line it goes before or after that one, in the middle below it. */
+function move(e, path) {
+  if (e.button || e.target.closest('button, input, .twist')) return;
+  let goal = null;
+  let tag = null;
+  const clear = () => list.querySelectorAll('.before, .after, .into').forEach((el) => el.classList.remove('before', 'after', 'into'));
+  follow((m) => {
+    if (!tag && Math.hypot(m.clientX - e.clientX, m.clientY - e.clientY) < 5) return;
+    if (!tag) { tag = h('div', { class: 'drag-tag' }, find(path).title); document.body.append(tag); }
+    Object.assign(tag.style, { left: `${m.clientX + 12}px`, top: `${m.clientY + 8}px` });
+    clear();
+    const el = document.elementFromPoint(m.clientX, m.clientY)?.closest?.('.leaf');
+    const to = el?.dataset.path;
+    goal = null;
+    if (!to || to === path || to.startsWith(`${path}.`)) return;
+    const r = el.getBoundingClientRect();
+    const part = (m.clientY - r.top) / r.height;
+    const how = part < 0.3 ? 'before' : part > 0.7 ? 'after' : 'into';
+    el.classList.add(how);
+    goal = [to, how];
+  }, safely(async () => {
+    clear();
+    if (!tag) return;
+    tag.remove();
+    if (!goal) return;
+    const [from, to] = [numbers(path), numbers(goal[0])];
+    const into = goal[1] === 'into';
+    const up = into ? to : to.slice(0, -1);
+    let at = into ? find(goal[0]).kids.length : to.at(-1) + (goal[1] === 'after');
+    // The place is counted without the one that moves.
+    const same = from.slice(0, -1).join('.') === up.join('.');
+    if (same && at > from.at(-1)) at--;
+    if (same && at === from.at(-1)) return;
+    if (into) unfold(find(goal[0]));
+    await run('move_bookmark', { path: from, up, at });
+  }));
+}
+
+/** Adds a bookmark for the selected text, or for what is on screen, and lets the person name it. */
+const add = safely(async (up, at) => {
+  if (!(await settle())) return;
+  const parts = selection();
+  const to = parts.length ? { page: parts[0].pv.i, y: Math.max(0, parts[0].rect.y - 4) } : place();
+  const text = parts.map((p) => p.text.trim()).join(' ').replace(/\s+/g, ' ').slice(0, 120).trim() || `Page ${to.page + 1}`;
+  if (!up) {
+    // After the chosen one, or at the end.
+    const near = numbers(chosen);
+    [up, at] = near.length ? [near.slice(0, -1), near.at(-1) + 1] : [[], all.length];
+  } else if (up.length) unfold(find(up.join('.')));
+  clearSelection();
+  await run('add_bookmark', { up, at, text, to });
+  showSide('bookmarks');
+  await load();
+  choose([...up, at].join('.'));
+  lineAt(chosen)?.scrollIntoView({ block: 'nearest' });
+  if (!parts.length) rename(chosen);
+});
+
+/** The headings that the size and weight of the letters give away. */
+export async function findHeadings() {
+  const { doc } = S;
+  return progress('Looking for headings', async (step, stopped) => {
+    const passages = [];
+    for (let i = 0; i < doc.pages.length; i++) {
+      if (stopped()) return null;
+      step(i, doc.pages.length, `Page ${i + 1} of ${doc.pages.length}`);
+      passages.push(...(await call('passages', { doc: doc.id, page: i })));
+    }
+    return call('headings', { doc: doc.id, all: passages });
+  });
+}
+const fromHeadings = safely(async () => {
+  const found = await findHeadings();
+  if (!found) return;
+  if (!found.length) return toast('No headings were found. They are told apart by larger or bolder letters.');
+  const picks = found.map((f) => h('input', { type: 'checkbox', checked: true, 'aria-label': f.title }));
+  let replace = false;
+  const r = await dialog({
+    title: 'Make bookmarks from headings', wide: true,
+    body: [`${plural(found.length, 'heading')} found by the size and weight of the letters. Untick what should be left out.`,
+      h('div', { class: 'pick-list' }, found.map((f, i) => h('label', { style: { paddingLeft: `${8 + f.level * 18}px` } }, picks[i], h('span', {}, f.title), h('small', {}, f.page + 1)))),
+      all.length > 0 && check('Instead of the bookmarks that are there', false, (v) => { replace = v; })].filter(Boolean),
+    actions: [{ text: 'Cancel', value: '' }, { text: 'Make Bookmarks', value: 'ok', primary: true }],
+  });
+  const items = found.filter((_, i) => picks[i].checked);
+  if (!r || !items.length) return;
+  await run('make_bookmarks', { items, replace });
+  showSide('bookmarks');
+  toast(`${plural(items.length, 'bookmark')} made.`);
+});
+
+async function load() {
+  const { doc } = S;
+  const marks = await call('bookmarks', { doc: doc.id });
+  if (doc !== S.doc) return;
+  all = marks;
+  draw();
+}
+bar.append(
+  button({ icon: 'plus', label: 'Add a bookmark here', onclick: () => add() }),
+  button({ icon: 'headings', label: 'Make bookmarks from headings', onclick: fromHeadings }),
+  h('span', { class: 'space' }),
+  button({ icon: 'unfold', label: 'Open all', onclick: () => { spread(true); } }),
+  button({ icon: 'fold', label: 'Fold all', onclick: () => { spread(false); } }),
+);
+function spread(open) {
+  const each = (marks) => marks.forEach((b) => { if (b.kids.length && isOpen(b) !== open) { const f = flips(); if (!f.delete(keyOf(b))) f.add(keyOf(b)); } each(b.kids); });
+  each(all);
+  draw();
+}
+
+addPanel('bookmarks', 'Bookmarks', panel, load, 'bookmark');
+feature({ id: 'bookmark-add', group: 'Edit', title: 'Bookmark', text: 'Adds a bookmark for the selected text or for what is on screen.', icon: 'bookmark', run: () => add() });
+feature({ id: 'bookmark-headings', group: 'Edit', title: 'From headings', text: 'Makes bookmarks from the headings of the document.', icon: 'headings', run: fromHeadings });
+selectionActions.push({ icon: 'bookmark', label: 'Bookmark', more: true, run: () => add() });

@@ -10,7 +10,7 @@ import './features/marks.js';
 import './features/forms.js';
 import './features/convert.js';
 import './features/secure.js';
-import { addCommands, everything, find, refreshRibbon } from './ribbon.js';
+import { addCommands, checkIds, everything, find, refreshRibbon } from './ribbon.js';
 import { kindButtons } from './comment.js';
 import { VIEW_COMMANDS, layoutButtons } from './viewtools.js';
 import { findText, step } from './find.js';
@@ -421,6 +421,7 @@ document.addEventListener('pointerdown', (e) => {
 });
 
 addSource(() => (S.view && S.tool !== 'pages' ? S.view.nextPicture() : null));
+checkIds();
 welcome();
 emit('tool');
 connect().catch(report);

@@ -4,9 +4,14 @@ mod ffi;
 mod access;
 mod annots;
 mod arrange;
+mod attach;
+mod bookmarks;
 mod clean;
+mod compare;
 mod cut;
 mod design;
+mod drawn;
+mod exchange;
 mod fields;
 mod file;
 mod flatten;
@@ -17,13 +22,18 @@ mod frames;
 mod graphics;
 mod guess;
 mod layers;
+mod links;
 mod lock;
+mod markshapes;
 mod objects;
 mod pages;
 mod paint;
 mod pictures;
+mod proof;
 mod props;
 mod redact;
+mod report;
+mod seal;
 mod shapes;
 mod shrink;
 mod split;
@@ -31,22 +41,33 @@ mod stamps;
 mod sums;
 mod surgery;
 mod tags;
+mod talk;
 mod text;
+mod textbox;
 mod typeset;
 mod walk;
 mod webfont;
 
 pub use access::*;
 pub use annots::*;
+pub use attach::*;
+pub use bookmarks::*;
 pub use clean::{Hidden, HIDDEN_KINDS};
+pub use compare::*;
 pub use design::*;
+pub use exchange::*;
 pub use fonts::FontStore;
 pub use formdata::*;
 pub use forms::*;
 pub use frames::*;
+pub use links::*;
 pub use objects::*;
 pub use pictures::PictureInfo;
+pub use proof::*;
 pub use props::*;
+pub use markshapes::*;
+pub use report::*;
+pub use seal::*;
 pub use shapes::{Copied, Moved, Shape};
 pub use shrink::{Level, Shrunk};
 pub use split::*;
@@ -54,6 +75,7 @@ pub use stamps::*;
 pub use sums::{Calc, Format};
 pub use tags::*;
 pub use text::*;
+pub use textbox::*;
 
 use anyhow::{anyhow, bail, Context, Result};
 use ffi::*;
@@ -198,6 +220,7 @@ impl Engine {
             plain_fonts: false,
             start: None,
             signed,
+            author: String::new(),
             sample: None,
             job: None,
             found: None,
@@ -399,6 +422,8 @@ pub struct Doc {
     signed: bool,
     /// Rewrites text only with system fonts, for documents whose own fonts turn out to be unusable.
     plain_fonts: bool,
+    /// The name that goes on new comments. None is written if it is empty.
+    pub author: String,
     /// One page on its own, to try things on, with the revision and the page it was taken from.
     sample: Option<(u64, usize, Box<Doc>)>,
     /// Making the file smaller, while that is going on.

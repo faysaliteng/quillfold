@@ -41,7 +41,7 @@ pub struct Imported {
 
 #[derive(Deserialize, Clone, Copy, Debug, PartialEq)]
 #[serde(rename_all = "lowercase")]
-pub enum Kind {
+pub enum DataKind {
     Fdf,
     Xfdf,
     Csv,
@@ -96,16 +96,16 @@ impl Doc {
         }
         Ok(row)
     }
-    pub fn export_form(&mut self, kind: Kind) -> Result<Vec<u8>> {
+    pub fn export_form(&mut self, kind: DataKind) -> Result<Vec<u8>> {
         let data: Vec<Datum> = self.form_data()?.into_iter().filter(|f| f.kind != "signature" && !f.password).collect();
         if data.is_empty() {
             bail!("This document has no form that can be filled in.");
         }
         let file = self.info().name;
         Ok(match kind {
-            Kind::Fdf => write_fdf(&data, &file),
-            Kind::Xfdf => write_xfdf(&data, &file).into_bytes(),
-            Kind::Json => {
+            DataKind::Fdf => write_fdf(&data, &file),
+            DataKind::Xfdf => write_xfdf(&data, &file).into_bytes(),
+            DataKind::Json => {
                 let of = |f: &Datum| match (f.kind.as_str(), &f.values[..]) {
                     ("check", v) => Value::Bool(!v.is_empty()),
                     (_, []) => Value::String(String::new()),
@@ -115,7 +115,7 @@ impl Doc {
                 let map: serde_json::Map<String, Value> = data.iter().map(|f| (f.name.clone(), of(f))).collect();
                 serde_json::to_vec_pretty(&map)?
             }
-            Kind::Csv => csv(&[data.iter().map(|f| f.name.clone()).collect(), data.iter().map(cell).collect()]),
+            DataKind::Csv => csv(&[data.iter().map(|f| f.name.clone()).collect(), data.iter().map(cell).collect()]),
         })
     }
     /// Fills the form with these values. What does not fit is left as it was, and reported.
