@@ -18,11 +18,12 @@ const list = h('div', { class: 'list', role: 'listbox', 'aria-label': 'Found tex
 const OPTIONS = {
   case: ['Aa', 'Capital and small letters are different'],
   words: ['Words', 'Only whole words'],
+  accents: ['é = e', 'Letters with and without accents are the same'],
   wild: ['* ?', 'Wildcards: * stands for any letters of a word, ? for one letter'],
   pattern: ['.*', 'Pattern: a regular expression. $1 in the new text stands for its first group'],
   comments: ['Comments', 'Look in comments too'],
 };
-const opts = { case: false, words: false, wild: false, pattern: false, comments: false, ...prefs.get('find-options', {}) };
+const opts = { case: false, words: false, accents: false, wild: false, pattern: false, comments: false, ...prefs.get('find-options', {}) };
 const options = h('div', { class: 'tools', role: 'group', 'aria-label': 'Options' }, Object.entries(OPTIONS).map(([k, [text, title]]) => {
   const b = button({ text, title, pressed: opts[k], onclick: () => {
     opts[k] = !opts[k];
@@ -36,7 +37,7 @@ const options = h('div', { class: 'tools', role: 'group', 'aria-label': 'Options
   b.dataset.option = k;
   return b;
 }));
-const query = () => ({ text: input.value, case: opts.case, words: opts.words, wild: opts.wild, pattern: opts.pattern });
+const query = () => ({ text: input.value, case: opts.case, words: opts.words, wild: opts.wild, pattern: opts.pattern, accents: opts.accents });
 
 export const panel = h('div', { class: 'panel' },
   h('div', { class: 'find' },
@@ -133,16 +134,24 @@ async function look(doc, from, to, q, key) {
   for (const x of some) known[x.page].found.hits.push(x);
   return next;
 }
+/** A text of the same length without accents. */
+const bare = (t) => [...t.normalize('NFC')].map((c) => { const b = PLAIN[c] ?? c.normalize('NFD').replace(/\p{M}/gu, ''); return b.length === c.length ? b : c; }).join('');
+const PLAIN = { ø: 'o', Ø: 'O', đ: 'd', Đ: 'D', ł: 'l', Ł: 'L', ħ: 'h', Ħ: 'H', ı: 'i', ŧ: 't', Ŧ: 'T' };
 /** Matches in the text of comments. */
 async function comments(doc, from, to, q) {
+  const seen = q.accents ? bare : (t) => t;
+  q = { ...q, text: seen(q.text) };
   const plain = q.text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
   const body = q.pattern ? q.text : q.wild ? plain.replace(/\\\*/g, '\\S*').replace(/\\\?/g, '\\S') : plain;
   const re = new RegExp(q.words ? `(?<![\\p{L}\\p{N}_])(?:${body})(?![\\p{L}\\p{N}_])` : body, q.case ? 'u' : 'iu');
   const out = [];
   for (let page = from; page < to; page++) {
     for (const a of await doc.get('annots', page)) {
-      const m = a.text?.match(re);
-      if (m?.[0]) out.push({ page, note: true, rects: [a.rect], before: a.text.slice(Math.max(0, m.index - 32), m.index), hit: m[0], after: a.text.slice(m.index + m[0].length).slice(0, 48) });
+      const text = (q.accents ? a.contents?.normalize('NFC') : a.contents) ?? '';
+      const m = seen(text).match(re);
+      if (!m?.[0]) continue;
+      const end = m.index + m[0].length;
+      out.push({ page, note: true, rects: [a.rect], before: text.slice(Math.max(0, m.index - 32), m.index), hit: text.slice(m.index, end), after: text.slice(end, end + 48) });
     }
   }
   return out;

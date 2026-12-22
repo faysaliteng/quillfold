@@ -127,7 +127,7 @@ impl Finder<'_> {
             let v: Option<(RiskKind, String, String)> = match &name(self.d, &x, "S")[..] {
                 "JavaScript" => {
                     let s = self.script(&x);
-                    let usual = s.trim().trim_end_matches(';').lines().count() <= 1 && ["AFNumber_", "AFPercent_", "AFDate_", "AFTime_", "AFSpecial_", "AFSimple_", "AFRange_"].iter().any(|k| s.trim_start().starts_with(k)) && !s.trim().trim_end_matches(';').contains(';');
+                    let usual = s.trim().trim_end_matches(';').lines().count() <= 1 && ["AFNumber_", "AFPercent_", "AFDate_", "AFTime_", "AFSpecial_", "AFSimple_", "AFRange_"].iter().any(|k| s.trim_start().starts_with(k)) && !s.trim().trim_end_matches(';').contains(';') || crate::formula::scripted(&s).is_some();
                     Some((RiskKind::Script, if usual { "Runs a common script that checks, formats or calculates an entry" } else { "Runs a script" }.into(), s))
                 }
                 "Launch" => {

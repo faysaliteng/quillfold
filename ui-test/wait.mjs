@@ -1,5 +1,5 @@
 // Measures how long a person waits, with large files that are made for it. See README.md.
-// Usage: node ui-test/speed.mjs [--runs=5] [--port=4860] [--server=path of a devserver]… [--json=file] [--check] [file…]
+// Usage: node ui-test/wait.mjs [--runs=5] [--port=4860] [--server=path of a devserver]… [--json=file] [--check] [file…]
 // With two servers, both are measured in turns, so that other work on the computer disturbs both alike.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -20,9 +20,9 @@ const WORD = { text: 'needle' };
  */
 const MOST = { open: 15000, jump: 3000, back: 3000, zoom: 10000, zoomFar: 6000, panel: 3000, find: 40000, findFirst: 6000, edit: 12000, save: 12000, scrollLongest: 1000, zoomLongest: 1000, scrollEmpty: 60, engineMB: 1500, windowMB: 3000 };
 const UNLIKE = { text: [['findAgain', 'find', 0.25]] };
-const folder = join(here, 'out', 'speed');
+const folder = join(here, 'out', 'wait');
 
-if (spawnSync(python, [join(here, 'speed.py'), ...(CHECK ? ['small'] : [])], { stdio: 'inherit' }).status) process.exit(1);
+if (spawnSync(python, [join(here, 'wait.py'), ...(CHECK ? ['small'] : [])], { stdio: 'inherit' }).status) process.exit(1);
 
 /** Megabytes of memory that a process uses. */
 function memory(pids) {
@@ -44,7 +44,7 @@ async function once(server, name) {
   const path = join(folder, `${CHECK ? 'small-' : ''}${name}.pdf`);
   const copy = join(folder, 'copy.pdf');
   // What the measures need lies with the server that is newest, also for an older one.
-  const code = readFileSync(join(here, 'speed.js'), 'utf8').replaceAll(/from '(\/js\/[^']+)'/g, `from 'http://127.0.0.1:${PORT}$1'`);
+  const code = readFileSync(join(here, 'wait.js'), 'utf8').replaceAll(/from '(\/js\/[^']+)'/g, `from 'http://127.0.0.1:${PORT}$1'`);
   // A screen with fine dots, as most new computers have. It asks for four times as many of them.
   await send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
   await send('Page.setBypassCSP', { enabled: true }, sessionId);

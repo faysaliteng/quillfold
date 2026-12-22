@@ -2,6 +2,7 @@
 use super::*;
 use regex::{Regex, RegexBuilder};
 use std::time::{Duration, Instant};
+use unicode_normalization::UnicodeNormalization;
 
 #[derive(Deserialize, Debug, Clone, Default)]
 #[serde(default)]
@@ -15,6 +16,8 @@ pub struct Query {
     pub wild: bool,
     /// A regular expression.
     pub pattern: bool,
+    /// Letters with and without accents are the same.
+    pub accents: bool,
 }
 #[derive(Serialize, Debug, Clone)]
 pub struct Found {
@@ -31,14 +34,34 @@ pub struct Found {
     pub editable: bool,
 }
 
+/// A text without accents, and for each of its bytes the place in the text as it was. The last entry is the end.
+fn bare(text: &str) -> (String, Vec<usize>) {
+    let (mut s, mut at) = (String::with_capacity(text.len()), Vec::with_capacity(text.len() + 1));
+    let mark = |c: char| matches!(c as u32, 0x0300..=0x036F | 0x1AB0..=0x1AFF | 0x1DC0..=0x1DFF);
+    for (i, c) in text.char_indices() {
+        // These have no parts to take off.
+        let whole = match c {
+            'ø' => 'o', 'Ø' => 'O', 'đ' => 'd', 'Đ' => 'D', 'ł' => 'l', 'Ł' => 'L', 'ħ' => 'h', 'Ħ' => 'H', 'ı' => 'i', 'ŧ' => 't', 'Ŧ' => 'T',
+            c => c,
+        };
+        for b in std::iter::once(whole).nfd().filter(|b| !mark(*b)) {
+            s.push(b);
+            at.resize(s.len(), i);
+        }
+    }
+    at.push(text.len());
+    (s, at)
+}
+
 impl Query {
     fn regex(&self) -> Result<Regex> {
+        let text = if self.accents { bare(&self.text).0 } else { self.text.clone() };
         let mut p = String::new();
         if self.pattern {
-            p += &self.text;
+            p += &text;
         } else {
             let mut blank = false;
-            for c in self.text.chars() {
+            for c in text.chars() {
                 // Any blank in the search fits any number of them in the text, and a line end.
                 if c.is_whitespace() {
                     p += if blank { "" } else { r"\s+" };
@@ -70,6 +93,11 @@ impl Query {
     fn all(&self, r: &Regex, text: &str) -> Vec<Range<usize>> {
         if self.text.trim().is_empty() {
             return vec![];
+        }
+        if self.accents {
+            let (plain, at) = bare(text);
+            // Accents that stand behind their letter belong to it.
+            return r.find_iter(&plain).filter(|m| !m.is_empty()).map(|m| at[m.start()]..at[m.end()]).filter(|m| !m.is_empty()).collect();
         }
         r.find_iter(text).map(|m| m.range()).filter(|m| !m.is_empty()).collect()
     }
@@ -204,6 +232,9 @@ impl Doc {
     /// Replaces matches: all of them, or only one, given as page, paragraph and number. Returns how many.
     /// With a pattern, `$1` stands for what the first pair of brackets found.
     pub fn replace(&mut self, q: &Query, with: &str, only: Option<(usize, usize, usize)>) -> Result<usize> {
+        if q.accents && q.pattern && with.contains('$') {
+            bail!("With “Ignore accents”, $1 cannot stand for a part of what was found. Switch one of the two off.");
+        }
         let r = q.regex()?;
         let pages: Vec<usize> = only.map_or((0..self.page_count()).collect(), |o| vec![o.0]);
         let mut todo = vec![];
@@ -240,7 +271,7 @@ impl Doc {
                     .filter(|(k, _)| only.is_none_or(|o| o.2 == *k))
                     .map(|(_, m)| {
                         let mut new = String::new();
-                        match (q.pattern, r.captures_at(&text, m.start)) {
+                        match (q.pattern && !q.accents, r.captures_at(&text, m.start)) {
                             (true, Some(c)) => c.expand(with, &mut new),
                             _ => new += with,
                         }
@@ -256,7 +287,7 @@ impl Doc {
                     let t = d.page_text(page)?;
                     let area = match d.by_line(page, &t, id, &at, &text, &hits)? {
                         // Lines that were laid out by the window keep their places.
-                        Some(l) => d.write_lines(page, &[id], &l)?,
+                        Some(l) => d.write_lines(page, &[id], &l, &[])?,
                         None => {
                             let mut new = text.clone();
                             hits.iter().rev().for_each(|(m, w)| new.replace_range(m.clone(), w));

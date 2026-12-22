@@ -11,7 +11,8 @@ which ends by itself after a quiet hour. All its certificates and passwords are 
 
 ```sh
 (cd app && cargo build --profile checks --features devserver --bin devserver)
-node ui-test/run.mjs marks order files batch core view secure annotate edit objects convert forms     # everything
+node ui-test/run.mjs marks order files batch core view window secure annotate edit objects convert forms     # everything
+node ui-test/run.mjs --parts=1 speed                       # how smooth editing is, alone, so that nothing else slows it
 node ui-test/run.mjs --only='^redact' core                 # only cases whose name fits
 ```
 
@@ -24,11 +25,13 @@ node ui-test/run.mjs --only='^redact' core                 # only cases whose na
 | `core.py` | Opening, saving, passwords, combining, finding, redacting, forms, comments, signatures |
 | `edit.py` | Editing text: typing, fonts, sizes, colours, styles, lists, indents, spacing, joining, splitting, spelling, find and replace |
 | `objects.py` | Pictures, drawings and shadings: choosing, moving, sizing, turning, order, alignment, cutting to a frame, effects, editing in another app |
+| `speed.py` | How long typing, dragging, sizing and the first click into a paragraph take in the window |
 | `forms.py` | Designing form fields, finding them, tab order, calculations, form data, repeated pages, the accessibility check, tags, reading order and descriptions |
 | `secure.py` | Digital IDs, certificate signatures, time stamps, permissions, encryption for people, private data, whole pages, safety check |
 | `annotate.py` | Text boxes, shapes, marks on text, stamps, measuring, answers, links, bookmarks, attached files, reports, comparing, articles, sound and video |
 | `convert.py` | Text recognition, saving as Word, Excel, PowerPoint, web page, Markdown, rich and plain text, files of other kinds to PDF, new documents, the clipboard, the file check. LibreOffice reads and makes the office files, and `openpyxl` is needed for the sheets |
 | `view.py` | Zoom, layouts, colours, magnifier, snapshot, full screen, the page grid, the keyboard, search and help |
+| `window.py` | Work that survives a crash, documents that open where they were left, settings and keys, layers, back and forward, guides, panels, page changes and finding in several files |
 
 A case is a list of steps for `drive.js` and a check for the saved file. `run.mjs` starts the test servers and a Chrome
 without a window and with an empty profile, and passes mouse and keyboard on to it (`chrome.mjs`). Results are written to
@@ -42,14 +45,14 @@ runs, and two frames later nothing new has begun. So a step should not wait for 
 ## How long a person waits
 
 ```sh
-node ui-test/speed.mjs                                     # five runs of everything, median and worst
-node ui-test/speed.mjs --runs=3 text                       # only the long text
-node ui-test/speed.mjs --server=old/devserver --server=new/devserver    # two versions in turns
-node ui-test/speed.mjs --check                             # smaller files, once: fails if something is many times slower
+node ui-test/wait.mjs                                     # five runs of everything, median and worst
+node ui-test/wait.mjs --runs=3 text                       # only the long text
+node ui-test/wait.mjs --server=old/devserver --server=new/devserver    # two versions in turns
+node ui-test/wait.mjs --check                             # smaller files, once: fails if something is many times slower
 ```
 
-`speed.py` makes the files: a text of 1,000 pages, a page with 50,000 lines, 200 scanned pages, 60 pages with many fonts,
-and a form with 3,000 fields. `speed.js` measures in the window, in milliseconds, from the first cause to the picture on
+`wait.py` makes the files: a text of 1,000 pages, a page with 50,000 lines, 200 scanned pages, 60 pages with many fonts,
+and a form with 3,000 fields. `wait.js` measures in the window, in milliseconds, from the first cause to the picture on
 the screen:
 
 | Name | What it is |

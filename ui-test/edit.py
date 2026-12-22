@@ -194,6 +194,19 @@ each("bullets on", [button("Bullets")], listed("•")); each("numbers on", [butt
 each("bullets on and off", two("Bullets"), plain); each("numbers on and off", two("Numbers"), plain)
 def numbered(o, p, file, at, words, area, big): t = " ".join(raw(p, 0).split()); must("1." in t and "2." in t and "3." in t, t[:200])
 each("numbers count", [button("Numbers"), ["key", "End"], ["key", "Enter"], ["write", "second"], ["key", "Enter"], ["write", "third"]], numbered)
+# Other signs in front of the entries. They count on in the same way, also when the text is opened again.
+ENTRIES = [["key", "End"], ["key", "Enter"], ["write", "second"], ["key", "Enter"], ["write", "third"]]
+def signs_(*want): return lambda o, p, file, at, words, area, big: (lambda n: must(all(n[m] >= want.count(m) for m in want), (want, n)))(Counter(w[0] for w in places(p)))
+for s_ in ("◦", "▪", "–", "›"): each(f"bullets like {s_}", [button("Bullets"), ["hitit", f"#props >> {s_}"], ["pause", 60]], lambda o, p, file, at, words, area, big, s_=s_: must(mine(o, p, area)[0][0][0].startswith(s_), mine(o, p, area)[0][:3]), files=["report.pdf", "quartz.pdf"])
+for s_, *want in (("1)", "1)", "2)", "3)"), ("(1)", "(1)", "(2)", "(3)"), ("a.", "a.", "b.", "c."), ("A.", "A.", "B.", "C."), ("i.", "i.", "ii.", "iii."), ("I.", "I.", "II.", "III.")): each(f"numbers like {s_}{' in capitals' if s_ in ('A.', 'I.') else ''}", [button("Numbers"), ["hitit", f"#props >> {s_}"], ["pause", 60], *ENTRIES], signs_(*want), files=["report.pdf"])
+each("numbers begin with 5", [button("Numbers"), field("Begin with", 5), ["key", "ArrowRight"], *ENTRIES, ["values"]], signs_("5.", "6.", "7."), files=["report.pdf"])
+LETTERS = [button("Numbers"), ["hitit", "#props >> A."], ["pause", 60]]
+each("the sign is kept when the text is opened again", [*LETTERS, *ENTRIES, *APPLY, ["edtap", 0, FILES_["report.pdf"][0]], ["key", "a", ["Mod"]], ["key", "ArrowRight"], ["key", "Enter"], ["write", "fourth"]], signs_("A.", "B.", "C.", "D."), files=["report.pdf"], changes=2)
+each("the next list has the last sign", [*LETTERS, *APPLY, ["edtap", 0, [300, 176]], button("Numbers"), ["pause", 60]], signs_("A.", "A."), files=["report.pdf"], changes=2)
+# One undo takes back a word, not all that was typed.
+def by_word(o, p, *a): t = [x.split()[-3:] for x in o["typed"]]; must(t[0] == ["red", "green", "blue"] and t[1][-2:] == ["red", "green"] and t[2][-1] == "red" and t[3][-2:] == ["red", "green"], t)
+each("undo while typing goes word by word", [["key", "a", ["Mod"]], ["key", "ArrowRight"], *[["key", c] for c in " red green blue"], ["typed"], ["key", "z", ["Mod"]], ["typed"], ["key", "z", ["Mod"]], ["typed"], ["key", "z", ["Mod", "Shift"]], ["typed"]], by_word, files=["report.pdf"])
+case("a button pressed right after typing gets its click", EDIT + [["edtap", 0, FILES_["report.pdf"][0]], ["key", "a", ["Mod"]], ["key", "ArrowRight"], ["writepress", " Held.", "#props .primary"]], lambda o, p: must("Held." in raw(p, 0), raw(p, 0)[:300]), file="report.pdf")
 def left(by):
     def f(o, p, file, at, words, area, big):
         a = min(w[1] for w in places(base(o["name"])) if within(w, area)); b = min(w[1] for r in mine(o, p, area) for w in r); must(near(b - a, by, 1.2), (a, b))
@@ -300,5 +313,59 @@ case("click past the end of a right-to-left line", O_ + [["tap", 0, [480, 167]],
 case("click before the start of a right-to-left line", O_ + [["tap", 0, [540.5, 167]], ["write", "אחרי "]] + APPLY, last_("אחרי נשברות."), file="rtl.pdf")
 case("drag over a right-to-left line", O_ + [["drag", 0, [480, 167], [540.5, 167]], ["write", "סיום"]] + APPLY, last_("השורות סיום", "נשברות"), file="rtl.pdf")
 case("drag back over a right-to-left line", O_ + [["drag", 0, [540.5, 167], [480, 167]], ["write", "סיום"]] + APPLY, last_("השורות סיום", "נשברות"), file="rtl.pdf")
+
+# ---- Text that runs on over pages
+def flow_file(path):
+    """Two pages that are nearly full, with a heading and a number each, and a third one."""
+    w = pypdf.PdfWriter(); font = lambda n: w._add_object(DictionaryObject({N("/Type"): N("/Font"), N("/Subtype"): N("/Type1"), N("/BaseFont"): N(n)}))
+    a, b = font("/Helvetica"), font("/Times-Roman")
+    texts = [[(740, "F1", "Garden notes"), (150, "F1", "Apples stand in the first row, next to the wall that keeps them warm."), (136, "F1", "They need water in May and again when the fruit begins to grow."), (108, "F1", "Pears stand behind them. They like the same soil but more light."), (94, "F1", "Both are cut in winter."), (30, "F1", "1")],
+             [(740, "F1", "Garden notes"), (712, "F2", "Beans climb along the fence until late in summer."), (698, "F2", "Peas are sown early and picked before the heat."), (400, "F1", "A picture of the fence was here."), (30, "F1", "2")], [(740, "F1", "The end"), (30, "F1", "3")]]
+    for page in texts:
+        p = w.add_blank_page(612, 792); s = DecodedStreamObject(); s.set_data("".join(f"BT /{f} 11 Tf {306 if t.isdigit() else 72} {y} Td ({t}) Tj ET\n" for y, f, t in page).encode())
+        p[N("/Contents")] = w._add_object(s); p[N("/Resources")] = DictionaryObject({N("/Font"): DictionaryObject({N("/F1"): a, N("/F2"): b})})
+    w.write(path)
+if FRESH: flow_file(OUT / "flow.pdf")
+MORE_ = " " + "The wall was built of old bricks and holds the sun for hours after dark. " * 5
+def lines_(p, i): return [" ".join(w[0] for w in r) for r in rows(places(p, i))]
+def all_words(p): return Counter(w[0] for i in range(len(reader(p).pages)) for w in places(p, i))
+def apart_(p, i):
+    """No line lies on another one, and none lies beyond the page."""
+    ys = [r[0][4] for r in rows(places(p, i))]; must(all(b - a > 9 for a, b in zip(ys, ys[1:])) and (not ys or ys[-1] < 780), ys)
+APPLES, BEANS = [200, 650], [200, 90]
+OPEN_A = EDIT + [["edtap", 0, APPLES], ["key", "a", ["Mod"]], ["key", "ArrowRight"]]
+GROW = OPEN_A + [["write", MORE_.rstrip()]] + APPLY + [["pause", 200], ["hitit", "#toast >> Go on on a new page"], ["pause", 300]]
+def ran_on(o, p):
+    a, b = lines_(p, 0), lines_(p, 1); must(len(reader(p).pages) == 4, "no new page"); must(a[0] == "Garden notes" and a[-1] == "1", a)
+    must(b[-1].endswith("cut in winter.") and "Pears stand" in " ".join(b), b); [apart_(p, i) for i in (0, 1)]
+    must(all_words(p) == all_words(base(o["name"])) + Counter(MORE_.split()), "words are gone or twice"); must(lines_(p, 2)[1].startswith("Beans"), lines_(p, 2))
+    must(near(places(p, 1)[0][1], 72, 1) and {round(r[6]) for r in runs(p, 1)} == {11}, runs(p, 1))
+case("over pages, what has no room goes on on a new page", GROW, ran_on, file="flow.pdf")
+case("over pages, the new page can stay away", OPEN_A + [["write", MORE_.rstrip()]] + APPLY, lambda o, p: must(len(reader(p).pages) == 3), toast="the page is full", file="flow.pdf")
+case("over pages, more words push the others on", GROW + [["goto", 0]] + OPEN_A[2:] + [["write", MORE_]] + APPLY, lambda o, p: (must(len(reader(p).pages) == 4), apart_(p, 0), apart_(p, 1), must(all_words(p) == all_words(base(o["name"])) + Counter((MORE_ * 2).split()), "words are gone or twice")), file="flow.pdf", changes=2)
+JOIN_ = [["press", "edit-join"], ["rest"], ["tap", 0, APPLES], ["goto", 1], ["tap", 1, BEANS]]
+LINKED = JOIN_ + [["hitit", "#props >> Let the text run on"], ["pause", 300]]
+case("over pages, linking moves nothing", LINKED, lambda o, p: (same(base(o["name"]), p, "after linking"), must(all_words(p) == all_words(base(o["name"])))), toast="runs on over 2 pages", file="flow.pdf")
+JOIN = [["press", "edit-join"], ["rest"]]
+LINE_ = " A gate leads out to the road that runs along the river, and it is never locked by day."
+TO_A = [["goto", 0], ["press", "edit-all"], ["rest"], ["edtap", 0, APPLES]]
+def pushed_on(o, p):
+    a, b = lines_(p, 0), lines_(p, 1); must(len(reader(p).pages) == 3); must(a[1].startswith("Apples") and "locked by day." in " ".join(b) and not "locked by day." in " ".join(a), (a, b))
+    t = " ".join(b); must(t.index("locked by day.") < t.index("Beans climb") and "Pears stand" in " ".join(a), t); must(all_words(p) == all_words(base(o["name"])) + Counter(LINE_.split()), "words are gone or twice")
+    must({r[5].split("+")[-1][:5] for r in runs(p, 1) if "locked" in r[0]} == {"Helve"} and {r[5].split("+")[-1][:5] for r in runs(p, 1) if "Beans" in r[0]} == {"Times"}, runs(p, 1))
+JOIN_AB = [["press", "edit-join"], ["rest"], ["tap", 0, APPLES], ["tap", 0, [200, 692]], ["goto", 1], ["tap", 1, BEANS], ["hitit", "#props >> Let the text run on"], ["pause", 300]]
+FULL = JOIN_AB + TO_A + [["key", "a", ["Mod"]], ["key", "ArrowRight"], ["write", LINE_]] + APPLY + [["pause", 200]]
+case("over pages, typing in one box moves lines on to the next", FULL, pushed_on, file="flow.pdf", changes=2)
+def back_again(o, p): must([lines_(p, i) for i in range(3)] == [lines_(base(o["name"]), i) for i in range(3)], [lines_(p, i) for i in range(2)])
+# Its end has gone over to page 2 and follows as soon as there is room for it here, so it can be taken away here too.
+case("over pages, lines come back when there is room again", FULL + TO_A + [["edmark", "A gate", "along"], ["key", "Backspace"], ["key", "Backspace"]] + APPLY + [["pause", 200]] + TO_A + [["edmark", "the river,", "day."], ["key", "Backspace"], ["key", "Backspace"]] + APPLY + [["pause", 200]], back_again, file="flow.pdf", changes=4)
+FIRST_ = "Apples stand in the first row, next to the wall that keeps them warm. They need water in May and again when the fruit begins to grow."
+def came_back(o, p):
+    a, b = lines_(p, 0), lines_(p, 1); must("Beans climb" in " ".join(a) and "Beans" not in " ".join(b), (a, b)); must({r[5].split("+")[-1][:5] for r in runs(p, 0) if "Beans" in r[0]} == {"Times"}, runs(p, 0)); apart_(p, 0)
+    must(all_words(p) == all_words(base(o["name"])) - Counter(FIRST_.split()), "words are gone or twice")
+case("over pages, a shorter text takes lines back from the next page", JOIN_AB + TO_A + [["edmark", "Apples", "grow."], ["key", "Backspace"], ["key", "Delete"]] + APPLY, came_back, file="flow.pdf", changes=2)
+case("over pages, a box without words takes them in again", JOIN_AB + TO_A + [["edmark", "Apples", "grow."], ["key", "Backspace"], ["key", "Delete"]] + APPLY + TO_A + [["key", "a", ["Mod"]], ["key", "ArrowRight"], ["write", MORE_.rstrip()]] + APPLY, lambda o, p: (must("dark." in " ".join(lines_(p, 1)) and "Beans" in " ".join(lines_(p, 0)), (lines_(p, 0), lines_(p, 1))), apart_(p, 0), apart_(p, 1), must(all_words(p) == all_words(base(o["name"])) - Counter(FIRST_.split()) + Counter(MORE_.split()), "words are gone or twice")), file="flow.pdf", changes=3)
+case("over pages, boxes that stand for themselves again", JOIN_AB + [["goto", 0], ["tap", 0, APPLES], ["hitit", "#props >> Stop running on"], ["pause", 300]] + TO_A + [["key", "a", ["Mod"]], ["key", "ArrowRight"], ["write", LINE_]] + APPLY, lambda o, p: must(lines_(p, 1) == lines_(base(o["name"]), 1) and "by day." in " ".join(lines_(p, 0)), lines_(p, 1)), file="flow.pdf", changes=3)
+case("over pages, buttons are off until there is something to do", JOIN + [["off"], ["tap", 0, APPLES], ["off"], ["goto", 1], ["tap", 1, BEANS], ["off"]], lambda o, p: must(["Let the text run on" in x for x in o["off"]] == [True, True, False] and all("Stop running on" in x for x in o["off"]) and "Link as one box" in o["off"][2], o["off"]), file="flow.pdf")
 
 if __name__ == "__main__": main()

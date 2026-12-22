@@ -1,4 +1,5 @@
 // Controls and gestures that several of these tools share.
+import { snapPoint } from '../../snap.js';
 import { S, css, settle, swatch } from '../../tools.js';
 import { clamp, h, svg } from '../../ui.js';
 
@@ -51,11 +52,12 @@ export function follow(move, up) {
 /** Lets the person draw a frame. Calls done(rect), with null for a click. */
 export function drag(pv, e, a, done, name = 'frame') {
   e.preventDefault();
+  a = snapPoint(pv, a, e);
   const el = h('div', { class: name });
   pv.live.append(el);
   let r = null;
   follow((m) => {
-    const b = pv.toPoint(m.clientX, m.clientY);
+    const b = snapPoint(pv, pv.toPoint(m.clientX, m.clientY), m);
     const [x0, x1] = [a.x, b.x].map((v) => clamp(v, 0, pv.page.w)).sort((p, q) => p - q);
     const [y0, y1] = [a.y, b.y].map((v) => clamp(v, 0, pv.page.h)).sort((p, q) => p - q);
     r = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };

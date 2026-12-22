@@ -2,6 +2,7 @@
 //! Everything else on the page keeps its bytes, as in `surgery`.
 use crate::cut::{self, Font, Pen, Style};
 use crate::file::Marks;
+use crate::gradient::{self, Known, Paint};
 use crate::surgery::{self, dict, floats, invert, mul, num, page_bytes, resources, scan, sub, Mat};
 use anyhow::{anyhow, bail, Context, Result};
 use lopdf::{dictionary, Dictionary, Document, Object, ObjectId, Stream};
@@ -30,6 +31,11 @@ pub(crate) struct Item {
     pub texts: usize,
     /// How this program described the shape when it drew it.
     pub shape: Option<Rc<str>>,
+    /// Whether it has an area with a colour, and the colours of a shading if they can be told.
+    pub filled: bool,
+    pub paint: Option<Rc<Known>>,
+    /// The box around the clipping that can be changed.
+    pub hole: Option<Area>,
 }
 
 /// Whether a clipping hides a part of an object, and whether that can be taken away without touching anything else.
@@ -118,12 +124,16 @@ pub(crate) enum Change {
     /// The same, in this part of the place.
     Fit(u32, u32, Vec<u8>, Mat),
     Alpha(f32),
+    /// Fills it like this, on a page that is displayed like that.
+    Paint(Paint, crate::Geo),
     /// Shows only what lies in this area of the page.
     Clip(Area),
     /// Shows only what lies in an outline. It is asked for with the matrix from the page to the place where it is written.
     Within(Rc<dyn Fn(Mat) -> String>),
     /// Shows all of it again.
     Unclip,
+    /// Moves and sizes its clipping on the page, and leaves the object where it is.
+    Reclip(Mat),
     /// Leaves it there, and hands out a copy.
     Lift,
     /// Draws another object instead, this solid.
@@ -167,6 +177,9 @@ struct Level {
     clips: Vec<Edge>,
     text: Style,
     alpha: f32,
+    /// The colour of areas and the space that it is told in, as far as they are known.
+    fill: Option<[u8; 3]>,
+    space: Option<&'static str>,
 }
 impl Level {
     /// Enters all levels but the first, with their settings.
@@ -179,6 +192,14 @@ impl Level {
     fn clipped(&self) -> bool {
         self.bare.len() < self.log.len()
     }
+}
+
+/// The innermost level with a clipping that hides something of an object, and the box around that clipping.
+fn hole(levels: &[Level], full: Area) -> Option<(usize, Area)> {
+    (0..levels.len()).rev().find_map(|k| {
+        let own = &levels[k].clips[if k == 0 { 0 } else { levels[k - 1].clips.len() }..];
+        own.iter().any(|e| cuts(e, full)).then(|| (k, own.iter().fold(ANYWHERE, |a, e| meet(a, e.0))))
+    })
 }
 
 struct Walk<'a, 'c> {
@@ -226,6 +247,18 @@ impl Walk<'_, '_> {
                 return n;
             }
         }
+    }
+
+    /// A form with a single object after a change to that object, with room for all of it.
+    fn wider(&mut self, (mut o, inside, mut r, m): (Stream, Vec<u8>, Dictionary, Mat), f: Area, depth: usize, owner: ObjectId, change: &dyn Fn() -> Change) -> Result<ObjectId> {
+        let mut all = |_: &Item| Ok(change());
+        let new = Walk { alpha: self.alpha, ..Walk::new(&mut *self.d, &mut all, self.page, None) }.stream(&inside, &mut r, m, ANYWHERE, depth + 1, owner)?;
+        let old: Vec<f32> = o.dict.get(b"BBox").ok().and_then(|m| self.d.dereference(m).ok()).and_then(|m| m.1.as_array().ok()).map(|a| a.iter().filter_map(|n| n.as_float().ok()).collect()).unwrap_or_default();
+        if let (&[l, b, r, t], Some(back)) = (old.as_slice(), invert(m)) {
+            let a = join((l.min(r), b.min(t), l.max(r), b.max(t)), hull(back, &corners(f.0, f.1, f.2, f.3)));
+            o.dict.set("BBox", [a.0 - 1.0, a.1 - 1.0, a.2 + 1.0, a.3 + 1.0].map(Object::from).to_vec());
+        }
+        Ok(surgery::copy_form(self.d, &o, new.unwrap_or(inside), r))
     }
 
     /// A name for a setting of how solid things are.
@@ -278,7 +311,7 @@ impl Walk<'_, '_> {
     fn item(&self, l: &Level, image: bool, full: Area) -> Item {
         let has = |list: &[Edge]| list.iter().any(|e| cuts(e, full));
         let clip = if has(&l.clips) { Clipping::Loose } else if has(&self.outer) { Clipping::Fixed } else { Clipping::No };
-        Item { image, shading: false, ctm: l.ctm, seen: meet(full, l.clip), full, alpha: l.alpha, clip, texts: self.texts, shape: None }
+        Item { image, shading: false, ctm: l.ctm, seen: meet(full, l.clip), full, alpha: l.alpha, clip, texts: self.texts, shape: None, filled: false, paint: None, hole: None }
     }
     /// Returns the new content, or nothing if it stays as it was.
     fn stream(&mut self, s: &[u8], res: &mut Dictionary, base: Mat, clip: Area, depth: usize, owner: ObjectId) -> Result<Option<Vec<u8>>> {
@@ -287,13 +320,14 @@ impl Walk<'_, '_> {
         let props = sub(self.d, res, b"Properties");
         let mut out: Vec<u8> = Vec::with_capacity(s.len() + 64);
         let (mut copied, mut changed) = (0, false);
-        let mut levels = vec![Level { ctm: base, clip, width: 1.0, log: vec![], bare: vec![], only: vec![], clips: vec![], text: Style::default(), alpha: self.alpha }];
+        let mut levels = vec![Level { ctm: base, clip, width: 1.0, log: vec![], bare: vec![], only: vec![], clips: vec![], text: Style::default(), alpha: self.alpha, fill: (depth == 0).then_some([0; 3]), space: Some("gray") }];
         // Whether the content closes a level that it never opened, and whether all of it has to become a level of its own.
         let (mut stray, mut wrap) = (false, false);
         let mut pen = Pen::default();
         let fonts = sub(self.d, res, b"Font");
         let solids = sub(self.d, res, b"ExtGState");
         let mut known: HashMap<Vec<u8>, Option<Font>> = HashMap::new();
+        let mut paints: HashMap<Vec<u8>, Option<Rc<Known>>> = HashMap::new();
         // The numbers of the marked pieces that are open.
         let mut numbers: Vec<Option<i64>> = vec![];
         let mut labels: Vec<Option<Range<usize>>> = vec![];
@@ -310,8 +344,9 @@ impl Walk<'_, '_> {
             let mut found: Option<(Item, Range<usize>)> = None;
             // Bytes that take the place of this operator, because something was taken out.
             let mut less: Option<(Range<usize>, Vec<u8>)> = None;
-            // A form with a single object that is clipped in there: the form, its content and resources, and its matrix.
+            // A form with a single object: the form, its content and resources, and its matrix.
             let mut inner: Option<(Stream, Vec<u8>, Dictionary, Mat)> = None;
+            let mut clipped_in = false;
             pen.follow(&mut top.text, s, op);
             match name {
                 b"BT" => self.texts += 1,
@@ -334,6 +369,17 @@ impl Walk<'_, '_> {
                     }
                     if let (b"cm", Ok(m)) = (name, Mat::try_from(v.as_slice())) {
                         top.ctm = mul(m, top.ctm);
+                    }
+                    if let Some(space) = match name { b"g" => Some("gray"), b"rg" => Some("rgb"), b"k" => Some("cmyk"), _ => None } {
+                        (top.space, top.fill) = (Some(space), gradient::to_rgb(space, &v));
+                    }
+                    if name == b"cs" {
+                        let n = op.args.last().map_or(&s[..0], |a| &s[a.start + 1..a.end]);
+                        top.space = gradient::space(self.d, &Object::Name(n.to_vec())).or_else(|| gradient::space(self.d, sub(self.d, res, b"ColorSpace").get(n).ok()?));
+                        top.fill = top.space.map(|_| [0; 3]);
+                    }
+                    if matches!(name, b"sc" | b"scn") {
+                        top.fill = top.space.and_then(|n| gradient::to_rgb(n, &v));
                     }
                     if let (b"w", Some(w)) = (name, v.first()) {
                         top.width = *w;
@@ -385,7 +431,9 @@ impl Walk<'_, '_> {
                         less = cut::path(s, &list, name, m, c.boxes, &mut c.touched).map(|new| (at, new));
                     } else {
                         let full = list.iter().map(|q| q.1).fold(NOWHERE, join);
-                        found = Some((self.item(top, false, full), at));
+                        let filled = !matches!(name, b"S" | b"s");
+                        let paint = top.fill.filter(|_| filled).map(|c| Rc::new(Known::plain(c)));
+                        found = Some((Item { filled, paint, ..self.item(top, false, full) }, at));
                     }
                 }
                 b"Tj" | b"TJ" | b"'" | b"\"" => {
@@ -396,7 +444,9 @@ impl Walk<'_, '_> {
                 }
                 b"sh" if self.cut.is_none() => {
                     let full = meet(top.clip, (-2e4, -2e4, 2e4, 2e4));
-                    found = Some((Item { shading: true, clip: Clipping::Fixed, ..self.item(top, false, full) }, op.all.clone()));
+                    let key = op.args.last().map(|a| s[a.start + 1..a.end].to_vec()).unwrap_or_default();
+                    let paint = paints.entry(key).or_insert_with_key(|k| gradient::read(self.d, dict(self.d, sub(self.d, res, b"Shading").get(k).ok()?)?).map(Rc::new)).clone();
+                    found = Some((Item { shading: true, clip: Clipping::Fixed, filled: paint.is_some(), paint, ..self.item(top, false, full) }, op.all.clone()));
                 }
                 b"BI" => inline = Some(op.all.start),
                 b"ID" => {
@@ -433,12 +483,11 @@ impl Walk<'_, '_> {
                                 found = Some((Item { ctm: m, shape, ..self.item(top, false, full) }, op.all.clone()));
                             } else if let Some(mut i) = if self.whole { self.single(&inside, &r, m, edge, depth + 1, frame) } else { None } {
                                 if !i.shading {
-                                    if i.clip != Clipping::No {
-                                        inner = Some((o.clone(), inside, r, m));
-                                    }
                                     let here = self.item(top, false, i.full).clip;
-                                    i.clip = if inner.is_some() { Clipping::Loose } else { here };
+                                    clipped_in = i.clip != Clipping::No;
+                                    i.clip = if clipped_in { Clipping::Loose } else { here };
                                 }
+                                inner = Some((o.clone(), inside, r, m));
                                 found = Some((i, op.all.clone()));
                             } else if let Some(data) = {
                                 let n = self.outer.len();
@@ -483,7 +532,12 @@ impl Walk<'_, '_> {
                 out.extend(new);
                 clip_on(&mut out);
             }
-            if let Some((item, at)) = found {
+            if let Some((mut item, at)) = found {
+                // It may be in the form that this draws.
+                let deep = item.hole.is_some();
+                if !deep && item.clip == Clipping::Loose && !item.shading {
+                    item.hole = hole(&levels, item.full).map(|h| h.1);
+                }
                 let change = (self.decide)(&item)?;
                 if let Change::Lift = change {
                     let l = self.lift((base, clip), &levels, &s[at.clone()], res, &x, item.full);
@@ -533,16 +587,8 @@ impl Walk<'_, '_> {
                             bail!("This drawing also limits what is shown around it, so its clipping has to stay.");
                         }
                         let mut own = s[at].to_vec();
-                        if let Some((mut o, inside, mut r, m)) = inner.take() {
-                            let mut all = |_: &Item| Ok(Change::Unclip);
-                            let new = Walk { alpha: self.alpha, ..Walk::new(&mut *self.d, &mut all, self.page, None) }.stream(&inside, &mut r, m, ANYWHERE, depth + 1, owner)?;
-                            let old: Vec<f32> = o.dict.get(b"BBox").ok().and_then(|m| self.d.dereference(m).ok()).and_then(|m| m.1.as_array().ok()).map(|a| a.iter().filter_map(|n| n.as_float().ok()).collect()).unwrap_or_default();
-                            if let (&[l, b, r, t], Some(back)) = (old.as_slice(), invert(m)) {
-                                let f = item.full;
-                                let a = join((l.min(r), b.min(t), l.max(r), b.max(t)), hull(back, &corners(f.0, f.1, f.2, f.3)));
-                                o.dict.set("BBox", [a.0 - 1.0, a.1 - 1.0, a.2 + 1.0, a.3 + 1.0].map(Object::from).to_vec());
-                            }
-                            let id = surgery::copy_form(self.d, &o, new.unwrap_or(inside), r);
+                        if let Some(form) = inner.take().filter(|_| clipped_in) {
+                            let id = self.wider(form, item.full, depth, owner, &|| Change::Unclip)?;
                             own = format!("/{} Do", self.add(&mut x, id)).into_bytes();
                         }
                         // The lowest level cannot be left unless everything is put into another one.
@@ -568,6 +614,75 @@ impl Walk<'_, '_> {
                             continue;
                         }
                         out.extend(own);
+                    }
+                    Change::Reclip(t) => {
+                        if clips.is_some() {
+                            bail!("This drawing also limits what is shown around it, so its clipping has to stay.");
+                        }
+                        if let Some(form) = inner.take().filter(|_| deep) {
+                            let id = self.wider(form, item.full, depth, owner, &|| Change::Reclip(t))?;
+                            out.extend(format!("/{} Do", self.add(&mut x, id)).bytes());
+                        } else {
+                            let (k, _) = hole(&levels, item.full).ok_or_else(|| anyhow!("This clipping cannot be changed. It can only be removed."))?;
+                            if k == 0 {
+                                if stray {
+                                    bail!("This clipping belongs to the page as a whole and has to stay.");
+                                }
+                                wrap = true;
+                            }
+                            // Leave the levels from there on, set the clipping in its new place, go back to the old
+                            // coordinates for everything else, and enter the levels again for what follows.
+                            let floor = if k == 0 { base } else { levels[k - 1].ctm };
+                            let no = || anyhow!("This object uses a scale that cannot be edited.");
+                            let to = mul(mul(floor, t), invert(floor).ok_or_else(no)?);
+                            let back = mul(floor, invert(mul(levels[k].ctm, t)).ok_or_else(no)?);
+                            let these = &levels[k..];
+                            out.extend(b"\nQ".repeat(these.len()));
+                            out.extend(format!("\nq {} cm\n", to.map(num).join(" ")).bytes());
+                            out.extend(&these[0].only);
+                            out.extend(format!("{} cm\n", back.map(num).join(" ")).bytes());
+                            out.extend(&these[0].bare);
+                            Level::enter(these, &mut out);
+                            out.extend(&s[at]);
+                            out.extend(b"\nQ".repeat(these.len()));
+                            for l in these {
+                                out.extend(b"\nq\n");
+                                out.extend(&l.log);
+                            }
+                            end_path(&mut shapes, &mut clips);
+                            continue;
+                        }
+                    }
+                    Change::Paint(g, geo) => {
+                        if let Some((o, inside, mut r, m)) = inner.take() {
+                            let mut all = |_: &Item| Ok(Change::Paint(g.clone(), geo));
+                            let new = Walk { alpha: self.alpha, ..Walk::new(&mut *self.d, &mut all, self.page, None) }.stream(&inside, &mut r, m, item.seen, depth + 1, owner)?;
+                            let id = surgery::copy_form(self.d, &o, new.unwrap_or(inside), r);
+                            out.extend(format!("/{} Do", self.add(&mut x, id)).bytes());
+                        } else {
+                            let ctm = levels.last().unwrap().ctm;
+                            let mut all = sub(self.d, res, b"Shading");
+                            let mut called = |sh: Dictionary| {
+                                let n = (1..).map(|n| format!("Blend{n}")).find(|n| !all.has(n.as_bytes())).unwrap();
+                                all.set(n.clone(), sh);
+                                n
+                            };
+                            if item.shading {
+                                let old = op.args.last().and_then(|a| dict(self.d, sub(self.d, res, b"Shading").get(&s[a.start + 1..a.end]).ok()?).cloned()).unwrap_or_default();
+                                let (new, m) = gradient::instead(self.d, &old, &g, ctm, item.full, &geo)?;
+                                out.extend(format!("q {} cm /{} sh Q", m.map(num).join(" "), called(new)).bytes());
+                            } else {
+                                let inv = invert(ctm).ok_or_else(|| anyhow!("This object uses a scale that cannot be edited."))?;
+                                let path = String::from_utf8_lossy(&s[start..shapes.last().map_or(start, |q| q.0.end)]).into_owned();
+                                let points = shapes.iter().flat_map(|q| &q.1).map(|p| hull(ctm, &[*p])).map(|a| (a.0, a.1)).collect();
+                                let rule = if name.ends_with(b"*") { "*" } else { "" };
+                                out.extend(gradient::fill(&g, &path, rule, points, &geo, inv, &mut called).bytes());
+                                if matches!(name, b"B" | b"B*" | b"b" | b"b*") {
+                                    out.extend(format!("{path} {}", if name[0] == b'b' { "s" } else { "S" }).bytes());
+                                }
+                            }
+                            res.set("Shading", all);
+                        }
                     }
                     Change::Put(..) | Change::Follow(_) => {
                         let (list, alpha) = match change {

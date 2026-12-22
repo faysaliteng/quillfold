@@ -3,24 +3,33 @@
 mod kit;
 use kit::*;
 use std::sync::{Mutex, MutexGuard};
-use std::ffi::c_long;
 use std::time::Duration;
 
-/// How long this program has worked. Unlike the clock on the wall it stands still while the computer does other things. On
-/// Windows it is the clock on the wall.
+/// How long this program has worked. Unlike the clock on the wall it stands still while the computer does other things.
 #[derive(Clone, Copy)]
-struct Work(c_long);
+struct Work(Duration);
 impl Work {
+    #[cfg(unix)]
     fn now() -> Work {
         extern "C" {
-            fn clock() -> c_long;
+            fn clock() -> std::ffi::c_long;
         }
-        Work(unsafe { clock() })
+        Work(Duration::from_micros(unsafe { clock() } as u64))
+    }
+    #[cfg(windows)]
+    fn now() -> Work {
+        use std::ffi::c_void;
+        extern "system" {
+            fn GetCurrentProcess() -> *mut c_void;
+            fn GetProcessTimes(process: *mut c_void, made: *mut u64, ended: *mut u64, system: *mut u64, own: *mut u64) -> i32;
+        }
+        let [mut made, mut ended, mut system, mut own] = [0u64; 4];
+        assert!(unsafe { GetProcessTimes(GetCurrentProcess(), &mut made, &mut ended, &mut system, &mut own) } != 0);
+        // Counted in steps of 100 ns.
+        Work(Duration::from_nanos((system + own) * 100))
     }
     fn elapsed(self) -> Duration {
-        let ticks = (Work::now().0 - self.0) as u64;
-        // A second has a thousand ticks on Windows, and a million everywhere else.
-        if cfg!(windows) { Duration::from_millis(ticks) } else { Duration::from_micros(ticks) }
+        Work::now().0 - self.0
     }
 }
 

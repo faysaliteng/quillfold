@@ -221,7 +221,8 @@ export class View {
     /** Quarter turns to the right, for looking only. */
     this.turned = 0;
     this.scale = FULL_SIZE;
-    this.fit = 'width';
+    const fit = plain ? 'width' : prefs.get('open-fit', 'width');
+    this.fit = fit === 'full' ? null : fit;
     Object.assign(this, { spread: 'one', paged: false }, plain ? {} : prefs.get('layout', {}));
     this.mounted = new Map();
     this.kept = new Map();
@@ -280,7 +281,7 @@ export class View {
     this.turned = (this.turned + by + 4) % 4;
     this.layout();
     if (this.fit) this.applyFit();
-    this.goTo(now);
+    this.goTo(now, null, true);
   }
   #width(row) { return row.reduce((n, i) => n + this.size(i).w, 0); }
   /** Changes how pages are laid out: `spread` is one, two or cover, `paged` shows one row at a time. */
@@ -289,7 +290,7 @@ export class View {
     Object.assign(this, { spread, paged });
     this.layout();
     if (this.fit) this.applyFit();
-    this.goTo(now);
+    this.goTo(now, null, true);
   }
 
   layout() {
@@ -426,11 +427,12 @@ export class View {
     const top = this.tops && this.el.scrollTop < 2 * GAP;
     this.zoomTo(scale, undefined, undefined, fit);
     if (top) this.el.scrollTop = 0;
-    if (fit === 'page' && this.current != null) this.goTo(this.current);
+    if (fit === 'page' && this.current != null) this.goTo(this.current, null, true);
   }
 
-  /** Scrolls to the top of a page, or just far enough to show a part of it. */
-  goTo(i, rect) {
+  /** Scrolls to the top of a page, or just far enough to show a part of it. `quiet`: this is no jump that somebody may want to take back. */
+  goTo(i, rect, quiet) {
+    if (!quiet) emit('jump', this);
     const s = this.scale;
     const { el } = this;
     this.asked = i;
@@ -450,7 +452,7 @@ export class View {
     const rows = this.#rows();
     const to = rows[rows.findIndex((r) => r.includes(this.current ?? 0)) + by];
     this.el.dataset.way = by < 0 ? 'back' : 'on';
-    if (to) this.goTo(to[0]);
+    if (to) this.goTo(to[0], null, true);
     return !!to;
   }
   /** The page in the middle of the screen, and the point of it that is in the middle. */

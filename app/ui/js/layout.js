@@ -120,12 +120,25 @@ const median = (v) => v.slice().sort((a, b) => a - b)[v.length >> 1];
 // ---- The paragraphs of a box
 
 const STEP = 18;
+const roman = (n) => [[1000, 'm'], [900, 'cm'], [500, 'd'], [400, 'cd'], [100, 'c'], [90, 'xc'], [50, 'l'], [40, 'xl'], [10, 'x'], [9, 'ix'], [5, 'v'], [4, 'iv'], [1, 'i']].reduce((s, [v, t]) => { for (; n >= v; n -= v) s += t; return s; }, '');
+/** After z comes aa. */
+const abc = (n) => { let s = ''; for (; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(97 + ((n - 1) % 26)) + s; return s; };
+/** What stands in front of the paragraphs of a list. The first of each kind is the usual one. */
+export const SIGNS = {
+  bullet: { dot: '•', ring: '◦', square: '▪', dash: '–', arrow: '›' },
+  number: { one: (n) => `${n}.`, paren: (n) => `${n})`, both: (n) => `(${n})`, a: (n) => `${abc(n)}.`, A: (n) => `${abc(n).toUpperCase()}.`, i: (n) => `${roman(n)}.`, I: (n) => `${roman(n).toUpperCase()}.` },
+};
+export function signOf(list, sign, n = 1) { const all = SIGNS[list]; const s = all[sign] ?? Object.values(all)[0]; return typeof s === 'function' ? s(n) : s; }
+/** The number of a paragraph after one with number `n`. Another kind of number starts again. */
+const counted = (p, last, n) => (p.list !== 'number' ? 0 : p.num ?? (last?.list === 'number' && (last.sign ?? 'one') === (p.sign ?? 'one') ? n + 1 : 1));
 export class Layout {
   /** From what the engine tells about a paragraph. */
   static from(sheet) {
     const me = new Layout();
     me.old = sheet.lines.map((l) => ({ x: l.x, y: l.y, w: l.w, n: [...l.runs.map((r) => r.text).join('')].length }));
-    const notes = sheet.lines.map((l) => { try { return JSON.parse(l.note); } catch { return null; } });
+    const told = sheet.lines.map((l) => { try { return JSON.parse(l.note); } catch { return null; } });
+    // Text that was pasted only has the number of its box. How it is set shows in its lines.
+    const notes = told.map((n) => (n?.p == null ? null : n));
     const lines = sheet.lines.map((l, i) => {
       const chars = l.runs.flatMap((r) => {
         const s = look({ ...r, color: r.color.slice(0, 3), alpha: r.color[3], d: {} });
@@ -137,20 +150,22 @@ export class Layout {
     const noted = notes.find(Boolean);
     // Pieces that stand far apart would become several boxes without a note that they belong together.
     // Which way a paragraph runs is noted too, as its letters do not always tell.
-    me.noted = !!noted || sheet.lines.some((l) => l.rtl) || sheet.lines.some((l) => l.runs.some((r) => r.ws > 0.4 * r.size));
-    me.id = noted?.b ?? fresh();
+    me.noted = told.some(Boolean) || sheet.lines.some((l) => l.rtl) || sheet.lines.some((l) => l.runs.some((r) => r.ws > 0.4 * r.size));
+    me.id = told.find(Boolean)?.b ?? fresh();
     // The left edge of the box, which no line may touch, for example when all are centred.
     const x0 = noted ? sheet.lines[notes.indexOf(noted)].x - noted.o : sheet.left;
     me.x = x0;
     me.room = sheet.room - x0;
     me.w = noted ? noted.w ?? noted.e ?? me.room : sheet.right - x0;
     me.fixed = !!noted?.w;
+    /** The flow that the box belongs to, and its place there. Its text runs on in the next box. */
+    me.flows = noted?.c ?? null;
     let par = null;
     lines.forEach((l, i) => {
       if (!par) {
         const n = notes[i];
         const text = l.chars;
-        par = { align: n?.a ?? sheet.align, was: n?.a ?? sheet.align, left: n?.l ?? 0, first: n?.f ?? 0, rtl: sheet.lines[i].rtl, list: n?.m ?? null, num: n?.n, k: n?.k, before: n?.s ?? 0, lines: [], note: !!n, mark: text[0]?.s };
+        par = { align: n?.a ?? sheet.align, was: n?.a ?? sheet.align, left: n?.l ?? 0, first: n?.f ?? 0, rtl: sheet.lines[i].rtl, list: n?.m ?? null, num: n?.n, sign: n?.y, k: n?.k, before: n?.s ?? 0, cont: !!n?.j, more: !!n?.g, auto: !!n?.u, lines: [], note: !!n, mark: text[0]?.s };
         me.pars.push(par);
       }
       par.lines.push(l);
@@ -186,7 +201,7 @@ export class Layout {
     me.pars = [{ align: 'left', left: 0, first: 0, list: null, k: 1.2, before: 0, lines: [{ chars: [], dy: 0, big: s.size }], mark: s }];
     return me;
   }
-  constructor() { Object.assign(this, { pars: [], old: [], x: 0, w: 0, noted: false, fixed: false }); }
+  constructor() { Object.assign(this, { pars: [], old: [], x: 0, w: 0, noted: false, fixed: false, flows: null }); }
 
   copy() {
     return Object.assign(new Layout(), this, { pars: this.pars.map((p) => ({ ...p, lines: p.lines.map((l) => ({ ...l })) })) });
@@ -326,7 +341,9 @@ export class Layout {
     p.lines.forEach((l, i) => { if (i) Object.assign(l, lead && lead.dy != null ? { dy: lead.dy, big: lead.big } : { dy: null }); });
   }
 
-  limit(p, i) { return this.w - p.left - (i ? 0 : p.first); }
+  /** How much further in than the others a line begins. What goes on from another box has no first line here. */
+  lead(p, i) { return i || p.cont ? 0 : p.first; }
+  limit(p, i) { return this.w - p.left - this.lead(p, i); }
   /** Whether a line is one that the page has, unchanged. Returns its number, or -1. */
   same(line) {
     const cs = line.chars;
@@ -334,11 +351,13 @@ export class Layout {
     if (row == null) return -1;
     let n = 0;
     for (; n < cs.length; n++) { const { at, s } = cs[n]; if (!at || at[0] !== row || at[1] !== n || Object.keys(s.d).length) break; }
-    return n === this.old[row].n && trimmed(cs).length <= n ? row : -1;
+    return n === this.old[row]?.n && trimmed(cs).length <= n ? row : -1;
   }
   fits(p, i, chars) {
     const own = this.same({ chars });
     if (own >= 0 && !this.fixed && !p.moved) return true;
+    // The page has the line like that, whatever the window measures.
+    if (own >= 0 && this.flows && this.old[own].w <= this.limit(p, i) + 0.4) return true;
     const t = trimmed(chars);
     // Stretched lines may also be pressed together a little.
     const less = p.align === 'both' ? t.reduce((n, c) => n + (c.c === ' ' ? 0.05 * c.s.size : 0), 0) : 0;
@@ -393,6 +412,68 @@ export class Layout {
     }
   }
 
+  // ---- Text that runs on from box to box
+
+  /** How many lines there are down to this distance from the first one. */
+  within(h) {
+    const rows = this.place();
+    const n = rows.findIndex((r) => r.y > h + 0.3 * r.big);
+    return n < 0 ? rows.length : Math.max(n, 1);
+  }
+  /** Keeps the first `n` lines, and returns the paragraphs of the rest. */
+  part(n) {
+    const rest = [];
+    const keep = [];
+    let num = 0;
+    for (const [i, p] of this.pars.entries()) {
+      num = counted(p, this.pars[i - 1], num);
+      if (n >= p.lines.length) keep.push(p);
+      else {
+        const goes = { ...p, lines: p.lines.slice(n), ...(!rest.length && num && p.num == null && { num, auto: true }) };
+        if (n > 0) {
+          keep.push({ ...p, lines: p.lines.slice(0, n), more: true });
+          Object.assign(goes, { cont: true, ...(num && { num, auto: true }) });
+        }
+        rest.push(goes);
+      }
+      n = Math.max(0, n - p.lines.length);
+    }
+    this.pars = keep;
+    return rest;
+  }
+  /** Puts paragraphs of another box after those that are here. `other`: that box is not as wide as this one. */
+  add(pars, other) {
+    const last = this.pars.at(-1);
+    const news = pars.map((p, i) => ({ ...p, ...(last && p.auto && { num: undefined, auto: false }), lines: p.lines.map((l, k) => (i || k ? l : { ...l, dy: null })) }));
+    const from = this.pars.length;
+    if (news[0]?.cont && last?.more) {
+      const at = last.lines.length;
+      const end = last.lines[at - 1];
+      const c = end.chars.at(-1);
+      if (c && c.c !== ' ' && !/[-–—]/.test(c.c) && !wideScript(c.c)) last.lines[at - 1] = { ...end, chars: [...end.chars, { c: ' ', s: c.s, like: c.at ?? c.like }] };
+      const [first] = news.splice(0, 1);
+      if (other) last.lines.push({ ...first.lines[0], chars: first.lines.flatMap((l) => l.chars) }); else last.lines.push(...first.lines);
+      last.more = first.more;
+      this.flow(last, at, !!other);
+    } else if (last) {
+      last.more = false;
+      if (news[0]) news[0].cont = false;
+    }
+    this.pars.push(...news);
+    if (other) for (const p of this.pars.slice(from)) this.wrap(p);
+  }
+  /** What makes the text of a box different from another one. */
+  get print() { return JSON.stringify(this.pars.map((p) => [!!p.cont, !!p.more, p.num, p.list, p.sign, p.align, p.left, p.first, p.k, ...p.lines.map((l) => trimmed(l.chars).map((c) => (c.at ? `${c.at} ${c.s.v}` : c.c + c.s.v)))])); }
+  /** Gives the lines of the page other numbers, so that those of several boxes can be told apart. */
+  shift(by) {
+    const to = (at) => at && [at[0] + by, at[1]];
+    const old = [];
+    this.old.forEach((o, i) => { old[i + by] = o; });
+    this.y ??= this.old[0]?.y ?? 0;
+    this.old = old;
+    for (const p of this.pars) for (const l of p.lines) l.chars = l.chars.map((c) => ({ ...c, at: to(c.at), like: to(c.like) }));
+  }
+
   // ---- Places on the page
 
   /** Every line with its place: {x, y, fill, max, big, spread, mark}. `spread` is what each space gets on top. */
@@ -404,16 +485,16 @@ export class Layout {
     if (this.tall && top?.chars.length) y += 0.8 * (biggest(top.chars) - this.tall);
     let num = 0;
     this.pars.forEach((p, pi) => {
-      num = p.list === 'number' ? (p.num ?? num + 1) : 0;
+      num = counted(p, this.pars[pi - 1], num);
       p.lines.forEach((l, i) => {
         const big = biggest(l.chars) || p.mark?.size || l.big;
         if (pi || i) y += l.dy != null ? (l.dy * big) / l.big : p.k * big + (i ? 0 : p.before);
         const max = this.limit(p, i);
-        const start = this.x + (p.rtl ? 0 : p.left + (i ? 0 : p.first));
+        const start = this.x + (p.rtl ? 0 : p.left + this.lead(p, i));
         const row = this.same(l);
         const text = trimmed(l.chars);
-        const soft = i < p.lines.length - 1;
-        const at = { line: l, par: p, y, big, max, x: start, fill: null, spread: null, row };
+        const soft = i < p.lines.length - 1 || p.more;
+        const at = { line: l, par: p, y, big, max, x: start, fill: null, spread: null, row, num };
         if (p.align === 'both' && soft && text.some((c) => c.c === ' ')) {
           at.fill = max;
           at.spread = (max - width(text, true)) / text.filter((c) => c.c === ' ').length;
@@ -424,9 +505,11 @@ export class Layout {
           const off = p.align === p.was ? 1.5 : 0.1;
           const fits = Math.abs(was.x - at.x) < off && (at.fill == null || Math.abs(was.w - at.fill) < 2 * off);
           if (fits) Object.assign(at, { x: was.x, fill: null, spread: null, max: null });
-        } else if (l.chars[0]?.at && Math.abs(this.old[l.chars[0].at[0]].x - at.x) < 0.6 && at.fill == null) at.x = this.old[l.chars[0].at[0]].x;
-        if (p.list && !i) {
-          at.mark = { text: p.list === 'number' ? `${num}.` : '•', x: (p.align === 'center' || p.align === 'right' ? at.x : this.x + p.left) - STEP, s: look({ ...p.mark, under: null, strike: null, rise: 0, d: { ...p.mark.d, ...(p.mark.under && { under: false }), ...(p.mark.strike && { strike: false }) } }), like: l.chars[0]?.at ?? l.chars[0]?.like };
+        } else if (l.chars[0]?.at && Math.abs(this.old[l.chars[0].at[0]]?.x - at.x) < 0.6 && at.fill == null) at.x = this.old[l.chars[0].at[0]].x;
+        if (p.list && !i && !p.cont) {
+          at.mark = { text: signOf(p.list, p.sign, num), x: (p.align === 'center' || p.align === 'right' ? at.x : this.x + p.left) - STEP, s: look({ ...p.mark, under: null, strike: null, rise: 0, d: { ...p.mark.d, ...(p.mark.under && { under: false }), ...(p.mark.strike && { strike: false }) } }), like: l.chars[0]?.at ?? l.chars[0]?.like };
+          // A long number needs more room than others.
+          at.mark.x -= Math.max(0, width([...at.mark.text].map((c) => ({ c, s: at.mark.s }))) + 3 - STEP);
           if (p.rtl) at.mark.x = this.x + this.w - p.left + STEP - width([...at.mark.text].map((c) => ({ c, s: at.mark.s })));
         }
         out.push(at);
@@ -448,7 +531,7 @@ export class Layout {
         else pieces.push({ text: c.c, at: c.at ?? null, like: c.like ?? null, ...c.s.d });
         last = c;
       }
-      const note = this.noted ? JSON.stringify({ b: p.box ?? this.id, p: nth.get(p), i: n, a: p.align, ...(this.fixed && { w: r(this.w) }), ...(p.rtl ? { d: 'r' } : at.line.chars.some((c) => RTL.test(c.c)) && { d: 'l' }), ...(!this.fixed && this.pars.some((q) => q.rtl) && { e: r(this.w) }), l: r(p.left), f: r(p.first), k: r(p.k), s: r(p.before), o: r(at.x - this.x), ...(p.list && { m: p.list }), ...(p.num && { n: p.num }), ...(at.line.chars.some((c) => c.s.ls > 0.1 * c.s.size) && { t: 1 }) }) : null;
+      const note = this.noted ? JSON.stringify({ b: p.box ?? this.id, p: nth.get(p), i: n, a: p.align, ...(this.fixed && { w: r(this.w) }), ...(p.rtl ? { d: 'r' } : at.line.chars.some((c) => RTL.test(c.c)) && { d: 'l' }), ...(!this.fixed && this.pars.some((q) => q.rtl) && { e: r(this.w) }), l: r(p.left), f: r(p.first), k: r(p.k), s: r(p.before), o: r(at.x - this.x), ...(p.list && { m: p.list }), ...(p.num && { n: p.num }), ...(p.sign && { y: p.sign }), ...(this.flows && { c: this.flows, ...(p.cont && { j: 1 }), ...(p.more && { g: 1 }), ...(p.auto && { u: 1 }) }), ...(at.line.chars.some((c) => c.s.ls > 0.1 * c.s.size) && { t: 1 }) }) : null;
       return { x: at.x, y: at.y, fill: at.fill, max: at.max, rtl: !!p.rtl, note, pieces, mark: at.mark ? [{ text: at.mark.text, like: at.mark.like ?? null, ...at.mark.s.d }] : [], mark_x: at.mark?.x ?? 0 };
     });
   }

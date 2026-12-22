@@ -35,7 +35,7 @@ jobs:
       # The tests check the saved files with poppler, a PDF reader that shares no code with Quillfold.
       - name: Get poppler (Mac)
         if: runner.os == 'macOS'
-        run: brew install poppler
+        run: brew install poppler openssl@3
       - name: Get poppler (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -55,7 +55,7 @@ jobs:
       matrix:
         os: [macos-15, windows-2025]
         # About the same work in each. The slowest share decides how long everything takes.
-        sets: [forms marks order files batch core view, annotate edit, objects, secure convert]
+        sets: [forms marks order files batch core view, window, annotate edit, objects, secure convert]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:
@@ -99,7 +99,7 @@ jobs:
       # Large files, with limits that only something many times slower goes over.
       - name: See that nobody has to wait
         if: contains(matrix.sets, 'core')
-        run: node ui-test/speed.mjs --check
+        run: node ui-test/wait.mjs --check
         env:
           PYTHONUTF8: 1
       - name: Keep the results if something failed

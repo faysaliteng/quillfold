@@ -3,7 +3,7 @@
 import { spawn } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { ask, here, load, newPage, option, problems, python, serve, startChrome, words as sets } from './chrome.mjs';
+import { ask, crash, here, load, newPage, option, problems, python, serve, startChrome, words as sets } from './chrome.mjs';
 
 const PARTS = +option('parts', 3);
 const PORT = +option('port', 4840);
@@ -49,13 +49,24 @@ const worker = async (k) => {
   const sessionId = await windows[k];
   let fresh = true;
   for (const [i, s] of plan.entries()) {
+    // Chrome records what one page does at a time, so one window does all of this set.
+    if (k && s.name === 'speed') continue;
     await prepare(s);
     while (s.next < s.list.length) {
       const n = s.next++;
       if (s.list.length - n < 5 * PARTS && plan[i + 1]) prepare(plan[i + 1]);
       if (fresh) await load(sessionId, PORT + k);
       const t = Date.now();
-      const o = await ask(sessionId, `import('/test/drive.js').then((m) => m.one(${JSON.stringify(s.list[n])}, ${JSON.stringify(s.out)}))`);
+      const one = (half = null) => ask(sessionId, `import('/test/drive.js').then((m) => m.one(${[s.list[n], s.out, half].map((v) => JSON.stringify(v))}))`);
+      let o = await one();
+      // The case wants to see what comes after a restart.
+      while (o.half) {
+        const { step, how } = o.half;
+        delete o.half;
+        if (how === 'crash') await crash(PORT + k);
+        await load(sessionId, PORT + k, true);
+        o = await one({ o, step });
+      }
       o.ms = Date.now() - t;
       // A case went wrong. The next one starts in a new window.
       fresh = o.fresh;
