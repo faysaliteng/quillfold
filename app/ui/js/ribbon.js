@@ -31,7 +31,9 @@ const TABS = [
   ['edit', 'Edit', [
     ['Use', 'hand select', ''],
     ['Change', 'edit find', ''],
-    ['Add', 'text picture', ''],
+    ['Add', 'text picture attach', ''],
+    ['Links', 'link-add link-cross', 'link-find link-list link-remove'],
+    ['Bookmarks', 'bookmark-add bookmark-headings', ''],
   ], 'Edit'],
   ['pages', 'Organise', [
     ['Use', 'hand select', ''],
@@ -41,15 +43,18 @@ const TABS = [
   ], 'Pages'],
   ['comment', 'Comment', [
     ['Use', 'hand select', ''],
-    ['Mark text', MARKS[0], ''],
-    ['Notes', MARKS[1], ''],
-    ['Draw', MARKS[2], ''],
+    ['Mark text', `${MARKS[0]} mark-area`, 'mark-squiggly mark-replace mark-caret'],
+    ['Notes', `${MARKS[1]} mark-textbox mark-callout pin`, ''],
+    ['Draw', MARKS[2], 'mark-polygon mark-cloud mark-polyline mark-eraser'],
+    ['Stamp', 'stamps ticks', ''],
+    ['Measure', 'measure-distance measure-path measure-area', ''],
+    ['Manage', 'compare', 'comments-report comments-export comments-import comments-name keep-tool'],
   ], 'Comment and mark'],
   ['view', 'View', [
     ['Layout', 'one-page scrolled two-pages cover', ''],
     ['Zoom', 'zoom', 'fit-width fit-page zoom-100'],
     ['Look closer', 'marquee loupe', ''],
-    ['Reading', 'autoscroll present', ''],
+    ['Reading', 'speak autoscroll present', ''],
     ['Paper', 'shade', 'ruler gridlines'],
     ['Window', 'theme', 'sidebar format'],
   ]],

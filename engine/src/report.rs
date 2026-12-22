@@ -81,7 +81,7 @@ impl Doc {
                 let mut thread = vec![a.id];
                 let mut i = 0;
                 while i < thread.len() {
-                    let more: Vec<usize> = all.iter().filter(|b| b.reply_to == Some(thread[i]) && !thread.contains(&b.id)).map(|b| b.id).collect();
+                    let more: Vec<usize> = all.iter().filter(|b| b.reply_to == Some(thread[i]) && b.variant != "part" && !thread.contains(&b.id)).map(|b| b.id).collect();
                     thread.extend(more);
                     i += 1;
                 }
@@ -89,7 +89,7 @@ impl Doc {
                 under.sort_by(|a, b| a.date.cmp(&b.date));
                 let status = under.iter().rfind(|b| !b.state.is_empty() && b.state != "None").map(|b| b.state.clone()).unwrap_or_default();
                 let answers = under.iter().filter(|b| b.state.is_empty()).map(|b| Answer { author: b.author.clone(), date: day(&b.date), text: b.contents.clone() }).collect();
-                let part = all.iter().find(|b| a.variant == "replace" && b.variant == "part" && b.kind == "strikeout" && b.rect.overlaps(a.rect.grow(8.0)));
+                let part = all.iter().find(|b| b.variant == "part" && b.reply_to == Some(a.id) && b.kind == "strikeout");
                 Ok(Remark { page, kind: title(a).into(), author: a.author.clone(), date: day(&a.date), text: a.contents.replace('\r', "\n"), marked: self.marked(page, part.unwrap_or(a))?, status, answers })
             })
             .collect()

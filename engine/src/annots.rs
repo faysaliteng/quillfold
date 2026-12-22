@@ -19,7 +19,7 @@ pub struct AnnotView {
     pub author: String,
     /// When it was last changed, as written in the file.
     pub date: String,
-    /// The comment that this one answers.
+    /// The comment that this one answers, or belongs to if it is a part.
     pub reply_to: Option<usize>,
     /// What a reviewer decided about the comment that this one answers, such as Accepted.
     pub state: String,
@@ -168,7 +168,7 @@ impl Doc {
                     variant: variant.into(),
                     author: said(c"T"),
                     date: Some(said(c"M")).filter(|m| !m.is_empty()).unwrap_or_else(|| said(c"CreationDate")),
-                    reply_to: if answers {
+                    reply_to: if answers || part {
                         let to = A(p, p.FPDFAnnot_GetLinkedAnnot(a.1, c"IRT".as_ptr()));
                         if to.1.is_null() { None } else { usize::try_from(p.FPDFPage_GetAnnotIndex(h, to.1)).ok() }
                     } else {
