@@ -194,7 +194,7 @@ impl Doc {
                     let t = d.page_text(page)?;
                     let area = match d.by_line(page, &t, id, &at, &text, &hits)? {
                         // Lines that were laid out by the window keep their places.
-                        Some(l) => d.write_lines(page, &[id], &l)?,
+                        Some(l) => d.write_lines(page, &[id], &l, &[])?,
                         None => {
                             let mut new = text.clone();
                             hits.iter().rev().for_each(|(m, w)| new.replace_range(m.clone(), w));

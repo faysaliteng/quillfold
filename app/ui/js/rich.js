@@ -1,6 +1,7 @@
 // Editing a paragraph where it stands on the page. Every word keeps its look while the text changes around it.
 // The browser only types: what the text is, where lines end and how it is undone is decided here.
 import { call } from './host.js';
+import { chain, finishChain } from './flow.js';
 import { Layout, dress, family, known, loadFonts, look, plain, trimmed, widen, width } from './layout.js';
 import { S, refreshBar, setUnfinished, tools } from './tools.js';
 import { CANCELLED, clamp, h, mod, on, prefs, report, toast } from './ui.js';
@@ -8,6 +9,7 @@ import { paint, picture } from './view.js';
 
 /** The editor that is open, if any. */
 export let editor = null;
+export const LINKED = 'The text of this box runs on in another one. Unlink them first, under “Link and join text”.';
 export const newStyle = () => prefs.get('text-style', { family: 'Helvetica', size: 12, color: [0, 0, 0], bold: false, italic: false });
 /** What was copied last, with its look. Used when the clipboard still holds the same words. */
 let copied = null;
@@ -61,9 +63,11 @@ export class Editor {
    * `click` puts the caret under the mouse. `quiet` keeps the page as it looks until `finish`.
    */
   constructor(pv, { ids = [], sheet, under, scale, sharp, at, width: wide }, { click, all, quiet } = {}) {
-    Object.assign(this, { pv, ids, shift: { x: 0, y: 0 }, turn: 0, angle: sheet?.angle ?? 0, past: [], future: [], next: null, quiet });
+    Object.assign(this, { pv, ids, sheet, shift: { x: 0, y: 0 }, turn: 0, angle: sheet?.angle ?? 0, past: [], future: [], next: null, quiet });
     this.origin = sheet ? { x: sheet.origin[0], y: sheet.origin[1] } : at;
     this.layout = sheet ? Layout.from(sheet) : Layout.empty(plain(newStyle()), wide ?? Math.max(pv.page.w - at.x - 12, 40), !!wide);
+    // Several boxes that become one leave the boxes that they were linked with.
+    if (ids.length > 1) this.layout.flows = null;
     this.saved = this.#state();
     this.ed = h('div', { class: 'ed', contentEditable: 'true', spellcheck: true, role: 'textbox', 'aria-multiline': 'true', 'aria-label': sheet ? 'Paragraph text' : 'New text' });
     this.marks = h('div', { class: 'ed-marks', 'aria-hidden': 'true' });
@@ -83,8 +87,22 @@ export class Editor {
     this.ed.focus({ preventScroll: true });
     if (all) this.select(0, this.layout.length); else this.#caret(click);
     editor = this;
+    if (this.layout.flows) this.#linked();
     setUnfinished(() => this.finish());
     refreshBar();
+  }
+
+  /** Finds the boxes that this one is linked with, and shows where it ends. */
+  #linked() {
+    this.through = chain(this);
+    this.through.then((c) => {
+      if (!c || this.closed) return;
+      const { h: tall } = c.boxes[c.me];
+      this.foot = h('i', { class: 'ed-foot', title: c.me < c.boxes.length - 1 ? `What does not fit above this line goes on on page ${c.boxes[c.me + 1].page + 1}` : 'The end of the page' });
+      this.room = tall;
+      this.frame.append(this.foot);
+      this.#draw();
+    }, report);
   }
 
   // ---- What is shown
@@ -131,6 +149,7 @@ export class Editor {
     this.edge = { x0, x1: right };
     Object.assign(this.frame.style, { left: px(x0 - 3), top: px(this.top - 1), width: px(right - x0 + 6), height: px(this.bottom - this.top + 2) });
     this.ed.style.minWidth = px(right - x0);
+    if (this.foot) this.foot.style.top = px(this.room + 0.3 * (rows.at(-1)?.big ?? 12) - this.top + 1);
   }
   #style(l, ws) {
     const lines = [l.under && 'underline', l.strike && 'line-through'].filter(Boolean).join(' ');
@@ -470,6 +489,7 @@ export class Editor {
   async splitBox() {
     const { a } = this.range;
     if (!a || a >= this.layout.length) return toast('Put the caret where the second box should start.');
+    if (this.layout.flows) return toast(LINKED);
     this.#step();
     this.layout.cut(a);
     this.#draw();
@@ -658,7 +678,9 @@ export class Editor {
       const page = pv.i;
       const turned = this.turn ? { turn: this.turn, about: [this.about.x, this.about.y] } : {};
       const lines = { origin: [this.origin.x, this.origin.y], lines: empty ? [] : layout.lines(), shift: [this.shift.x, this.shift.y], ...turned };
-      await S.doc.run('set_lines', { page, ids, lines, join: this.join }, { pages: [page] });
+      const linked = layout.flows && !this.turn && Math.abs(this.angle) < 1 ? await (this.quiet ? chain(this) : this.through) : null;
+      if (linked) this.flowed = { ...await finishChain(this, linked), last: linked.me === linked.boxes.length - 1, flow: linked.flow };
+      else await S.doc.run('set_lines', { page, ids, lines, join: this.join }, { pages: [page] });
       await pv.painted();
       this.close();
       this.after?.(this);

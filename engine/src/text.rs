@@ -10,9 +10,12 @@ use std::ops::Range;
 
 #[path = "find.rs"]
 mod find;
+#[path = "flow.rs"]
+mod flow;
 #[path = "rich.rs"]
 mod rich;
 pub use find::*;
+pub use flow::*;
 pub use rich::*;
 
 #[derive(Clone, Copy, Debug)]
@@ -599,7 +602,7 @@ impl Doc {
     }
 
     pub fn delete_block(&mut self, page: usize, id: usize) -> Result<()> {
-        self.guarded("Delete text", page, |d| Ok(((), d.write_lines(page, &[id], &Lines::default())?)))
+        self.guarded("Delete text", page, |d| Ok(((), d.write_lines(page, &[id], &Lines::default(), &[])?)))
     }
 
     pub fn move_block(&mut self, page: usize, id: usize, dx: f32, dy: f32) -> Result<()> {

@@ -221,7 +221,7 @@ fn images_of(l: &Loose) -> Vec<&Stream> {
 }
 
 /// Now, as PDF writes it.
-fn date() -> String {
+pub(crate) fn date() -> String {
     let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()) as i64;
     let (days, rest) = (t / 86400, t % 86400);
     // Days since 1 March of the year 0, in cycles of 400 years.
@@ -519,7 +519,7 @@ impl Doc {
         self.guarded("Delete", page, |d| {
             let mut area: Option<Rect> = None;
             if !texts.is_empty() {
-                area = Some(d.write_lines(page, texts, &crate::Lines::default())?);
+                area = Some(d.write_lines(page, texts, &crate::Lines::default(), &[])?);
             }
             if !ids.is_empty() {
                 let r = d.areas(page, ids)?;

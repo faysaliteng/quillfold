@@ -3,7 +3,7 @@ use super::Done;
 use crate::{arg, outside};
 use anyhow::{Context, Result};
 use base64::{prelude::BASE64_STANDARD, Engine as _};
-use engine::{Copied, Doc, Engine, Lines, Moved, Query, Rect, Restyle, Shape};
+use engine::{Copied, Doc, Engine, Flow, Lines, Moved, Query, Rect, Restyle, Shape};
 use serde_json::{json, Value};
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -26,6 +26,7 @@ pub fn run(_engine: &Engine, d: &mut Doc, cmd: &str, a: &Value) -> Result<Option
             let (name, data) = d.wide_font(page()?, arg(a, "from")?, &arg::<Restyle>(a, "style")?, arg(a, "wide")?)?;
             return told(json!([name, data]));
         }
+        "flow_boxes" => return told(serde_json::to_value(d.flow_boxes(arg(a, "flow")?)?)?),
         "find" => return told(serde_json::to_value(d.find(arg(a, "from")?..arg(a, "to")?, &arg::<Query>(a, "query")?)?)?),
         "object_picture" => {
             let (data, kind) = d.object_picture(page()?, id()?)?;
@@ -60,6 +61,7 @@ pub fn run(_engine: &Engine, d: &mut Doc, cmd: &str, a: &Value) -> Result<Option
         }
 
         "set_lines" => d.set_lines(page()?, &ids()?, &arg::<Lines>(a, "lines")?)?,
+        "flow_text" => d.flow_text(&arg::<Flow>(a, "flow")?)?,
         "arrange" => d.arrange(page()?, &arg::<Vec<Moved>>(a, "objects")?, &arg::<Vec<Moved>>(a, "moved_texts")?)?,
         "set_alpha" => d.set_alpha(page()?, &ids()?, arg(a, "alpha")?)?,
         "order" => d.order(page()?, &ids()?, arg(a, "front")?)?,
