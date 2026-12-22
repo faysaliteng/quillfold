@@ -482,3 +482,23 @@ fn a_page_can_have_a_picture_behind_it() {
         assert!(same(&poppler(&e.to_bytes().unwrap(), 0), &clean));
     }
 }
+
+#[test]
+fn a_real_form_can_be_flattened() {
+    let mut d = sample("form.pdf");
+    let f = d.fields(0).unwrap();
+    let text = f.iter().find(|f| format!("{f:?}").to_lowercase().contains("text")).unwrap().id;
+    d.set_field(0, text, "Example Company").unwrap();
+    let before = poppler(&d.to_bytes().unwrap(), 0);
+    // A picture of the page has the answer, and the black frames of the tick boxes.
+    let i = image::load_from_memory(&d.page_picture(0, 72.0, None).unwrap()).unwrap().into_rgb8();
+    let pic = Pic { w: i.width() as _, h: i.height() as _, px: i.into_raw() };
+    assert!(pic.at(76.0, 180.0)[0] < 90, "{:?}", pic.at(76.0, 180.0));
+    let words = |p: &Pic| p.count(r(60.0, 100.0, 150.0, 30.0), [0, 0, 0]);
+    assert!(words(&pic) > words(&engine_pic(&mut sample("form.pdf"), 0)));
+    d.flatten(false, true).unwrap();
+    let out = d.to_bytes().unwrap();
+    assert!(open(&out).fields(0).unwrap().is_empty());
+    assert!(poppler_text(&out).contains("Example Company"));
+    assert!(off(&before, &poppler(&out, 0)) < 0.5);
+}

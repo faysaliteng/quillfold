@@ -15,8 +15,9 @@ const rgb = (s) => [1, 3, 5].map((i) => parseInt(s.slice(i, i + 2), 16));
 const hex = (c) => '#' + c.map((v) => v.toString(16).padStart(2, '0')).join('');
 const cancel = { text: 'Cancel', value: '' };
 
-// Lengths are typed in the unit of the country, and kept in points.
-const INCH = /-(US|CA|LR|MM|PH)\b/i.test(navigator.language);
+// Lengths are typed in the unit of the country, and kept in points. Many people elsewhere use American English,
+// so the time zone has a say too.
+const INCH = /-(US|CA)\b/i.test(navigator.language) && /^(America|US|Canada)\/|Honolulu/.test(Intl.DateTimeFormat().resolvedOptions().timeZone ?? '');
 const UNIT = INCH ? 'inches' : 'mm';
 const PER = INCH ? 72 : 72 / 25.4;
 const toUnit = (pt) => +(pt / PER).toFixed(INCH ? 2 : 1);
@@ -89,11 +90,11 @@ const LAYOUTS = {
 };
 const CELLS = ['tl', 'tc', 'tr', 'bl', 'bc', 'br'];
 const edges = (v, side, edge) => [
-  { id: 'side', label: `From the sides (${UNIT})`, type: 'number', min: 0, max: toUnit(400), step: STEP, value: v?.side ?? toUnit(side) },
-  { id: 'edge', label: `From the edge (${UNIT})`, type: 'number', min: 0, max: toUnit(400), step: STEP, value: v?.edge ?? toUnit(edge) },
+  { id: 'side', label: `From the sides (${UNIT})`, type: 'number', min: 0, max: toUnit(400), step: 'any', value: v?.side ?? toUnit(side) },
+  { id: 'edge', label: `From the edge (${UNIT})`, type: 'number', min: 0, max: toUnit(400), step: 'any', value: v?.edge ?? toUnit(edge) },
 ];
 const letter = (v, points) => [
-  { id: 'size', label: 'Size (points)', type: 'number', min: 4, max: 144, step: 0.5, value: v?.size ?? points },
+  { id: 'size', label: 'Size (points)', type: 'number', min: 4, max: 144, step: 'any', value: v?.size ?? points },
   { id: 'color', label: 'Colour', type: 'color', value: v?.color ?? '#000000' },
 ];
 
@@ -109,13 +110,13 @@ const MARKS = {
       { id: 'place', label: 'Place', type: 'select', options: PLACES, value: v?.place ?? 'mc' },
       { id: 'text', label: 'Text', type: 'area', rows: 2, value: v?.text ?? 'DRAFT', when: (x) => x.what === 'text' },
       { ...(await fontField(v?.family)), when: (x) => x.what === 'text' },
-      { id: 'size', label: 'Size (points)', type: 'number', min: 4, max: 1000, step: 1, placeholder: 'As large as fits', value: v?.size, when: (x) => x.what === 'text' },
+      { id: 'size', label: 'Size (points)', type: 'number', min: 4, max: 1000, step: 'any', placeholder: 'As large as fits', value: v?.size, when: (x) => x.what === 'text' },
       { id: 'bold', label: 'Bold', type: 'check', value: v?.bold ?? true, when: (x) => x.what === 'text' },
       { id: 'italic', label: 'Italic', type: 'check', value: v?.italic, when: (x) => x.what === 'text' },
       { id: 'color', label: 'Colour', type: 'color', value: v?.color ?? '#b3261e', when: (x) => x.what === 'text' },
-      { id: 'wide', label: 'Width (% of the page)', type: 'number', min: 1, max: 200, step: 1, placeholder: 'As large as fits', value: v?.wide, when: (x) => x.what === 'picture' },
+      { id: 'wide', label: 'Width (% of the page)', type: 'number', min: 1, max: 200, step: 'any', placeholder: 'As large as fits', value: v?.wide, when: (x) => x.what === 'picture' },
       { id: 'opacity', label: 'Strength', type: 'range', min: 5, max: 100, step: 5, value: v?.opacity ?? 25 },
-      { id: 'angle', label: 'Angle (degrees)', type: 'number', min: -180, max: 180, step: 1, value: v?.angle ?? 45 },
+      { id: 'angle', label: 'Angle (degrees)', type: 'number', min: -180, max: 180, step: 'any', value: v?.angle ?? 45 },
       { id: 'below', label: 'Layer', type: 'select', options: [['', 'In front of the page'], ['yes', 'Behind the page']], value: v?.below ?? '' },
     ],
     sure: (v) => { if (v.what === 'text' && !v.text.trim()) throw new Error('Type the text of the watermark.'); if (v.what === 'picture' && !v.picture) throw new Error('Choose a picture first.'); },
@@ -613,7 +614,7 @@ async function properties() {
       { id: 'panel', label: 'Opens with', type: 'select', options: [['none', 'Only the page'], ['bookmarks', 'Bookmarks'], ['thumbnails', 'Page thumbnails'], ['layers', 'Layers'], ['files', 'Attached files']], value: f.panel },
       { id: 'layout', label: 'Pages are shown', type: 'select', options: [['', 'As the viewer likes'], ['single', 'One at a time'], ['column', 'In one column'], ['facing', 'Two side by side'], ['book', 'Two, first page alone']], value: f.layout },
       { id: 'page', label: 'Opens at page', type: 'number', min: 1, max: S.doc.pages.length, step: 1, value: f.page + 1 },
-      { id: 'zoom', label: 'Zoom', type: 'select', options: [...new Map([['', 'As the viewer likes'], ['page', 'Whole page'], ['width', 'Page width'], ['100', '100%'], [f.zoom, `${f.zoom}%`], ...['50', '75', '125', '150', '200'].map((z) => [z, `${z}%`])].filter(([z], i, l) => l.findIndex((x) => x[0] === z) === i))], value: f.zoom },
+      { id: 'zoom', label: 'Zoom', type: 'select', options: [['', 'As the viewer likes'], ['page', 'Whole page'], ['width', 'Page width'], ...[...new Set(['50', '75', '100', '125', '150', '200', ...(parseInt(f.zoom, 10) ? [f.zoom] : [])])].map((z) => [z, `${z}%`])], value: f.zoom },
     ],
     extra: h('div', { class: 'about-file' }, facts([
       ['File', S.doc.info.path ?? 'Not saved yet'], ['Size on disk', f.bytes != null && `${size(f.bytes)} (${f.bytes.toLocaleString()} bytes)`],
@@ -712,7 +713,7 @@ const markStep = (kind) => ({
     if (!pages.length) return;
     const from = kind === 'bates' ? { ...v, start: d.run.next ?? v.start } : v;
     const r = await call('stamp', { doc: d.id, pages, replace: true, ...stampArgs(kind, from, { file: d.name }) });
-    if (kind === 'bates') { d.run.next = r.next; d.notes.push(`${bates(v, from.start)} to ${bates(v, r.next - 1)}`); }
+    if (kind === 'bates') { d.run.next = r.next; d.notes.push(r.next - from.start > 1 ? `${bates(v, from.start)} to ${bates(v, r.next - 1)}` : bates(v, from.start)); }
     if (r.tight.length) d.notes.push(`${m1(kind)} does not fit on every page`);
   },
 });

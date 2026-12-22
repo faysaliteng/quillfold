@@ -344,10 +344,10 @@ progress { width: 100%; accent-color: var(--accent); }
 /* Page and file tools */
 button.plain { border-color: var(--line); background: var(--raised); }
 dialog.previewed { width: min(880px, 94vw); }
-.previewed > form { display: grid; grid-template-columns: 320px 1fr; column-gap: 20px; align-items: start; }
-.previewed > form > * { grid-column: 2; }
-.previewed > form > :is(h2, footer) { grid-column: 1 / -1; }
-.previewed > form > .preview { grid-column: 1; grid-row: 2 / span 6; }
+.previewed > form { position: relative; display: flex; flex-direction: column; min-height: 505px; padding-left: 340px; }
+.previewed > form > h2 { margin-left: -340px; }
+.previewed > form > .preview { position: absolute; left: 0; top: 30px; width: 320px; }
+.previewed > form > footer { margin-top: auto; padding-top: 14px; }
 .previewed .fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .previewed .fields .tick { grid-column: auto; align-self: end; min-height: 26px; }
 .thirds .fields { grid-template-columns: repeat(3, minmax(0, 1fr)); }

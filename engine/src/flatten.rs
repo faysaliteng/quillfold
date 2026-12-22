@@ -2,9 +2,9 @@
 use crate::forms::inherited;
 use crate::frames::own_annots;
 use crate::layers::Layers;
-use crate::stamps::enclose_page;
+use crate::stamps::{enclose_page, page_geo};
 use crate::surgery::{mul, num, resources, Mat};
-use crate::{damage, file::*, lock, Doc, Engine};
+use crate::{damage, file::*, lock, Doc, Engine, Rect};
 use anyhow::{bail, Result};
 use lopdf::{Dictionary, Document, Object, ObjectId, Stream};
 use std::collections::HashMap;
@@ -34,47 +34,53 @@ impl Doc {
             }
             d.raw.drop_pages();
             let mut before = Engine { p: d.p, fonts: d.fonts.clone() }.open_bytes(d.bytes()?.to_vec(), None)?;
-            let done = d.surgery(|f| {
+            let (done, bare) = d.surgery(|f| {
                 let all = flat_pages(f, n)?;
                 let layers = Layers::of(f);
-                let (mut gone, mut done) = (Ids::new(), 0);
+                let (mut gone, mut done, mut bare) = (Ids::new(), 0, vec![]);
                 for &i in &some {
-                    done += flatten_page(f, all[i], &wanted, &layers, &mut gone)?;
+                    let (n, b) = flatten_page(f, all[i], &wanted, &layers, &mut gone)?;
+                    done += n;
+                    bare.push(b);
                 }
                 prune_fields(f, &mut gone)?;
                 prune_struct(f, &mut gone, &Marks::new(), &HashMap::new())?;
                 purge(f, &gone);
-                Ok(done)
+                Ok((done, bare))
             })?;
-            for &i in &some {
-                if !d.looks_like(&mut before, i)? {
+            for (&i, bare) in some.iter().zip(&bare) {
+                if !d.looks_like(&mut before, i, bare)? {
                     bail!("Page {} would look different afterwards, so nothing was changed.", i + 1);
                 }
             }
             Ok(done)
         })
     }
-    /// Does a page look as it does in another document?
-    pub(crate) fn looks_like(&mut self, other: &mut Doc, page: usize) -> Result<bool> {
-        // Without the tint that shows where fields are.
-        let tint = |d: &Doc, a| unsafe { d.p.FPDF_SetFormFieldHighlightAlpha(d.raw.form, a) };
-        tint(self, 0);
-        tint(other, 0);
-        let (a, b) = (other.render(page, 1.0, None), self.render(page, 1.0, None));
-        tint(self, 90);
-        Ok(damage(&a?, &b?, &[]) <= 40)
+    /// Does a page look as it does in another document, apart from these areas?
+    pub(crate) fn looks_like(&mut self, other: &mut Doc, page: usize, but: &[Rect]) -> Result<bool> {
+        Ok(damage(&other.render_untinted(page, 1.0)?, &self.render_untinted(page, 1.0)?, but) <= 40)
+    }
+    /// Draws a page without the tint that shows where fields are.
+    pub(crate) fn render_untinted(&mut self, page: usize, scale: f32) -> Result<(u32, u32, Vec<u8>)> {
+        unsafe { self.p.FPDF_SetFormFieldHighlightAlpha(self.raw.form, 0) };
+        let shown = self.render(page, scale, None);
+        unsafe { self.p.FPDF_SetFormFieldHighlightAlpha(self.raw.form, 90) };
+        shown
     }
 }
 
 fn numbers(f: &Document, x: &Dictionary, key: &str) -> Vec<f32> {
     list(f, x, key).iter().filter_map(|v| f.dereference(v).ok()?.1.as_float().ok()).collect()
 }
-fn flatten_page(f: &mut Document, page: ObjectId, wanted: &dyn Fn(&str) -> bool, layers: &Layers, gone: &mut Ids) -> Result<usize> {
+/// Returns how many there were, and the places of fields that have no picture. PDFium draws a thin line around those,
+/// which is not in the file.
+fn flatten_page(f: &mut Document, page: ObjectId, wanted: &dyn Fn(&str) -> bool, layers: &Layers, gone: &mut Ids) -> Result<(usize, Vec<Rect>)> {
+    let geo = page_geo(f, page);
     let ids = own_annots(f, page)?;
     let turn = get(f, f.get_dictionary(page)?, "Rotate").and_then(|o| o.as_float().ok()).unwrap_or(0.0);
     let mut res = resources(f, page);
     let mut x = dict(f, &res, "XObject").cloned().unwrap_or_default();
-    let (mut ops, mut hit, mut done) = (String::new(), vec![], 0);
+    let (mut ops, mut hit, mut done, mut bare) = (String::new(), vec![], 0, vec![]);
     for id in ids {
         let a = f.get_dictionary(id)?.clone();
         let kind = name(f, &a, "Subtype");
@@ -88,7 +94,14 @@ fn flatten_page(f: &mut Document, page: ObjectId, wanted: &dyn Fn(&str) -> bool,
         if kind == "Popup" || flags & (2 | 32) != 0 || a.get(b"OC").is_ok_and(|o| layers.hides(f, o)) {
             continue;
         }
-        let Some(form) = appearance(f, &a) else { continue };
+        let Some(form) = appearance(f, &a) else {
+            if let [l, b, r, t] = numbers(f, &a, "Rect")[..] {
+                if kind == "Widget" {
+                    bare.push(geo.view_rect(l.min(r), b.min(t), l.max(r), b.max(t)));
+                }
+            }
+            continue;
+        };
         let Ok(s) = f.get_object(form).and_then(Object::as_stream) else { continue };
         let bbox: Result<[f32; 4], _> = numbers(f, &s.dict, "BBox").try_into();
         let rect: Result<[f32; 4], _> = numbers(f, &a, "Rect").try_into();
@@ -124,7 +137,7 @@ fn flatten_page(f: &mut Document, page: ObjectId, wanted: &dyn Fn(&str) -> bool,
         p.set("Resources", res);
     }
     drop_annots(f, page, &|i| hit[i], gone)?;
-    Ok(done)
+    Ok((done, bare))
 }
 /// The picture of an annotation in its present state, as a form that can be drawn on a page.
 fn appearance(f: &mut Document, a: &Dictionary) -> Option<ObjectId> {

@@ -42,11 +42,7 @@ impl Doc {
         if !(10.0..=1200.0).contains(&dpi) {
             bail!("Choose between 10 and 1200 dots per inch.");
         }
-        // Without the tint that shows where form fields are.
-        unsafe { self.p.FPDF_SetFormFieldHighlightAlpha(self.raw.form, 0) };
-        let shown = self.render(page, dpi / 72.0, None);
-        unsafe { self.p.FPDF_SetFormFieldHighlightAlpha(self.raw.form, 90) };
-        let (w, h, px) = shown.with_context(|| format!("Page {} is too large for this many dots per inch", page + 1))?;
+        let (w, h, px) = self.on_paper(page, dpi / 72.0).with_context(|| format!("Page {} is too large for this many dots per inch", page + 1))?;
         let rgb: Vec<u8> = px.chunks_exact(4).flat_map(|c| [c[0], c[1], c[2]]).collect();
         let i = image::RgbImage::from_raw(w, h, rgb).context("The picture could not be made.")?;
         let mut out = std::io::Cursor::new(vec![]);
@@ -61,6 +57,16 @@ impl Doc {
         }
         i.write_to(&mut out, image::ImageFormat::Png)?;
         Ok(png_with_size(out.into_inner(), dpi))
+    }
+    /// Draws a page as it is on paper: with the answers in the fields, but without what helps to find the fields.
+    fn on_paper(&mut self, page: usize, scale: f32) -> Result<(u32, u32, Vec<u8>)> {
+        if !self.fields(page)?.is_empty() {
+            let mut one = Engine { p: self.p, fonts: self.fonts.clone() }.open_bytes(self.extract(&[page])?, None)?;
+            if one.flatten(false, true).is_ok() {
+                return one.render(0, scale, None);
+            }
+        }
+        self.render_untinted(page, scale)
     }
     /// The pictures that the pages show, without those smaller than `least` points on a side.
     pub fn all_pictures(&mut self, least: u32) -> Result<Vec<PictureInfo>> {

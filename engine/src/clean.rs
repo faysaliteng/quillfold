@@ -246,7 +246,7 @@ impl Doc {
                     before.clean(&gone)?;
                 }
                 for i in hit {
-                    if !d.looks_like(&mut before, i)? {
+                    if !d.looks_like(&mut before, i, &[])? {
                         bail!("The hidden layers cannot be taken out of page {} without changing how it looks, so nothing was changed.", i + 1);
                     }
                 }
