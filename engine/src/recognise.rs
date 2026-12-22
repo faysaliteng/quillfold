@@ -65,6 +65,15 @@ fn split(text: &str) -> Vec<(std::ops::Range<usize>, bool)> {
     out
 }
 
+/// Vision knows three steps: 30, 50 and 100. In some languages, such as Russian and Hindi, it never says more
+/// than 50, however clear the text is. There 50 means that all is well.
+#[cfg(any(target_os = "macos", test))]
+fn level(mut sure: Vec<&mut Option<u8>>) {
+    if sure.iter().all(|s| s.is_some_and(|s| s <= 50)) {
+        sure.iter_mut().filter(|s| ***s == Some(50)).for_each(|s| **s = Some(75));
+    }
+}
+
 #[cfg(target_os = "macos")]
 mod system {
     use super::*;
@@ -111,13 +120,14 @@ mod system {
             let plain = pass(p, languages, &handler, false)?;
             let text = |rows: &[Row]| rows.iter().flatten().map(|q| q.text.clone()).collect::<Vec<_>>();
             let sure: Vec<Option<u8>> = plain.iter().flatten().map(|q| q.sure).collect();
-            let mut said = vec![Some(50); rows.iter().map(Vec::len).sum()];
+            let mut said = vec![Some(40); rows.iter().map(Vec::len).sum()];
             for op in similar::capture_diff_slices(similar::Algorithm::Myers, &text(&rows), &text(&plain)) {
                 if let similar::DiffOp::Equal { old_index, new_index, len } = op {
                     said[old_index..old_index + len].copy_from_slice(&sure[new_index..new_index + len]);
                 }
             }
             rows.iter_mut().flatten().zip(said).for_each(|(q, s)| q.sure = q.sure.min(s));
+            level(rows.iter_mut().flatten().map(|q| &mut q.sure).collect());
             Ok(rows)
         })
     }
@@ -238,6 +248,17 @@ mod tests {
         let got: Vec<_> = split(s).into_iter().map(|(r, b)| (&s[r], b)).collect();
         assert_eq!(got, [("Der", true), ("Weg", true), ("東京タワー", false), ("2024", false), ("年", true), ("end", false)]);
         assert!(split("  ").is_empty());
+    }
+
+    #[test]
+    fn half_sure_is_enough_where_nothing_is_surer() {
+        let run = |v: &[u8]| {
+            let mut v: Vec<_> = v.iter().map(|s| Some(*s)).collect();
+            level(v.iter_mut().collect());
+            v.into_iter().map(Option::unwrap).collect::<Vec<_>>()
+        };
+        assert_eq!(run(&[50, 30, 50, 40]), [75, 30, 75, 40]);
+        assert_eq!(run(&[50, 30, 100]), [50, 30, 100]);
     }
 
     #[test]

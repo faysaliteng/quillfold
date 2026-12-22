@@ -3,7 +3,7 @@ import { feature, runFeature } from '../features.js';
 import { call, fileList, pickFiles, pickSave, WRITTEN } from '../host.js';
 import { withPassword } from '../doc.js';
 import { S, setTool } from '../tools.js';
-import { CANCELLED, askForm, button, clamp, dialog, emit, fileName, h, icon, isMac, mod, plural, prefs, progress, safely, svg, toast } from '../ui.js';
+import { CANCELLED, askForm, button, clamp, dialog, emit, fileName, h, icon, isMac, plural, prefs, progress, safely, svg, toast } from '../ui.js';
 import { paint, picture } from '../view.js';
 import { INCH, UNIT, complaint, pageFields, pagesOf, place, toPt, toUnit } from './pages.js';
 
@@ -27,7 +27,13 @@ const languages = async () => {
   return known;
 };
 const NAMES = new Intl.DisplayNames(undefined, { type: 'language' });
-const say = (tag) => { try { return NAMES.of(tag); } catch { return tag; } };
+/** The name of a language. The country is only said where it makes a difference. */
+const say = (tag) => {
+  const [base] = tag.split('-');
+  if (base === 'ars') return 'Arabic (Najdi)';
+  const alone = known.filter((t) => t.split('-')[0] === base).length === 1;
+  try { return NAMES.of(alone ? base : tag); } catch { return tag; }
+};
 
 /** Reads pages, one at a time. What was read stays, even if the rest is stopped. */
 async function recognise(pages, { tags, straighten, skip }) {
@@ -38,7 +44,8 @@ async function recognise(pages, { tags, straighten, skip }) {
       step(n, pages.length, `Page ${page + 1}, ${n + 1} of ${pages.length}`);
       const kind = await tell('page_kind', { page });
       if (kind === 'blank' || (skip && kind !== 'scan')) { sum.left++; continue; }
-      const r = await tell('ocr_read', { page, languages: tags });
+      const slow = setTimeout(() => step(n, pages.length, 'The system is getting ready to read. The first time, this can take a minute.'), 6000);
+      const r = await tell('ocr_read', { page, languages: tags }).finally(() => clearTimeout(slow));
       if (!r.words) { sum.empty++; continue; }
       sum.pages.push(page);
       sum.words += r.words;

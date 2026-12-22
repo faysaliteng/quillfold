@@ -124,7 +124,7 @@ impl Doc {
         let (w, h) = geo.size();
         let p = self.pixels(page, recognise::longest_side())?;
         let k = p.w as f32 / w;
-        let (turns, rows) = best_way_up(&p, languages)?;
+        let (turns, rows) = read_all(&p, languages)?;
         let mut words: Vec<Word> = rows.iter().flat_map(|r| words_of(r, k)).collect();
         if turns != 0 {
             // Back from the turned picture to the page as it is displayed.
@@ -231,6 +231,123 @@ impl Doc {
             })
         })
     }
+}
+
+/// Reads the picture the right way up, and then once more where it shows lines that were missed.
+/// Vision sometimes leaves out a line that it reads without trouble in a smaller part of the picture.
+fn read_all(p: &Pixels, languages: &[String]) -> Result<(usize, Vec<Row>)> {
+    let (turns, mut rows) = best_way_up(p, languages)?;
+    let turned;
+    let p = if turns == 0 {
+        p
+    } else {
+        turned = p.turned(turns);
+        &turned
+    };
+    let boxes: Vec<[f32; 4]> = rows.iter().flatten().map(edges).collect();
+    for part in missed(p, &boxes) {
+        let [l, t, r, b] = part;
+        let (w, h) = ((r - l) as usize, (b - t) as usize);
+        let px = (t as usize..t as usize + h).flat_map(|y| &p.px[(y * p.w as usize + l as usize) * 4..][..w * 4]).copied().collect();
+        // What cannot be read there was no text.
+        let Ok(more) = recognise::read(&Pixels { w: w as u32, h: h as u32, px }, languages) else { continue };
+        for mut row in more {
+            for q in &mut row {
+                q.at.iter_mut().for_each(|c| *c = (c.0 + l as f32, c.1 + t as f32));
+            }
+            row.retain(|q| {
+                let e = edges(q);
+                let (x, y) = ((e[0] + e[2]) / 2.0, (e[1] + e[3]) / 2.0);
+                q.sure.unwrap_or(75) >= 50 && !boxes.iter().any(|b| x > b[0] && x < b[2] && y > b[1] && y < b[3])
+            });
+            if row.iter().map(|q| q.text.chars().filter(|c| c.is_alphanumeric()).count()).sum::<usize>() < 2 {
+                continue;
+            }
+            // In front of the line that follows, seen the way this line stands.
+            let ([a, b, c], n) = (row[0].at, row.len() - 1);
+            let (down, along) = ((a.0 - c.0, a.1 - c.1), (b.0 - a.0, b.1 - a.1));
+            let on = |v: (f32, f32), d: (f32, f32)| v.0 * d.0 + v.1 * d.1;
+            let below = |r: &Row| on(r[0].at[0], down) > on(a, down) && on(r[0].at[0], along) < on(row[n].at[1], along) && on(r[r.len() - 1].at[1], along) > on(a, along);
+            let at = rows.iter().position(|r| !r.is_empty() && below(r)).unwrap_or(rows.len());
+            rows.insert(at, row);
+        }
+    }
+    Ok((turns, rows))
+}
+
+/// Left, top, right and bottom of a piece.
+fn edges(q: &Piece) -> [f32; 4] {
+    let [a, b, c] = q.at;
+    let d = (b.0 + c.0 - a.0, b.1 + c.1 - a.1);
+    let (x, y) = ([a.0, b.0, c.0, d.0], [a.1, b.1, c.1, d.1]);
+    let low = |v: [f32; 4]| v.into_iter().fold(f32::MAX, f32::min);
+    let high = |v: [f32; 4]| v.into_iter().fold(f32::MIN, f32::max);
+    [low(x), low(y), high(x), high(y)]
+}
+
+/// Parts of the picture with something of the shape of a level line of text outside of the boxes.
+fn missed(p: &Pixels, boxes: &[[f32; 4]]) -> Vec<[u32; 4]> {
+    /// Side of the squares into which the picture is divided, the gap that belongs to a line in squares, and the border around it.
+    const SIDE: usize = 8;
+    const GAP: usize = 5;
+    const ROOM: u32 = 48;
+    let (w, h) = (p.w as usize / SIDE, p.h as usize / SIDE);
+    let mut ink = vec![false; w * h];
+    for (i, cell) in ink.iter_mut().enumerate() {
+        let (x, y) = (i % w * SIDE, i / w * SIDE);
+        let (mut low, mut high) = (255u8, 0u8);
+        for v in (y..y + SIDE).flat_map(|v| p.px[(v * p.w as usize + x) * 4..][..SIDE * 4].chunks_exact(4)) {
+            (low, high) = (low.min(v[1]), high.max(v[1]));
+        }
+        *cell = high - low > 70;
+    }
+    for b in boxes {
+        let cell = |v: f32, d: f32, n: usize| ((v / SIDE as f32 + d).max(0.0) as usize).min(n);
+        for y in cell(b[1], -1.0, h)..cell(b[3], 2.0, h) {
+            ink[y * w + cell(b[0], -1.0, w)..y * w + cell(b[2], 2.0, w)].fill(false);
+        }
+    }
+    let mut parts: Vec<[u32; 4]> = vec![];
+    for i in 0..ink.len() {
+        if !std::mem::take(&mut ink[i]) {
+            continue;
+        }
+        let (mut todo, mut l, mut t, mut r, mut b) = (vec![i], i % w, i / w, i % w, i / w);
+        while let Some(i) = todo.pop() {
+            let (x, y) = (i % w, i / w);
+            (l, t, r, b) = (l.min(x), t.min(y), r.max(x), b.max(y));
+            for v in y.saturating_sub(1)..(y + 2).min(h) {
+                for u in x.saturating_sub(GAP)..(x + GAP + 1).min(w) {
+                    if std::mem::take(&mut ink[v * w + u]) {
+                        todo.push(v * w + u);
+                    }
+                }
+            }
+        }
+        let (wide, high) = (r + 1 - l, b + 1 - t);
+        // Neither a rule nor a picture.
+        if (3..=40).contains(&high) && wide * 2 >= high * 3 {
+            let side = SIDE as u32;
+            parts.push([(l as u32 * side).saturating_sub(ROOM), (t as u32 * side).saturating_sub(ROOM), ((r as u32 + 1) * side + ROOM).min(p.w), ((b as u32 + 1) * side + ROOM).min(p.h)]);
+        }
+    }
+    // Lines close to each other are read together.
+    let mut i = 0;
+    while i < parts.len() {
+        let a = parts[i];
+        if let Some(k) = (i + 1..parts.len()).find(|k| { let b = parts[*k]; a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3] }) {
+            let b = parts.swap_remove(k);
+            parts[i] = [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])];
+            i = 0;
+        } else {
+            i += 1;
+        }
+    }
+    // A page full of such things is a drawing.
+    parts.sort_by_key(|p| std::cmp::Reverse(p[2] - p[0]));
+    parts.truncate(8);
+    parts.sort_by_key(|p| p[1]);
+    parts
 }
 
 /// Reads the picture as it is, and also sideways and upside down if that gives nothing sensible.
@@ -641,6 +758,19 @@ mod tests {
         assert_eq!(f.glyph_hor_advance(ttf_parser::GlyphId(1)), Some(500));
         let b = f.glyph_bounding_box(ttf_parser::GlyphId(1)).unwrap();
         assert_eq!((b.x_min, b.y_min, b.x_max, b.y_max), (0, -250, 500, 850));
+    }
+
+    #[test]
+    fn lines_that_were_missed_are_found() {
+        let mut p = Pixels { w: 1000, h: 1400, px: vec![255; 1000 * 1400 * 4] };
+        let mut mark = |l: usize, t: usize, r: usize, b: usize| (t..b).flat_map(|y| (l..r).map(move |x| (x, y))).filter(|(x, y)| (x / 5 + y / 9) % 2 == 0).for_each(|(x, y)| p.px[(y * 1000 + x) * 4..][..3].fill(0));
+        mark(100, 200, 800, 240); // a line that was read
+        mark(100, 260, 500, 300); // a line that was not
+        mark(100, 600, 900, 606); // a rule
+        mark(100, 700, 800, 1300); // a picture
+        let found = missed(&p, &[[100.0, 200.0, 800.0, 240.0]]);
+        assert_eq!(found, [[48, 208, 552, 352]]);
+        assert!(missed(&p, &[[100.0, 200.0, 800.0, 240.0], [100.0, 260.0, 500.0, 300.0]]).is_empty());
     }
 
     #[test]
