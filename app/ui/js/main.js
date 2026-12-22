@@ -1,7 +1,7 @@
 // Puts the window together: toolbar, tabs, commands, keyboard, opening, saving and closing.
 import './forms.js';
 import { addPicture } from './edit.js';
-import { call, connect, fileList, inApp, pickFiles, pickSave, quit, setTitle } from './host.js';
+import { call, connect, fileList, inApp, menuKeys, pickFiles, pickSave, quit, setTitle } from './host.js';
 import { Doc, needsPassword, withPassword } from './doc.js';
 import { allTools, runFeature } from './features.js';
 import './features/pages.js';
@@ -13,6 +13,13 @@ import { filesToPdf } from './features/convert.js';
 import './features/output.js';
 import './features/portfolio.js';
 import './features/secure.js';
+import './features/layers.js';
+import './features/panels.js';
+import './features/findfiles.js';
+import { openAsAsked } from './features/viewing.js';
+import { settings } from './features/settings.js';
+import { offer } from './features/recovery.js';
+import { freeze, lastTime, putBack, reopens } from './features/session.js';
 import { addCommands, checkIds, everything, find, refreshRibbon } from './ribbon.js';
 import { kindButtons } from './comment.js';
 import { VIEW_COMMANDS, layoutButtons } from './viewtools.js';
@@ -20,14 +27,17 @@ import { findText, step } from './find.js';
 import { grid, pageButtons } from './pages.js';
 import './redact.js';
 import './sign.js';
+import { commandFor, extra, forMenu, keysOf, nameOf, show as showKeys } from './keys.js';
 import { showSide, toggleSide } from './side.js';
+import { back, can, forward } from './history.js';
 import { textHistory } from './rich.js';
 import { S, redecorate, refreshBar, separator, setTool, settle, tools } from './tools.js';
 import { $, APP, CANCELLED, ask, button, clamp, dialog, emit, fileName, h, icon, isMac, mod, on, popupMenu, prefs, report, safely, toast } from './ui.js';
 import { FULL_SIZE, View, addSource } from './view.js';
 
 const docs = S.docs;
-const RECENT = 8;
+/** How many files the start page lists. */
+const recentCount = () => prefs.get('recent-count', 8);
 
 // ---- Opening, saving, closing
 
@@ -39,7 +49,7 @@ function show(info) {
   return doc;
 }
 function remember(path) {
-  prefs.set('recent', [path, ...prefs.get('recent', []).filter((p) => p !== path)].slice(0, RECENT));
+  prefs.set('recent', [path, ...prefs.get('recent', []).filter((p) => p !== path)].slice(0, recentCount()));
 }
 on('saved-as', remember);
 async function openPaths(paths) {
@@ -54,7 +64,7 @@ async function openPaths(paths) {
     }
   }
   if (last) await activate(last);
-  if (last?.info.has_form && !last.info.signed) toast('This PDF has a form. Click a field to fill it in.');
+  if (last?.info.has_form && !last.info.signed && prefs.get('form-hello', true)) toast('This PDF has a form. Click a field to fill it in.');
 }
 
 async function activate(doc) {
@@ -74,6 +84,7 @@ async function activate(doc) {
   emit('active');
   emit('tool');
   redecorate();
+  if (doc && !doc.view.ready && !putBack()) openAsAsked(doc);
 }
 on('scrolled', () => { if (S.view) S.view.at = [S.view.el.scrollLeft, S.view.el.scrollTop]; });
 
@@ -84,7 +95,6 @@ async function save(as) {
   const path = as || !doc.info.path ? await pickSave('pdf', doc.info.path ?? doc.info.name) : null;
   if (!path && (as || !doc.info.path)) return false;
   await doc.save(path);
-  remember(doc.info.path);
   return true;
 }
 
@@ -105,6 +115,7 @@ async function close(doc) {
   docs.splice(i, 1);
   if (doc === S.doc) await activate(docs[Math.min(i, docs.length - 1)] ?? null);
   else emit('tool');
+  emit('closed');
   await call('close', { doc: doc.id });
   return true;
 }
@@ -199,12 +210,15 @@ const zoom = (to) => () => S.view.zoomTo(to(S.view.scale));
 const turnTab = (by) => () => activate(docs[(docs.indexOf(S.doc) + by + docs.length) % docs.length]);
 
 const COMMANDS = {
-  tools: allTools, shortcuts, about,
+  tools: allTools, shortcuts, about, settings: () => settings(),
   open: async () => openPaths(await pickFiles('pdf', true)),
   combine, pictures,
   quit: async () => {
-    for (const d of [...docs]) if (!(await close(d))) return;
-    await quit();
+    freeze(true);
+    try {
+      for (const d of [...docs]) if (!(await close(d))) return;
+      await quit();
+    } finally { freeze(false); }
   },
 };
 /** These need an open document. */
@@ -221,6 +235,7 @@ const DOC_COMMANDS = {
   'find-next': () => step(1), 'find-prev': () => step(-1),
   'zoom-in': zoom((s) => s * 1.25), 'zoom-out': zoom((s) => s / 1.25), 'zoom-100': zoom(() => FULL_SIZE),
   'fit-width': () => S.view.applyFit('width'), 'fit-page': () => S.view.applyFit('page'),
+  'view-back': back, 'view-forward': forward,
   sidebar: toggleSide,
   picture: addPicture,
   ...VIEW_COMMANDS,
@@ -229,7 +244,9 @@ const DOC_COMMANDS = {
 const command = safely(async (name) => {
   if (document.querySelector('dialog[open]')) return;
   if (COMMANDS[name]) await COMMANDS[name]();
-  else if (S.doc) await DOC_COMMANDS[name]();
+  else if (DOC_COMMANDS[name]) { if (S.doc) await DOC_COMMANDS[name](); }
+  // Any other tool that somebody has given keys to.
+  else { const c = find(name); if (c && !c.off) await c.run(); }
 });
 on('command', command);
 on('open-files', safely(async (paths) => {
@@ -239,17 +256,17 @@ on('open-files', safely(async (paths) => {
 }));
 // Documents that a tool has made.
 on('new-doc', safely((info) => activate(show(info))));
+// A place in a file. `done` gets the document, or null if it did not open.
+on('open-at', async ({ path, info, doc, done }) => {
+  await safely(async () => { if (path) await openPaths([path]); else await activate(doc ?? show(info)); })();
+  done(S.doc && (path ? S.doc.info.path === path : S.doc.id === (doc ?? info).id) ? S.doc : null);
+});
+on('find-text', (text) => { showSide('find'); findText(text); });
 
-const KEYS = {
-  o: 'open', s: 'save', 'shift s': 'save-as', w: 'close', p: 'print', q: 'quit', z: 'undo', 'shift z': 'redo', y: 'redo',
-  f: 'find', g: 'find-next', 'shift g': 'find-prev', '=': 'zoom-in', '+': 'zoom-in', 'shift +': 'zoom-in', '-': 'zoom-out',
-  0: 'zoom-100', 1: 'fit-width', 2: 'fit-page', b: 'sidebar', 'shift a': 'tools', 'shift p': 'present', tab: 'next-tab', 'shift tab': 'prev-tab',
-};
 document.addEventListener('keydown', (e) => {
-  // In the Mac app the menu bar owns the shortcuts.
-  const name = !(inApp && isMac) && mod(e) && !e.altKey && KEYS[(e.shiftKey ? 'shift ' : '') + e.key.toLowerCase()];
-  if (name) { e.preventDefault(); command(name); return; }
-  if (e.key === 'F5') { e.preventDefault(); command('present'); return; }
+  const name = commandFor(e);
+  // In the Mac app the menu bar owns the shortcuts of what it lists. Keys without Command or Ctrl may be meant for writing.
+  if (name && !(inApp && isMac && inMenu.has(name)) && (mod(e) || e.ctrlKey || /^F\d/.test(e.key) || !editable())) { e.preventDefault(); command(name); return; }
   if (e.key === 'Escape' && S.doc && !editable() && !e.defaultPrevented && !document.querySelector(':popover-open, dialog[open]')) setTool('select');
 });
 
@@ -270,8 +287,11 @@ addCommands({
   'fit-page': { icon: 'fitpage', label: 'Fit page', on: () => S.view?.fit === 'page' },
   'zoom-100': { icon: 'find', label: 'Actual size' }, 'zoom-in': { icon: 'plus', label: 'Zoom in' }, 'zoom-out': { icon: 'minus', label: 'Zoom out' },
   zoom: { icon: 'loupe', label: 'Zoom', title: 'Choose how large the page is shown', menu: (el) => zoomMenu(el) },
+  'view-back': { icon: 'viewback', label: 'Back', title: 'Back to the place before the last jump', off: () => !can('past') },
+  'view-forward': { icon: 'viewforward', label: 'Forward', title: 'Forward again', off: () => !can('next') },
   tools: { icon: 'tools', label: 'All tools', title: 'A list of everything this editor can do', off: () => false },
   shortcuts: { icon: 'keyboard', label: 'Shortcuts', title: 'Keyboard shortcuts', off: () => false },
+  settings: { icon: 'settings', label: 'Settings', title: 'How the app looks and behaves', off: () => false },
   about: { icon: 'info', label: `About ${APP}`, off: () => false },
   format: { icon: 'sidebar', label: 'Format panel', title: 'Show or hide the Format panel', off: () => !S.doc || !!tools[S.tool].quiet, run: () => $('props-handle').click() },
   ...kindButtons, ...pageButtons,
@@ -292,11 +312,14 @@ const zoomMenu = (el) => popupMenu(el, [
 const zoomBox = button({ text: '100%', title: 'Zoom', class: 'zoom', onclick: (e) => zoomMenu(e.currentTarget) });
 // The slider goes from 10% to 1000%, each step the same factor.
 const slider = h('input', { type: 'range', class: 'zoom-slider', min: 0, max: 100, step: 0.5, 'aria-label': 'Zoom', oninput: (e) => S.view.zoomTo(0.1 * FULL_SIZE * 100 ** (e.target.value / 100)) });
+const goBack = button({ icon: 'viewback', label: 'Back to the place before', onclick: () => command('view-back') });
+const goForward = button({ icon: 'viewforward', label: 'Forward again', onclick: () => command('view-forward') });
 const layouts = h('div', { class: 'group', role: 'group', 'aria-label': 'Page layout' });
 $('status').append(
   button({ icon: 'first', label: 'First page', onclick: turn((v) => v.goTo(0)) }), button({ icon: 'back', label: 'Previous page', onclick: turn((v) => v.turn(-1)) }),
   pageBox, pageCount,
   button({ icon: 'forward', label: 'Next page', onclick: turn((v) => v.turn(1)) }), button({ icon: 'last', label: 'Last page', onclick: turn((v) => v.goTo(S.doc.pages.length - 1)) }),
+  goBack, goForward,
   h('span', { id: 'hint' }), layouts, separator(),
   button({ icon: 'minus', label: 'Zoom out', onclick: () => command('zoom-out') }), slider, button({ icon: 'plus', label: 'Zoom in', onclick: () => command('zoom-in') }), zoomBox);
 function showPage() {
@@ -310,6 +333,7 @@ function showPage() {
   zoomBox.firstChild.textContent = `${Math.round(zoomed * 100)}%`;
   slider.value = Math.log(zoomed / 0.1) / Math.log(100) * 100;
   layouts.replaceChildren(...layoutButtons());
+  [goBack.disabled, goForward.disabled] = [!can('past'), !can('next')];
 }
 for (const name of ['page', 'zoom', 'active', 'changed', 'view']) on(name, showPage);
 on('zoom', refreshRibbon);
@@ -326,6 +350,7 @@ function toolbar() {
   refreshRibbon();
 }
 $('ends').append(
+  button({ icon: 'settings', label: 'Settings', onclick: () => command('settings') }),
   button({ icon: 'theme', label: 'Light or dark', onclick: (e) => find('theme').menu(e.currentTarget) }),
 );
 
@@ -366,9 +391,10 @@ function seekNow() {
 // ---- Help
 
 async function shortcuts() {
-  const key = isMac ? '⌘' : 'Ctrl+';
-  const list = [['Open', 'O'], ['Save', 'S'], ['Print', 'P'], ['Undo', 'Z'], ['Redo', isMac ? '⇧⌘Z' : 'Ctrl+Y'], ['Find', 'F'], ['Next match', 'G'], ['All tools', isMac ? '⇧⌘A' : 'Ctrl+Shift+A'], ['Zoom in and out', `${key}+  ${key}−`], ['Actual size', '0'], ['Fit width', '1'], ['Fit page', '2'], ['Full screen', isMac ? '⇧⌘P' : 'F5'], ['Move the page', 'Hold the space bar'], ['Stop using a tool', 'Esc'], ['Close', 'W']];
-  await dialog({ title: 'Keyboard shortcuts', body: h('dl', { class: 'keys' }, list.map(([what, k]) => [h('dt', {}, what), h('dd', {}, k.length === 1 ? key + k : k)])), actions: [{ text: 'Close', value: '', primary: true }] });
+  const rows = [...new Set([...everything().map((c) => c.id), ...extra])].filter((id) => keysOf(id).length).map((id) => [nameOf(id), showKeys(keysOf(id)[0])]);
+  rows.push(['Move the page', 'Hold the space bar'], ['Stop using a tool', 'Esc']);
+  const r = await dialog({ title: 'Keyboard shortcuts', body: h('dl', { class: 'keys' }, rows.map(([what, k]) => [h('dt', {}, what), h('dd', {}, k)])), actions: [{ text: 'Change…', value: 'change', apart: true }, { text: 'Close', value: '', primary: true }] });
+  if (r) await settings('keyboard');
 }
 async function about() {
   await dialog({ title: `About ${APP}`, body: [h('img', { src: 'icon.svg', alt: '', class: 'logo' }), h('p', {}, 'A free, open-source PDF editor. Everything stays on your computer: no account, no upload, no subscription.')], actions: [{ text: 'Close', value: '', primary: true }] });
@@ -387,15 +413,21 @@ function refresh() {
   setTitle(S.doc ? `${S.doc.info.name} – ${APP}` : APP);
   if (S.view) {
     S.view.el.dataset.tool = S.tool;
+    // What is chosen and moved may sit on a guide. What is drawn may begin on one.
+    S.view.el.dataset.draws = !['select', 'edit', 'hand'].includes(S.tool);
     S.view.el.style.setProperty('--cursor', tools[S.tool].cursor ?? '');
   }
 }
 on('tool', refresh);
 on('changed', (doc) => { refresh(); if (doc.view.tops) doc.view.layout(); });
 on('active', refreshBar);
+/** The commands of the menu bar of the app. */
+let inMenu = new Set();
+const tellMenu = async () => { inMenu = new Set(await menuKeys(forMenu())); };
+on('settings', safely(async (what) => { if (what === 'keys') await tellMenu(); if (!S.doc) welcome(); refreshBar(); refresh(); }));
 
 function welcome() {
-  const recent = prefs.get('recent', []);
+  const recent = prefs.get('recent', []).slice(0, recentCount());
   $('views').replaceChildren(h('div', { class: 'welcome' },
     h('img', { src: 'icon.svg', alt: '', class: 'logo' }),
     h('h1', {}, APP),
@@ -423,4 +455,24 @@ addSource(() => (S.view && S.tool !== 'pages' ? S.view.nextPicture() : null));
 checkIds();
 welcome();
 emit('tool');
-connect().catch(report);
+/** What the window begins with: files that were asked for, work that a crash left behind, or the documents of last time. */
+async function begin() {
+  const last = lastTime();
+  await tellMenu();
+  const asked = await connect();
+  await offer(async (info) => {
+    const same = docs.find((d) => d.info.path && d.info.path === info.path && !d.info.dirty);
+    if (same) await close(same);
+    await activate(show(info));
+  });
+  if (asked || !reopens()) return;
+  const front = S.doc;
+  const missing = [];
+  for (const path of last.open) {
+    if (docs.some((d) => d.info.path === path)) continue;
+    try { show(await call('open', { path })); } catch { missing.push(fileName(path)); }
+  }
+  await activate(front ?? docs.find((d) => d.info.path === last.active) ?? docs.at(-1) ?? null);
+  if (missing.length) toast(`Not opened again, because it is protected or no longer there: ${missing.join(', ')}.`);
+}
+begin().catch(report);

@@ -4,12 +4,14 @@ mod features;
 pub mod mail;
 pub mod outside;
 mod printer;
+pub mod recovery;
 mod spelling;
 pub mod webpage;
 
 use anyhow::{anyhow, bail, Context, Result};
 use base64::{prelude::BASE64_STANDARD, Engine as _};
 use engine::{read_pictures, Doc, Engine, FontStore, NewAnnot, Rect, Restyle};
+use recovery::Shelf;
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
@@ -113,6 +115,8 @@ struct Session {
     engine: Engine,
     docs: HashMap<u32, Doc>,
     next: u32,
+    /// Where unsaved work is kept for after a crash. Opened when it is first needed.
+    shelf: Option<Shelf>,
 }
 
 /// Opens a file with the password or the digital ID that comes with the request.
@@ -125,7 +129,15 @@ fn open_file(engine: &Engine, path: &PathBuf, a: &Value) -> Result<Doc> {
 
 impl Session {
     fn new(engine: Engine) -> Session {
-        Session { engine, docs: HashMap::new(), next: 1 }
+        Session { engine, docs: HashMap::new(), next: 1, shelf: None }
+    }
+
+    fn shelf(&mut self) -> Result<&mut Shelf> {
+        if self.shelf.is_none() {
+            let data = recovery::DATA.get().context("There is no folder for the data of the app.")?;
+            self.shelf = Some(Shelf::open(data)?);
+        }
+        self.shelf.as_mut().context("There is no folder for unsaved work.")
     }
 
     fn add(&mut self, mut d: Doc) -> Result<Reply> {
@@ -147,6 +159,16 @@ impl Session {
                 }
                 return self.add(d);
             }
+            // To look into an attached document, or to go on with it as a file of its own.
+            "open_attachment" => {
+                let from = self.docs.get_mut(&arg(&a, "doc")?).context("This document is no longer open.")?;
+                let id = arg::<usize>(&a, "id")?;
+                let name = from.attachments()?.into_iter().find(|x| x.id == id).map(|x| x.name);
+                let data = from.attachment(id)?.0;
+                let mut d = self.engine.open_bytes(data, arg::<Option<String>>(&a, "password")?.as_deref())?;
+                d.name = name;
+                return self.add(d);
+            }
             "from_images" => {
                 let files = arg::<Vec<PathBuf>>(&a, "paths")?.iter().map(|p| read_pictures(p)).collect::<Result<Vec<_>>>()?.concat();
                 let d = self.engine.from_images(&files)?;
@@ -158,12 +180,32 @@ impl Session {
                 return json(r.into_dimensions().context("This picture could not be read. Use a PNG, JPEG, WebP, GIF, BMP or TIFF file.")?);
             }
             "close" => {
-                self.docs.remove(&arg(&a, "doc")?);
+                let id = arg(&a, "doc")?;
+                self.docs.remove(&id);
+                if let Some(s) = &mut self.shelf {
+                    s.drop(id);
+                }
                 return json(());
             }
+            "unsaved_left" => return json(self.shelf()?.left()?),
+            "unsaved_forget" => return json(self.shelf()?.forget(&arg::<String>(&a, "kept")?)?),
+            "unsaved_open" => {
+                self.shelf()?;
+                let (id, engine) = (self.next, &self.engine);
+                let d = self.shelf.as_mut().unwrap().take_up(&arg::<String>(&a, "kept")?, id, |p| open_file(engine, &p.to_owned(), &a))?;
+                return self.add(d);
+            }
+            "unsaved_keep" => {
+                self.shelf()?;
+                let id = arg(&a, "doc")?;
+                let d = self.docs.get_mut(&id).context("This document is no longer open.")?;
+                return json(self.shelf.as_mut().unwrap().keep(id, d)?);
+            }
             _ => {
-                if let Some(v) = features::secure::alone(cmd, &a)? {
-                    return json(v);
+                for alone in [features::secure::alone, features::window::alone] {
+                    if let Some(v) = alone(cmd, &a)? {
+                        return json(v);
+                    }
                 }
                 match features::make(&self.engine, cmd, &a)? {
                     Some(features::Made::Doc(d)) => return self.add(d),
@@ -196,8 +238,8 @@ impl Session {
             "render" => {
                 let (scale, clip) = (arg(&a, "scale")?, arg(&a, "clip")?);
                 let (w, h, mut px) = match arg::<Option<Vec<usize>>>(&a, "without")? {
-                    Some(ids) => d.render_without(page()?, &ids, scale, clip)?,
-                    None => d.render(page()?, scale, clip)?,
+                    Some(ids) => d.as_seen(|d| d.render_without(page()?, &ids, scale, clip))?,
+                    None => d.as_seen(|d| d.render(page()?, scale, clip))?,
                 };
                 // The size follows the pixels, so that they do not have to be moved.
                 px.extend(w.to_le_bytes());
@@ -270,6 +312,10 @@ impl Session {
                 Some(features::Done::Changed(v)) => extra = v,
                 None => bail!("unknown command: {cmd}"),
             },
+        }
+        // Saved, signed or undone: there is nothing left to keep.
+        if let (false, Some(s)) = (d.dirty(), &mut self.shelf) {
+            s.drop(arg(&a, "doc")?);
         }
         info(d, extra)
     }

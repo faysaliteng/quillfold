@@ -169,6 +169,24 @@ const STEPS = {
   effect: async (o) => { (o.effect ??= []).push(getComputedStyle(document.querySelector('.view .page')).animationName); },
   slide: async (o, v) => { const el = document.querySelector('.zoom-slider'); el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); await rest(); },
   rows: async (o) => { await rest(); (o.rows ??= []).push(S.view.rows); },
+  // For window.py.
+  /** The colour that is drawn at a place of a page. */
+  pixel: async (o, i, at) => { const [p] = await pageOf(i, at); const pv = S.view.mounted.get(S.doc.pages[i]); const c = pv.base; const r = pv.el.getBoundingClientRect(); const { data } = c.getContext('2d').getImageData(Math.round((p[0] - r.left) / r.width * c.width), Math.round((p[1] - r.top) / r.height * c.height), 1, 1); (o.pixel ??= []).push([...data].slice(0, 3)); },
+  /** What can be seen according to the page column: [[page, x, y, width, height]] in points. */
+  frame: async (o) => { await rest(); await sleep(60); (o.frame ??= []).push([...document.querySelectorAll('.seen-part')].map((f) => { const c = f.parentElement.querySelector('canvas'); const i = [...document.querySelectorAll('#side .thumb')].indexOf(f.closest('.thumb')); const [a, b] = [f, c].map((e) => e.getBoundingClientRect()); const k = S.doc.pages[i].w / b.width; return [i, (a.left - b.left) * k, (a.top - b.top) * k, a.width * k, a.height * k]; })); },
+  /** Pulls a guide out of a ruler to a place on a page. */
+  lead: async (o, ruler, i, at, held) => { const [p] = await pageOf(i, at); const r = document.querySelector(`.ruler.${ruler}`).getBoundingClientRect(); await pull([r.left + r.width / 2, r.top + r.height / 2], p, hold(held)); await rest(); },
+  leads: async (o) => { await rest(); (o.leads ??= []).push([...S.view.mounted.values()].flatMap((pv) => [...pv.el.querySelectorAll('.lead')].map((l) => [pv.i, l.classList.contains('x') ? 'x' : 'y', parseFloat(l.style.left || l.style.top)]))); },
+  /** Something on the screen: its text, or null, and its place in points of the page it lies on. */
+  spot: async (o, sel) => { await rest(); const e = document.querySelector(sel); const g = e?.closest('.page')?.getBoundingClientRect(); const r = e?.getBoundingClientRect(); (o.spot ??= []).push(e && { text: e.innerText, box: g && [(r.left - g.left) / S.view.scale, (r.top - g.top) / S.view.scale, r.width / S.view.scale, r.height / S.view.scale] }); },
+  texts: async (o, sel) => { await rest(); (o.texts ??= []).push([...document.querySelectorAll(sel)].map((e) => e.innerText.replace(/\s+/g, ' ').trim())); },
+  /** Opens the menu of a line in a list. Its button shows only while the mouse is on the line. */
+  dots: async (o, label) => { const b = await until(label, () => document.querySelector(`[aria-label="Change ${label}"]`)); const r = (b.closest('.leaf').scrollIntoView({ block: 'nearest' }), b.closest('.leaf').getBoundingClientRect()); await robot([['move', r.left + r.width / 2, r.top + r.height / 2 - 1], ['move', r.left + r.width / 2, r.top + r.height / 2]]); await sleep(50); await tap(middle(b)); await rest(); },
+  shot: async (o, name) => { await rest(); await sleep(250); await robot([['shot', name]]); },
+  arrive: async (o, page) => { await until(`page ${page + 1}`, () => S.view.current === page, 9000); },
+  linger: async (o, ms) => { const seen = []; for (let t = 0; t < ms; t += 50) { if (seen.at(-1) !== S.view.current) seen.push(S.view.current); await sleep(50); } (o.linger ??= []).push(seen); },
+  /** Presses keys where the settings wait for them. */
+  keysfor: async (o, name, key, held) => { await tap(middle(await until(name, () => top().querySelector(`[aria-label="Keys for ${name}"]`)))); await robot([['down', key, hold(held)], ['up', key, hold(held)]]); await rest(); },
   focusview: async () => { S.view.el.focus(); },
   paperpixel: async (o) => { const p = document.querySelector('.page'); const over = getComputedStyle(p, '::after'); o.filter = over.display === 'block' && over.content !== 'none' ? over.backgroundColor : getComputedStyle(p).filter; },
   // Full screen needs a real click.
@@ -447,15 +465,19 @@ const STEPS = {
 };
 const fieldBoxes = (name) => [...document.querySelectorAll('.fbox')].filter((b) => (b.querySelector('.tag')?.textContent ?? b.title) === name);
 
-async function one(c, out) {
+/** Runs one case. `half` is a case that has restarted the server or the window: what it has seen, and the step to go on with. */
+async function one(c, out, half) {
   hits.length = 0;
-  const o = { name: c.name };
+  const o = half?.o ?? { name: c.name };
   clip = null;
+  if (half) return rest_of(c, out, o, half.step);
   const old = S.doc;
-  for (const k of Object.keys(localStorage)) if (/^(mark-|page-pictures|batch-|text-style|fonts-used|find-options)/.test(k)) localStorage.removeItem(k);
+  for (const k of Object.keys(localStorage)) if (/^(mark-|page-pictures|batch-|text-style|fonts-used|find-options|places$|session$|guide-lines$|find-files$)/.test(k)) localStorage.removeItem(k);
   for (const k of Object.keys(localStorage)) if (/^(mark-|page-pictures|batch-|ocr$|paper$|blank$)/.test(k)) localStorage.removeItem(k);
   for (const k of Object.keys(localStorage)) if (/^(mark-|page-pictures|batch-|field-look)/.test(k)) localStorage.removeItem(k);
   for (const [k, v] of Object.entries(c.prefs ?? {})) prefs.set(k, v);
+  // Nor may one case find the unsaved work of another.
+  for (const x of await call('unsaved_left')) await call('unsaved_forget', { kept: x.kept });
   document.getElementById('toast').textContent = '';
   try {
     emit('open-files', [c.file]);
@@ -466,15 +488,26 @@ async function one(c, out) {
     document.getElementById('toast').textContent = '';
     for (const [k, ...a] of c.before ?? []) await STEPS[k](o, ...a);
     await rest();
-    const undo = S.doc.info.undo;
-    const { rev } = S.doc.info;
-    for (const [k, ...a] of c.steps) await STEPS[k](o, ...a);
+  } catch (e) { o.error = e.message; o.toast = document.getElementById('toast').textContent; }
+  return rest_of(c, out, o, 0);
+}
+async function rest_of(c, out, o, first) {
+  try {
+    if (o.error) throw new Error(o.error);
+    const undo = S.doc?.info.undo;
+    // After a restart, whatever is not saved counts as changed.
+    const rev = first ? null : S.doc.info.rev;
+    for (const [n, [k, ...a]] of c.steps.entries()) {
+      if (n < first) continue;
+      if (k === 'restart') { o.half = { step: n + 1, how: a[0] }; return o; }
+      await STEPS[k](o, ...a);
+    }
     await rest();
     if (!c.keepsOpen) await until('the windows to close', () => !dialogs().length);
     await rest();
     await S.doc?.last;
     o.toast = document.getElementById('toast').textContent;
-    o.changed = !!S.doc && S.doc.info.rev !== rev;
+    o.changed = !!S.doc && (first ? S.doc.info.dirty : S.doc.info.rev !== rev);
     o.undo = S.doc?.info.undo;
     o.pages = S.doc?.info.pages.length === S.doc?.pages.length;
     const copy = async (more) => call('save_copy', { doc: S.doc.id, folder: out, name: c.name + more });
@@ -495,7 +528,9 @@ async function one(c, out) {
   if (document.querySelector('.glass')) press('loupe');
   if (localStorage.getItem('props-folded') === 'true') document.getElementById('props-handle').click();
   if (document.body.classList.contains('present')) await robot([['down', 'Escape'], ['up', 'Escape']]);
-  for (const k of ['effect', 'layout', 'paper', 'theme', 'ruler', 'gridlines', 'signature', 'comment-colors', 'pen-width', 'print', 'print-sets', 'web', 'smaller', 'page-pictures']) if (!(c.keep ?? []).includes(k)) prefs.set(k, undefined);
+  for (const k of ['effect', 'layout', 'paper', 'theme', 'ruler', 'gridlines', 'signature', 'comment-colors', 'pen-width', 'text-style', 'stamp-date', 'stamp-name', 'speech-rate', 'stamp-server', 'keep-every', 'reopen', 'remember-places', 'keys', 'open-fit', 'form-tint', 'form-hello', 'recent-count', 'snap-grid', 'grid-step', 'guides', 'guide-lines', 'heed-opening', 'heed-turns', 'advance', 'advance-loop', 'find-files', 'glide', 'author', 'keep-tool', 'print', 'print-sets', 'web', 'smaller', 'page-pictures']) if (!(c.keep ?? []).includes(k)) prefs.set(k, undefined);
+  // Every part of the app reads them again.
+  emit('settings', '');
   if (S.doc) await STEPS.sidepages();
   while (S.doc) {
     const { doc } = S;
@@ -511,7 +546,7 @@ async function one(c, out) {
 }
 
 /** Runs all cases of `out/cases.json`, or those whose name fits. */
-export async function start(suite, part = 0, parts = 1, filter = '', kept = []) {
+export async function start(suite, part = 0, parts = 1, filter = '', kept = [], half = null) {
   const { cases, out, id } = await (await fetch(`/test/out/cases-${suite}.json`)).json();
   const list = cases.filter((c) => new RegExp(filter).test(c.name)).filter((c, i) => i % parts === part);
   const results = kept;
@@ -519,7 +554,9 @@ export async function start(suite, part = 0, parts = 1, filter = '', kept = []) 
   window.testing = { done: results.length, of: list.length };
   for (const c of list.slice(results.length)) {
     const began = performance.now();
-    const o = await one(c, out);
+    const o = await one(c, out, half);
+    half = null;
+    if (o.half) { const { step, how } = o.half; delete o.half; return { kept: results, half: { o, step }, how }; }
     o.ms = Math.round(performance.now() - began);
     o.hits = hits.slice(-24);
     results.push(o);

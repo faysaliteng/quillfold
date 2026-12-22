@@ -705,6 +705,19 @@ async function spaceReport() {
 
 // ---- Properties and word count
 
+/** Rows for facts under names of one's own: [name, value]. Returns the element and a function that reads them. */
+function ownFacts(list) {
+  const rows = h('div', { class: 'own-facts' });
+  const add = ([name, value] = ['', '']) => {
+    const row = h('div', { class: 'row' }, h('input', { type: 'text', value: name, placeholder: 'Name', 'aria-label': 'Name of the fact' }), h('input', { type: 'text', value, placeholder: 'What it says', 'aria-label': `What ${name || 'the fact'} says` }), button({ icon: 'close', label: `Remove ${name || 'this fact'}`, onclick: () => row.remove() }));
+    rows.append(row);
+    return row;
+  };
+  list.forEach(add);
+  const el = h('section', {}, h('h3', {}, 'Facts of your own'), rows, button({ icon: 'plus', text: 'Add a fact', onclick: () => add().querySelector('input').focus() }));
+  const read = () => [...rows.children].map((r) => [...r.querySelectorAll('input')].map((i) => i.value.trim())).filter(([a, b]) => a || b);
+  return [el, read];
+}
 const facts = (rows) => h('dl', { class: 'facts' }, rows.filter(([, v]) => v).flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)]));
 async function properties() {
   const f = await tell('facts');
@@ -714,6 +727,7 @@ async function properties() {
   };
   const more = (list, n) => [...list.slice(0, n), ...(list.length > n ? [`and ${list.length - n} more`] : [])];
   const lines = (list) => list.map((t) => h('div', {}, t));
+  const [mine, readMine] = ownFacts(f.custom);
   const v = await askForm({
     title: 'Properties', ok: 'Save Changes', wide: 'wide properties',
     fields: [
@@ -725,8 +739,15 @@ async function properties() {
       { id: 'layout', label: 'Pages are shown', type: 'select', options: [['', 'As the viewer likes'], ['single', 'One at a time'], ['column', 'In one column'], ['facing', 'Two side by side'], ['book', 'Two, first page alone']], value: f.layout },
       { id: 'page', label: 'Opens at page', type: 'number', min: 1, max: S.doc.pages.length, step: 1, value: f.page + 1 },
       { id: 'zoom', label: 'Zoom', type: 'select', options: [['', 'As the viewer likes'], ['page', 'Whole page'], ['width', 'Page width'], ...[...new Set(['50', '75', '100', '125', '150', '200', ...(parseInt(f.zoom, 10) ? [f.zoom] : [])])].map((z) => [z, `${z}%`])], value: f.zoom },
+      { id: 'full_screen', label: 'Opens in full screen', type: 'check', value: f.full_screen },
+      { id: 'fit_window', label: 'Window as large as the page', type: 'check', value: f.fit_window },
+      { id: 'center_window', label: 'Window in the middle of the screen', type: 'check', value: f.center_window },
+      { id: 'hide_tools', label: 'Without the tools of the viewer', type: 'check', value: f.hide_tools },
+      { id: 'hide_menu', label: 'Without its menus', type: 'check', value: f.hide_menu },
+      { id: 'hide_window', label: 'Without its panels and bars', type: 'check', value: f.hide_window },
     ],
-    extra: h('div', { class: 'about-file' }, facts([
+    check: () => { const names = readMine().map(([k]) => k); return names.includes('') ? 'Each fact of your own needs a name.' : new Set(names).size < names.length && 'Two facts of your own have the same name.'; },
+    extra: h('div', { class: 'about-file' }, mine, facts([
       ['File', S.doc.info.path ?? 'Not saved yet'], ['Size on disk', f.bytes != null && `${size(f.bytes)} (${f.bytes.toLocaleString()} bytes)`],
       ['Pages', String(S.doc.pages.length)], ['Page size', lines(more(f.sizes.map(paper), 5))],
       ['Created', f.created], ['Changed', f.modified], ['Written with', f.creator], ['Made by', f.producer], ['PDF version', f.version],
@@ -734,8 +755,8 @@ async function properties() {
       ['Fonts', f.fonts.length ? lines(f.fonts.map((x) => `${x.name} (${x.kind}${x.embedded ? ', in the file' : ', not in the file'})`)) : 'None'],
     ])),
   });
-  const props = { ...Object.fromEntries(['title', 'author', 'subject', 'keywords', 'language', 'panel', 'layout', 'zoom'].map((k) => [k, v[k]])), page: (v.page ?? 1) - 1, show_title: !!v.title_bar };
-  if (Object.entries(props).every(([k, x]) => x === f[k])) return;
+  const props = { ...Object.fromEntries(['title', 'author', 'subject', 'keywords', 'language', 'panel', 'layout', 'zoom'].map((k) => [k, v[k]])), page: (v.page ?? 1) - 1, show_title: !!v.title_bar, ...Object.fromEntries(['full_screen', 'fit_window', 'center_window', 'hide_tools', 'hide_menu', 'hide_window'].map((k) => [k, !!v[k]])), custom: readMine() };
+  if (Object.entries(props).every(([k, x]) => JSON.stringify(x) === JSON.stringify(f[k]))) return;
   await S.doc.run('set_props', { props }, { pages: [] });
   toast('Properties changed.');
 }

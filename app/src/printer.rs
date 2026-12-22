@@ -1,7 +1,7 @@
 //! The printers of this computer, and handing finished sheets over to them: through CUPS on a Mac and on Linux, and
 //! drawn page by page on Windows. The test server prints nothing; it keeps what would have been sent.
 use anyhow::{bail, Context, Result};
-use engine::Turn;
+use engine::Flip;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -46,13 +46,13 @@ fn upright((w, h): (f32, f32)) -> (f32, f32) {
 
 /// What `lp` is told. The sheets are ready: nothing may be made larger, smaller or be put elsewhere.
 #[cfg_attr(windows, allow(dead_code))]
-fn lp_args(o: &Order, paper: (f32, f32), turn: Turn, gray: bool, file: &Path) -> Vec<String> {
+fn lp_args(o: &Order, paper: (f32, f32), turn: Flip, gray: bool, file: &Path) -> Vec<String> {
     let (w, h) = upright(paper);
     let media = known((w, h)).map_or_else(|| format!("Custom.{w:.0}x{h:.0}"), |p| p.0.into());
     let sides = match turn {
-        Turn::One => "one-sided",
-        Turn::Long => "two-sided-long-edge",
-        Turn::Short => "two-sided-short-edge",
+        Flip::One => "one-sided",
+        Flip::Long => "two-sided-long-edge",
+        Flip::Short => "two-sided-short-edge",
     };
     let mut v: Vec<String> = ["-d", &o.printer, "-t", &o.title, "-n", &o.copies.to_string()].map(String::from).into();
     let mut set = |s: String| v.extend(["-o".into(), s]);
@@ -126,7 +126,7 @@ pub fn printers() -> Result<Vec<Printer>> {
 }
 /// Keeps the sheets and what would have been said to the printer, instead of printing.
 #[cfg(feature = "devserver")]
-pub fn send(o: &Order, paper: (f32, f32), turn: Turn, gray: bool, pdf: &[u8]) -> Result<()> {
+pub fn send(o: &Order, paper: (f32, f32), turn: Flip, gray: bool, pdf: &[u8]) -> Result<()> {
     if !play::printers().iter().any(|p| p.name == o.printer) {
         bail!("The printer “{}” is not there any more.", o.printer);
     }
@@ -155,7 +155,7 @@ mod cups {
             Printer { name: name.into(), usual: name == usual, paper, both }
         }).collect())
     }
-    pub fn send(o: &Order, paper: (f32, f32), turn: Turn, gray: bool, pdf: &[u8]) -> Result<()> {
+    pub fn send(o: &Order, paper: (f32, f32), turn: Flip, gray: bool, pdf: &[u8]) -> Result<()> {
         let dir = folder()?;
         let file = dir.join("sheets.pdf");
         std::fs::write(&file, pdf).context("The sheets could not be written.")?;
@@ -234,7 +234,7 @@ pub mod gdi {
     }
     impl Job {
         /// `to` is only for printers that make a file.
-        pub fn start(o: &Order, paper: (f32, f32), turn: Turn, gray: bool, to: Option<&Path>) -> Result<Job> {
+        pub fn start(o: &Order, paper: (f32, f32), turn: Flip, gray: bool, to: Option<&Path>) -> Result<Job> {
             let mut room = settings(&o.printer)?;
             let name = HSTRING::from(&*o.printer);
             unsafe {
@@ -256,9 +256,9 @@ pub mod gdi {
                     }
                 }
                 (*m).dmDuplex = match turn {
-                    Turn::One => DMDUP_SIMPLEX,
-                    Turn::Long => DMDUP_VERTICAL,
-                    Turn::Short => DMDUP_HORIZONTAL,
+                    Flip::One => DMDUP_SIMPLEX,
+                    Flip::Long => DMDUP_VERTICAL,
+                    Flip::Short => DMDUP_HORIZONTAL,
                 };
                 (*m).dmColor = if gray { DMCOLOR_MONOCHROME } else { DMCOLOR_COLOR };
                 // The driver brings the settings into order.
@@ -349,12 +349,12 @@ mod tests {
     }
     #[test]
     fn what_lp_is_told() {
-        let v = lp_args(&order(), (595.28, 841.89), Turn::One, false, Path::new("/tmp/x.pdf"));
+        let v = lp_args(&order(), (595.28, 841.89), Flip::One, false, Path::new("/tmp/x.pdf"));
         assert_eq!(v, ["-d", "Office", "-t", "-a title", "-n", "3", "-o", "media=A4", "-o", "sides=one-sided", "-o", "collate=true", "-o", "print-scaling=none", "--", "/tmp/x.pdf"]);
         // Paper that lies on its side is the same paper.
-        let v = lp_args(&Order { collate: false, ..order() }, (1008.0, 612.0), Turn::Short, true, Path::new("x")).join(" ");
+        let v = lp_args(&Order { collate: false, ..order() }, (1008.0, 612.0), Flip::Short, true, Path::new("x")).join(" ");
         assert!(v.contains("media=Legal") && v.contains("sides=two-sided-short-edge") && v.contains("collate=false") && v.contains("print-color-mode=monochrome"), "{v}");
-        let v = lp_args(&order(), (300.0, 500.4), Turn::Long, false, Path::new("x")).join(" ");
+        let v = lp_args(&order(), (300.0, 500.4), Flip::Long, false, Path::new("x")).join(" ");
         assert!(v.contains("media=Custom.300x500") && v.contains("sides=two-sided-long-edge"), "{v}");
     }
     #[test]
@@ -375,7 +375,7 @@ mod tests {
         }
         let to = std::env::temp_dir().join(format!("quillfold-print-{}.pdf", std::process::id()));
         let o = Order { printer: name.into(), title: "Test".into(), copies: 1, collate: true };
-        let mut j = gdi::Job::start(&o, (595.28, 841.89), Turn::One, false, Some(&to)).unwrap();
+        let mut j = gdi::Job::start(&o, (595.28, 841.89), Flip::One, false, Some(&to)).unwrap();
         let (w, h) = (1240u32, 1754u32);
         // The upper half is red.
         let px: Vec<u8> = (0..w * h).flat_map(|k| if k < w * h / 2 { [255, 0, 0, 255] } else { [255; 4] }).collect();

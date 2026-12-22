@@ -75,6 +75,9 @@ def poster(o, _):
 case("print poster", ask({"way": "poster", "larger": 200, "which": "now"}, "print poster"), poster)
 P("print poster leaves small pages", {"way": "poster", "larger": 90}, ALL)
 def gray(o, p): assert all(max(abs(a - b) for a, b in ((r, g), (g, b))) < 5 for im in shots(p) for r, g, b in set(im.get_flattened_data()))
+def colours(path):
+    w = pypdf.PdfWriter(); p = w.add_blank_page(300, 400); s = DecodedStreamObject(); s.set_data(b"1 0 0 rg 0 0 100 400 re f 0 1 0 rg 100 0 100 400 re f 0 0 1 rg 200 0 100 400 re f"); p[N("/Contents")] = w._add_object(s); w.write(path)
+if MAKE: colours(OUT / "colours.pdf")
 case("print black and white", ask({"gray": True}, "print black and white"), lambda o, _: (told(o, "print-color-mode=monochrome"), gray(o, job("print black and white"))), file="colours.pdf")
 case("print in colour", ask({}, "print in colour"), lambda o, _: must(any(r > 200 and g < 60 for r, g, b in shots(job("print in colour"))[0].get_flattened_data())), file="colours.pdf")
 def pictures_(o, _):
@@ -94,10 +97,6 @@ for k, want in {"all": (True, True, True), "fields": (True, True, False), "page"
     def f(o, _, k=k, want=want):
         p = job(f"print content {k}"); t = raw(p, 0); got = ("Sheet 1" in t, "FILLED" in t, any(r > 240 and g < 20 and b < 20 for r, g, b in shots(p)[0].get_flattened_data())); assert got == want, got
     case(f"print content {k}", ask({"content": k, "which": "now"}, f"print content {k}"), f, file="marked.pdf")
-
-def colours(path):
-    w = pypdf.PdfWriter(); p = w.add_blank_page(300, 400); s = DecodedStreamObject(); s.set_data(b"1 0 0 rg 0 0 100 400 re f 0 1 0 rg 100 0 100 400 re f 0 0 1 rg 200 0 100 400 re f"); p[N("/Contents")] = w._add_object(s); w.write(path)
-if MAKE: colours(OUT / "colours.pdf")
 
 def saved(o, _):
     p = str(MADE / "sheets.pdf"); assert not o["sent"]; assert len(reader(p).pages) == 4
@@ -138,7 +137,7 @@ if MAKE: (OUT / "broken.pdf").write_bytes(b"this is no PDF")
 case("print files to a folder", [["press", "print-files"], ["type", f"{S0},{OUT / 'broken.pdf'},{OUT / 'three.pdf'}"], ["dialog", "Print several"], ["set", {"paper": "a4", "printer": FILE}], ["ok"], ["type", str(folder("print-files"))], ["until", "files saved"], ["read"], ["shut"], ["sent"]], filed)
 
 # ---- Portfolios
-if MAKE: (OUT / "notes.txt").write_text("Some notes\nof two lines"); (OUT / "table.csv").write_text("a,b\n1,2\n"); (OUT / "data.bin").write_bytes(bytes(range(256)))
+if MAKE: (OUT / "notes.txt").write_bytes(b"Some notes\nof two lines"); (OUT / "table.csv").write_bytes(b"a,b\n1,2\n"); (OUT / "data.bin").write_bytes(bytes(range(256)))
 MIX = ",".join([S0, str(OUT / "notes.txt"), str(OUT / "oval.png"), str(OUT / "data.bin")])
 def inside(p): return [l.split(": ", 1)[1] for l in run("pdfdetach", "-list", p).splitlines()[1:]]
 def content(p):

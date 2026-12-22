@@ -3,7 +3,7 @@ use super::{Done, Made};
 use crate::arg;
 use crate::printer::{self, Order};
 use anyhow::{bail, Context, Result};
-use engine::{on_white, Doc, Engine, NewFile, Pictured, Press, PrintPlan, Seal, Tiff, Turn, Way};
+use engine::{on_white, Doc, Engine, NewFile, Pictured, Press, PrintPlan, Seal, Tiff, Flip, Way};
 use serde_json::{json, Value};
 use std::cell::RefCell;
 use std::fs::File;
@@ -20,7 +20,7 @@ struct Task {
     plan: PrintPlan,
     /// Windows is told when the job begins.
     #[cfg_attr(all(windows, not(feature = "devserver")), allow(dead_code))]
-    turn: Turn,
+    turn: Flip,
     to: Target,
     pdf: Vec<u8>,
     /// The sheets, if they are drawn as pictures, and how finely.
@@ -255,7 +255,7 @@ pub fn run(engine: &Engine, d: &mut Doc, cmd: &str, a: &Value) -> Result<Option<
             let turn = plan.turn(&s);
             told(json!({
                 "sheets": s.iter().map(|s| json!({ "sideways": s.sideways, "pages": s.parts.iter().map(|p| p.page).collect::<Vec<_>>() })).collect::<Vec<_>>(),
-                "both": turn != Turn::One,
+                "both": turn != Flip::One,
             }))
         }),
         "print_look" => with_press(d, a, |p| {

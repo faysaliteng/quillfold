@@ -1,6 +1,7 @@
 // Ways of looking at a document: layout, paper colour, ruler, grid, hand, magnifier, area zoom, snapshot, slow scrolling and full screen.
 import { fullScreen } from './host.js';
 import { addCommands } from './ribbon.js';
+import { METRIC as metric, clearGuides, gridStep, hasGuides, pull } from './snap.js';
 import { S, hint, setTool, settle, tools } from './tools.js';
 import { $, button, clamp, emit, h, on, popupMenu, prefs, safely, toast } from './ui.js';
 import { View, addSource, picture } from './view.js';
@@ -10,21 +11,24 @@ import { View, addSource, picture } from './view.js';
 const layout = () => ({ spread: 'one', paged: false, ...prefs.get('layout', {}) });
 const arrange = (change) => async () => {
   if (!(await settle())) return;
-  prefs.set('layout', { ...layout(), ...change });
+  prefs.set('layout', { ...now(), ...change });
   // Other documents take it on when they are shown.
+  for (const d of S.docs) d.view.asks = null;
   S.view?.arrange(layout());
   emit('view');
 };
 on('active', () => {
-  const l = layout();
+  // A file may ask for a layout of its own, which holds until somebody chooses another.
+  const l = S.view?.asks ?? layout();
   if (S.view?.tops && (S.view.spread !== l.spread || S.view.paged !== l.paged)) S.view.arrange(l);
 });
-const spread = (name) => ({ on: () => !!S.doc && layout().spread === name });
+const spread = (name) => ({ on: () => !!S.doc && (S.view.asks ?? layout()).spread === name });
+const now = () => S.view?.asks ?? layout();
 const LAYOUTS = {
-  'one-page': [{ paged: true }, { icon: 'onepage', label: 'One at a time', title: 'Shows one page at a time instead of a long strip', on: () => !!S.doc && layout().paged }],
-  scrolled: [{ paged: false }, { icon: 'scrolled', label: 'Scrolling', title: 'Shows the pages as a long strip', on: () => !!S.doc && !layout().paged }],
-  'two-pages': [() => ({ spread: layout().spread === 'two' ? 'one' : 'two' }), { icon: 'twopages', label: 'Two pages', title: 'Puts two pages side by side', ...spread('two') }],
-  cover: [() => ({ spread: layout().spread === 'cover' ? 'one' : 'cover' }), { icon: 'cover', label: 'Book', title: 'Two pages side by side, with the first page alone like a cover', ...spread('cover') }],
+  'one-page': [{ paged: true }, { icon: 'onepage', label: 'One at a time', title: 'Shows one page at a time instead of a long strip', on: () => !!S.doc && now().paged }],
+  scrolled: [{ paged: false }, { icon: 'scrolled', label: 'Scrolling', title: 'Shows the pages as a long strip', on: () => !!S.doc && !now().paged }],
+  'two-pages': [() => ({ spread: now().spread === 'two' ? 'one' : 'two' }), { icon: 'twopages', label: 'Two pages', title: 'Puts two pages side by side', ...spread('two') }],
+  cover: [() => ({ spread: now().spread === 'cover' ? 'one' : 'cover' }), { icon: 'cover', label: 'Book', title: 'Two pages side by side, with the first page alone like a cover', ...spread('cover') }],
 };
 
 // ---- Paper colour, ruler and grid
@@ -32,18 +36,20 @@ const LAYOUTS = {
 const PAPERS = [['', 'As it is'], ['cream', 'Cream'], ['green', 'Soft green'], ['grey', 'Grey'], ['night', 'Night']];
 const look = () => {
   document.body.dataset.paper = prefs.get('paper', '');
+  document.body.classList.toggle('form-tint', prefs.get('form-tint', false));
+  document.body.style.setProperty('--grid', `${gridStep()}px`);
   document.body.classList.toggle('gridded', prefs.get('gridlines', false));
   document.body.classList.toggle('ruled', prefs.get('ruler', false) && !!S.doc && S.tool !== 'pages');
   document.documentElement.style.colorScheme = prefs.get('theme', '') || '';
   rulers();
 };
+on('settings', () => { look(); const l = S.view?.asks ?? layout(); if (S.view?.tops && (S.view.spread !== l.spread || S.view.paged !== l.paged)) S.view.arrange(l); emit('view'); });
 const flip = (name) => () => { prefs.set(name, !prefs.get(name, false)); look(); emit('view'); };
 const choice = (name, list) => (el) => popupMenu(el, list.map(([v, text]) => ({ text: `${prefs.get(name, '') === v ? '✓ ' : '    '}${text}`, run: () => { prefs.set(name, v); look(); emit('view'); } })));
 
-const metric = !/-(US|LR|MM)$/i.test(navigator.language);
 /** Marks along an edge: points for each mark, marks for each number. */
 const TICKS = metric ? { step: 72 / 2.54 / 10, big: 10, middle: 5 } : { step: 72 / 16, big: 16, middle: 8 };
-const [across, down] = ['across', 'down'].map((c) => h('canvas', { class: `ruler ${c}`, 'aria-hidden': 'true' }));
+const [across, down] = ['across', 'down'].map((c) => h('canvas', { class: `ruler ${c}`, 'aria-hidden': 'true', title: 'Drag a guide onto the page', onpointerdown: (e) => pull(e, c === 'across'), onwheel: (e) => S.view.el.scrollBy(e.deltaX, e.deltaY) }));
 function ruler(c, wide, start, scale, size) {
   const k = devicePixelRatio;
   const long = wide ? $('views').clientWidth : $('views').clientHeight;
@@ -140,6 +146,7 @@ tools.marquee = {
     const { view } = pv;
     const i = pv.i;
     r = view.placeOf(i, r);
+    emit('jump', view);
     view.zoomTo(Math.min(view.el.clientWidth / r.w, view.el.clientHeight / r.h) * 0.95);
     view.el.scrollLeft = view.lefts[i] + (r.x + r.w / 2) * view.scale - view.el.clientWidth / 2;
     view.el.scrollTop = view.tops[i] + (r.y + r.h / 2) * view.scale - view.el.clientHeight / 2;
@@ -277,7 +284,7 @@ const splitMenu = (el) => popupMenu(el, [
 
 // ---- Full screen
 
-const EFFECTS = [['', 'None'], ['fade', 'Fade'], ['slide', 'Slide'], ['rise', 'Rise'], ['grow', 'Grow']];
+const EFFECTS = [['', 'None'], ['fade', 'Fade'], ['slide', 'Slide'], ['rise', 'Rise'], ['wipe', 'Wipe'], ['grow', 'Grow']];
 
 let before = null;
 async function present(yes) {
@@ -292,17 +299,19 @@ async function present(yes) {
     await fullScreen(true);
     v.applyFit('page');
     v.el.focus();
+    emit('present', true);
     toast('Click or use the arrow keys to turn the page. Esc ends it.');
   } else {
     const b = before;
     before = null;
     document.body.classList.remove('present');
+    emit('present', false);
     await fullScreen(false);
     const at = b.view.current;
     $('toast').className = 'off';
     b.view.arrange({ spread: b.spread, paged: b.paged });
     if (b.fit) b.view.applyFit(b.fit); else b.view.zoomTo(b.scale);
-    b.view.goTo(at);
+    b.view.goTo(at, null, true);
   }
 }
 addEventListener('keydown', (e) => {
@@ -325,7 +334,9 @@ document.addEventListener('fullscreenchange', () => { if (!document.fullscreenEl
 
 export const VIEW_COMMANDS = {
   ...Object.fromEntries(Object.entries(LAYOUTS).map(([id, [change]]) => [id, () => arrange(typeof change === 'function' ? change() : change)()])),
-  ruler: flip('ruler'), gridlines: flip('gridlines'),
+  ruler: flip('ruler'), gridlines: flip('gridlines'), 'snap-grid': flip('snap-grid'),
+  guides: () => { prefs.set('guides', !prefs.get('guides', true)); emit('settings', 'guides'); },
+  'guides-clear': clearGuides,
   loupe: () => setGlass(!magnify),
   autoscroll: () => glide(!gliding),
   present: () => present(true),
@@ -337,7 +348,10 @@ addCommands({
   shade: { icon: 'shade', label: 'Paper colour', title: 'Colours the paper on screen only. The file stays as it is.', menu: choice('paper', PAPERS) },
   theme: { icon: 'theme', label: 'Light or dark', title: 'How the window looks', off: () => false, menu: choice('theme', [['', 'Like the computer'], ['light', 'Light'], ['dark', 'Dark']]) },
   ruler: { icon: 'ruler', label: 'Ruler', title: `Shows a ruler in ${metric ? 'centimetres' : 'inches'}`, on: () => prefs.get('ruler', false) },
-  gridlines: { icon: 'gridlines', label: 'Grid', title: `Lays a grid of ${metric ? '1 centimetre' : 'half an inch'} over the pages on screen`, on: () => prefs.get('gridlines', false) },
+  gridlines: { icon: 'gridlines', label: 'Grid', title: 'Lays a grid over the pages on screen. The settings say how fine.', on: () => prefs.get('gridlines', false) },
+  'snap-grid': { icon: 'snapgrid', label: 'Snap to grid', title: 'What you draw, move or resize jumps to the lines of the grid. Hold Alt to go without.', on: () => prefs.get('snap-grid', false) },
+  guides: { icon: 'guides', label: 'Guides', title: 'Shows the guides that you dragged out of the ruler, and lets things snap to them', on: () => prefs.get('guides', true) },
+  'guides-clear': { icon: 'trash', label: 'Remove guides', title: 'Removes all guides of this document', off: () => !hasGuides() },
   loupe: { icon: 'loupe', label: 'Magnifier', title: 'Shows what is under the pointer larger', on: () => magnify },
   autoscroll: { icon: 'autoscroll', label: 'Auto scroll', title: 'Scrolls slowly by itself. Click again to stop.', on: () => !!gliding },
   'view-left': { icon: 'left', label: 'Turn view left', title: 'Turns what you see. The file stays as it is.', on: () => S.view?.turned === 3 },
@@ -346,7 +360,6 @@ addCommands({
   effect: { icon: 'effect', label: 'Page change', title: 'How pages change in full screen', menu: choice('effect', EFFECTS) },
   present: { icon: 'present', label: 'Full screen', title: 'Shows one page after the other on the whole screen' },
 });
-document.body.style.setProperty('--grid', metric ? '28.3465px' : '36px');
 look();
 
 /** The buttons for the status bar. */

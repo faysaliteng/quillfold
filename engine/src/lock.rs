@@ -63,6 +63,7 @@ pub struct Protection {
     pub owner: bool,
 }
 
+#[derive(Clone)]
 pub(crate) struct Lock {
     state: EncryptionState,
     /// Older kinds of protection only work together with the file's identifier.

@@ -15,8 +15,9 @@ from pypdf.generic import ByteStringObject, IndirectObject
 FRESH = sys.argv[1:] == []
 D = OUT / "secure"; D.mkdir(parents=True, exist_ok=True)
 SECRET = "test-only-2"
-# A port of its own for each copy of the project, because the server answers from the folder that it was started for.
-PORT = 20000 + zlib.crc32(str(Path(__file__).resolve()).encode()) % 12000
+# The run names a port beside its own ones. Without one, each copy of the project has a port of its own,
+# because the server answers from the folder that it was started for.
+PORT = int(os.environ.get("STAMP_PORT") or 20000 + zlib.crc32(str(Path(__file__).resolve()).encode()) % 12000)
 # Apple's own openssl is an old one that knows neither newer names nor passwords with accents.
 OPENSSL = next((str(p) for p in map(Path, ("/opt/homebrew/opt/openssl@3/bin/openssl", "/usr/local/opt/openssl@3/bin/openssl")) if p.exists()), "openssl")
 STAMPS = f"http://127.0.0.1:{PORT}/"

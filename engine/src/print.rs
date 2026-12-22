@@ -109,7 +109,7 @@ pub enum Side {
 
 /// How a printer has to turn the paper over.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Turn {
+pub enum Flip {
     One,
     Long,
     Short,
@@ -208,7 +208,7 @@ impl PrintPlan {
             }
         }
         if self.reverse {
-            if self.turn(&out) == Turn::One {
+            if self.turn(&out) == Flip::One {
                 out.reverse();
             } else {
                 // The two sides of a sheet stay together.
@@ -221,10 +221,10 @@ impl PrintPlan {
         Ok(out)
     }
     /// How the paper is turned over, for the sheets that belong to this.
-    pub fn turn(&self, sheets: &[PrintSheet]) -> Turn {
+    pub fn turn(&self, sheets: &[PrintSheet]) -> Flip {
         match self.way {
-            PrintWay::Booklet { side: Side::Both, .. } => return Turn::Short,
-            PrintWay::Booklet { .. } | PrintWay::Poster { .. } => return Turn::One,
+            PrintWay::Booklet { side: Side::Both, .. } => return Flip::Short,
+            PrintWay::Booklet { .. } | PrintWay::Poster { .. } => return Flip::One,
             _ => {}
         }
         // A job has one way to turn the paper over, so what most of the sheets need counts.
@@ -232,11 +232,11 @@ impl PrintPlan {
         let (lying, all) = used.fold((0, 0), |n, s| (n.0 + s.sideways as usize, n.1 + 1));
         let sideways = 2 * lying > all;
         match self.sides {
-            Sides::One => Turn::One,
-            Sides::Book if sideways => Turn::Short,
-            Sides::Book => Turn::Long,
-            Sides::Pad if sideways => Turn::Long,
-            Sides::Pad => Turn::Short,
+            Sides::One => Flip::One,
+            Sides::Book if sideways => Flip::Short,
+            Sides::Book => Flip::Long,
+            Sides::Pad if sideways => Flip::Long,
+            Sides::Pad => Flip::Short,
         }
     }
     fn single(&self, page: usize, s: (f32, f32), size: PageSize) -> PrintSheet {
@@ -394,8 +394,8 @@ impl PrintPlan {
 }
 
 /// The order in which sheets leave a printer that knows nothing of copies. None is an empty side.
-pub fn with_copies(sheets: usize, copies: usize, collate: bool, turn: Turn) -> Vec<Option<usize>> {
-    let sides = if turn == Turn::One { 1 } else { 2 };
+pub fn with_copies(sheets: usize, copies: usize, collate: bool, turn: Flip) -> Vec<Option<usize>> {
+    let sides = if turn == Flip::One { 1 } else { 2 };
     // Each copy begins on a new sheet of paper.
     let n = sheets.div_ceil(sides) * sides;
     let one: Vec<Option<usize>> = (0..n).map(|i| (i < sheets).then_some(i)).collect();

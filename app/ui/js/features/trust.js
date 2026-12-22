@@ -117,8 +117,8 @@ const VERDICTS = { whole: 'Unchanged', later: 'Added to later', changed: 'Change
 const intact = (s) => s.state === 'whole' || s.state === 'later';
 const known = (s) => s.trust === 'own' || s.trust === 'system';
 const gone = (s) => s.standing === 'withdrawn';
-const tone = (s) => (s.state === 'bad' || s.state === 'changed' || gone(s) ? 'bad' : intact(s) && known(s) ? 'good' : 'warn');
-const verdict = (s) => `${VERDICTS[s.state]}${gone(s) ? ', certificate withdrawn' : intact(s) && !known(s) && !s.stamp ? ', name not confirmed' : ''}. `;
+export const tone = (s) => (s.state === 'bad' || s.state === 'changed' || gone(s) ? 'bad' : intact(s) && known(s) ? 'good' : 'warn');
+export const verdict = (s) => `${VERDICTS[s.state]}${gone(s) ? ', certificate withdrawn' : intact(s) && !known(s) && !s.stamp ? ', name not confirmed' : ''}. `;
 
 export async function checkSignatures() {
   const { doc } = S;

@@ -70,6 +70,28 @@ fn web_stop() {
 async fn apart<T: Send + 'static>(f: impl FnOnce() -> anyhow::Result<T> + Send + 'static) -> Result<T, String> {
     tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())?.map_err(|e| format!("{e:#}"))
 }
+/// Shows the keys that the person has chosen: command, keys for a Mac menu, keys as text. Returns the commands that the menu bar has.
+#[tauri::command]
+fn menu_keys(app: AppHandle, keys: Vec<(String, Option<String>, String)>) -> Result<Vec<String>, String> {
+    let mut found = vec![];
+    let menus = app.menu().map_or(Ok(vec![]), |m| m.items()).map_err(|e| e.to_string())?;
+    for menu in menus.iter().filter_map(|m| m.as_submenu()) {
+        for item in menu.items().map_err(|e| e.to_string())? {
+            let Some(item) = item.as_menuitem() else { continue };
+            let Some((id, mac, text)) = keys.iter().find(|k| k.0 == item.id().0) else { continue };
+            let done = if cfg!(target_os = "macos") {
+                item.set_accelerator(mac.as_deref())
+            } else {
+                let name = item.text().map_err(|e| e.to_string())?;
+                let name = name.split('\t').next().unwrap_or_default();
+                item.set_text(if text.is_empty() { name.to_owned() } else { format!("{name}\t{text}") })
+            };
+            done.map_err(|e| e.to_string())?;
+            found.push(id.clone());
+        }
+    }
+    Ok(found)
+}
 
 #[tauri::command]
 fn quit(app: AppHandle) {
@@ -98,8 +120,9 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         .items(&[&item("password", "Password…", "", "")?])
         .separator()
         .items(&[&item("print", "Print…", "Cmd+P", "Ctrl+P")?, &item("close", "Close Tab", "Cmd+W", "Ctrl+W")?]);
+    let settings = item("settings", "Settings…", "Cmd+,", "Ctrl+,")?;
     if !mac {
-        file = file.separator().item(&quit);
+        file = file.separator().item(&settings).separator().item(&quit);
     }
     let edit = SubmenuBuilder::new(app, "Edit")
         .items(&[&item("undo", "Undo", "Cmd+Z", "Ctrl+Z")?, &item("redo", "Redo", "Cmd+Shift+Z", "Ctrl+Y")?])
@@ -130,7 +153,7 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let window = window.items(&[&item("next-tab", "Next Tab", "Ctrl+Tab", "Ctrl+Tab")?, &item("prev-tab", "Previous Tab", "Ctrl+Shift+Tab", "Ctrl+Shift+Tab")?]).build()?;
     let (file, view) = (file.build()?, view.build()?);
     if mac {
-        let first = SubmenuBuilder::new(app, &app_name).about(None).separator().services().separator().hide().hide_others().show_all().separator().item(&quit).build()?;
+        let first = SubmenuBuilder::new(app, &app_name).about(None).separator().item(&settings).separator().services().separator().hide().hide_others().show_all().separator().item(&quit).build()?;
         MenuBuilder::new(app).items(&[&first, &file, &edit, &view, &window]).build()
     } else {
         let help = SubmenuBuilder::new(app, "Help").about(None).build()?;
@@ -176,7 +199,7 @@ fn main() {
     app.plugin(tauri_plugin_dialog::init())
         .manage(Worker::start(pdfium_path()))
         .manage(Pending(Mutex::new(files)))
-        .invoke_handler(tauri::generate_handler![call, pending, quit, open_link, full_screen, web_place, web_page, web_stop])
+        .invoke_handler(tauri::generate_handler![call, pending, quit, open_link, full_screen, web_place, web_page, web_stop, menu_keys])
         .menu(menu)
         .on_menu_event(|app, e| drop(app.emit("menu", e.id().as_ref())))
         .on_window_event(|w, e| {
@@ -186,6 +209,7 @@ fn main() {
             }
         })
         .setup(|app| {
+            let _ = editor::recovery::DATA.set(app.path().app_local_data_dir()?);
             #[cfg(target_os = "macos")]
             guard_terminate(app.handle());
             Ok(())

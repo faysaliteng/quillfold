@@ -361,7 +361,7 @@ impl Doc {
         }
     }
 
-    fn areas(&mut self, page: usize, ids: &[usize]) -> Result<Rect> {
+    pub(crate) fn areas(&mut self, page: usize, ids: &[usize]) -> Result<Rect> {
         let all = self.objects(page)?;
         let hit: Option<Vec<Rect>> = ids.iter().map(|i| all.iter().find(|o| o.id == *i).map(|o| o.rect)).collect();
         hit.context("That object is no longer there.")?.into_iter().reduce(Rect::union).context("Nothing was chosen.")
