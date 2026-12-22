@@ -11,6 +11,7 @@ const setRect = (el, r) => Object.assign(el.style, { left: `${r.x}px`, top: `${r
  *   remove()         the Delete key,
  *   border           only the border drags; the inside is for clicks,
  *   resize           corner handles, keeping the shape unless Shift is held,
+ *   free             the other way round: Shift keeps the shape,
  *   ghost            whether to drag a copy of the page picture along.
  */
 export function makeBox(pv, rect, o) {
@@ -79,7 +80,7 @@ export function makeBox(pv, rect, o) {
       if (!o.move || (o.border && !grip && !corner)) return;
       if (!moved && Math.hypot(m.clientX - e.clientX, m.clientY - e.clientY) < 4) return;
       moved = true;
-      show(corner ? resized(corner, dx, dy, m.shiftKey) : { ...start, x: start.x + dx, y: start.y + dy });
+      show(corner ? resized(corner, dx, dy, m.shiftKey !== !!o.free) : { ...start, x: start.x + dx, y: start.y + dy });
     };
     const stop = (u) => {
       window.removeEventListener('pointermove', drag);

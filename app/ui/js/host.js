@@ -35,6 +35,12 @@ export async function pickFiles(kind, multiple = false) {
   return typed.split(',').map((s) => s.trim()).filter(Boolean);
 }
 
+/** Lets the person choose a folder. Returns its path, or null. */
+export function pickFolder() {
+  if (tauri) return tauri.dialog.open({ directory: true });
+  return ask({ title: 'Choose a folder', label: 'Path of the folder' });
+}
+
 /** Lets the person choose where to save. Returns a path, or null. */
 export function pickSave(kind, name) {
   if (tauri) return tauri.dialog.save({ defaultPath: name, filters: filters(kind) });

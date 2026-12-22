@@ -70,3 +70,11 @@ fn a_password_can_be_set_and_removed() {
     assert!(eng().open_bytes(d.to_bytes().unwrap(), None).is_ok());
     assert!(d.set_password(Some("")).is_err());
 }
+
+#[test]
+fn extracted_pages_stay_protected() {
+    let d = eng().open(&path("restricted.pdf"), None).unwrap().piece(&[0]).unwrap();
+    assert!(eng().open_bytes(d, None).unwrap().info().restricted);
+    let d = eng().open(&path("locked-aes256.pdf"), Some("reader")).unwrap().piece(&[0]).unwrap();
+    assert_eq!(error(eng().open_bytes(d, None)), NEED_PASSWORD);
+}

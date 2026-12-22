@@ -14,6 +14,8 @@ const TABS = [
     ['Make a PDF', 'combine pictures', ''],
     ['Save in another form', 'export-text export-png', ''],
     ['Protect', 'password', ''],
+    ['About the file', 'properties', 'word-count smaller'],
+    ['Many files', 'batch', ''],
   ]],
   ['home', 'Home', [
     ['Use', 'hand select', 'snapshot marquee loupe'],
@@ -26,7 +28,8 @@ const TABS = [
   ]],
   ['convert', 'Convert', [
     ['Make a PDF', 'combine pictures', ''],
-    ['Save in another form', 'export-text export-png', ''],
+    ['Save in another form', 'export-text page-pictures all-pictures', ''],
+    ['Files', 'smaller batch', ''],
   ], 'Convert'],
   ['edit', 'Edit', [
     ['Use', 'hand select', ''],
@@ -39,7 +42,10 @@ const TABS = [
     ['Use', 'hand select', ''],
     ['Arrange', 'pages', ''],
     ['Pages', 'insert-pdf insert-blank delete-pages extract-pages', ''],
-    ['Turn', 'rotate-left rotate-right', ''],
+    ['Turn', '', 'rotate-left rotate-right'],
+    ['Order', 'split', 'duplicate replace-pages swap reverse interleave'],
+    ['Size', 'crop resize', ''],
+    ['Page marks', 'watermark header-footer bates background', 'unmark'],
   ], 'Pages'],
   ['comment', 'Comment', [
     ['Use', 'hand select', ''],
@@ -54,18 +60,18 @@ const TABS = [
     ['Layout', 'one-page scrolled two-pages cover', ''],
     ['Zoom', 'zoom', 'fit-width fit-page zoom-100'],
     ['Look closer', 'marquee loupe', ''],
-    ['Reading', 'speak autoscroll present', ''],
+    ['Reading', 'speak autoscroll present', 'word-count'],
     ['Paper', 'shade', 'ruler gridlines'],
     ['Window', 'theme', 'sidebar format'],
   ]],
   ['forms', 'Form', [['Use', 'hand select', '']], 'Forms'],
   ['protect', 'Protect', [
     ['Use', 'hand select', ''],
-    ['Remove', 'redact', ''],
+    ['Remove', 'redact clean-up flatten', ''],
     ['Lock', 'password', ''],
     ['Sign', 'sign', ''],
   ], 'Protect and sign'],
-  ['check', 'Accessibility', [], 'Check'],
+  ['check', 'Accessibility', [['Document', 'properties word-count', '']], 'Check'],
   ['help', 'Help', [['Help', 'tools shortcuts about', '']]],
 ];
 

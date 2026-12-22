@@ -179,7 +179,7 @@ impl Session {
             "fields" => return json(d.fields(page()?)?),
             "objects" => return json(d.objects(page()?)?),
             "search" => return json(d.search_in(arg(&a, "from")?..arg(&a, "to")?, &text()?)?),
-            "extract" => return write(path()?, d.extract(&pages()?)?),
+            "extract" => return write(path()?, d.piece(&pages()?)?),
             "export_png" => return write(path()?, d.page_png(page()?, 200.0)?),
             "export_text" => {
                 let all = (0..d.page_count()).map(|i| d.text(i)).collect::<Result<Vec<_>>>()?;

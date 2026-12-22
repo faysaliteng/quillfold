@@ -74,7 +74,7 @@ pub fn run(engine: &Engine, d: &mut Doc, cmd: &str, a: &Value) -> Result<Option<
             let (png, w, h) = stamp_picture(&read(path()?)?)?;
             return told(json!({ "image": BASE64_STANDARD.encode(png), "w": w, "h": h }));
         }
-        "add_stamp" => extra = json!({ "rect": d.add_stamp(page()?, at()?, &arg::<Stamp>(a, "stamp")?)? }),
+        "add_stamp" => extra = json!({ "rect": d.add_stamp(page()?, at()?, &arg::<Seal>(a, "stamp")?)? }),
         "add_picture_stamp" => extra = json!({ "rect": d.add_picture_stamp(page()?, at()?, arg(a, "width")?, &BASE64_STANDARD.decode(arg::<String>(a, "data")?)?)? }),
         "add_tick" => extra = json!({ "rect": d.add_tick(page()?, at()?, arg(a, "tick")?, arg(a, "size")?, color()?)? }),
 

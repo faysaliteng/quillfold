@@ -180,7 +180,7 @@ fn stamps_and_ticks_stand_upright_where_they_were_put() {
     let before = sample();
     for page in 0..2 {
         let mut d = open(&before);
-        let s = Stamp { title: "Approved".into(), line: "By A. Person, 22 Dec 2026".into(), color: [30, 130, 60], look: StampLook::Frame };
+        let s = Seal { title: "Approved".into(), line: "By A. Person, 22 Dec 2026".into(), color: [30, 130, 60], look: SealLook::Frame };
         let at = d.add_stamp(page, (200.0, 200.0), &s).unwrap();
         assert!((at.x + at.w / 2.0 - 200.0).abs() < 1.0 && at.w > at.h);
         let (b, mut e) = again(&mut d);
