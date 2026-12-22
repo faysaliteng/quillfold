@@ -102,6 +102,7 @@ function grab(e) {
   follow(e, (m) => { [el.scrollLeft, el.scrollTop] = [from[0] - m.clientX, from[1] - m.clientY]; }, () => document.body.classList.remove('grabbing'));
 }
 tools.hand = {
+  quiet: true,
   label: 'Hand', icon: 'hand', title: 'Drag the page to move it. Holding the space bar does the same in every tool.', cursor: 'grab',
   bar: () => hint('Drag the page to move it.'),
   press: (pv, e) => grab(e),
@@ -133,6 +134,7 @@ const frame = (done) => (pv, e, from) => {
   }, (up) => { el.remove(); if (up.type === 'pointerup' && r?.w > 3 && r.h > 3) done(pv, r); });
 };
 tools.marquee = {
+  quiet: true,
   label: 'Zoom to area', icon: 'marquee', title: 'Draw a frame around what you want to see large', cursor: 'zoom-in',
   bar: () => hint('Draw a frame around what you want to see large.'),
   press: frame((pv, r) => {
@@ -144,6 +146,7 @@ tools.marquee = {
   }),
 };
 tools.snapshot = {
+  quiet: true,
   label: 'Snapshot', icon: 'snapshot', title: 'Copies a part of the page as a picture', cursor: 'crosshair',
   bar: () => hint('Draw a frame. What is inside is copied as a picture.'),
   press: frame(safely(async (pv, r) => {
