@@ -3,12 +3,15 @@
 mod ffi;
 mod annots;
 mod cut;
+mod export;
 mod file;
 mod fonts;
 mod forms;
 mod graphics;
+mod layout;
 mod lock;
 mod objects;
+mod office;
 mod ocr;
 mod pages;
 mod recognise;
@@ -17,8 +20,10 @@ mod surgery;
 mod text;
 
 pub use annots::*;
+pub use export::*;
 pub use fonts::FontStore;
 pub use forms::*;
+pub use layout::*;
 pub use objects::*;
 pub use ocr::*;
 pub use text::*;

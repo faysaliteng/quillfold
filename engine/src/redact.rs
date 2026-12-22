@@ -93,7 +93,7 @@ impl Doc {
     }
 
     /// PDFium's pictures in the order they are drawn, with their place on the page.
-    fn pictures(&mut self, page: usize) -> Result<Vec<(Mat, FPDF_PAGEOBJECT)>> {
+    pub(crate) fn pictures(&mut self, page: usize) -> Result<Vec<(Mat, FPDF_PAGEOBJECT)>> {
         let h = self.raw.page(page)?;
         let p = self.p;
         let mut out = vec![];

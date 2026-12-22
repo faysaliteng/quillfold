@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 /// Bits of the permissions that an author can give to readers.
 pub(crate) const MODIFY: u32 = 1 << 3;
+pub(crate) const COPY: u32 = 1 << 4;
 pub(crate) const COMMENT: u32 = 1 << 5;
 pub(crate) const FILL: u32 = 1 << 8;
 pub(crate) const ASSEMBLE: u32 = 1 << 10;

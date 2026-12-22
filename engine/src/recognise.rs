@@ -45,6 +45,7 @@ impl Pixels {
 }
 
 /// Splits text at blanks, and where scripts without blanks meet others. Gives byte ranges, and whether a blank follows.
+#[cfg(any(target_os = "macos", test))]
 fn split(text: &str) -> Vec<(std::ops::Range<usize>, bool)> {
     let kind = |c: char| matches!(c as u32, 0x0E00..=0x0EFF | 0x2E80..=0x9FFF | 0xAC00..=0xD7AF | 0xF900..=0xFAFF | 0xFF00..=0xFFEF | 0x20000..=0x3FFFF);
     let mut out: Vec<(std::ops::Range<usize>, bool)> = vec![];
