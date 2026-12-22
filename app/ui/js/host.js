@@ -39,6 +39,9 @@ export function setTitle(text) {
   tauri?.window.getCurrentWindow().setTitle(text);
 }
 
+// The Mac window has no title bar of its own: its buttons sit in the top row of the page.
+if (tauri && /Mac/.test(navigator.platform)) document.documentElement.classList.add('mac-app');
+
 export async function fullScreen(yes) {
   if (tauri) return tauri.window.getCurrentWindow().setFullscreen(yes);
   if (yes) return document.documentElement.requestFullscreen().catch(() => {});

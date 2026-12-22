@@ -109,6 +109,10 @@ export function step(by) {
   at = (at + by + hits.length) % hits.length;
   show(true);
 }
+export function findText(text) {
+  input.value = text;
+  safely(search)(true);
+}
 export function focusFind() {
   const chosen = getSelection().toString().trim();
   if (chosen && !chosen.includes('\n') && !panel.contains(document.activeElement)) input.value = chosen;

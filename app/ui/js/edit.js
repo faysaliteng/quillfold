@@ -186,7 +186,7 @@ class Editor {
 
 // A click anywhere outside applies the text.
 document.addEventListener('pointerdown', (e) => {
-  if (editor && !e.target.closest('.editor, #bar, dialog, .menu')) editor.finish();
+  if (editor && !e.target.closest('.editor, #props, #props-handle, dialog, .menu')) editor.finish();
 }, true);
 
 async function openAt(pv, block, click) {

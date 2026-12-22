@@ -7,18 +7,21 @@ import { $, button, emit, h, icon, on, prefs, safely } from './ui.js';
  * Tabs: [id, name, groups]. Groups: [name, large, small]. Each entry is the id of a command, a tool or a feature.
  * Features that are not named here appear at the end of the tab that fits their group.
  */
+const MARKS = ['mark-highlight mark-underline mark-strikeout', 'mark-note', 'mark-pen mark-line mark-arrow mark-square mark-circle'];
 const TABS = [
   ['file', 'File', [
     ['Document', 'open save save-as', 'print close'],
     ['Make a PDF', 'combine pictures', ''],
-    ['Save in another form', 'export-png export-text', ''],
+    ['Save in another form', 'export-text export-png', ''],
     ['Protect', 'password', ''],
   ]],
   ['home', 'Home', [
-    ['Use', 'select hand', 'marquee snapshot loupe'],
+    ['Use', 'hand select', 'snapshot marquee loupe'],
+    ['View', 'zoom', 'fit-width fit-page zoom-100'],
     ['Change', 'edit text picture', ''],
-    ['Mark', 'comment sign redact', ''],
-    ['Pages', 'pages', 'fit-width fit-page zoom-100'],
+    ['Mark', 'mark-highlight', 'mark-note mark-pen mark-arrow'],
+    ['Pages', 'pages', 'insert-pdf rotate-right delete-pages'],
+    ['Finish', 'sign redact', ''],
     ['Look for', 'find', ''],
   ]],
   ['convert', 'Convert', [
@@ -26,31 +29,39 @@ const TABS = [
     ['Save in another form', 'export-text export-png', ''],
   ], 'Convert'],
   ['edit', 'Edit', [
-    ['Use', 'select edit', ''],
+    ['Use', 'hand select', ''],
+    ['Change', 'edit find', ''],
     ['Add', 'text picture', ''],
-    ['Look for', 'find', ''],
-  ]],
-  ['pages', 'Pages', [
+  ], 'Edit'],
+  ['pages', 'Organise', [
+    ['Use', 'hand select', ''],
     ['Arrange', 'pages', ''],
+    ['Pages', 'insert-pdf insert-blank delete-pages extract-pages', ''],
+    ['Turn', 'rotate-left rotate-right', ''],
   ], 'Pages'],
   ['comment', 'Comment', [
-    ['Mark', 'select comment', ''],
+    ['Use', 'hand select', ''],
+    ['Mark text', MARKS[0], ''],
+    ['Notes', MARKS[1], ''],
+    ['Draw', MARKS[2], ''],
   ], 'Comment and mark'],
   ['view', 'View', [
     ['Layout', 'one-page scrolled two-pages cover', ''],
-    ['Zoom', 'fit-width fit-page', 'zoom-100 zoom-in zoom-out'],
-    ['Look closer', 'hand marquee loupe', ''],
+    ['Zoom', 'zoom', 'fit-width fit-page zoom-100'],
+    ['Look closer', 'marquee loupe', ''],
     ['Reading', 'autoscroll present', ''],
-    ['Paper', 'shade', 'ruler gridlines sidebar'],
-    ['Window', 'theme', ''],
+    ['Paper', 'shade', 'ruler gridlines'],
+    ['Window', 'theme', 'sidebar format'],
   ]],
-  ['forms', 'Forms', [], 'Forms'],
+  ['forms', 'Form', [['Use', 'hand select', '']], 'Forms'],
   ['protect', 'Protect', [
+    ['Use', 'hand select', ''],
     ['Remove', 'redact', ''],
     ['Lock', 'password', ''],
     ['Sign', 'sign', ''],
   ], 'Protect and sign'],
-  ['check', 'Check', [], 'Check'],
+  ['check', 'Accessibility', [], 'Check'],
+  ['help', 'Help', [['Help', 'tools shortcuts about', '']]],
 ];
 
 /** Commands with a button: {name: {icon, label, title, off(), on(), menu}}. */
@@ -58,9 +69,9 @@ const commands = {};
 export const addCommands = (more) => Object.assign(commands, more);
 
 /** What a button for this id looks like and does, or null if nothing has this id. */
-function find(id) {
+export function find(id) {
   const c = commands[id];
-  if (c) return { ...c, off: c.off?.() ?? !S.doc, on: c.on?.(), run: (el) => (c.menu ? c.menu(el) : emit('command', id)) };
+  if (c) return { ...c, off: c.off?.() ?? !S.doc, on: c.on?.(), run: (el) => (c.menu ? c.menu(el) : c.run ? c.run() : emit('command', id)) };
   const t = tools[id];
   if (t) return { ...t, off: !S.doc, on: !!S.doc && S.tool === id, run: safely(() => setTool(id)) };
   const f = all.find((x) => x.id === id);
@@ -83,7 +94,7 @@ function groupsOf([, , groups, rest]) {
   if (rest) {
     const placed = new Set(TABS.flatMap((t) => t[2].flatMap((g) => `${g[1]} ${g[2]}`.split(' '))));
     const others = all.filter((f) => f.group === rest && !placed.has(f.id)).map((f) => f.id);
-    if (others.length) list.push([list.length ? 'More' : rest, others.slice(0, 6), others.slice(6)]);
+    if (others.length) list.push([list.length ? 'More' : rest, others.slice(0, 5), others.slice(5)]);
   }
   return list;
 }
@@ -156,7 +167,7 @@ function fold() {
   fill();
 }
 function tabs() {
-  const list = TABS.filter((t) => groupsOf(t).some((g) => g.slice(1).flat().some(find)));
+  const list = TABS.filter((t) => groupsOf(t).some((g) => g[0] !== 'Use' && g.slice(1).flat().some(find)));
   $('ribbon-tabs').replaceChildren(...list.map(([id, name]) => h('button', {
     type: 'button', role: 'tab', id: `tab-${id}`, 'aria-selected': String(id === shown && !folded), 'aria-controls': 'ribbon', tabIndex: id === shown ? 0 : -1,
     onclick: () => (id === shown && !folded ? null : show(id)), ondblclick: fold,
@@ -169,6 +180,16 @@ function tabs() {
       $(`tab-${to}`).focus();
     },
   }, name)), button({ icon: folded ? 'down' : 'up', class: 'fold', label: folded ? 'Show the tools' : 'Hide the tools', onclick: fold }));
+}
+
+/** Every tool and command that has a button, for the search: [{id, label, title, icon, tab, off, run}]. */
+export function everything() {
+  const seen = new Map();
+  for (const t of TABS) for (const id of groupsOf(t).flatMap((g) => g.slice(1).flat())) {
+    const c = find(id);
+    if (c && !c.menu && !seen.has(id)) seen.set(id, { ...c, id, tab: t[1] });
+  }
+  return [...seen.values()];
 }
 
 /** Draws the ribbon again if something in it changed. */

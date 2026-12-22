@@ -1,5 +1,5 @@
 // What is active right now, and the frame that the tools plug into.
-import { $, clamp, emit, h, on } from './ui.js';
+import { $, clamp, emit, h, icon, on, prefs } from './ui.js';
 
 /** The active document, its page view and the active tool. */
 export const S = { doc: null, view: null, tool: 'select' };
@@ -44,11 +44,38 @@ export function redecorate() {
   for (const pv of S.view?.mounted.values() ?? []) if (pv.have.ver === pv.page.ver) decorate(pv);
 }
 
-// ---- The options bar
+// ---- The Format panel on the right, and the hint in the status bar
 
+/**
+ * Shows the controls of the active tool. `panel()` returns sections [[title, nodes], ...]; without it `bar()` is one section.
+ * Tools with `quiet` have no controls, so the panel stays away. Hints go to the status bar.
+ */
 export function refreshBar() {
-  $('options').replaceChildren(...(S.doc ? [tools[S.tool].bar?.() ?? []].flat() : []));
+  const tool = tools[S.tool];
+  const sections = !S.doc ? [] : (tool.panel?.() ?? [[tool.label, tool.bar?.() ?? []]]);
+  const hints = [];
+  const kept = sections.map(([title, nodes]) => [title, [nodes].flat(3).filter((n) => {
+    const said = n?.classList?.contains('hint');
+    if (said) hints.push(n);
+    return n && !said;
+  })]);
+  $('hint').textContent = hints.map((n) => n.textContent).join(' ');
+  const none = !S.doc || tool.quiet;
+  $('props-handle').hidden = !!none;
+  $('props').hidden = none || prefs.get('props-folded', false);
+  const [label, name] = $('props').hidden ? ['Show the Format panel', 'left-fold'] : ['Hide the Format panel', 'right-fold'];
+  const handle = $('props-handle');
+  handle.title = label;
+  handle.setAttribute('aria-label', label);
+  handle.replaceChildren(icon(name));
+  if ($('props').hidden) return;
+  const full = kept.filter(([, nodes]) => nodes.length);
+  $('props').replaceChildren(h('h2', {}, 'Format'), h('div', { class: 'props-list' }, full.length
+    ? full.map(([title, nodes]) => h('details', { open: !shut.has(title), ontoggle: (e) => shut[e.target.open ? 'delete' : 'add'](title) }, h('summary', {}, title), h('div', { class: 'props-items' }, nodes)))
+    : h('p', { class: 'small' }, hints.map((n) => n.textContent).join(' '))));
 }
+const shut = new Set();
+$('props-handle').addEventListener('click', () => { prefs.set('props-folded', !prefs.get('props-folded', false)); refreshBar(); });
 export const hint = (text) => h('span', { class: 'hint' }, text);
 export const separator = () => h('span', { class: 'sep' });
 
