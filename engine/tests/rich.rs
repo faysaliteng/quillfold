@@ -221,3 +221,17 @@ fn the_page_can_be_drawn_without_a_paragraph() {
     assert_eq!(p.count(b.rect, [255; 3]), engine_pic(&mut open(&one("", dictionary! {})), 0).count(b.rect, [255; 3]));
     assert!(before == d.render(0, 1.0, None).unwrap());
 }
+
+#[test]
+fn fonts_can_be_made_wider_for_the_window() {
+    let mut d = sample("report.pdf");
+    let id = find(&mut d, 0, "important").id;
+    let width = |data: &str| {
+        let b = base64::Engine::decode(&base64::prelude::BASE64_STANDARD, data).unwrap();
+        let f = ttf_parser::Face::parse(&b, 0).unwrap();
+        f.glyph_hor_advance(f.glyph_index('a').unwrap()).unwrap() as f32
+    };
+    let own = [1.0, 2.0].map(|w| width(&d.wide_font(0, Some((id, 0, 0)), &Restyle::default(), w).unwrap().1));
+    let other = [1.0, 0.5].map(|w| width(&d.wide_font(0, None, &Restyle { family: Some("Arial".into()), ..Restyle::default() }, w).unwrap().1));
+    assert!((own[1] / own[0] - 2.0).abs() < 0.01 && (other[1] / other[0] - 0.5).abs() < 0.01, "{own:?} {other:?}");
+}

@@ -1,5 +1,6 @@
 //! System fonts: matching a PDF font's name, shaping text and embedding subsets.
 use crate::ffi::*;
+use crate::webfont::{Outline, Seg};
 use crate::P;
 use anyhow::{anyhow, bail, Result};
 use fontdb::{Database, Style, Weight, ID};
@@ -123,6 +124,44 @@ impl FontStore {
     }
     pub fn family_of(&self, id: ID) -> String {
         self.db().face(id).and_then(|f| f.families.first().map(|n| n.0.clone())).unwrap_or_default()
+    }
+    /// The shapes of these letters, for those that the font has.
+    pub(crate) fn outlines(&self, id: ID, chars: &[char]) -> Vec<(char, Outline)> {
+        struct Pen(Vec<Seg>, (f32, f32), f32);
+        impl ttf_parser::OutlineBuilder for Pen {
+            fn move_to(&mut self, x: f32, y: f32) {
+                self.1 = (x * self.2, y * self.2);
+                self.0.push(Seg::Move(self.1 .0, self.1 .1));
+            }
+            fn line_to(&mut self, x: f32, y: f32) {
+                self.1 = (x * self.2, y * self.2);
+                self.0.push(Seg::Line(self.1 .0, self.1 .1));
+            }
+            fn quad_to(&mut self, a: f32, b: f32, x: f32, y: f32) {
+                let ((x0, y0), k) = (self.1, self.2);
+                let (a, b, x, y) = (a * k, b * k, x * k, y * k);
+                self.0.push(Seg::Cubic(x0 + (a - x0) * 2.0 / 3.0, y0 + (b - y0) * 2.0 / 3.0, x + (a - x) * 2.0 / 3.0, y + (b - y) * 2.0 / 3.0, x, y));
+                self.1 = (x, y);
+            }
+            fn curve_to(&mut self, a: f32, b: f32, c: f32, d: f32, x: f32, y: f32) {
+                let k = self.2;
+                self.0.push(Seg::Cubic(a * k, b * k, c * k, d * k, x * k, y * k));
+                self.1 = (x * k, y * k);
+            }
+            fn close(&mut self) {}
+        }
+        let read = |d: &[u8], i: u32| {
+            let f = ttf_parser::Face::parse(d, i).ok()?;
+            let k = 1.0 / f.units_per_em() as f32;
+            let one = |&c: &char| {
+                let g = f.glyph_index(c)?;
+                let mut pen = Pen(vec![], (0.0, 0.0), k);
+                f.outline_glyph(g, &mut pen);
+                Some((c, Outline { adv: f.glyph_hor_advance(g)? as f32 * k, segs: pen.0 }))
+            };
+            Some(chars.iter().filter_map(one).collect())
+        };
+        self.db().with_face_data(id, read).flatten().unwrap_or_default()
     }
     pub fn pick(&self, l: &Look) -> Result<ID> {
         let generic = if l.mono { "Courier New" } else if l.serif { "Times New Roman" } else { "Arial" };

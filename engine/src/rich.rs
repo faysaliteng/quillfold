@@ -196,6 +196,17 @@ fn by_char(rules: &[Drawn]) -> Rules {
     out
 }
 
+/// The letters that are most likely to be typed, in order.
+fn latin() -> impl Iterator<Item = char> {
+    (' '..='~').chain('\u{a1}'..='\u{ff}').chain("–—‘’“”•…€".chars())
+}
+fn name_of(font: &[u8]) -> String {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut h = DefaultHasher::new();
+    font.hash(&mut h);
+    format!("qf{:x}", h.finish())
+}
+
 /// Letters that the window can show with a font made for it. Scripts whose letters join need the rules of a real font.
 fn alone(c: char) -> bool {
     !(0x590..0x1D00).contains(&(c as u32))
@@ -221,15 +232,12 @@ impl Doc {
                 }
                 let style = Style::of(o, ob);
                 let mut chars: HashSet<char> = t.objs.iter().filter(|x| x.font == ob.font).flat_map(|x| x.chars.iter().map(|c| c.u)).collect();
-                chars.extend((' '..='~').chain('\u{a1}'..='\u{ff}').chain("‘’“”–—•…€".chars()));
+                chars.extend(latin());
                 let all: Vec<NewCh> = chars.into_iter().filter(|c| alone(*c)).map(|u| NewCh { u, old: Some((i, 0)), style: style.clone() }).collect();
                 w.learn(self, &all)?;
-                let made = w.web_font(ob);
+                let made = w.web_font(ob, ob.wide());
                 if let Some(data) = made {
-                    use std::hash::{DefaultHasher, Hash, Hasher};
-                    let mut h = DefaultHasher::new();
-                    data.hash(&mut h);
-                    let name = format!("qf{:x}", h.finish());
+                    let name = name_of(&data);
                     if !have.contains(&name) && !fonts.iter().any(|f: &(String, String)| f.0 == name) {
                         fonts.push((name.clone(), BASE64_STANDARD.encode(data)));
                     }
@@ -274,6 +282,34 @@ impl Doc {
             lines,
             fonts,
         })
+    }
+
+    /// A font for the window with letters this wide: the one that draws a character of a paragraph, or one of this computer.
+    /// Returns its name and data.
+    pub fn wide_font(&mut self, page: usize, from: Option<(usize, usize, usize)>, style: &Restyle, wide: f32) -> Result<(String, String)> {
+        let wide = wide.clamp(0.1, 10.0);
+        let mut own = None;
+        if let (Some((id, line, k)), true) = (from, style.family.is_none() && style.bold.is_none() && style.italic.is_none()) {
+            let t = self.page_text(page)?;
+            let b = t.merged(&[id])?;
+            let o = b.lines.get(line).and_then(|l| l.chars.get(k.min(l.chars.len() - 1))).map(|c| c.obj).ok_or_else(|| anyhow::anyhow!("That text is no longer there."))?;
+            let mut w = Setter::new(self, t.objs.clone(), b.dir);
+            w.blanks(&b);
+            let chars: HashSet<char> = t.objs.iter().filter(|x| x.font == t.objs[o].font).flat_map(|x| x.chars.iter().map(|c| c.u)).chain(latin()).collect();
+            let all: Vec<NewCh> = chars.into_iter().filter(|c| alone(*c)).map(|u| NewCh { u, old: Some((line, 0)), style: Style::of(o, &t.objs[o]) }).collect();
+            w.learn(self, &all)?;
+            own = w.web_font(&t.objs[o], wide);
+        }
+        let data = match own {
+            Some(d) => d,
+            None => {
+                let look = Look { family: style.family.clone().unwrap_or("Helvetica".into()), bold: style.bold == Some(true), italic: style.italic == Some(true), ..Look::default() };
+                let face = self.fonts.pick(&look)?;
+                let list: Vec<(char, Outline)> = self.fonts.outlines(face, &latin().collect::<Vec<_>>());
+                webfont::build("Page", &list, wide)
+            }
+        };
+        Ok((name_of(&data), BASE64_STANDARD.encode(data)))
     }
 
     /// A picture of a page without some of its paragraphs, to put under the text that is being edited.
@@ -785,7 +821,7 @@ impl Setter {
     }
 
     /// The letters of a font of the document that this engine can write, as a font for the window.
-    fn web_font(&self, o: &Obj) -> Option<Vec<u8>> {
+    fn web_font(&self, o: &Obj, wide: f32) -> Option<Vec<u8>> {
         let f = o.font as usize;
         let mut seen: HashMap<char, Ink> = HashMap::new();
         for c in self.objs.iter().filter(|x| x.font == o.font && (x.wide() - 1.0).abs() < 0.01).flat_map(|x| &x.chars) {
@@ -811,7 +847,7 @@ impl Setter {
                 fits.then_some((c, g))
             })
             .collect();
-        (list.len() > 1).then(|| webfont::build("Page", &list, o.wide()))
+        (list.len() > 1).then(|| webfont::build("Page", &list, wide))
     }
 
     /// A line under or through text, as an object of the page.
