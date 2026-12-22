@@ -368,6 +368,7 @@ export class View {
     const s = this.scale;
     const { el } = this;
     this.asked = i;
+    if (!this.tops) this.layout();
     if (this.tops[i] == null) { this.current = i; this.layout(); el.scrollTop = 0; emit('page', this); }
     if (!rect) { el.scrollTop = this.tops[i] - GAP; return this.update(); }
     const [x, y] = [this.lefts[i] + rect.x * s, this.tops[i] + rect.y * s];

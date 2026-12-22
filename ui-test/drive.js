@@ -1,0 +1,276 @@
+// Clicks through the window like a person would, one case after the other. The cases and the checks of the files that
+// come out are in Python, so that nothing of our own engine is asked whether the engine was right.
+import { emit, prefs } from '/js/ui.js';
+import { call } from '/js/host.js';
+import { S, setTool } from '/js/tools.js';
+import { grid } from '/js/pages.js';
+
+const clock = new Worker('/test/clock.js');
+const waiting = new Map();
+let ticket = 0;
+clock.onmessage = ({ data }) => { waiting.get(data)(); waiting.delete(data); };
+const sleep = (ms) => new Promise((r) => { waiting.set(++ticket, r); clock.postMessage([ticket, ms]); });
+// Nor does a page that is not in front draw frames or notice that its size is known.
+if (document.hidden) window.requestAnimationFrame = (fn) => { const id = 1e9 + ++ticket; sleep(5).then(() => fn(performance.now())); return id; };
+async function until(what, get, ms = 8000) {
+  const end = performance.now() + ms;
+  for (;;) {
+    const v = get();
+    if (v) return v;
+    if (performance.now() > end) throw new Error(`waited in vain for ${what}`);
+    await sleep(15);
+  }
+}
+// The window is at rest when nothing has been asked of the engine for a while.
+let [asked, last] = [0, 0];
+const ask = window.fetch.bind(window);
+window.fetch = async (...a) => { asked++; try { return await ask(...a); } finally { asked--; last = performance.now(); } };
+const rest = async () => { await sleep(20); await until('the window to come to rest', () => !asked && performance.now() - last > 45 && !document.querySelector('dialog:not([open])'), 60000); };
+const dialogs = () => [...document.querySelectorAll('dialog[open]')];
+const top = () => dialogs().at(-1);
+const named = (root, text) => [...root.querySelectorAll('button, summary')].find((b) => (b.textContent.trim() || b.getAttribute('aria-label')) === text || b.getAttribute('aria-label') === text);
+function put(el, value) {
+  if (el.closest('[hidden]')) throw new Error(`${el.id || el.ariaLabel} is not shown`);
+  if (el.type === 'checkbox') { if (el.checked !== !!value) el.click(); return; }
+  if (el.tagName === 'SELECT' && ![...el.options].some((o) => o.value === String(value))) throw new Error(`${el.id || el.ariaLabel} has no choice ${value}`);
+  el.focus();
+  el.value = value;
+  if (el.type !== 'select-one' && el.value !== String(value)) throw new Error(`${el.id || el.ariaLabel} shows ${el.value}, not ${value}`);
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+  el.dispatchEvent(new Event('change', { bubbles: true }));
+}
+/** Presses a button in the tool tabs. Every tab is tried, so a tool without a place fails here. */
+function press(id) {
+  for (const t of document.querySelectorAll('#ribbon-tabs [role=tab]')) {
+    t.click();
+    const b = document.querySelector(`#ribbon [data-id="${id}"]`);
+    if (!b) continue;
+    if (b.disabled) throw new Error(`${id} is switched off`);
+    b.click();
+    return;
+  }
+  throw new Error(`${id} has no button`);
+}
+const main = (d) => d.querySelector('footer .primary, footer .danger');
+
+/** Presses a button of a window. If that closes it, what follows has begun when this returns. */
+async function hit(d, b) {
+  b.click();
+  await sleep(0);
+  if (!d.open) await until('the window to close', () => !d.isConnected);
+  await sleep(0);
+}
+
+// ---- A real mouse and keyboard, which the runner moves
+
+// A clipboard of our own. The real one belongs to the person at this computer.
+let clip = null;
+const copy = () => {
+  const e = new ClipboardEvent('copy', { clipboardData: new DataTransfer(), bubbles: true, cancelable: true });
+  (document.activeElement ?? document.body).dispatchEvent(e);
+  clip = e.defaultPrevented ? new Blob([e.clipboardData.getData('text/plain')], { type: 'text/plain' }) : null;
+  return true;
+};
+Object.defineProperty(navigator, 'clipboard', { value: {
+  write: async ([i]) => { clip = await i.getType(i.types[0]); },
+  writeText: async (t) => { clip = new Blob([t], { type: 'text/plain' }); },
+  readText: async () => (clip?.type === 'text/plain' ? clip.text() : ''),
+} });
+const command = document.execCommand.bind(document);
+document.execCommand = (name, ...a) => (name === 'copy' ? copy() : command(name, ...a));
+
+const works = new Map();
+window.robotDone = (id) => { works.get(id)(); works.delete(id); };
+const robot = (list) => new Promise((r) => { works.set(++ticket, r); window.robot(JSON.stringify({ id: ticket, list })); });
+const MOD = /Mac/.test(navigator.platform) ? 'Meta' : 'Control';
+const hold = (held) => (held ?? []).map((k) => (k === 'Mod' ? MOD : k));
+async function pageOf(i, ...points) {
+  const [xs, ys] = [points.map((p) => p[0]), points.map((p) => p[1])];
+  S.view.goTo(i, { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs) + 1, h: Math.max(...ys) - Math.min(...ys) + 1 });
+  await rest();
+  const pv = S.view.mounted.get(S.doc.pages[i]);
+  await pv.painted();
+  const r = pv.el.getBoundingClientRect();
+  return points.map(([x, y]) => [r.left + x * S.view.scale, r.top + y * S.view.scale]);
+}
+const pull = (a, b, held) => robot([['move', ...a, { held }], ['press', ...a, { held }],
+  ...[0.02, 0.2, 0.4, 0.6, 0.8, 0.95, 1, 1].map((t) => ['move', a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, { held, button: 'held' }]), ['release', ...b, { held }]]);
+const middle = (el) => { el.scrollIntoView({ block: 'nearest' }); const r = el.getBoundingClientRect(); if (!r.width) throw new Error('that is not on the screen'); return [r.left + r.width / 2, r.top + r.height / 2]; };
+const tap = (at, o = {}) => robot([['move', ...at, o], ['press', ...at, o], ['release', ...at, o]]);
+/** What a person would see of the state of the window. */
+const state = () => {
+  const v = S.view;
+  const pv = v?.mounted.get(S.doc.pages[v.current ?? 0]);
+  const box = pv?.el.getBoundingClientRect();
+  return {
+    tool: S.tool, name: S.doc?.info.name, path: S.doc?.info.path, dirty: S.doc?.info.dirty, count: S.doc?.pages.length, page: v?.current ?? 0, zoom: v && Math.round(v.scale * 75000) / 1000,
+    box: box && [box.left, box.top, box.width, box.height], scroll: v && [v.el.scrollLeft, v.el.scrollTop], room: v && [v.el.clientWidth, v.el.clientHeight],
+    status: [...document.querySelectorAll('#status input, #status .zoom')].map((e) => e.value || e.textContent), shown: v && [...v.mounted.values()].map((p) => p.i),
+    tabs: [...document.querySelectorAll('#tabs .tab')].map((t) => t.innerText.trim() + (t.dataset.active === 'true' ? '*' : '') + (t.querySelector('.dirty') ? '!' : '') + (t.querySelector('.locked-file') ? '#' : '')),
+    side: document.getElementById('side').hidden ? null : document.getElementById('side').innerText, title: document.title, toast: document.getElementById('toast').textContent,
+    body: document.body.className, paper: document.body.dataset.paper, scheme: document.documentElement.style.colorScheme, rulers: document.querySelectorAll('.ruler').length,
+    notice: document.getElementById('notice').hidden ? '' : document.getElementById('notice').innerText, dialog: top()?.innerText ?? '', glass: !!document.querySelector('.glass:not([hidden])'),
+    chosen: [...document.querySelectorAll('#grid .chosen')].map((t) => +t.innerText.trim()), selected: getSelection().toString(), full: !!document.fullscreenElement, back: getComputedStyle(document.body).backgroundColor,
+    labels: [...document.querySelectorAll('#props:not([hidden]) [aria-label]')].map((e) => e.ariaLabel), status_hint: document.getElementById('hint').textContent, undo: S.doc?.info.undo, redo: S.doc?.info.redo, bar: document.querySelector('.selection-bar')?.innerText ?? '', props: document.getElementById('props')?.innerText ?? '',
+  };
+};
+
+const STEPS = {
+  // With mouse and keyboard. Places are in points from the top left of a page, counted from 0.
+  drag: async (o, i, a, b, held) => { const [p, q] = await pageOf(i, a, b); await pull(p, q, hold(held)); await rest(); },
+  tap: async (o, i, at, more = {}) => { const [p] = await pageOf(i, at); await tap(p, { ...more, held: hold(more.held) }); await rest(); },
+  key: async (o, key, held = [], times = 1) => { held = hold(held); for (let n = 0; n < times; n++) await robot([['down', key, held], ['up', key, held]]); if (key === 'c' && held.includes(MOD)) copy(); await rest(); },
+  write: async (o, text) => { await robot([['text', text]]); await rest(); },
+  spacedrag: async (o, i, a, b) => { const [p, q] = await pageOf(i, a, b); await robot([['down', ' ']]); await pull(p, q); await robot([['up', ' ']]); await rest(); },
+  wheel: async (o, by, ctrl) => { const r = S.view.el.getBoundingClientRect(); await robot([['wheel', r.left + r.width / 2, r.top + r.height / 2, by, ctrl ? 2 : 0]]); await rest(); },
+  hover: async (o, i, at) => { const [p] = await pageOf(i, at); await robot([['move', p[0] - 3, p[1]], ['move', ...p]]); await rest(); },
+  /** Clicks a thing found by what it is called, or by a selector. */
+  hitit: async (o, name, n = 0, more = {}) => { const [root, what] = name.includes(' >> ') ? name.split(' >> ') : [null, name]; const all = () => (!root && /^[#.[]/.test(what) ? [...document.querySelectorAll(what)] : [...document.querySelectorAll(root ? `${root} button` : 'button, [role=button], [role=option]')].filter((b) => (b.innerText.trim() || b.ariaLabel) === what || b.ariaLabel === what)).filter((e) => e.getClientRects().length); await until(what, () => all().at(n)); await tap(middle(all().at(n)), { ...more, held: hold(more.held) }); await rest(); },
+  pullit: async (o, sel, n, m, side = 0) => { const all = [...document.querySelectorAll(sel)]; const a = middle(all[n]); const r = all[m].getBoundingClientRect(); await pull(a, [side ? r.right - 8 : r.left + 8, r.top + r.height / 2]); await rest(); },
+  menu: async (o, id, text) => { press(id); const m = await until('the menu', () => document.querySelector('.menu:popover-open:not(.seek-list)')); const b = [...m.querySelectorAll('button')].find((x) => x.textContent.replace('✓', '').trim() === text); if (!b) throw new Error(`the menu has no ${text}`); await tap(middle(b)); await rest(); },
+  see: async (o) => { await rest(); (o.see ??= []).push(state()); },
+  clip: async (o) => {
+    const b = await until('something copied', () => clip);
+    if (b.type === 'text/plain') { o.clip = await b.text(); return; }
+    const m = await createImageBitmap(b);
+    const g = new OffscreenCanvas(m.width, m.height).getContext('2d');
+    g.drawImage(m, 0, 0);
+    o.clip = [m.width, m.height, ...[[0.5, 0.5], [0.02, 0.02]].map(([x, y]) => [...g.getImageData(m.width * x, m.height * y, 1, 1).data])];
+  },
+  slide: async (o, v) => { const el = document.querySelector('.zoom-slider'); el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); await rest(); },
+  rows: async (o) => { await rest(); (o.rows ??= []).push(S.view.rows); },
+  focusview: async () => { S.view.el.focus(); },
+  paperpixel: async (o) => { const p = document.querySelector('.page'); const over = getComputedStyle(p, '::after'); o.filter = over.display === 'block' && over.content !== 'none' ? over.backgroundColor : getComputedStyle(p).filter; },
+  // Full screen needs a real click.
+  present: async () => { for (const t of document.querySelectorAll('#ribbon-tabs [role=tab]')) { t.click(); const b = document.querySelector('#ribbon [data-id=present]'); if (b) { await tap(middle(b)); break; } } await until('full screen', () => document.body.classList.contains('present')); await sleep(300); await rest(); },
+  sidepages: async () => { document.querySelector('#strip [aria-label="Pages"][aria-selected="false"]')?.click(); },
+  pause: async (o, ms) => { await sleep(ms); await rest(); },
+  passw: async (o, text) => { const d = await until('the password', () => top()?.querySelector('input[type=password]') && top()); put(d.querySelector('input'), text); await hit(d, main(d)); await rest(); },
+  open2: async (o, path, words) => { const old = S.doc; emit('open-files', [path]); for (const w of words) { await STEPS.passw(o, w); } await until('the file', () => S.doc !== old); },
+  scribble: async () => { const r = (await until('the pad', () => document.querySelector('.pad'))).getBoundingClientRect(); await pull([r.left + r.width * 0.2, r.top + r.height * 0.7], [r.left + r.width * 0.7, r.top + r.height * 0.3]); await sleep(20); },
+  boxdrag: async (o, cls, corner, by) => {
+    const el = document.querySelector(`.box.${cls}`);
+    const from = middle(corner ? el.querySelector(`[data-corner=${corner}]`) : el);
+    await pull(from, [from[0] + by[0] * S.view.scale, from[1] + by[1] * S.view.scale]);
+    await rest();
+    (o.boxes ??= []).push(['left', 'top', 'width', 'height'].map((k) => parseFloat(el.style[k])));
+  },
+  dragtext: async (o, i, from, to) => {
+    await pageOf(i, [1, 1]);
+    const spans = [...S.view.mounted.get(S.doc.pages[i]).text.querySelectorAll('span')];
+    const place = (word, end) => { for (const s of spans) { const n = [...s.childNodes].find((c) => c.nodeType === 3 && c.data.includes(word)); if (!n) continue; const r = document.createRange(); const at = n.data.indexOf(word) + (end ? word.length - 1 : 0); r.setStart(n, at); r.setEnd(n, at + 1); s.scrollIntoView({ block: 'nearest' }); const b = r.getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; } throw new Error(`no ${word}`); };
+    place(to); await rest();
+    const [a, b] = [place(from), place(to, true)];
+    await pull(a, b); await rest();
+  },
+  close: async () => { emit('command', 'close'); await sleep(40); },
+  open: async (o, path) => { emit('open-files', [path]); await rest(); },
+  // Through the buttons.
+  press: async (o, id) => press(id),
+  dialog: async (o, title) => { await until(`the window “${title}”`, () => top()?.getAttribute('aria-label').startsWith(title)); },
+  set: async (o, fields) => {
+    const d = await until('a window', top);
+    for (const [id, v] of Object.entries(fields)) put(d.querySelector(`#f-${id}`) ?? d.querySelector(`[aria-label="${id}"]`), v);
+  },
+  tick: async (o, values) => { for (const i of (await until('a window', top)).querySelectorAll('input[type=checkbox]')) if (i.checked !== values.includes(i.value)) i.click(); },
+  click: async (o, text) => { const d = await until('a window', top); const b = named(d, text); if (!b) throw new Error(`no button ${text}`); await hit(d, b); await sleep(20); },
+  type: async (o, text) => { const d = await until('a window', () => /^(Choose|Save as)/.test(top()?.getAttribute('aria-label')) && top()); put(d.querySelector('input'), text); await hit(d, main(d)); },
+  ok: async (o) => {
+    const d = await until('a window', top);
+    const img = d.querySelector('.preview img');
+    if (img) { const say = d.querySelector('.preview-say'); await until('the preview', () => img.naturalWidth > 0 || say.textContent, 4000); await sleep(230); o.preview = say.textContent; }
+    await hit(d, main(d));
+    const c = d.isConnected && d.open && d.querySelector('.complaint:not([hidden])');
+    if (c) { o.refused = c.textContent; await hit(d, named(d, 'Cancel')); }
+  },
+  read: async (o) => { (o.read ??= []).push((await until('a window', top)).innerText); },
+  shut: async () => { const d = await until('a window', top); await hit(d, named(d, 'Close') ?? named(d, 'OK') ?? named(d, 'Keep') ?? named(d, 'Cancel')); },
+  rest: async () => rest(),
+  emptyplan: async () => { for (const l of ["Password of protected files", "Add to the names"]) put(top().querySelector(`[aria-label="${l}"]`), ""); for (let b; (b = named(top(), 'Leave out')); await sleep(20)) b.click(); },
+  stepform: async (o, fields) => { const d = await until('the form of the step', () => dialogs().length > 1 && top()); for (const [id, v] of Object.entries(fields)) put(d.querySelector(`#f-${id}`), v); await sleep(20); main(d).click(); await until('the form to close', () => !d.isConnected); await sleep(20); },
+  name: async (o, text) => { const d = await until('the name', () => dialogs().length > 1 && top()); put(d.querySelector('input'), text); main(d).click(); await until('the window to close', () => !d.isConnected); await sleep(20); },
+  until: async (o, title) => { await until(`the window “${title}”`, () => top()?.innerText.toLowerCase().includes(title.toLowerCase())); },
+  pass: async (o, text) => { const d = top(); put(d.querySelector('input[type=password]'), text); await hit(d, main(d)); },
+  panel: async (o, label, value) => { put(await until(label, () => document.querySelector(`#props [aria-label="${label}"]`)), value); await sleep(20); },
+  panelclick: async (o, text) => { (await until(text, () => { return [...document.querySelectorAll('#props button:enabled')].find((b) => b.textContent.trim() === text); })).click(); await sleep(20); },
+  run: async (o, cmd, args) => { await S.doc.run(cmd, args); },
+  choose: async (o, pages) => { await setTool('pages'); await sleep(60); grid.chosen.clear(); for (const i of pages) grid.chosen.add(S.doc.pages[i]); grid.mark?.(); emit('changed', S.doc); },
+  goto: async (o, i) => { S.view.goTo(i); await until('the page', () => S.view.current === i); },
+  done: async () => { await rest(); await until('the work to end', () => !dialogs().length, 60000); },
+  sleep: async () => rest(),
+};
+
+async function one(c, out) {
+  const o = { name: c.name };
+  clip = null;
+  const old = S.doc;
+  for (const k of Object.keys(localStorage)) if (/^(mark-|page-pictures|batch-)/.test(k)) localStorage.removeItem(k);
+  for (const [k, v] of Object.entries(c.prefs ?? {})) prefs.set(k, v);
+  document.getElementById('toast').textContent = '';
+  try {
+    emit('open-files', [c.file]);
+    await until('the file', () => S.doc && S.doc !== old || (c.password && top()));
+    if (c.password) { put(top().querySelector('input'), c.password); main(top()).click(); await until('the file', () => S.doc && S.doc !== old); }
+    await rest();
+    if (!S.view.tops) { S.view.applyFit(); await rest(); }
+    document.getElementById('toast').textContent = '';
+    for (const [k, ...a] of c.before ?? []) await STEPS[k](o, ...a);
+    await rest();
+    const undo = S.doc.info.undo;
+    const { rev } = S.doc.info;
+    for (const [k, ...a] of c.steps) await STEPS[k](o, ...a);
+    await rest();
+    if (!c.keepsOpen) await until('the windows to close', () => !dialogs().length);
+    await rest();
+    await S.doc?.last;
+    o.toast = document.getElementById('toast').textContent;
+    o.changed = !!S.doc && S.doc.info.rev !== rev;
+    o.undo = S.doc?.info.undo;
+    o.pages = S.doc?.info.pages.length === S.doc?.pages.length;
+    const copy = async (more) => call('save_copy', { doc: S.doc.id, folder: out, name: c.name + more });
+    if (c.last) { if (S.doc) await copy(''); }
+    else if (o.changed) {
+      await copy('');
+      let n = 0;
+      do { await S.doc.run('undo'); n++; } while (S.doc.info.undo !== undo && n < (c.changes ?? 1));
+      if (S.doc.info.undo !== undo) o.error = `undo leaves “${S.doc.info.undo}”`;
+      await copy('.undo');
+      while (n--) await S.doc.run('redo');
+      await copy('.redo');
+    }
+  } catch (e) { o.error = e.message; o.toast = document.getElementById('toast').textContent; }
+  for (const d of dialogs().reverse()) d.close();
+  if (document.querySelector('.glass')) press('loupe');
+  if (localStorage.getItem('props-folded') === 'true') document.getElementById('props-handle').click();
+  if (document.body.classList.contains('present')) await robot([['down', 'Escape'], ['up', 'Escape']]);
+  for (const k of ['layout', 'paper', 'theme', 'ruler', 'gridlines', 'signature', 'comment-colors', 'pen-width']) if (!(c.keep ?? []).includes(k)) prefs.set(k, undefined);
+  if (S.doc) await STEPS.sidepages();
+  while (S.doc) {
+    const { doc } = S;
+    await doc.last;
+    for (let i = 0; i < 20 && doc.info.undo; i++) await doc.run('undo');
+    await setTool('select');
+    doc.info.dirty = false;
+    emit('command', 'close');
+    await until('the document to close', () => S.doc !== doc).catch(() => { o.error ??= 'does not close'; doc.stuck = true; });
+    if (doc.stuck) break;
+  }
+  return o;
+}
+
+/** Runs all cases of `out/cases.json`, or those whose name fits. */
+export async function start(suite, part = 0, parts = 1, filter = '') {
+  const { cases, out, id } = await (await fetch(`/test/out/cases-${suite}.json`)).json();
+  const list = cases.filter((c) => new RegExp(filter).test(c.name)).filter((c, i) => i % parts === part);
+  const results = [];
+  const t = performance.now();
+  window.testing = { done: 0, of: list.length };
+  for (const c of list) {
+    results.push(await one(c, out));
+    window.testing.done++;
+  }
+  await fetch(`/api/test-results-${suite}-${part}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id, parts, results }) });
+  window.testing.end = `TESTS DONE: ${results.length} in ${Math.round((performance.now() - t) / 1000)} s, ${results.filter((r) => r.error).length} with an error`;
+  document.title = window.testing.end;
+  return window.testing.end;
+}

@@ -1,0 +1,103 @@
+// Runs sets of cases in a Chrome without a window, and judges the files that come out.
+// Usage: node ui-test/run.mjs [--parts=3] [--only=words] [--port=4840] [set…]      Build the test server first, see README.md.
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const root = dirname(here);
+const option = (name, or) => process.argv.find((a) => a.startsWith(`--${name}=`))?.split('=').slice(1).join('=') ?? or;
+const parts = +option('parts', 3);
+const only = option('only', '');
+const sets = process.argv.slice(2).filter((a) => !a.startsWith('--'));
+const chrome = process.env.CHROME ?? ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/usr/bin/google-chrome', 'C:/Program Files/Google/Chrome/Application/chrome.exe'].find(existsSync);
+const python = process.platform === 'win32' ? 'python' : 'python3';
+const server = join(root, `target/release/devserver${process.platform === 'win32' ? '.exe' : ''}`);
+const FIRST = +option('port', 4840);
+
+const started = [];
+const profile = mkdtempSync(join(tmpdir(), 'quillfold-test-'));
+const stop = () => { for (const p of started.splice(0)) p.kill(); try { rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch { /* It lies in the folder for temporary files. */ } };
+process.on('exit', stop);
+process.on('SIGINT', () => process.exit(1));
+
+for (const s of sets) if (spawnSync(python, [join(here, `${s}.py`)], { stdio: 'inherit' }).status) process.exit(1);
+for (let k = 0; k < parts; k++) started.push(spawn(server, [String(FIRST + k)], { stdio: 'ignore' }));
+const browser = spawn(chrome, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-sync', '--disable-background-networking', '--disable-background-timer-throttling', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--window-size=1400,900', '--lang=en-GB', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+started.push(browser);
+const address = await new Promise((done, fail) => {
+  let said = '';
+  browser.stderr.on('data', (d) => { said += d; const m = /ws:\/\/\S+/.exec(said); if (m) done(m[0]); });
+  browser.on('exit', () => fail(new Error(`Chrome did not start: ${said.slice(0, 400)}`)));
+});
+const socket = new WebSocket(address);
+await new Promise((r) => { socket.onopen = r; });
+let ticket = 0;
+const waiting = new Map();
+const problems = [];
+socket.onmessage = ({ data }) => {
+  const m = JSON.parse(data);
+  if (m.id) { waiting.get(m.id)(m); waiting.delete(m.id); }
+  if (m.method === 'Runtime.bindingCalled') act(m.sessionId, JSON.parse(m.params.payload)).catch((e) => problems.push(e.message));
+  if (m.method === 'Runtime.exceptionThrown') problems.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text);
+  if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') problems.push(m.params.args.map((a) => a.description ?? a.value).join(' '));
+};
+const send = (method, params = {}, sessionId) => new Promise((done, fail) => {
+  waiting.set(++ticket, (m) => (m.error ? fail(new Error(`${method}: ${m.error.message}`)) : done(m.result)));
+  socket.send(JSON.stringify({ id: ticket, method, params, sessionId }));
+});
+
+// Mouse and keyboard as the browser gets them from a person: selecting, dragging, shortcuts all behave as usual.
+const HOLD = { Alt: 1, Control: 2, Meta: 4, Shift: 8 };
+const CODES = { Enter: 13, Escape: 27, Tab: 9, Backspace: 8, Delete: 46, ' ': 32, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, PageUp: 33, PageDown: 34, F5: 116, '=': 187, '+': 187, '-': 189 };
+async function act(session, { id, list }) {
+  for (const [what, ...a] of list) {
+    if (what === 'wait') await new Promise((r) => { setTimeout(r, a[0]); });
+    else if (what === 'text') await send('Input.insertText', { text: a[0] }, session);
+    else if (what === 'wheel') await send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: a[0], y: a[1], deltaX: 0, deltaY: a[2], modifiers: a[3] ?? 0 }, session);
+    else if (what === 'down' || what === 'up') {
+      const [key, held = []] = a;
+      const code = CODES[key] ?? key.toUpperCase().charCodeAt(0);
+      const text = what === 'down' && !held.some((k) => k !== 'Shift') ? { Enter: '\r', ' ': ' ' }[key] ?? (key.length === 1 ? key : undefined) : undefined;
+      // On a Mac the browser itself knows only the editing commands it is told. Copying is left out: this browser shares the
+      // clipboard of the computer, which belongs to the person who sits there. The driver keeps a clipboard of its own.
+      const commands = what === 'down' && held.includes('Meta') ? { a: ['selectAll'] }[key] : undefined;
+      await send('Input.dispatchKeyEvent', { type: what === 'down' ? (text ? 'keyDown' : 'rawKeyDown') : 'keyUp', key, text, commands, code: key === ' ' ? 'Space' : /^[a-z]$/i.test(key) ? `Key${key.toUpperCase()}` : key, windowsVirtualKeyCode: code, modifiers: held.reduce((n, k) => n | HOLD[k], 0) }, session);
+    } else {
+      const [x, y, { held = [], button = 'left', clicks = 1 } = {}] = a;
+      const pressed = what !== 'move' || button === 'held';
+      await send('Input.dispatchMouseEvent', { type: { move: 'mouseMoved', press: 'mousePressed', release: 'mouseReleased' }[what], x, y, button: button === 'held' ? 'left' : what === 'move' ? 'none' : button, buttons: pressed && what !== 'release' ? (button === 'right' ? 2 : 1) : 0, clickCount: clicks, modifiers: held.reduce((n, k) => n | HOLD[k], 0) }, session);
+    }
+  }
+  await send('Runtime.evaluate', { expression: `window.robotDone(${id})` }, session);
+}
+
+const pages = await Promise.all(Array.from({ length: parts }, async (_, k) => {
+  // A context of its own, so that what one page remembers does not reach the others.
+  const { browserContextId } = await send('Target.createBrowserContext');
+  const { targetId } = await send('Target.createTarget', { url: 'about:blank', browserContextId });
+  const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
+  await send('Runtime.enable', {}, sessionId);
+  await send('Page.enable', {}, sessionId);
+  await send('Runtime.addBinding', { name: 'robot' }, sessionId);
+  await send('Emulation.setFocusEmulationEnabled', { enabled: true }, sessionId);
+  await send('Emulation.setTimezoneOverride', { timezoneId: 'Europe/Berlin' }, sessionId);
+  for (let n = 0; ; n++) { try { await fetch(`http://127.0.0.1:${FIRST + k}/`); break; } catch (e) { if (n > 50) throw e; await new Promise((r) => { setTimeout(r, 100); }); } }
+  await send('Page.navigate', { url: `http://127.0.0.1:${FIRST + k}/` }, sessionId);
+  await new Promise((r) => { setTimeout(r, 1200); });
+  return sessionId;
+}));
+let bad = 0;
+for (const s of sets) {
+  await Promise.all(pages.map(async (sessionId, k) => {
+    const r = await send('Runtime.evaluate', { expression: `import('/test/drive.js').then((m) => m.start(${JSON.stringify(s)}, ${k}, ${parts}, ${JSON.stringify(only)}))`, awaitPromise: true, returnByValue: true }, sessionId);
+    if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text);
+    if (k === 0) console.log(`${s}: ${r.result.value.replace('TESTS DONE: ', '')} (one part of ${parts})`);
+  }));
+  bad += spawnSync(python, [join(here, `${s}.py`), 'check'], { stdio: 'inherit' }).status;
+}
+for (const p of new Set(problems)) console.log(`In the console: ${p.slice(0, 300)}`);
+socket.close();
+process.exit(bad ? 1 : 0);
