@@ -6,7 +6,7 @@ mod spelling;
 
 use anyhow::{anyhow, bail, Context, Result};
 use base64::{prelude::BASE64_STANDARD, Engine as _};
-use engine::{read_pictures, Doc, Engine, NewAnnot, Rect, Restyle};
+use engine::{read_pictures, Doc, Engine, FontStore, NewAnnot, Rect, Restyle};
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
@@ -33,6 +33,7 @@ pub struct Worker(mpsc::Sender<Job>);
 impl Worker {
     pub fn start(lib: PathBuf) -> Worker {
         let (tx, rx) = mpsc::channel::<Job>();
+        FontStore::warm();
         std::thread::spawn(move || {
             let mut session = Engine::new(&lib).map(Session::new).map_err(|e| format!("{e:#}"));
             for job in rx {
