@@ -25,7 +25,9 @@ async function until(what, get, ms = 8000) {
 let [asked, last] = [0, 0];
 const ask = window.fetch.bind(window);
 window.fetch = async (...a) => { asked++; try { return await ask(...a); } finally { asked--; last = performance.now(); } };
-const rest = async () => { await sleep(20); await until('the window to come to rest', () => !asked && performance.now() - last > 45 && !document.querySelector('dialog:not([open])'), 60000); };
+/** Two pictures of the window: a panel that opens moves the page only in the second one. */
+const drawn = () => Promise.race([new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))), sleep(500)]);
+const rest = async () => { await drawn(); await sleep(20); await until('the window to come to rest', () => !asked && performance.now() - last > 45 && !document.querySelector('dialog:not([open])'), 60000); };
 const dialogs = () => [...document.querySelectorAll('dialog[open]')];
 const top = () => dialogs().at(-1);
 const named = (root, text) => [...root.querySelectorAll('button, summary')].find((b) => (b.textContent.trim() || b.getAttribute('aria-label')) === text || b.getAttribute('aria-label') === text);
