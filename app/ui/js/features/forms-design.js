@@ -2,7 +2,7 @@
 import { call, pickFiles } from '../host.js';
 import { S, addDecorator, hint, redecorate, refreshBar, setTool, tools } from '../tools.js';
 import { askForm, button, clamp, emit, h, mod, on, plural, popupMenu, prefs, progress, report, safely, toast } from '../ui.js';
-import { KIND_LABELS, asideIs, closeAside, datePattern, fieldsOf, follow, formPages, openAside, pageViews, readPages, setRect } from './forms-kit.js';
+import { KIND_LABELS, closeAside, datePattern, fieldsOf, follow, formPages, openAside, pageViews, readPages, setRect } from './forms-kit.js';
 
 const SIZES = { text: [150, 20], date: [90, 20], check: [14, 14], radio: [14, 14], combo: [150, 20], list: [150, 60], signature: [180, 40], button: [90, 24], picture: [100, 120] };
 const ICONS = { text: 'fieldText', date: 'fieldDate', check: 'fieldTick', radio: 'fieldRadio', combo: 'fieldCombo', list: 'fieldList', signature: 'fieldSign', button: 'fieldButton', picture: 'fieldPicture' };
@@ -570,7 +570,7 @@ function controls() {
 tools.fields = {
   label: 'Form fields', icon: 'formDesign', title: 'Draw and change form fields', quiet: true,
   bar: () => [hint(D.found ? 'Click a place to leave it out.' : D.order ? 'Click the fields in their order.' : !D.kind ? 'Click a field to change it. Drag a frame around several.' : D.kind === 'radio' && chosen().some((f) => f.kind === 'radio') ? 'Draw the next button of the group. Escape ends the group.' : 'Click on the page, or drag a size.')],
-  enter() { D.chosen.clear(); D.kind = null; load().then((ok) => { if (ok && S.tool === 'fields') refresh(); }).catch(report); },
+  enter() { D.chosen.clear(); draft.clear(); Object.assign(D, { kind: null, list: [] }); load().then((ok) => { if (ok && S.tool === 'fields') refresh(); }).catch(report); },
   leave() { Object.assign(D, { kind: null, order: null, found: null }); D.chosen.clear(); closeAside('fields'); cursor(); emit('view'); },
   press,
 };

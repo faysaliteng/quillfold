@@ -198,13 +198,29 @@ const STEPS = {
   goto: async (o, i) => { S.view.goTo(i); await until('the page', () => S.view.current === i); },
   done: async () => { await rest(); await until('the work to end', () => !dialogs().length, 60000); },
   sleep: async () => rest(),
+  // Form fields and accessibility: the panel on the right, and fields by their names.
+  field: async (o, id, value) => { put(await until(`the setting ${id}`, () => document.querySelector(`.inspector [data-id=${JSON.stringify(id)}]`)), value); await rest(); },
+  pickfield: async (o, name, held, n = 0) => { await rest(); await tap(middle(await until(`the field ${name}`, () => fieldBoxes(name)[n])), { held: hold(held) }); await rest(); },
+  pullfield: async (o, name, corner, by, held) => { await rest(); const el = await until(`the field ${name}`, () => fieldBoxes(name)[0]); const from = middle(corner ? el.querySelector(`.handle.${corner}`) : el); await pull(from, by.map((v, i) => from[i] + v * S.view.scale), hold(held)); await rest(); },
+  fill: async (o, name, value) => {
+    const el = await until(`the field ${name}`, () => [...document.querySelectorAll('.field-input')].find((x) => x.field?.name === name));
+    if (!Array.isArray(value)) { put(el, value); await rest(); return; }
+    for (const x of el.options) x.selected = value.includes(x.value);
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+    await rest();
+  },
+  aside: async (o) => { await rest(); (o.aside ??= []).push(document.querySelector('.inspector')?.innerText ?? ''); },
+  units: async (o) => { await rest(); (o.units ??= []).push([...document.querySelectorAll('.units li')].map((l) => l.innerText.replace(/\s+/g, ' ').trim())); },
+  /** The one thing that a small window asks for. */
+  setone: async (o, value) => { put((await until('a window', top)).querySelector('input, select, textarea'), value); },
 };
+const fieldBoxes = (name) => [...document.querySelectorAll('.fbox')].filter((b) => (b.querySelector('.tag')?.textContent ?? b.title) === name);
 
 async function one(c, out) {
   const o = { name: c.name };
   clip = null;
   const old = S.doc;
-  for (const k of Object.keys(localStorage)) if (/^(mark-|page-pictures|batch-)/.test(k)) localStorage.removeItem(k);
+  for (const k of Object.keys(localStorage)) if (/^(mark-|page-pictures|batch-|field-look)/.test(k)) localStorage.removeItem(k);
   for (const [k, v] of Object.entries(c.prefs ?? {})) prefs.set(k, v);
   document.getElementById('toast').textContent = '';
   try {
