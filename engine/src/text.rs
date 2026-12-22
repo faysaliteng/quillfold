@@ -810,11 +810,26 @@ impl Doc {
             Style { rise: if r.abs() > 0.02 * l.size { r } else { 0.0 }, ..Style::of(c.obj, o) }
         };
         let solid = |f: &Option<(usize, usize)>| f.filter(|&(i, k)| k != usize::MAX && !b.lines[i].chars[k].gap);
+        // New letters at the start of a word look like the rest of it, or like what stood there before.
+        let mut lead = vec![None; n.len()];
+        for op in similar::capture_diff_slices(similar::Algorithm::Myers, &a, &n) {
+            let (new, gone) = match op {
+                similar::DiffOp::Insert { new_index, new_len, .. } => (new_index..new_index + new_len, 0..0),
+                similar::DiffOp::Replace { new_index, new_len, old_index, old_len } => (new_index..new_index + new_len, old_index..old_index + old_len),
+                _ => continue,
+            };
+            let word = n[..new.start].last().is_some_and(|c| !c.is_whitespace());
+            let was = gone.clone().filter(|&k| !old[k].0.is_whitespace()).find_map(|k| solid(&Some(old[k].1)));
+            let next = || (!word && !n[new.clone()].iter().any(|c| c.is_whitespace())).then(|| from.get(new.end).and_then(solid).filter(|_| !n[new.end].is_whitespace())).flatten();
+            if let Some(at) = was.or_else(next) {
+                lead[new.start] = Some(at);
+            }
+        }
         let first = from.iter().find_map(solid).unwrap_or_else(|| (0, b.lines[0].chars.iter().position(|c| !c.gap).unwrap_or(0)));
         let mut last = style_of(first);
         let mut out = vec![];
-        for (u, f) in n.into_iter().zip(from) {
-            if let Some(at) = solid(&f) {
+        for ((u, f), lead) in n.into_iter().zip(from).zip(lead) {
+            if let Some(at) = solid(&f).or(lead) {
                 last = style_of(at);
             }
             let mut style = last.clone();
@@ -1178,8 +1193,8 @@ struct Run {
     items: Vec<(Code, char, f32)>,
     base: f32,
     note: Option<Note>,
-    /// Readers have to be told its text, see `lone`.
-    told: bool,
+    /// The text that readers have to be told, because its glyphs do not say it: see `lone` and `place`.
+    told: Option<String>,
 }
 
 /// Measures characters and builds text objects.
@@ -1203,6 +1218,8 @@ struct Setter {
     blank: HashMap<usize, f32>,
     /// All spaces of the line get the same width.
     even: bool,
+    /// The next letter begins a new object.
+    fresh: bool,
     /// What to note about the text that is placed next.
     note: Option<Note>,
     /// A last change to everything: turning and moving on the page.
@@ -1216,7 +1233,7 @@ enum Unit {
 
 impl Setter {
     fn new(d: &Doc, objs: Vec<Obj>, dir: (f32, f32)) -> Self {
-        Setter { p: d.p, doc: d.raw.doc, fonts: d.fonts.clone(), objs, dir, known: HashMap::new(), codes: HashMap::new(), subsets: HashMap::new(), shaped: HashMap::new(), gaps: HashMap::new(), runs: vec![], rules: vec![], blank: HashMap::new(), even: false, note: None, after: None }
+        Setter { p: d.p, doc: d.raw.doc, fonts: d.fonts.clone(), objs, dir, known: HashMap::new(), codes: HashMap::new(), subsets: HashMap::new(), shaped: HashMap::new(), gaps: HashMap::new(), runs: vec![], rules: vec![], blank: HashMap::new(), even: false, fresh: false, note: None, after: None }
     }
 
     /// Finds out which characters the document's own fonts can draw, and how wide those are.
@@ -1530,10 +1547,21 @@ impl Setter {
                 Unit::Sys(r, glyphs) => {
                     let c = &part[r.start];
                     let face = c.style.face.unwrap();
+                    // Where one letter is drawn in several parts, as in Bengali, the word says its text as a whole.
+                    // Otherwise other programs find something between its letters.
+                    let word = (glyphs.iter().any(|g| g.text.is_empty()) && glyphs.windows(2).all(|g| g[0].dy == g[1].dy)).then(|| part[r.clone()].iter().map(|c| c.u).collect::<String>());
+                    let before = self.runs.len();
+                    self.fresh = word.is_some();
                     for g in glyphs {
                         let cid = self.subsets.entry(face).or_default().cid(&g);
                         self.push(&c.style, base + c.style.rise + g.dy * c.style.size, (Code::Number(cid), c.u, at + g.dx * c.style.size));
                         at += g.adv * c.style.size + if c.u == ' ' { extra } else { 0.0 };
+                        self.fresh = false;
+                    }
+                    if self.runs.len() == before + 1 {
+                        if let Some(r) = self.runs.last_mut().filter(|_| word.is_some()) {
+                            r.told = word;
+                        }
                     }
                 }
             }
@@ -1554,12 +1582,12 @@ impl Setter {
             let same = r.style.face == style.face && r.style.size == style.size && r.style.color == style.color && r.style.wide == style.wide && r.note == self.note && font(&r.style, &self.objs) == font(style, &self.objs) && self.objs[r.style.obj].mode == self.objs[style.obj].mode && self.objs[r.style.obj].m == self.objs[style.obj].m;
             let last = r.items.last().map_or(0.0, |i| i.2);
             let kind = matches!(r.items[0].0, Code::Number(_)) == matches!(item.0, Code::Number(_));
-            if same && kind && (r.base - base).abs() < 1e-3 && item.2 >= last && item.2 - last < 6.0 * style.size {
+            if !self.fresh && r.told.is_none() && same && kind && (r.base - base).abs() < 1e-3 && item.2 >= last && item.2 - last < 6.0 * style.size {
                 r.items.push(item);
                 return;
             }
         }
-        self.runs.push(Run { style: style.clone(), items: vec![item], base, note: self.note.clone(), told: false });
+        self.runs.push(Run { style: style.clone(), items: vec![item], base, note: self.note.clone(), told: None });
     }
 
     /// PDFium takes a letter for the second print of a bold one if the same letter stands close before it, measured by
@@ -1575,11 +1603,16 @@ impl Setter {
             all.iter().any(|c| c.4 < 0.9 * r.style.size && c.1 == i.1 && c.0 == f && (c.2 - i.2).abs() < reach && (c.3 - r.base).abs() < reach)
         };
         let mut out = vec![];
-        for r in &self.runs {
+        for r in std::mem::take(&mut self.runs) {
+            if r.told.is_some() {
+                out.push(r);
+                continue;
+            }
+            let r = &r;
             let mut rest = r.items.clone();
             while !rest.is_empty() {
-                let told = close(r, &rest[0]);
-                let n = if told { 1 } else { rest.iter().position(|i| close(r, i)).unwrap_or(rest.len()) };
+                let told = close(r, &rest[0]).then(|| rest[0].1.to_string());
+                let n = if told.is_some() { 1 } else { rest.iter().position(|i| close(r, i)).unwrap_or(rest.len()) };
                 let next = rest.split_off(n);
                 out.push(Run { style: r.style.clone(), items: std::mem::replace(&mut rest, next), base: r.base, note: r.note.clone(), told });
             }
@@ -1640,9 +1673,9 @@ impl Setter {
                 if let Some(n) = &r.note {
                     n.write(self.p, self.doc, t);
                 }
-                if r.told {
+                if let Some(told) = &r.told {
                     let m = self.p.FPDFPageObj_AddMark(t, c"Span".as_ptr());
-                    let text: Vec<u8> = [0xFE, 0xFF].into_iter().chain(r.items.iter().flat_map(|i| i.1.to_string().encode_utf16().flat_map(u16::to_be_bytes).collect::<Vec<_>>())).collect();
+                    let text: Vec<u8> = [0xFE, 0xFF].into_iter().chain(told.encode_utf16().flat_map(u16::to_be_bytes)).collect();
                     self.p.FPDFPageObjMark_SetBlobParam(self.doc, t, m, c"ActualText".as_ptr(), text.as_ptr() as _, text.len() as _);
                 }
                 out.push(t);

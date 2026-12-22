@@ -17,6 +17,8 @@ pub struct ObjView {
     pub rect: Rect,
     /// Whether it lies beside the page, where it cannot be seen.
     pub away: bool,
+    /// Whether it is drawn after all text, so that it covers what is under it.
+    pub over: bool,
     /// 1 hides what is behind it.
     pub alpha: f32,
     /// Whether something hides a part of it: empty, `loose` if that can be taken away, or `fixed`.
@@ -42,6 +44,7 @@ impl Doc {
                 kind: if i.image { "image" } else if i.shading { "shading" } else { "path" }.into(),
                 rect: geo.view_rect(a.0, a.1, a.2, a.3),
                 away: (|b: graphics::Area| b.0 > b.2 || b.1 > b.3)(graphics::meet(a, edge)),
+                over: i.texts == 0,
                 alpha: i.alpha,
                 clip: match i.clip { graphics::Clipping::No => "", graphics::Clipping::Loose => "loose", graphics::Clipping::Fixed => "fixed" }.into(),
                 shape: i.shape.as_ref().and_then(|s| Shape::read(s, i.ctm, &geo)),

@@ -327,3 +327,22 @@ fn letters_as_tall_as_the_page_do_not_hide_the_others() {
     let count = |t: &str| t.chars().filter(|c| c.is_alphabetic()).count();
     assert_eq!(count(&d.text(0).unwrap()), count(&before));
 }
+
+#[test]
+fn other_programs_read_words_whose_letters_have_several_parts() {
+    for t in ["Total মোট 25 টাকা", "বাংলা ভাষায় লেখা", "কৌশল", "हिन्दी में"] {
+        let mut d = open(&one("", dictionary! {}));
+        d.add_text(0, 100.0, 100.0, None, t, &Restyle::default()).unwrap();
+        let seen = poppler_text(&d.to_bytes().unwrap());
+        // This tool widens blanks to keep the layout, so the words are compared.
+        assert_eq!(seen.split_whitespace().collect::<Vec<_>>().join(" "), t);
+        // And it can be changed again.
+        let b = d.blocks(0).unwrap();
+        assert_eq!(b[0].lines[0].text, t);
+        let r = b[0].lines[0].rect;
+        assert!(r.w > 20.0 && r.w < 200.0, "{r:?}");
+        let first = t.split(' ').next().unwrap();
+        d.replace(&Query { text: first.into(), ..Query::default() }, "abc", None).unwrap();
+        assert_eq!(d.blocks(0).unwrap()[0].lines[0].text, t.replacen(first, "abc", 1));
+    }
+}

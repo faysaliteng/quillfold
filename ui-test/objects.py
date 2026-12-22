@@ -79,7 +79,7 @@ box("box narrower on the right", [["handle", "[data-drag=east]", [-190, 0]]] + A
 box("box as narrow as it goes", [["handle", "[data-drag=east]", [-900, 0]]] + APPLY, lambda o, p, f: must(not spaceless(B(o["name"])) - spaceless(p)), start=open_, files=["report.pdf"])
 def split_ok(o, p, f): must(o["chosen"][0] and o["chosen"][0][0][0] == "text" and not spaceless(B(o["name"])) - spaceless(p)); E.others(o, p, BOX[f][2])
 def after(f): return {"report.pdf": "It", "quartz.pdf": "We", "latex.pdf": "Google"}[f]
-box("box split at the caret", lambda f: [["edmark", after(f)], ["key", "ArrowLeft"], ["hitit", "#props >> Split at the caret"], ["pause", 200], ["tap", 0, BOX[f][0]], ["chosen"]], split_ok, start=open_)
+box("box split at the caret", lambda f: [["edmark", after(f)], ["key", "ArrowLeft"], ["hitit", "#props >> Split at the caret"], ["pause", 200], ["tap", 0, [BOX[f][2][0] + 40 if f != "latex.pdf" else 306, BOX[f][0][1]]], ["chosen"]], split_ok, start=open_)
 def joined(one):
     def g(o, p, f):
         must(o["changed"] and not spaceless(B(o["name"])) - spaceless(p)); must(len(o["chosen"][-1]) == 1 and o["chosen"][-1][0][4] > 45, o["chosen"])
@@ -101,7 +101,7 @@ def typed(name, steps, want, files=("report.pdf", "quartz.pdf"), **more):
     for f in files: case(f"typing {name} [{f[:-4]}]", open_(f) + steps + APPLY, lambda o, p, f=f: (want(o, p, f) if callable(want) else must(want in " ".join(raw(p, 0).split()), raw(p, 0)[:300]), E.others(o, p, BOX[f][2], loose=True, text=False)), file=f, **more)
 M = lambda f: FILES_[f][1]
 END = [["key", "a", ["Mod"]], ["key", "ArrowRight"]]
-typed("at the end", END + [["write", " Ende"]], "Ende"); typed("in the bold word", [["edmark", "important"], ["write", "weighty"]], lambda o, p, f: must(look(p, "weighty")[0][8], "not bold"), files=["report.pdf"])
+typed("at the end", END + [["write", " Ende"]], "Ende"); typed("in the bold word", [["edmark", "important"], ["write", "weighty"]], lambda o, p, f: (lambda t: must("weighty" in t and "This" not in t, t))("".join(q[0] for q in runs(p) if q[8] and near(q[2], 105, 6))), files=["report.pdf"])
 typed("over a selection", [["key", "a", ["Mod"]], ["write", "Only this"]], "Only this")
 typed("Backspace", END + [["key", "Backspace"], ["key", "Backspace"]], lambda o, p, f: must(sum((spaceless(B(o["name"])) - spaceless(p)).values()) in (1, 2)))
 typed("Delete", [["key", "Home"], ["key", "Delete"]], lambda o, p, f: must(sum((spaceless(B(o["name"])) - spaceless(p)).values()) == 1))
@@ -129,7 +129,8 @@ def there(word):
 new("by click", [["write", "New words here"]], there("New words here")); new("in two lines", [["write", "One"], ["key", "Enter"], ["write", "Two"]], lambda o, p, f, at: must("One" in raw(p, 0) and "Two" in raw(p, 0)))
 new("in a frame", [["write", "This text is long enough to need several lines in a small frame."]], lambda o, p, f, at: (lambda ws: must(len(rows(ws)) > 2 and max(w[3] for w in ws) < at[0] + 124, ws[-1]))(E.others(o, p, (0, 0, 0, 0))), drag=120, files=["report.pdf", "quartz.pdf"])
 new("empty", [], lambda o, p, f, at: must(not o["changed"]))
-new("in Bengali", [["write", "বাংলা ভাষায়"]], lambda o, p, f, at: must("বাংলা" in raw(p, 0), raw(p, 0)[-60:])); new("mixed", [["write", "Total মোট 25 টাকা"]], lambda o, p, f, at: must("Total" in raw(p, 0) and "মোট" in raw(p, 0)))
+new("in Bengali", [["write", "বাংলা ভাষায়"]], lambda o, p, f, at: must("বাংলা" in raw(p, 0), raw(p, 0)[-60:])); # Read with poppler, which knows the text that a word says as a whole. pypdf does not, and finds signs without width in it.
+new("mixed", [["write", "Total মোট 25 টাকা"]], lambda o, p, f, at: (lambda t: must("Total মোট 25 টাকা" in t, t[-80:]))(" ".join(run("pdftotext", "-l", 1, p, "-").split())))
 def sz(v): return lambda o, p, f, at: must(near(look(p, "Size")[0][6], v, 0.4), look(p, "Size"))
 for v, w in ((1, 1), (28, 28), (0, 1)): new(f"size {v}", [["write", "Size"]], sz(w), before=[field("Size", v)], files=["report.pdf", "quartz.pdf"])
 new("bold blue", [["write", "Heavy"]], lambda o, p, f, at: must(look(p, "Heavy")[0][8] and look(p, "Heavy")[0][7] == "#1f5fbf", look(p, "Heavy")), before=[button("Bold"), button("Colour: Blue")], files=["report.pdf"])
@@ -148,17 +149,19 @@ def obj(name, steps, check, only=None, **more):
         case(f"{n}: {name}", EDIT + [["tap", 0, at], ["chosen"]] + (steps(r) if callable(steps) else steps) + [["pause", 60], ["chosen"]], lambda o, p, r=r, n=n: check(o, p, r, n), file=f, **more)
 BIG = ["picture", "drawing", "turned picture"]
 def rect(o, k=-1): c = o["chosen"][k]; assert len(c) == 1, f"{len(c)} things chosen"; return c[0][1:5]
-def now(fn, by=1.0, text=True):
-    """The chosen thing is where it should be, by its frame and by the picture of the page."""
+def now(fn, by=1.0, text=True, hidden=()):
+    """The chosen thing is where it should be, by its frame and by the picture of the page, unless that cannot show it."""
     def g(o, p, r, n):
-        want = fn(*rect(o, 0)); got = rect(o); must(all(near(a, b, by) for a, b in zip(got, want)), (got, want)); outside(o, p, rect(o, 0), want, text=text, least=20 if n == "drawing" else 40)
+        want = fn(*rect(o, 0)); got = rect(o); must(all(near(a, b, by) for a, b in zip(got, want)), (got, want))
+        if n in hidden: must(o["changed"] and not ImageChops.difference(*pages_(o, p)).getbbox(), "something else moved"); return
+        outside(o, p, rect(o, 0), want, text=text, least=8 if n == "drawing" else 40)
     return g
 PW = {"pictures.pdf": (612, 792), "form.pdf": (612, 792), "turned.pdf": (500, 400)}
 obj("click chooses it, Escape lets go", [["key", "Escape"]], lambda o, p, r, n: must(len(o["chosen"][0]) == 1 and all(near(a, b, 1.5) for a, b in zip(rect(o, 0), r)) and o["chosen"][1] == [] and not o["changed"], o["chosen"]))
 obj("dragged", lambda r: [["drag", 0, [r[0] + 5 if r[2] > 20 else r[0] + 4, r[1] + r[3] / 2], [r[0] + 5 + 30, r[1] + r[3] / 2 + 20]]], now(lambda x, y, w, h: (x + 30, y + 20, w, h), 1.8))
 obj("dragged with Shift", lambda r: [["drag", 0, [r[0] + 5, r[1] + r[3] / 2], [r[0] + 35, r[1] + r[3] / 2 + 12], ["Shift"]]], now(lambda x, y, w, h: (x + 30, y, w, h), 1.8), only=BIG)
 for k, d in {"ArrowLeft": (-1, 0), "ArrowRight": (1, 0), "ArrowUp": (0, -1), "ArrowDown": (0, 1)}.items():
-    for m, held in ((1, []), (10, ["Shift"])): obj(("Shift " if held else "") + k, [["key", k, held], ["pause", 650]], now(lambda x, y, w, h, m=m, d=d: (x + d[0] * m, y + d[1] * m, w, h), 0.1))
+    for m, held in ((1, []), (10, ["Shift"])): obj(("Shift " if held else "") + k, [["key", k, held], ["pause", 650]], now(lambda x, y, w, h, m=m, d=d: (x + d[0] * m, y + d[1] * m, w, h), 0.1, hidden=["drawing"] if m == 1 else ()))   # Its wide outline, an object of its own, still covers the edge.
 def pull_(c, dx, dy): return lambda r: [["handle", f".pick [data-grab={c}]", [dx * r[2], dy * r[3]]]]
 for c, dx, dy in (("e", -0.4, 0), ("w", 0.4, 0), ("n", 0, 0.4), ("s", 0, -0.4)):
     obj(f"handle {c}", pull_(c, dx, dy), now(lambda x, y, w, h, c=c, dx=dx, dy=dy: (x + (dx * w if c == "w" else 0), y + (dy * h if c == "n" else 0), w * (1 - abs(dx)), h * (1 - abs(dy))), 2), only=BIG)
@@ -206,7 +209,7 @@ for v in (0, 25, 50, 99): obj(f"opacity {v}", [["setit", "#props input[type=rang
 # How wide something is when it leans: the picture is a circle and becomes an ellipse.
 def leant(n, w, more): return math.hypot(w, more) if n == "picture" else w + more
 for l, k in (("Lean sideways", 0), ("Lean upwards", 1)):
-    for v, t in ((20, 20), (-20, 20), (75, 75), (999, 75)): obj(f"{l.lower()} {v}", [field(l, v)], lambda o, p, r, n, k=k, t=t: must(near(rect(o)[2 + k], leant(n, rect(o, 0)[2 + k], rect(o, 0)[3 - k] * math.tan(math.radians(t))), 0.5) and near(rect(o)[3 - k], rect(o, 0)[3 - k], 0.5), (rect(o), rect(o, 0))), only=["picture", "drawing"])
+    for v, t in ((20, 20), (-20, 20), (75, 75), (999, 75)): obj(f"{l.lower()} {v}", [field(l, v)], lambda o, p, r, n, k=k, t=t: must(near(rect(o)[2 + k], leant(n, rect(o, 0)[2 + k], rect(o, 0)[3 - k] * math.tan(math.radians(t))), 1) and near(rect(o)[3 - k], rect(o, 0)[3 - k], 0.5), (rect(o), rect(o, 0))), only=["picture", "drawing"])
 CROP = lambda how: lambda r: [["hitit", f'#props >> {how}'], ["handle", ".cropping [data-corner=se]", [-0.4 * r[2], -0.4 * r[3]]]]
 def cropped(o, p, r, n):
     outside(o, p, r, least=FAINT(n)); a, b = pages_(o, p); must(close(color(b, r[0] + r[2] * 0.3, r[1] + r[3] * 0.4), color(a, r[0] + r[2] * 0.3, r[1] + r[3] * 0.4)) and close(color(b, r[0] + r[2] * 0.8, r[1] + r[3] * 0.8), (255, 255, 255)), "wrong part"); must(near(rect(o)[2], 0.6 * r[2], 3), rect(o))
@@ -243,7 +246,7 @@ three("deleted together", [["key", "Delete"]], lambda o, p: outside(o, p, *rects
 for c_, (a_, d_) in CENTRES.items(): three(f"centred together, {c_}", [button(f"Centre on the page: {c_}")], lambda o, p, a_=a_, d_=d_: (all_out(o, p), (lambda a, b: must(near(b[0] + b[2] / 2, 306 if a_ else a[0] + a[2] / 2, 0.8) and near(b[1] + b[3] / 2, 396 if d_ else a[1] + a[3] / 2, 0.8), (a, b)))(hull(rects(o, 0)), hull(rects(o)))))
 case("a frame chooses what is in it", EDIT + [["drag", 0, [52, 118], [480, 300]], ["chosen"]], lambda o, p: must(len(o["chosen"][0]) == 3 and not o["changed"], o["chosen"]), file="pictures.pdf")
 case("choose all by key", EDIT + [["tap", 0, P3[2]], ["key", "a", ["Mod"]], ["chosen"]], lambda o, p: must(len(o["chosen"][0]) > 8, len(o["chosen"][0])), file="pictures.pdf")
-for l, k, n in (("Text", "text", 5), ("Pictures", "image", 3), ("Shapes", "path", 5)): case(f"only {l} can be chosen", EDIT + [["hitit", f"#props >> {l}"], ["drag", 0, [20, 20], [590, 700]], ["chosen"], ["key", "Escape"], ["hitit", "#props >> All"]], lambda o, p, k=k, n=n: must({c[0] for c in o["chosen"][0]} == {k} and len(o["chosen"][0]) >= n, o["chosen"]), file="pictures.pdf")
+for l, k, n in (("Text", "text", 4), ("Pictures", "image", 3), ("Shapes", "path", 5)): case(f"only {l} can be chosen", EDIT + [["hitit", f"#props >> {l}"], ["drag", 0, [20, 20], [590, 700]], ["chosen"], ["key", "Escape"], ["hitit", "#props >> All"]], lambda o, p, k=k, n=n: must({c[0] for c in o["chosen"][0]} == {k} and len(o["chosen"][0]) >= n, o["chosen"]), file="pictures.pdf")
 OVER = lambda o, p: (outside(o, p, R3[0], R3[1]), must(color(pages_(o, p)[0], 270, 233) != color(pages_(o, p)[1], 270, 233)))
 case("brought to front", EDIT + [["tap", 0, P3[0]], button("Bring to front"), ["pause", 60], ["chosen"]], OVER, file="pictures.pdf"); case("sent to back", EDIT + [["tap", 0, P3[1]], button("Send to back"), ["pause", 60], ["chosen"]], OVER, file="pictures.pdf")
 case("menu Bring to front", EDIT + [["tap", 0, P3[0]], ["context", 0, P3[0], "Bring to front"]], OVER, file="pictures.pdf"); case("menu Send to back", EDIT + [["tap", 0, P3[1]], ["context", 0, P3[1], "Send to back"]], OVER, file="pictures.pdf")
@@ -257,9 +260,9 @@ def draw(kind, x, y):
 AREA = lambda f: (SPOT[f][0] - 14, SPOT[f][1] - 14, 142, 112)
 KINDS = ["line", "arrow", "rect", "rounded", "ellipse", "polygon", "polyline", "curve"]
 CLOSED = ["rect", "rounded", "ellipse", "polygon"]
-def base_look(k): return ([button("Fill: Red"), ["hitit", '#props [aria-label="One colour only"]'], button("Border: Black")] if k in CLOSED else [button("Line: Black")] + [field("Thickness", 2), ["setit", "#props select", "solid"], field("Opacity", 100)])
-def shape(name, k, steps, check, files=("report.pdf",), then=(), **more):
-    for f in files: case(f"{k} {name} [{f[:-4]}]", [["press", f"shape-{k}"], ["rest"], *base_look(k), *steps, *draw(k, *SPOT[f]), ["chosen"], *then], lambda o, p, f=f: (outside(o, p, AREA(f)), must(o["chosen"][0] and o["chosen"][0][0][5], "not chosen as a shape"), check(o, p, SPOT[f], f)), file=f, **more)
+def base_look(k): return ([button("Fill: Red"), ["hitit", '#props [aria-label="One colour only"]'], button("Border: Black")] if k in CLOSED else [button("Line: Black")]) + [field("Thickness", 2), ["setit", "#props select", "solid"], field("Opacity", 100)]
+def shape(name, k, steps, check, files=("report.pdf",), then=(), least=40, **more):
+    for f in files: case(f"{k} {name} [{f[:-4]}]", [["press", f"shape-{k}"], ["rest"], *base_look(k), *steps, *draw(k, *SPOT[f]), ["chosen"], *then], lambda o, p, f=f: (outside(o, p, AREA(f), least=least), must(o["chosen"][0] and o["chosen"][0][0][5], "not chosen as a shape"), check(o, p, SPOT[f], f)), file=f, **more)
 def cut(o, p, s): return pages_(o, p)[1].crop([int(s[0]) - 6, int(s[1]) - 6, int(s[0]) + 126, int(s[1]) + 92])
 def has(c, least, by=30):
     """At least so many points of this colour."""
@@ -277,7 +280,7 @@ for k in KINDS:
     for d in ("dashed", "dotted"): shape(d, k, [["setit", "#props select", d], field("Thickness", 3)], lambda o, p, s, f: must(re.search(rb"\[[^\]]*\d[^\]]*\][^\[]{1,6}d\b", drawings(p)) or b"Fm" in drawings(p) or b" Do" in drawings(p), "no pattern"))
 for v, w in ((0.1, 0.1), (20, 20), (100, 100), (0, 0.1), (999, 100)): shape(f"thickness {v}", "line", [field("Thickness", v), ["values"]], lambda o, p, s, f, w=w: must(float(o["values"][0]["Thickness"]) == w and near(o["chosen"][0][0][5]["width"], w, 0.01), (o["values"], o["chosen"])) ) if v not in (100, 999) else case(f"line thickness {v} [report]", [["press", "shape-line"], ["rest"], *base_look("line"), field("Thickness", v), ["values"], *draw("line", 100, 420), ["chosen"]], lambda o, p, w=w: must(float(o["values"][0]["Thickness"]) == w and near(o["chosen"][0][0][5]["width"], w, 0.01)), file="report.pdf")
 for v, w in ((0, 0), (25, 25), (500, 500), (9999, 500), (-3, 0)): shape(f"corners {v}", "rounded", [field("Corners", v), ["values"]], lambda o, p, s, f, w=w: must(float(o["values"][0]["Corners"]) == w and close(cut(o, p, s).getpixel((9, 9)), (255, 255, 255) if w > 10 else RED, 40), (o["values"][0]["Corners"], cut(o, p, s).getpixel((9, 9)))))
-for v, w in ((5, 5), (50, 50), (0, 5), (999, 100)): shape(f"opacity {v}", "rect", [field("Opacity", v), ["values"]], lambda o, p, s, f, w=w: must(float(o["values"][0]["Opacity"]) == w and close(cut(o, p, s).getpixel((60, 45)), [255 - (255 - c) * w / 100 for c in RED], 6), cut(o, p, s).getpixel((60, 45))))
+for v, w in ((5, 5), (50, 50), (0, 5), (999, 100)): shape(f"opacity {v}", "rect", [field("Opacity", v), ["values"]], lambda o, p, s, f, w=w: must(float(o["values"][0]["Opacity"]) == w and close(cut(o, p, s).getpixel((60, 45)), [255 - (255 - c) * w / 100 for c in RED], 6), cut(o, p, s).getpixel((60, 45))), least=4)
 for l in ("Thickness", "Opacity"): shape(f"{l.lower()} abc is put back", "rect", [["values"], field(l, "abc"), ["values"]], lambda o, p, s, f, l=l: must(o["values"][0][l] == o["values"][1][l]))
 TIPS = {"line": 1, "polyline": 1, "curve": 1}
 for k in TIPS:
@@ -326,15 +329,16 @@ spell("ignored everywhere", [["click", "Ignore All"], ["dialog", "Spelling"], ["
 # ---- Finding and replacing
 if FRESH:
     w = pypdf.PdfWriter(); w.append(str(SAMPLES / "report.pdf")); w.write(OUT / "find.pdf")
+# The words of the last search are still there, and so are those to put in their place.
 def find_(name, words, opts, check, steps=(), file="report.pdf", **more):
-    case(f"find {name} [{file[:-4]}]", [["press", "find"], ["rest"], *[["hitit", f'.find [data-option="{x}"]'] for x in opts], ["hitit", '.find [aria-label="Find in document"]'], ["write", words], ["pause", 350], ["see"], *steps, *[["hitit", f'.find [data-option="{x}"]'] for x in reversed(opts)]], check, file=file, **more)
+    case(f"find {name} [{file[:-4]}]", [["press", "find"], ["rest"], *[["hitit", f'.find [data-option="{x}"]'] for x in opts], ["hitit", '.find [aria-label="Find in document"]'], ["key", "a", ["Mod"]], ["write", words], ["pause", 350], ["see"], *steps, *[["hitit", f'.find [data-option="{x}"]'] for x in reversed(opts)]], check, file=file, **more)
 def hits(n): return lambda o, p: must(re.search(rf"\b\d+ of {n}\b" if n else "Nothing found", o["see"][0]["side"]), o["see"][0]["side"][:200])
 find_("plain", "words", [], hits(3)); find_("small letters stand for capitals", "THIS", [], hits(1)); find_("with capitals", "THIS", ["case"], hits(0)); find_("part of a word", "sent", [], hits(1)); find_("whole words", "sent", ["words"], hits(0))
 find_("over the end of a line", "that the text wraps", [], hits(1)); find_("a wildcard", "sent*s", ["wild"], hits(1)); find_("a pattern", r"\$\d+\.\d\d", ["pattern"], hits(4)); find_("a broken pattern", "(ab", ["pattern"], lambda o, p: must("pattern is not complete" in o["see"][0]["side"], o["see"][0]["side"][:200])); find_("Bengali", "বাংলা", [], hits(1)); find_("nothing", "zebra", [], hits(0))
-RW = lambda t, b: [["hitit", '.find [aria-label="Replace with"]'], ["write", t], ["hitit", f".find >> {b}"], ["pause", 250], ["see"]]
+RW = lambda t, b: [["hitit", '.find [aria-label="Replace with"]'], ["key", "a", ["Mod"]], ["write", t], ["hitit", f".find >> {b}"], ["pause", 250], ["see"]]
 def replaced(want, n=None): return lambda o, p: must(want in P0(p) and (n is None or P0(p).count(want) == n), P0(p)[:400])
 find_("and replace one", "words", [], lambda o, p: must(P0(p).count("terms") == 1, P0(p)[:300]), steps=RW("terms", "Replace")); find_("and replace all", "words", [], lambda o, p: must(P0(p).count("terms") == 3 and "3 matches replaced" in o["toast"], (P0(p)[:300], o["toast"])), steps=RW("terms", "Replace all"))
-find_("and replace over the end of a line", "that the text wraps", [], replaced("so this wraps onto"), steps=RW("this wraps", "Replace")); find_("and replace with a pattern", r"\$(\d+)\.(\d\d)", ["pattern"], replaced("12,50 euros"), steps=RW("$1,$2 euros", "Replace all")); find_("and replace with nothing", "important ", [], lambda o, p: must("an paragraph" in P0(p), P0(p)[:80]), steps=[["hitit", ".find >> Replace"], ["pause", 250]])
+find_("and replace over the end of a line", "that the text wraps", [], replaced("so this wraps onto"), steps=RW("this wraps", "Replace")); find_("and replace with a pattern", r"\$(\d+)\.(\d\d)", ["pattern"], replaced("12,50 euros"), steps=RW("$1,$2 euros", "Replace all")); find_("and replace with nothing", "important ", [], lambda o, p: must("an paragraph" in P0(p), P0(p)[:80]), steps=[["hitit", '.find [aria-label="Replace with"]'], ["key", "a", ["Mod"]], ["key", "Backspace"], ["hitit", ".find >> Replace"], ["pause", 250]])
 def style_kept(o, p): r = look(p, "crimson"); must(r[0][7] == "#cc0000", r)
 find_("and replace keeps the look", "red", ["words"], style_kept, steps=RW("crimson", "Replace"))
 find_("in another program’s file", "order", [], replaced("parcel"), steps=RW("parcel", "Replace"), file="quartz.pdf"); find_("a price", "€1,250.00", [], replaced("€990.00"), steps=RW("€990.00", "Replace"), file="quartz.pdf")

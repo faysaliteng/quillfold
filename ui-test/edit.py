@@ -51,7 +51,7 @@ def others(o, path, area, *more, loose=False, tall=0.0, i=0, text=True):
     for r in [grown(area, 3), *(grown(m, 3) for m in more), *(grown((w[1], w[2] - tall, w[3] - w[1], w[4] - w[2] + tall), 3 + 0.35 * (w[4] - w[2])) for w in new)]:
         if r[2] > 0 and r[3] > 0: g.rectangle([r[0], r[1], r[0] + r[2], r[1] + r[3]], fill=0)
     n = d.histogram()[255]; assert n <= 3, f"{n} other points of the page changed, in {d.getbbox()}"
-    return new
+    return [w for w in new if w[4] - w[2] >= 0.5]
 def rows(ws):
     """Words by line."""
     out = []

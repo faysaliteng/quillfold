@@ -26,6 +26,8 @@ pub(crate) struct Item {
     /// How solid it is: 1 hides what is behind it.
     pub alpha: f32,
     pub clip: Clipping,
+    /// How many pieces of text are drawn after it.
+    pub texts: usize,
     /// How this program described the shape when it drew it.
     pub shape: Option<Rc<str>>,
 }
@@ -192,11 +194,13 @@ struct Walk<'a, 'c> {
     lifted: Vec<Loose>,
     /// The clippings around the stream as a whole.
     outer: Vec<Edge>,
+    /// The pieces of text so far.
+    texts: usize,
 }
 
 impl<'a, 'c> Walk<'a, 'c> {
     fn new(d: &'a mut Document, decide: &'a mut dyn FnMut(&Item) -> Result<Change>, page: ObjectId, cut: Option<Cut<'c>>) -> Self {
-        Walk { d, decide, names: 0, whole: cut.is_none(), cut, page, alpha: 1.0, lifted: vec![], outer: vec![] }
+        Walk { d, decide, names: 0, whole: cut.is_none(), cut, page, alpha: 1.0, lifted: vec![], outer: vec![], texts: 0 }
     }
 }
 impl Walk<'_, '_> {
@@ -210,7 +214,7 @@ impl Walk<'_, '_> {
             all.push(i.clone());
             Ok(Change::Keep)
         };
-        Walk { alpha: self.alpha, outer: edge.into_iter().collect(), ..Walk::new(&mut *self.d, &mut decide, self.page, None) }.stream(s, &mut res.clone(), base, clip, depth, self.page).ok()?;
+        Walk { alpha: self.alpha, texts: self.texts, outer: edge.into_iter().collect(), ..Walk::new(&mut *self.d, &mut decide, self.page, None) }.stream(s, &mut res.clone(), base, clip, depth, self.page).ok()?;
         if all.len() == 1 { all.pop() } else { None }
     }
     fn add(&mut self, x: &mut Dictionary, id: ObjectId) -> String {
@@ -274,7 +278,7 @@ impl Walk<'_, '_> {
     fn item(&self, l: &Level, image: bool, full: Area) -> Item {
         let has = |list: &[Edge]| list.iter().any(|e| cuts(e, full));
         let clip = if has(&l.clips) { Clipping::Loose } else if has(&self.outer) { Clipping::Fixed } else { Clipping::No };
-        Item { image, shading: false, ctm: l.ctm, seen: meet(full, l.clip), full, alpha: l.alpha, clip, shape: None }
+        Item { image, shading: false, ctm: l.ctm, seen: meet(full, l.clip), full, alpha: l.alpha, clip, texts: self.texts, shape: None }
     }
     /// Returns the new content, or nothing if it stays as it was.
     fn stream(&mut self, s: &[u8], res: &mut Dictionary, base: Mat, clip: Area, depth: usize, owner: ObjectId) -> Result<Option<Vec<u8>>> {
@@ -310,6 +314,7 @@ impl Walk<'_, '_> {
             let mut inner: Option<(Stream, Vec<u8>, Dictionary, Mat)> = None;
             pen.follow(&mut top.text, s, op);
             match name {
+                b"BT" => self.texts += 1,
                 b"q" => {
                     let l = Level { log: vec![], bare: vec![], only: vec![], ..top.clone() };
                     levels.push(l);
@@ -334,8 +339,9 @@ impl Walk<'_, '_> {
                         top.width = *w;
                     }
                     if name == b"gs" {
-                        let g = op.args.last().and_then(|a| dict(self.d, solids.get(&s[a.start + 1..a.end]).ok()?)?.get(b"ca").ok()?.as_float().ok());
-                        top.alpha = g.unwrap_or(top.alpha);
+                        let g = |key: &[u8]| op.args.last().and_then(|a| dict(self.d, solids.get(&s[a.start + 1..a.end]).ok()?)?.get(key).ok()?.as_float().ok());
+                        top.alpha = g(b"ca").unwrap_or(top.alpha);
+                        top.width = g(b"LW").unwrap_or(top.width);
                     }
                 }
                 b"BMC" => {
@@ -371,8 +377,9 @@ impl Walk<'_, '_> {
                 b"f" | b"F" | b"f*" | b"S" | b"s" | b"B" | b"B*" | b"b" | b"b*" if !shapes.is_empty() => {
                     let stroke = !matches!(name, b"f" | b"F" | b"f*");
                     let m = top.ctm;
-                    let e = if stroke { top.width * (m[0] * m[3] - m[1] * m[2]).abs().sqrt() / 2.0 } else { 0.0 };
-                    let list: Vec<(Range<usize>, Area)> = shapes.iter().map(|q| (q.0.clone(), hull(m, &q.1))).map(|(r, a)| (r, (a.0 - e, a.1 - e, a.2 + e, a.3 + e))).collect();
+                    // A line that is stretched is wider in one direction than in the other.
+                    let (e, g) = if stroke { (top.width * m[0].hypot(m[2]) / 2.0, top.width * m[1].hypot(m[3]) / 2.0) } else { (0.0, 0.0) };
+                    let list: Vec<(Range<usize>, Area)> = shapes.iter().map(|q| (q.0.clone(), hull(m, &q.1))).map(|(r, a)| (r, (a.0 - e, a.1 - g, a.2 + e, a.3 + g))).collect();
                     let at = start..op.all.end;
                     if let Some(c) = &mut self.cut {
                         less = cut::path(s, &list, name, m, c.boxes, &mut c.touched).map(|new| (at, new));
@@ -727,7 +734,10 @@ pub(crate) fn items(pdf: &[u8], page: usize) -> Result<Vec<Item>> {
         out.push(i.clone());
         Ok(Change::Keep)
     };
-    Walk::new(&mut d, &mut decide, id, None).stream(&data, &mut res, SAME, ANYWHERE, 0, id)?;
+    let mut w = Walk::new(&mut d, &mut decide, id, None);
+    w.stream(&data, &mut res, SAME, ANYWHERE, 0, id)?;
+    let all = w.texts;
+    out.iter_mut().for_each(|i| i.texts = all - i.texts.min(all));
     Ok(out)
 }
 
