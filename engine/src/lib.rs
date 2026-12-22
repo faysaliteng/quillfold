@@ -33,10 +33,12 @@ mod layers;
 mod links;
 mod helper;
 mod incoming;
+mod keep;
 mod layout;
 mod lock;
 mod media;
 mod objects;
+mod ocg;
 mod order;
 mod outlines;
 mod ocr;
@@ -44,6 +46,7 @@ mod office;
 mod pages;
 mod paint;
 mod people;
+mod places;
 mod pictures;
 mod private;
 mod proof;
@@ -54,6 +57,7 @@ mod report;
 mod safety;
 mod seal;
 mod shapes;
+mod show;
 mod shrink;
 mod sign;
 mod split;
@@ -61,6 +65,7 @@ mod stamps;
 mod sums;
 mod surgery;
 mod tags;
+mod tagtree;
 mod talk;
 mod text;
 mod textbox;
@@ -88,6 +93,7 @@ pub use ids::{fingerprint, read_certificate, DigitalId, NewId, Person};
 pub use links::*;
 pub use lock::{Protection, Rights};
 pub use objects::*;
+pub use ocg::{Layer, LayerChange};
 pub use people::{cannot_receive, NEED_ID};
 pub use media::*;
 pub use outlines::*;
@@ -95,9 +101,11 @@ pub use compose::{read_text, Paper, Source};
 pub use export::*;
 pub use helper::Helper;
 pub use incoming::*;
+pub use keep::Copy;
 pub use layout::*;
 pub use ocr::*;
 pub use pictures::PictureInfo;
+pub use places::Named;
 pub use private::*;
 pub use proof::*;
 pub use props::*;
@@ -105,12 +113,14 @@ pub use report::*;
 pub use safety::*;
 pub use seal::*;
 pub use shapes::{Copied, Moved, Shape};
+pub use show::Turn;
 pub use shrink::{Level, Shrunk};
 pub use sign::*;
 pub use split::*;
 pub use stamps::*;
 pub use sums::{Calc, FieldFormat};
 pub use tags::*;
+pub use tagtree::*;
 pub use text::*;
 pub use textbox::*;
 
@@ -254,6 +264,7 @@ impl Engine {
             raw,
             path: None,
             name: None,
+            disk_lock: lock.clone(),
             lock,
             rights,
             undo: vec![],
@@ -272,6 +283,7 @@ impl Engine {
             job: None,
             found: None,
             packed: false,
+            seen: ocg::Seen::default(),
         })
     }
     pub fn blank(&self, w: f32, h: f32) -> Result<Doc> {
@@ -465,8 +477,10 @@ pub struct Doc {
     raw: Raw,
     pub path: Option<PathBuf>,
     /// What it is called until it is saved.
-    name: Option<String>,
+    pub name: Option<String>,
     lock: Option<Rc<lock::Lock>>,
+    /// The protection of the file on the disk.
+    disk_lock: Option<Rc<lock::Lock>>,
     /// What the author lets readers do.
     rights: u32,
     undo: Vec<Snap>,
@@ -495,6 +509,8 @@ pub struct Doc {
     found: Option<(u64, lopdf::Document, Vec<lopdf::ObjectId>)>,
     /// Objects are packed together when the file is written.
     packed: bool,
+    /// Layers that are switched for looking.
+    seen: ocg::Seen,
 }
 
 #[derive(Serialize)]
@@ -684,12 +700,7 @@ impl Doc {
     }
     /// The objects of the file as it is now.
     pub(crate) fn parsed(&self) -> Result<lopdf::Document> {
-        let d = lopdf::Document::load_mem(&self.bytes()?).context("This file is built in a way that this change does not support.")?;
-        let lost = d.reference_table.entries.iter().any(|(id, e)| matches!(e, lopdf::xref::XrefEntry::Normal { generation, .. } if *id > 0 && !d.objects.contains_key(&(*id, *generation))));
-        if lost {
-            bail!("This file has damaged parts that this change could lose, so nothing was changed.");
-        }
-        Ok(d)
+        whole(&self.bytes()?)
     }
     /// The document as a file. Free of charge if nothing has changed since it was loaded.
     fn bytes(&self) -> Result<Rc<Vec<u8>>> {
@@ -743,8 +754,19 @@ impl Doc {
         replace_file(path, &bytes)?;
         self.path = Some(path.to_owned());
         self.saved_rev = self.rev;
+        self.disk_lock = self.lock.clone();
         Ok(())
     }
+}
+
+/// The objects of a file. An error if some of them cannot be read.
+pub(crate) fn whole(bytes: &[u8]) -> Result<lopdf::Document> {
+    let d = lopdf::Document::load_mem(bytes).context("This file is built in a way that this change does not support.")?;
+    let lost = d.reference_table.entries.iter().any(|(id, e)| matches!(e, lopdf::xref::XrefEntry::Normal { generation, .. } if *id > 0 && !d.objects.contains_key(&(*id, *generation))));
+    if lost {
+        bail!("This file has damaged parts that this change could lose, so nothing was changed.");
+    }
+    Ok(d)
 }
 
 /// Writes through a temporary file, so a crash never leaves half a file.

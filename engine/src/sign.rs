@@ -3,7 +3,7 @@ use crate::append::{append, limit, load, sig_fields};
 use crate::file::{self, dict, get};
 use crate::ids::DigitalId;
 use crate::objects::Picture;
-use crate::{cms, lock, replace_file, Doc, Engine, Raw, Rect, Restyle};
+use crate::{cms, lock, replace_file, whole, Doc, Engine, Raw, Rect, Restyle};
 use anyhow::{anyhow, bail, Context, Result};
 use lopdf::{dictionary, text_string, Dictionary, Document, Object, ObjectId, Stream, StringFormat};
 use serde::{Deserialize, Serialize};
@@ -54,6 +54,19 @@ pub(crate) struct Spot {
 
 const HOLE: i64 = 9_999_999_999;
 
+/// Adds what is new in a document behind the signed file that it was made from.
+pub(crate) fn behind(disk: &[u8], now: &[u8], password: &str) -> Result<Option<Vec<u8>>> {
+    let now = whole(now)?;
+    let new = append(disk, password, |d| {
+        d.max_id = d.max_id.max(now.max_id);
+        d.trailer.set("Root", now.trailer.get(b"Root")?.clone());
+        d.objects.extend(now.objects.into_iter().filter(|(_, o)| !o.as_stream().is_ok_and(|s| s.dict.has_type(b"ObjStm") || s.dict.has_type(b"XRef"))));
+        Ok(())
+    });
+    // A file that nothing can be added to is written anew, which breaks its signatures. The window warns about that.
+    Ok(new.ok().map(|n| n.0))
+}
+
 impl Doc {
     fn password(&self) -> String {
         self.lock.as_ref().map(|l| l.password().to_owned()).unwrap_or_default()
@@ -67,15 +80,7 @@ impl Doc {
         if self.rewrite || self.scrub {
             return Ok(None);
         }
-        let now = self.parsed()?;
-        let new = append(disk, &self.password(), |d| {
-            d.max_id = d.max_id.max(now.max_id);
-            d.trailer.set("Root", now.trailer.get(b"Root")?.clone());
-            d.objects.extend(now.objects.into_iter().filter(|(_, o)| !o.as_stream().is_ok_and(|s| s.dict.has_type(b"ObjStm") || s.dict.has_type(b"XRef"))));
-            Ok(())
-        });
-        // A file that nothing can be added to is written anew, which breaks its signatures. The window warns about that.
-        Ok(new.ok().map(|n| n.0))
+        behind(disk, &self.bytes()?, &self.password())
     }
 
     /// Fields that wait for a signature.
