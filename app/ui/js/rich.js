@@ -1,0 +1,594 @@
+// Editing a paragraph where it stands on the page. Every word keeps its look while the text changes around it.
+// The browser only types: what the text is, where lines end and how it is undone is decided here.
+import { call } from './host.js';
+import { Layout, dress, family, known, loadFonts, look, plain, trimmed, widen, width } from './layout.js';
+import { S, refreshBar, setUnfinished, tools } from './tools.js';
+import { CANCELLED, clamp, h, mod, on, prefs, report, toast } from './ui.js';
+import { paint, picture } from './view.js';
+
+/** The editor that is open, if any. */
+export let editor = null;
+export const newStyle = () => prefs.get('text-style', { family: 'Helvetica', size: 12, color: [0, 0, 0], bold: false, italic: false });
+/** What was copied last, with its look. Used when the clipboard still holds the same words. */
+let copied = null;
+
+const words = new Intl.Segmenter(undefined, { granularity: 'word' });
+const letters = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+const count = (s) => { let n = 0; for (const _ of s) n++; return n; };
+/** The part of a UTF-16 string that holds the first `n` characters. */
+const units = (s, n) => { let u = 0; for (const c of s) { if (!n--) break; u += c.length; } return u; };
+
+// Where the baseline is in a line of the editor, for a text size of 1. Browsers round it for each size, so it is measured.
+const bases = new Map();
+const LINE = 1.3;
+function baseline(pv, big) {
+  if (!bases.has(big)) {
+    const mark = h('i', { style: { display: 'inline-block', width: '1px', height: '0' } });
+    const line = h('div', { class: 'ln', style: { position: 'absolute', visibility: 'hidden', fontSize: `${big}px`, height: `${big * LINE}px`, lineHeight: `${big * LINE}px` } }, mark);
+    pv.live.append(line);
+    bases.set(big, (mark.getBoundingClientRect().bottom - line.getBoundingClientRect().top) / pv.view.scale);
+    line.remove();
+  }
+  return bases.get(big);
+}
+const px = (v) => `${+v.toFixed(3)}px`;
+const colour = (c, a = 255) => (a === 255 ? `rgb(${c.slice(0, 3).join(' ')})` : `rgb(${c.slice(0, 3).join(' ')} / ${a / 255})`);
+
+/** Everything that has to be there before a paragraph can be opened: its lines, its letters and the page without it. */
+export async function prepare(pv, ids) {
+  const [sheet, under] = await Promise.all([
+    call('sheet', { doc: S.doc.id, page: pv.i, ids, have: known() }).then(async (s) => { await loadFonts(s.fonts); return s; }),
+    picture(S.doc, pv.i, pv.wantScale, null, ids),
+  ]);
+  return { ids, sheet, under, scale: pv.wantScale, ver: pv.page.ver };
+}
+
+export class Editor {
+  /**
+   * Edits paragraphs that `prepare` has read, or new text at a point: {at, width}.
+   * `click` puts the caret under the mouse. `quiet` keeps the page as it looks until `finish`.
+   */
+  constructor(pv, { ids = [], sheet, under, scale, at, width: wide }, { click, all, quiet } = {}) {
+    Object.assign(this, { pv, ids, shift: { x: 0, y: 0 }, turn: 0, angle: sheet?.angle ?? 0, past: [], future: [], next: null, quiet });
+    this.origin = sheet ? { x: sheet.origin[0], y: sheet.origin[1] } : at;
+    this.layout = sheet ? Layout.from(sheet) : Layout.empty(plain(newStyle()), wide ?? Math.max(pv.page.w - at.x - 12, 40), !!wide);
+    this.saved = this.#state();
+    this.ed = h('div', { class: 'ed', contentEditable: 'true', spellcheck: true, role: 'textbox', 'aria-multiline': 'true', 'aria-label': sheet ? 'Paragraph text' : 'New text' });
+    this.marks = h('div', { class: 'ed-marks', 'aria-hidden': 'true' });
+    this.frame = h('div', { class: 'ed-frame' },
+      ['n', 'e', 's', 'w'].map((s) => h('i', { class: `grip ${s}`, dataset: { drag: 'move' } })),
+      [['west', 'Drag to change the width'], ['east', 'Drag to change the width'], ['turn', 'Drag to turn the text']].map(([k, title]) => h('b', { class: `knob ${k}`, title, dataset: { drag: k } })));
+    this.box = h('div', { class: 'editor' }, this.marks, this.ed, this.frame);
+    this.under = under && [h('canvas', { class: 'under' }), h('canvas', { class: 'under', hidden: true })];
+    if (under) { paint(this.under[0], under); this.underScale = scale; }
+    this.divs = [];
+    if (quiet) return;
+    pv.live.append(...(this.under ?? []), this.box);
+    this.#place();
+    this.#draw();
+    this.#listen();
+    this.ed.focus({ preventScroll: true });
+    if (all) this.select(0, this.layout.length); else this.#caret(click);
+    editor = this;
+    setUnfinished(() => this.finish());
+    refreshBar();
+  }
+
+  // ---- What is shown
+
+  #place() {
+    const { x, y } = { x: this.origin.x + this.shift.x, y: this.origin.y + this.shift.y };
+    Object.assign(this.box.style, { left: px(x), top: px(y), transform: `rotate(${this.angle}deg)` });
+    if (!this.turn) return;
+    // It turns around its middle, not around the start of its first line.
+    const m = this.about;
+    this.box.style.transformOrigin = `${m.lx}px ${m.ly}px`;
+    this.box.style.transform = `rotate(${this.turn}deg)`;
+    if (this.angle) this.box.style.transform += ` translate(${m.lx}px, ${m.ly}px) rotate(${this.angle}deg) translate(${-m.lx}px, ${-m.ly}px)`;
+  }
+  /** Brings the lines on screen up to date. Lines that already look right are left alone, so that nothing flickers. */
+  #draw() {
+    const rows = (this.rows = this.layout.place());
+    while (this.divs.length > rows.length) this.divs.pop().remove();
+    const x0 = Math.min(this.layout.x, ...rows.map((r) => r.x));
+    let bottom = null;
+    rows.forEach((r, i) => {
+      let div = this.divs[i];
+      if (!div) { div = h('div', { class: 'ln' }); this.divs.push(div); this.ed.append(div); }
+      const base = baseline(this.pv, r.big);
+      const top = r.y - base;
+      if (bottom === null) { bottom = top; this.top = top; Object.assign(this.ed.style, { left: px(x0), top: px(top) }); }
+      const css = `font-size:${px(r.big)};height:${px(r.big * LINE)};line-height:${px(r.big * LINE)};margin-top:${px(top - bottom)};margin-left:${px(r.x - x0)};`;
+      if (div.css !== css) { div.style.cssText = css; div.css = css; }
+      const parts = this.#parts(r);
+      if (!this.#shows(div, parts)) {
+        div.replaceChildren(...(parts.length ? parts.map((p) => { const s = h('span', { style: p.style }, p.text); s.look = p.key; return s; }) : [h('br')]));
+      }
+      bottom = top + r.big * LINE;
+    });
+    this.bottom = bottom;
+    this.marks.replaceChildren(...rows.filter((r) => r.mark).map((r) => h('span', { style: { ...this.#style(r.mark.s, r.mark.s.ws), position: 'absolute', left: px(r.mark.x), top: px(r.y - baseline(this.pv, r.mark.s.size)), lineHeight: px(r.mark.s.size * LINE) } }, r.mark.text)));
+    const right = this.layout.fixed ? this.layout.x + this.layout.w : Math.max(...rows.map((r) => r.x + (r.fill ?? width(trimmed(r.line.chars)))), x0 + 14);
+    this.edge = { x0, x1: right };
+    Object.assign(this.frame.style, { left: px(x0 - 3), top: px(this.top - 1), width: px(right - x0 + 6), height: px(bottom - this.top + 2) });
+    this.ed.style.minWidth = px(right - x0);
+  }
+  #style(l, ws) {
+    const lines = [l.under && 'underline', l.strike && 'line-through'].filter(Boolean).join(' ');
+    const rule = l.under ?? l.strike;
+    return {
+      fontFamily: family(l), fontSize: px(l.size), fontWeight: !l.font && l.bold ? '700' : '400', fontStyle: !l.font && l.italic ? 'italic' : 'normal', color: colour(l.color, l.alpha),
+      letterSpacing: px(l.ls), wordSpacing: px(ws), ...(l.rise && { position: 'relative', top: px(-l.rise * l.size) }),
+      ...(lines && { textDecoration: `${lines} ${colour(rule.color, rule.color[3])} ${px(rule.thick * l.size)}`, textUnderlineOffset: px((-rule.off - rule.thick / 2) * l.size) }),
+    };
+  }
+  #parts(r) {
+    const out = [];
+    for (const c of r.line.chars) {
+      const key = c.s.v + (r.spread ?? '');
+      const last = out.at(-1);
+      if (last?.key === key) last.text += c.c;
+      else out.push({ key, text: c.c, style: this.#style(c.s, r.spread ?? c.s.ws) });
+    }
+    return out;
+  }
+  #shows(div, parts) {
+    const kids = div.childNodes;
+    if (!parts.length) return kids.length === 1 && kids[0].nodeName === 'BR';
+    return kids.length === parts.length && parts.every((p, i) => kids[i].look === p.key && kids[i].childNodes.length === 1 && kids[i].firstChild.data === p.text);
+  }
+  /** Draws the page without this text again, as sharp as the page itself. */
+  async sharpen() {
+    if (!this.under || this.closed) return;
+    const { pv } = this;
+    const scale = pv.wantScale;
+    const clip = pv.sharpClip();
+    const now = `${scale} ${pv.fullScale} ${clip}`;
+    if (this.sharpFor === now) return;
+    this.sharpFor = now;
+    if (Math.abs(this.underScale / scale - 1) > 0.001) {
+      const img = await picture(S.doc, pv.i, scale, null, this.ids);
+      if (this.closed || this.sharpFor !== now) return;
+      paint(this.under[0], img);
+      this.underScale = scale;
+    }
+    this.under[1].hidden = !clip;
+    if (!clip) return;
+    const img = await picture(S.doc, pv.i, pv.fullScale, clip, this.ids);
+    if (this.closed || this.sharpFor !== now) return;
+    paint(this.under[1], img);
+    const s = pv.fullScale;
+    Object.assign(this.under[1].style, { left: px(clip[0] / s), top: px(clip[1] / s), width: px(clip[2] / s), height: px(clip[3] / s) });
+  }
+
+  // ---- The caret
+
+  /** The place in the text of a point in the page's elements. */
+  #pos(node, offset) {
+    const rows = this.layout.rows();
+    if (node === this.ed) return offset < rows.length ? rows[offset].start : this.layout.length;
+    let div = node;
+    while (div && div.parentNode !== this.ed) div = div.parentNode;
+    const i = this.divs.indexOf(div);
+    if (i < 0) return this.layout.length;
+    const r = document.createRange();
+    r.setStart(div, 0);
+    r.setEnd(node, offset);
+    return rows[i].start + count(r.toString());
+  }
+  #point(pos) {
+    const rows = this.layout.rows();
+    let i = rows.findIndex((r) => pos < r.start + r.line.chars.length + (r.last ? 1 : 0));
+    if (i < 0) i = rows.length - 1;
+    let left = pos - rows[i].start;
+    for (const span of this.divs[i].childNodes) {
+      const t = span.firstChild;
+      if (!t) return [this.divs[i], 0];
+      const n = count(t.data);
+      if (left <= n) return [t, units(t.data, left)];
+      left -= n;
+    }
+    return [this.divs[i], this.divs[i].childNodes.length];
+  }
+  /** The chosen places: from, to, and in which direction. */
+  get range() {
+    const sel = getSelection();
+    if (this.quiet || !sel.rangeCount || !this.ed.contains(sel.anchorNode)) return this.kept ?? { a: 0, b: this.layout.length, from: 0, to: this.layout.length };
+    const [from, to] = [this.#pos(sel.anchorNode, sel.anchorOffset), this.#pos(sel.focusNode, sel.focusOffset)];
+    return (this.kept = { a: Math.min(from, to), b: Math.max(from, to), from, to });
+  }
+  select(from, to = from) {
+    this.kept = { a: Math.min(from, to), b: Math.max(from, to), from, to };
+    if (this.quiet) return;
+    getSelection().setBaseAndExtent(...this.#point(from), ...this.#point(to));
+  }
+  #caret(click) {
+    const r = click && document.caretRangeFromPoint?.(click.x, click.y);
+    if (r && this.ed.contains(r.startContainer)) this.select(this.#pos(r.startContainer, r.startOffset));
+    else this.select(click ? this.#nearest(click) : this.layout.length);
+  }
+  /** The place closest to a point on screen. */
+  #nearest({ x, y }) {
+    const rects = this.divs.map((d) => d.getBoundingClientRect());
+    const i = rects.reduce((best, r, k) => (Math.abs((r.top + r.bottom) / 2 - y) < Math.abs((rects[best].top + rects[best].bottom) / 2 - y) ? k : best), 0);
+    const row = this.layout.rows()[i];
+    return x < rects[i].left + 2 ? row.start : row.start + (row.last ? row.line.chars.length : Math.max(0, trimmed(row.line.chars).length));
+  }
+
+  // ---- Changes, each of which can be undone
+
+  #state() { return { layout: this.layout.copy(), range: this.kept, shift: { ...this.shift }, turn: this.turn, about: this.about }; }
+  #restore(s) {
+    Object.assign(this, { layout: s.layout.copy(), shift: { ...s.shift }, turn: s.turn, about: s.about, next: null });
+    this.#place();
+    this.#draw();
+    this.select(s.range?.from ?? 0, s.range?.to ?? 0);
+    refreshBar();
+  }
+  /** Remembers how it was. Letters typed in a row are taken back together. */
+  #step(kind) {
+    const now = performance.now();
+    const again = kind && this.kind === kind && now - this.when < 1500;
+    Object.assign(this, { kind, when: now });
+    if (again) return;
+    this.past.push(this.#state());
+    this.future = [];
+    if (this.past.length > 300) this.past.shift();
+  }
+  history(cmd) {
+    const [from, to] = cmd === 'undo' ? [this.past, this.future] : [this.future, this.past];
+    const s = from.pop();
+    if (!s) return;
+    to.push(this.#state());
+    this.kind = null;
+    this.#restore(s);
+  }
+  get changed() {
+    const a = this.saved;
+    return JSON.stringify([a.layout.lines(), a.layout.fixed && a.layout.w]) !== JSON.stringify([this.layout.lines(), this.layout.fixed && this.layout.w]) || !!(this.shift.x || this.shift.y || this.turn);
+  }
+
+  #typed(text, pos) {
+    const n = this.layout.near(pos);
+    let s = n.s;
+    if (this.next) s = this.next;
+    const like = n.at ?? n.like;
+    return [...text].map((c) => ({ c, s, like }));
+  }
+  /** Puts text in the place of what is selected. */
+  insert(text, kind = null, range = this.range) {
+    this.#step(kind);
+    text = text.replace(/\r\n?|[\u2028\u2029]/g, '\n').replace(/[\t\u00a0]/g, ' ').replace(/[\0-\x09\x0b-\x1f\x7f]/g, '');
+    let { a, b } = range;
+    const same = copied && copied.text === text && kind === 'paste' ? copied.chars : null;
+    const parts = text.split('\n');
+    const typed = same ? null : this.#typed(text, b > a ? a + 1 : a);
+    let k = 0;
+    parts.forEach((part, i) => {
+      const n = count(part);
+      this.layout.replace(a, i ? a : b, same ? same.slice(k, k + n) : typed.slice(k, k + n));
+      a += n;
+      k += same ? n : n + 1;
+      if (i < parts.length - 1) { this.layout.split(a); a++; }
+    });
+    this.next = null;
+    this.#draw();
+    this.select(a);
+    refreshBar();
+  }
+  #erase(type) {
+    let { a, b } = this.range;
+    const back = !/Forward/.test(type);
+    if (a === b) {
+      const text = this.layout.text();
+      const all = [...text];
+      if (/Word/.test(type)) {
+        if (back) while (a > 0 && all[a - 1] === ' ') a--; else while (b < all.length && all[b] === ' ') b++;
+        const parts = [...words.segment(text)].map((s) => [count(text.slice(0, s.index)), count(s.segment)]);
+        const w = parts.find(([i, n]) => (back ? i < a && i + n >= a : i <= b && i + n > b));
+        if (w) { if (back) [a] = w; else b = w[0] + w[1]; }
+      } else if (/Line/.test(type)) {
+        const r = this.layout.spot(a);
+        if (back) a = Math.min(a - (a ? 1 : 0), r.start); else b = r.start + r.line.chars.length;
+      } else {
+        const { par, i, col } = this.layout.spot(a);
+        // At the start of a list entry, the bullet goes first.
+        if (back && par.list && !i && !col) { this.#step(); this.layout.format(a, a, { list: null, num: undefined }); this.#draw(); this.select(a); return; }
+        const near = back ? text.slice(0, units(text, a)) : text.slice(units(text, b));
+        const parts = [...letters.segment(near.slice(back ? -40 : 0, back ? undefined : 40))];
+        // Joined letters lose only their last part, as people who type them expect.
+        const n = count((back ? parts.at(-1) : parts[0])?.segment ?? '');
+        if (back) a -= /[\u0590-\u1cff]/.test(all[a - 1] ?? '') ? 1 : n; else b += n;
+      }
+    }
+    if (a === b) return;
+    this.#step(this.range.a === this.range.b ? 'erase' : null);
+    this.layout.replace(a, b, []);
+    this.#draw();
+    this.select(a);
+    refreshBar();
+  }
+  /** Reads what the browser itself has typed, and lays the lines out again. */
+  #read() {
+    const rows = this.layout.rows();
+    const sel = getSelection();
+    let at = this.ed.contains(sel.focusNode) ? sel : null;
+    for (const [i, r] of rows.entries()) {
+      const div = this.divs[i];
+      const now = [...(div.textContent ?? '')].map((c) => (c === '\u00a0' ? ' ' : c));
+      const was = r.line.chars;
+      if (now.length === was.length && now.every((c, k) => c === was[k].c)) continue;
+      const caret = at && div.contains(at.focusNode) ? this.#pos(at.focusNode, at.focusOffset) - r.start : now.length;
+      let [x, y] = [0, 0];
+      const most = Math.min(now.length, was.length);
+      while (x < most && now[x] === was[x].c && x < caret) x++;
+      while (y < most - x && now[now.length - 1 - y] === was[was.length - 1 - y].c) y++;
+      const text = now.slice(x, now.length - y).join('');
+      this.layout.replace(r.start + x, r.start + was.length - y, this.#typed(text, r.start + x));
+      this.next = null;
+      this.#draw();
+      this.select(r.start + caret);
+      return true;
+    }
+    return false;
+  }
+
+  /** Changes the look of the chosen words, of the word around the caret, or of what is typed next. */
+  async style(change) {
+    let { a, b, from, to } = this.range;
+    if (a === b && !this.quiet) {
+      const text = this.layout.text();
+      const w = [...words.segment(text)].find((s) => s.isWordLike && count(text.slice(0, s.index)) < a && count(text.slice(0, s.index)) + count(s.segment) > a);
+      if (!w) {
+        this.next = await widen(dress(this.next ?? this.layout.near(a).s, change), this.pv.i, this.#from(this.layout.near(a)));
+        if (!this.ids.length) this.#remember(change);
+        this.focus();
+        refreshBar();
+        return;
+      }
+      a = count(text.slice(0, w.index));
+      b = a + count(w.segment);
+    }
+    // Letters of another width need a font of their own, which has to be there first.
+    const made = new Map();
+    for (const c of this.layout.between(a, b)) if (!made.has(c.s)) made.set(c.s, await widen(dress(c.s, change), this.pv.i, this.#from(c)));
+    this.#step();
+    this.layout.restyle(a, b, (s) => made.get(s) ?? dress(s, change));
+    if (!this.ids.length) this.#remember(change);
+    this.#draw();
+    this.select(from, to);
+    this.focus();
+    refreshBar();
+  }
+  #from(c) { const at = c.at ?? c.like; return at && this.ids.length === 1 ? [this.ids[0], ...at] : null; }
+  #remember(change) {
+    const keep = Object.fromEntries(Object.entries(change).filter(([k]) => ['family', 'size', 'color', 'bold', 'italic'].includes(k)));
+    prefs.set('text-style', { ...newStyle(), ...keep });
+  }
+  /** Changes whole paragraphs. */
+  format(change) {
+    const { a, b, from, to } = this.range;
+    this.#step();
+    this.layout.format(a, b, change);
+    this.#draw();
+    this.select(from, to);
+    this.focus();
+    refreshBar();
+  }
+  resize(w) {
+    const { from, to } = this.range;
+    this.layout.resize(w);
+    this.#draw();
+    this.select(from, to);
+  }
+  focus() { if (!this.quiet) this.ed.focus({ preventScroll: true }); }
+
+  /** What the chosen words have in common. What differs is null. */
+  get now() {
+    const { a, b } = this.range;
+    const { layout } = this;
+    const list = a === b ? [this.next ?? layout.near(a).s] : [...new Set(layout.between(a, b).map((c) => c.s))];
+    const pars = [...new Set(layout.rows().filter((r) => a < r.start + r.line.chars.length + 1 && b >= r.start).map((r) => r.par))];
+    const one = (all, get) => { const v = all.map(get); return v.length && v.every((x) => String(x) === String(v[0])) ? v[0] : null; };
+    if (!list.length) list.push(layout.near(a).s);
+    const get = (k) => one(list, (l) => l[k]);
+    const size = list[0].size;
+    return {
+      family: get('family'), size: one(list, (l) => +l.size.toFixed(1)), color: get('color'), bold: list.every((l) => l.bold), italic: list.every((l) => l.italic),
+      under: list.every((l) => l.under), strike: list.every((l) => l.strike), raised: list.every((l) => l.rise > 0.1), lowered: list.every((l) => l.rise < -0.05),
+      wide: one(list, (l) => Math.round(l.wide * 100)), track: one(list, (l) => +l.ls.toFixed(1)), space: one(list, (l) => +l.ws.toFixed(1)), textSize: size,
+      align: one(pars, (p) => p.align), list: one(pars, (p) => p.list), k: one(pars, (p) => +p.k.toFixed(2)), before: one(pars, (p) => +p.before.toFixed(1)), left: one(pars, (p) => +p.left.toFixed(1)), first: one(pars, (p) => +p.first.toFixed(1)),
+    };
+  }
+  /** Raised and lowered text is smaller, and gets its old size back. */
+  script(up) {
+    const { now } = this;
+    const on = up ? now.raised : now.lowered;
+    const other = up ? now.lowered : now.raised;
+    const big = on || other ? now.textSize / 0.62 : now.textSize;
+    this.style(on ? { rise: 0, size: +big.toFixed(2) } : { rise: up ? 0.55 : -0.25, size: +(big * 0.62).toFixed(2) });
+  }
+
+  // ---- Input
+
+  #listen() {
+    const { ed } = this;
+    ed.addEventListener('beforeinput', (e) => this.#before(e));
+    ed.addEventListener('input', () => { if (!this.composing) this.#read(); });
+    ed.addEventListener('compositionstart', () => {
+      const { a, b } = this.range;
+      if (b > a) { this.#step(); this.layout.replace(a, b, []); this.#draw(); this.select(a); } else this.#step('type');
+      this.composing = true;
+    });
+    ed.addEventListener('compositionend', () => { this.composing = false; this.#read(); });
+    ed.addEventListener('keydown', (e) => this.#key(e));
+    for (const type of ['copy', 'cut']) ed.addEventListener(type, (e) => {
+      const { a, b } = this.range;
+      e.preventDefault();
+      if (a === b) return;
+      const text = this.layout.text(a, b);
+      // In another paragraph these characters have no old place.
+      const chars = this.layout.between(a, b).map((c) => ({ c: c.c, s: this.#loose(c.s) }));
+      copied = { text, chars };
+      e.clipboardData.setData('text/plain', text);
+      if (type === 'cut') this.#erase('delete');
+    });
+    ed.addEventListener('paste', (e) => { e.preventDefault(); this.insert(e.clipboardData.getData('text/plain'), 'paste'); this.kind = null; });
+    ed.addEventListener('drop', (e) => e.preventDefault());
+    ed.addEventListener('dragstart', (e) => e.preventDefault());
+    this.watch = () => {
+      if (editor !== this || !this.ed.contains(getSelection().anchorNode)) return;
+      const was = this.kept;
+      const { a, b } = this.range;
+      if (was?.a === a && was?.b === b) return;
+      if (!this.composing) { this.next = null; this.kind = this.kind === 'type' && a === b ? 'type' : null; }
+      cancelAnimationFrame(this.soon);
+      this.soon = requestAnimationFrame(refreshBar);
+    };
+    document.addEventListener('selectionchange', this.watch);
+    this.frame.addEventListener('pointerdown', (e) => this.#drag(e));
+  }
+  /** A look that says everything about itself, for text without an old place. */
+  #loose(s) {
+    const { family: f, size, color, bold, italic, rise, wide, ls, ws } = s;
+    return look({ ...s, font: null, ls: s.d.track ?? 0, ws: s.d.space ?? 0, d: { family: f, size, color, bold, italic, ...(rise && { rise }), ...(wide !== 1 && { wide }), ...(s.under && { under: true }), ...(s.strike && { strike: true }), ...(s.d.track != null && { track: ls }), ...(s.d.space != null && { space: ws }) } });
+  }
+  #before(e) {
+    if (e.isComposing || this.composing || /Composition/.test(e.inputType)) return;
+    const { a, b } = this.range;
+    const t = e.inputType;
+    if (t === 'insertText') {
+      const n = getSelection().focusNode;
+      // Plain typing inside a word is left to the browser, which then also checks the spelling.
+      if (a === b && !this.next && n.nodeType === Node.TEXT_NODE && getSelection().focusOffset > 0 && !/\n/.test(e.data ?? '')) { this.#step('type'); return; }
+    }
+    e.preventDefault();
+    if (t === 'insertText') this.insert(e.data ?? '', 'type');
+    else if (t === 'insertReplacementText') {
+      const r = e.getTargetRanges()[0];
+      const [x, y] = [this.#pos(r.startContainer, r.startOffset), this.#pos(r.endContainer, r.endOffset)];
+      this.insert(e.dataTransfer?.getData('text/plain') || e.data || '', null, { a: x, b: y });
+    } else if (t === 'insertParagraph' || t === 'insertLineBreak') this.insert('\n');
+    else if (t.startsWith('delete')) this.#erase(t);
+    else if (t === 'historyUndo') this.history('undo');
+    else if (t === 'historyRedo') this.history('redo');
+    else if (t === 'formatBold') this.style({ bold: !this.now.bold });
+    else if (t === 'formatItalic') this.style({ italic: !this.now.italic });
+    else if (t === 'formatUnderline') this.style({ under: !this.now.under });
+  }
+  #key(e) {
+    if (e.isComposing) return;
+    const cmd = mod(e);
+    const k = e.key.toLowerCase();
+    if (e.key === 'Escape') this.close();
+    else if (cmd && e.key === 'Enter') this.finish();
+    else if (cmd && k === 'a') this.select(0, this.layout.length);
+    else if (cmd && k === 'z') this.history(e.shiftKey ? 'redo' : 'undo');
+    else if (cmd && k === 'y') this.history('redo');
+    else if (cmd && k === 'b') this.style({ bold: !this.now.bold });
+    else if (cmd && k === 'i') this.style({ italic: !this.now.italic });
+    else if (cmd && k === 'u') this.style({ under: !this.now.under });
+    else if (e.key === 'Tab') this.format((p) => ({ left: Math.max(0, p.left + (e.shiftKey ? -18 : 18)) }));
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+  }
+
+  // ---- Moving, sizing and turning the box
+
+  #drag(e) {
+    const how = e.target.dataset.drag;
+    if (!how || e.button) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const { scale } = this.pv.view;
+    const start = { shift: { ...this.shift }, turn: this.turn, w: this.layout.fixed ? this.layout.w : this.edge.x1 - this.layout.x };
+    const rad = ((this.angle + this.turn) * Math.PI) / 180;
+    let moved = false;
+    if (how === 'turn' && !this.turn) {
+      const [lx, ly] = [(this.edge.x0 + this.edge.x1) / 2, (this.top + this.bottom) / 2];
+      const [c, s] = [Math.cos(rad), Math.sin(rad)];
+      this.about = { lx, ly, x: this.origin.x + lx * c - ly * s, y: this.origin.y + lx * s + ly * c };
+    }
+    const move = (m) => {
+      const [dx, dy] = [(m.clientX - e.clientX) / scale, (m.clientY - e.clientY) / scale];
+      if (!moved && Math.hypot(m.clientX - e.clientX, m.clientY - e.clientY) < 3) return;
+      if (!moved) { this.#step(); moved = true; }
+      if (how === 'move') { this.shift = { x: start.shift.x + dx, y: start.shift.y + dy }; this.#place(); } else if (how === 'turn') {
+        const p = this.pv.toPoint(m.clientX, m.clientY);
+        const mid = { x: this.about.x + this.shift.x, y: this.about.y + this.shift.y };
+        let to = (Math.atan2(p.y - mid.y, p.x - mid.x) * 180) / Math.PI + 90 - this.angle;
+        // Straight directions are easy to hit. Shift steps by 15 degrees.
+        const step = m.shiftKey ? 15 : 90;
+        const near = Math.round((to + this.angle) / step) * step - this.angle;
+        if (m.shiftKey || Math.abs(near - to) < 2.5) to = near;
+        this.turn = ((to + 540) % 360) - 180;
+        this.#place();
+      } else {
+        const along = dx * Math.cos(rad) + dy * Math.sin(rad);
+        const w = Math.max(20, start.w + (how === 'east' ? along : -along));
+        if (how === 'west') { const by = start.w - w; this.shift = { x: start.shift.x + by * Math.cos(rad), y: start.shift.y + by * Math.sin(rad) }; this.#place(); }
+        this.resize(w);
+      }
+    };
+    const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', up); this.focus(); };
+    addEventListener('pointermove', move);
+    addEventListener('pointerup', up);
+    addEventListener('pointercancel', up);
+  }
+
+  // ---- The end
+
+  /** Puts the changes into the document. Returns whether that worked; if not, the editor stays open. */
+  finish() {
+    return (this.finishing ??= this.#finish().finally(() => { this.finishing = null; }));
+  }
+  async #finish() {
+    const { pv, ids, layout } = this;
+    if (this.composing) { this.composing = false; this.#read(); }
+    const empty = !layout.text().trim();
+    if (ids.length ? !this.changed : empty) { this.close(); return true; }
+    this.box.classList.add('busy');
+    try {
+      const page = pv.i;
+      const turned = this.turn ? { turn: this.turn, about: [this.about.x, this.about.y] } : {};
+      const lines = { origin: [this.origin.x, this.origin.y], lines: empty ? [] : layout.lines(), shift: [this.shift.x, this.shift.y], ...turned };
+      await S.doc.run('set_lines', { page, ids, lines }, { pages: [page] });
+      await pv.painted();
+      this.close();
+      this.after?.(this);
+      return true;
+    } catch (e) {
+      if (this.quiet) { report(e); return false; }
+      report(e === CANCELLED ? e : new Error(`${e.message} Your text is still open. Press Esc to leave the page as it was.`));
+      this.box.classList.remove('busy');
+      this.focus();
+      return false;
+    }
+  }
+  close() {
+    this.closed = true;
+    document.removeEventListener('selectionchange', this.watch);
+    this.box.remove();
+    this.under?.forEach((c) => c.remove());
+    if (editor !== this) return;
+    editor = null;
+    setUnfinished(null);
+    refreshBar();
+  }
+}
+
+let later;
+for (const name of ['zoom', 'scrolled', 'page']) on(name, () => { if (!editor) return; clearTimeout(later); later = setTimeout(() => editor?.sharpen().catch(report), 120); });
+
+// A click anywhere outside applies the text.
+document.addEventListener('pointerdown', (e) => {
+  if (editor && !e.target.closest('.editor, #props, #props-handle, dialog, .menu, #toast, .ask-bar, #ribbon, #quick')) editor.finish();
+}, true);
+
+/** Undo while a text is open belongs to that text. Returns whether it did. */
+export function textHistory(cmd) {
+  if (!editor || !editor.ed.contains(document.activeElement) && document.activeElement !== document.body && !document.activeElement?.closest('#props')) return false;
+  editor.history(cmd);
+  return true;
+}
