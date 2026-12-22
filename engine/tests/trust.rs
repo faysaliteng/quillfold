@@ -396,6 +396,8 @@ fn only_a_proper_answer_counts() {
         assert!(log.iter().all(|l| !l.0.contains("elsewhere")), "{log:?}");
         if !good && !list {
             assert!(wrong[0].contains("/ocsp: ") && wrong[0].contains("/mid.crl: "), "{wrong:?}");
+            let status = match how { How::Refuses => "(status 503)", How::Elsewhere => "(status 302)", _ => "answer" };
+            assert!(wrong[0].contains(status), "{how:?} {wrong:?}");
         }
     }
     // Old lists do not count, however good they are.

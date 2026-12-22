@@ -1,6 +1,8 @@
 """Invented identities and documents for secure.py, and the ways it looks at signatures and protection. Nothing of our own engine is used."""
 from common import *
-import base64, datetime as dt, hashlib, tempfile, unicodedata, zlib
+import base64, datetime as dt, hashlib, tempfile, unicodedata, warnings, zlib
+# OpenSSL does not sort the certificates in its time stamps. They have to stay as the server made them.
+warnings.filterwarnings("ignore", "PKCS#7 certificates could not be parsed as DER")
 from cryptography import x509
 from cryptography.x509.oid import NameOID, ExtendedKeyUsageOID
 from cryptography.hazmat.primitives import hashes, serialization as ser
@@ -59,7 +61,7 @@ def identities():
     subprocess.run([OPENSSL, "ts", "-reply", "-config", "stamps.cnf", "-queryfile", "other.tsq", "-out", "other.tsr"], cwd=D, capture_output=True)
 
 HERE_ONLY = f"http://127.0.0.1:{PORT}"
-OFFICE = {"fine": "Fiona Sample", "gone": "Gregor Sample", "quiet": "Quentin Sample", "off": "Olaf Sample", "auto": "Aurora Sample", "strange": "Stella Sample", "lasts": "Laura Sample", "partly": "Paula Sample", "chain2": "Clara Sample"}
+OFFICE = {"fine": "Fiona Sample", "revoked": "Gregor Sample", "quiet": "Quentin Sample", "off": "Olaf Sample", "auto": "Aurora Sample", "strange": "Stella Sample", "lasts": "Laura Sample", "partly": "Paula Sample", "chain2": "Clara Sample"}
 def office():
     """A root, an office below it, people with certificates of that office, and a clock. All say where to ask whether they were withdrawn."""
     now = dt.datetime.now(dt.timezone.utc); P = lambda n: x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, n)]); keys, certs = {}, {}
@@ -155,6 +157,8 @@ def outside(src, dst, who, mdp=None, chain=()):
 # ---- Looking at signatures
 def openssl(*a):
     p = subprocess.run([OPENSSL, *map(str, a)], capture_output=True, text=True, errors="replace"); return p.returncode == 0, p.stdout + p.stderr
+# While files are judged they stay as they are, so each is looked at once.
+@functools.lru_cache(256)
 def signatures(path):
     """Every signature in the file, checked by openssl over the bytes it says it covers."""
     b, r, out = open(path, "rb").read(), pypdf.PdfReader(path), []
@@ -168,7 +172,7 @@ def signatures(path):
             else: ok, why = openssl("cms", "-verify", "-inform", "DER", "-in", t + "/s", "-content", t + "/d", "-binary", "-noverify", "-out", os.devnull)
             _, tree = openssl("asn1parse", "-inform", "DER", "-in", t + "/s")
         places = [(i, [round(float(x)) for x in a["/Rect"]], a) for i, p in enumerate(r.pages) for a in (x.get_object() for x in p.get("/Annots") or []) if a.get("/T") == f.get("/T") and a.get("/FT") == "/Sig"]
-        out.append({"field": f["/T"], "ok": ok, "why": why[:200], "to": br[2] + br[3], "all": br[2] + br[3] == len(b), "kind": v["/SubFilter"], "tree": tree, "who": [c.subject.rfc4514_string() for c in pkcs7.load_der_pkcs7_certificates(der)], "at": places, "level": next((x["/TransformParams"]["/P"] for x in v.get("/Reference", [])), None),
+        out.append({"field": f["/T"], "ok": ok, "why": why[:200], "to": br[2] + br[3], "all": br[2] + br[3] == len(b), "kind": v["/SubFilter"], "tree": tree, "who": [c.subject.rfc4514_string() for c in pkcs7.load_der_pkcs7_certificates(der)], "at": places, "level": next((x["/TransformParams"]["/P"] for x in v.get("/Reference", []) if x["/TransformMethod"] == "/DocMDP"), None),
             "time": bool(v.get("/M")), **{k: v.get("/" + k) for k in ("Name", "Reason", "Location", "ContactInfo")}})
     out.sort(key=lambda s: s["to"]); return out
 def store(path):
@@ -187,6 +191,7 @@ def store(path):
     names = {hashlib.sha1(f["/V"]["/Contents"].original_bytes).hexdigest().upper() for f in r.get_fields().values() if f.get("/FT") == "/Sig" and "/V" in f}
     assert {k[1:] for k in x["/VRI"]} <= names, (list(x["/VRI"]), names)
     return {"certs": sorted(by), "lists": sorted(l.issuer.rfc4514_string()[3:] for l in lists), "good": sorted(good), "for": len(x["/VRI"])}
+@functools.lru_cache(256)
 def poppler(path):
     """What pdfsig says of each: (valid, covers the whole file)."""
     # Poppler for Windows comes without pdfsig. There only openssl judges.

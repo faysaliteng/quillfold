@@ -6,10 +6,10 @@ from cryptography.hazmat.primitives import hashes, serialization
 folder, port, openssl = sys.argv[1], int(sys.argv[2]), sys.argv[3]
 
 def about(who, ask):
-    """What the office says about a certificate. The one called “gone” was withdrawn an hour ago."""
+    """What the office says about a certificate. The one called “revoked” was withdrawn an hour ago."""
     pem = lambda f: x509.load_pem_x509_certificate(open(f"{folder}/{f}.pem", "rb").read()); q = ocsp.load_der_ocsp_request(ask); c = pem(who)
     if q.serial_number != c.serial_number: return b"\x30\x03\x0a\x01\x06"  # Not one of ours.
-    now = datetime.datetime.now(datetime.timezone.utc); gone = who == "gone"
+    now = datetime.datetime.now(datetime.timezone.utc); gone = who == "revoked"
     b = ocsp.OCSPResponseBuilder().add_response(c, pem("office"), hashes.SHA1(), ocsp.OCSPCertStatus.REVOKED if gone else ocsp.OCSPCertStatus.GOOD, now, now + datetime.timedelta(1), now - datetime.timedelta(hours=1) if gone else None, None)
     b = b.responder_id(ocsp.OCSPResponderEncoding.NAME, pem("office")).add_extension(q.extensions.get_extension_for_class(x509.OCSPNonce).value, False)
     return b.sign(serialization.load_pem_private_key(open(f"{folder}/office.key", "rb").read(), None), hashes.SHA256()).public_bytes(serialization.Encoding.DER)

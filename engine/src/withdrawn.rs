@@ -241,8 +241,8 @@ fn about(cert: &Link, issuer: &Link, id: &CertId) -> Option<bool> {
 fn send(url: &str, body: Option<&[u8]>, most: u64) -> Result<Vec<u8>> {
     let agent = crate::cms::agent(15, 0);
     let r = match body {
-        Some(b) => agent.post(url).header("Content-Type", "application/ocsp-request").header("Accept", "application/ocsp-response").send(b),
-        None => agent.get(url).call(),
+        Some(b) => agent.post(url).header("Content-Type", "application/ocsp-request").header("Accept", "application/ocsp-response").config().http_status_as_error(false).build().send(b),
+        None => agent.get(url).config().http_status_as_error(false).build().call(),
     };
     let mut r = r.map_err(|e| anyhow!("It did not answer ({e})."))?;
     if r.status().as_u16() != 200 {
