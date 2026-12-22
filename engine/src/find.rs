@@ -33,6 +33,12 @@ pub struct Found {
     pub editable: bool,
 }
 
+/// A paragraph as the search sees it: its lines, and whether it can be edited.
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct Passed(Vec<String>, bool);
+/// The words of a page, to search them again without the file.
+pub type Words = Vec<Passed>;
+
 /// A text without accents, and for each of its bytes the place in the text as it was. The last entry is the end.
 fn bare(text: &str) -> (String, Vec<usize>) {
     let (mut s, mut at) = (String::with_capacity(text.len()), Vec::with_capacity(text.len() + 1));
@@ -102,6 +108,38 @@ impl Query {
     }
 }
 
+/// A query that is ready to look through words that were taken from files before.
+pub struct Seeker(Query, Regex);
+
+impl Query {
+    pub fn ready(&self) -> Result<Seeker> {
+        Ok(Seeker(self.clone(), self.regex()?))
+    }
+}
+impl Seeker {
+    /// What `Doc::find` finds on this page, without the places on the page.
+    /// Also says whether there is a place: a match of nothing but a line end has none.
+    pub fn look(&self, page: usize, words: &Words) -> Vec<(Found, bool)> {
+        let mut out = vec![];
+        for (block, Passed(lines, editable)) in words.iter().enumerate() {
+            let text = lines.join("\n");
+            for (nth, m) in self.0.all(&self.1, &text).into_iter().enumerate() {
+                let mut from = 0;
+                let placed = lines.iter().any(|l| {
+                    let own = from..from + l.len();
+                    from = own.end + 1;
+                    m.start.max(own.start) < m.end.min(own.end)
+                });
+                out.push((found(page, block, nth, &text, m, *editable), placed));
+            }
+        }
+        out
+    }
+}
+fn found(page: usize, block: usize, nth: usize, text: &str, m: Range<usize>, editable: bool) -> Found {
+    Found { page, block, nth, rects: vec![], before: around(&text[..m.start], true), hit: text[m.clone()].replace('\n', " "), after: around(&text[m.end..], false), editable }
+}
+
 /// The text of a paragraph with one character for each line end, and the place of every character.
 fn flat(b: &Block) -> (String, Vec<(usize, usize, usize)>) {
     let (mut s, mut at) = (String::new(), vec![]);
@@ -160,11 +198,17 @@ impl Doc {
                         let p = |s: f32, t: f32| geo.view(s * b.dir.0 - t * b.dir.1, s * b.dir.1 + t * b.dir.0);
                         rects.extend(parts.into_iter().map(|(s0, s1)| Rect::from_corners(p(s0, t0), p(s1, t1)).union(Rect::from_corners(p(s1, t0), p(s0, t1)))));
                     }
-                    out.push(Found { page, block, nth, rects, before: around(&text[..m.start], true), hit: text[m.clone()].replace('\n', " "), after: around(&text[m.end..], false), editable: b.editable(&t.objs) });
+                    out.push(Found { rects, ..found(page, block, nth, &text, m, b.editable(&t.objs)) });
                 }
             }
         }
         Ok(out)
+    }
+
+    /// The words of a page, as `find` sees them.
+    pub fn page_words(&mut self, page: usize) -> Result<Words> {
+        let t = self.page_text(page)?;
+        Ok(t.blocks.iter().map(|b| Passed(b.lines.iter().map(|l| l.chars.iter().map(|c| c.u).collect()).collect(), b.editable(&t.objs))).collect())
     }
 
     /// Replaces matches: all of them, or only one, given as page, paragraph and number. Returns how many.

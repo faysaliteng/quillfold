@@ -231,3 +231,39 @@ fn search_can_ignore_accents() {
     assert!(d.text(0).unwrap().contains("Café milk and cafe"));
     assert!(d.replace(&Query { pattern: true, text: "(s)oren".into(), ..q }, "$1", None).is_err());
 }
+
+/// What is kept of a file for later searches gives the same answers as the file, for every kind of search.
+#[test]
+fn words_that_were_kept_are_found_like_in_the_file() {
+    let samples = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests-pdf");
+    let mut files = vec![one(&[text_at(72, 700, "Caf\\351 cr\\350me and cafe"), text_at(72, 686, "that goes on in the next line")].concat(), dictionary! {})];
+    files.extend(["report.pdf", "quartz.pdf", "rtl.pdf", "rtl-web.pdf"].iter().map(|n| std::fs::read(samples.join(n)).unwrap()));
+    let q = |text: &str| Query { text: text.into(), ..Query::default() };
+    let asked = [
+        q("e"),
+        q("cafe that"),
+        q("  "),
+        Query { accents: true, ..q("CAFE") },
+        Query { case: true, ..q("T") },
+        Query { words: true, ..q("the") },
+        Query { wild: true, ..q("t*e") },
+        Query { pattern: true, ..q(r"\s") },
+        Query { pattern: true, ..q(r"\w+\s+\w+$") },
+        Query { pattern: true, accents: true, ..q(r"^.") },
+    ];
+    let mut some = 0;
+    for b in files {
+        let mut d = open(&b);
+        for page in 0..d.page_count() {
+            let words: Words = serde_json::from_slice(&serde_json::to_vec(&d.page_words(page).unwrap()).unwrap()).unwrap();
+            for q in &asked {
+                let live: Vec<_> = d.find(page..page + 1, q).unwrap().into_iter().map(|f| (!f.rects.is_empty(), Found { rects: vec![], ..f })).map(|(placed, f)| format!("{f:?} {placed}")).collect();
+                let kept: Vec<_> = q.ready().unwrap().look(page, &words).into_iter().map(|(f, placed)| format!("{f:?} {placed}")).collect();
+                assert_eq!(live, kept, "{q:?}");
+                some += live.len();
+            }
+        }
+    }
+    assert!(some > 200, "{some}");
+    assert!(Query { pattern: true, ..q("(") }.ready().is_err());
+}
