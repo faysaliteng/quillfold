@@ -1,4 +1,4 @@
-"""Text boxes, shapes, marks on text, stamps, measuring, answers, links, bookmarks, attached files, reports and comparing."""
+"""Text boxes, shapes, marks on text, stamps, measuring, answers, links, bookmarks, attached files, reports, comparing, articles, sound and video."""
 import csv, hashlib
 import xml.etree.ElementTree as ET
 from collections import Counter
