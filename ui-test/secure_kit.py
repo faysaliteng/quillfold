@@ -1,6 +1,8 @@
 """Invented identities and documents for secure.py, and the ways it looks at signatures and protection. Nothing of our own engine is used."""
 from common import *
-import base64, datetime as dt, hashlib, tempfile, unicodedata, zlib
+import base64, datetime as dt, hashlib, tempfile, unicodedata, warnings, zlib
+# OpenSSL does not sort the certificates in its time stamps. They have to stay as the server made them.
+warnings.filterwarnings("ignore", "PKCS#7 certificates could not be parsed as DER")
 from cryptography import x509
 from cryptography.x509.oid import NameOID, ExtendedKeyUsageOID
 from cryptography.hazmat.primitives import hashes, serialization as ser
@@ -13,7 +15,8 @@ from pypdf.generic import ByteStringObject, IndirectObject
 FRESH = sys.argv[1:] == []
 D = OUT / "secure"; D.mkdir(parents=True, exist_ok=True)
 SECRET = "test-only-2"
-PORT = 4889
+# A port of its own for each copy of the project, because the server answers from the folder that it was started for.
+PORT = 20000 + zlib.crc32(str(Path(__file__).resolve()).encode()) % 12000
 # Apple's own openssl is an old one that knows neither newer names nor passwords with accents.
 OPENSSL = next((str(p) for p in map(Path, ("/opt/homebrew/opt/openssl@3/bin/openssl", "/usr/local/opt/openssl@3/bin/openssl")) if p.exists()), "openssl")
 STAMPS = f"http://127.0.0.1:{PORT}/"
@@ -31,7 +34,13 @@ def identity(file, name, key, days=(-1, 90), issuer=None, uses=None, stamps=Fals
     (D / f"{file}.pem").write_bytes(pem); (D / f"{file}.key").write_bytes(raw_key); (D / f"{file}.cer").write_bytes(c.public_bytes(ser.Encoding.DER))
     (D / f"{file}.p12").write_bytes(pkcs12.serialize_key_and_certificates(name.encode(), key, c, None, ser.BestAvailableEncryption(SECRET.encode())))
     return c, key
-R = lambda bits=2048: rsa.generate_private_key(65537, bits)
+KEYS = {}
+def R(bits=2048):
+    """An RSA key. Finding one takes long, so those of the last run are used again, each for the same thing."""
+    n = KEYS[bits] = KEYS.get(bits, 0) + 1; f = D / "keys" / f"{bits}-{n}.pem"; f.parent.mkdir(exist_ok=True)
+    try: return ser.load_pem_private_key(f.read_bytes(), None)
+    except (OSError, ValueError): k = rsa.generate_private_key(65537, bits)
+    f.write_bytes(k.private_bytes(ser.Encoding.PEM, ser.PrivateFormat.PKCS8, ser.NoEncryption())); return k
 
 def identities():
     identity("omar", "Omar Sample", R()); identity("rita", "Rita Sample", R()); identity("sasha", "Sasha Sample", R())
@@ -46,15 +55,39 @@ def identities():
     shutil.copy(D / "omar.pem", D / "omar.crt"); (D / "both.pem").write_bytes((D / "omar.key").read_bytes() + (D / "omar.pem").read_bytes())
     for f in ("junk.p12", "junk.cer"): (D / f).write_text("not a file for this")
     (D / "stamps.cnf").write_text("[tsa]\ndefault_tsa=t\n[t]\nserial=./serial\ncrypto_device=builtin\nsigner_cert=./stamper.pem\ncerts=./house.pem\nsigner_key=./stamper.key\nsigner_digest=sha256\ndefault_policy=1.2.3.4.1\ndigests=sha256,sha384,sha512\naccuracy=secs:1\nordering=no\ntsa_name=no\ness_cert_id_chain=no\n")
+    office(); (D / "trusted.pem").write_bytes((D / "house.pem").read_bytes() + (D / "top.pem").read_bytes())
     (D / "serial").write_text("01\n"); (D / "other").write_text("something else")
     subprocess.run([OPENSSL, "ts", "-query", "-data", "other", "-sha256", "-cert", "-out", "other.tsq"], cwd=D, capture_output=True)
     subprocess.run([OPENSSL, "ts", "-reply", "-config", "stamps.cnf", "-queryfile", "other.tsq", "-out", "other.tsr"], cwd=D, capture_output=True)
+
+HERE_ONLY = f"http://127.0.0.1:{PORT}"
+OFFICE = {"fine": "Fiona Sample", "revoked": "Gregor Sample", "quiet": "Quentin Sample", "off": "Olaf Sample", "auto": "Aurora Sample", "strange": "Stella Sample", "lasts": "Laura Sample", "partly": "Paula Sample", "chain2": "Clara Sample"}
+def office():
+    """A root, an office below it, people with certificates of that office, and a clock. All say where to ask whether they were withdrawn."""
+    now = dt.datetime.now(dt.timezone.utc); P = lambda n: x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, n)]); keys, certs = {}, {}
+    def cert(file, name, by, *more):
+        k = keys[file] = ec.generate_private_key(ec.SECP256R1()); up = by or file
+        b = x509.CertificateBuilder().subject_name(P(name)).issuer_name(certs[by].subject if by else P(name)).public_key(k.public_key()).serial_number(x509.random_serial_number()).not_valid_before(now - dt.timedelta(1)).not_valid_after(now + dt.timedelta(90))
+        for e, critical in more: b = b.add_extension(e, critical)
+        c = certs[file] = b.sign(keys[up], hashes.SHA256())
+        (D / f"{file}.pem").write_bytes(c.public_bytes(ser.Encoding.PEM)); (D / f"{file}.cer").write_bytes(c.public_bytes(ser.Encoding.DER)); (D / f"{file}.key").write_bytes(k.private_bytes(ser.Encoding.PEM, ser.PrivateFormat.PKCS8, ser.NoEncryption()))
+        chain = [certs[x] for x in ("office", "top") if x in certs and x != file and by == "office"]
+        (D / f"{file}.p12").write_bytes(pkcs12.serialize_key_and_certificates(name.encode(), k, c, chain or None, ser.BestAvailableEncryption(SECRET.encode())))
+    lists = lambda url: (x509.CRLDistributionPoints([x509.DistributionPoint([x509.UniformResourceIdentifier(HERE_ONLY + url)], None, None, None)]), False)
+    ask = lambda url: (x509.AuthorityInformationAccess([x509.AccessDescription(x509.oid.AuthorityInformationAccessOID.OCSP, x509.UniformResourceIdentifier(HERE_ONLY + url))]), False)
+    issuer = [(x509.BasicConstraints(True, None), True), (x509.KeyUsage(True, False, False, False, False, True, True, False, False), True)]
+    cert("top", "Test Root", None, *issuer); cert("office", "Test Office", "top", *issuer, lists("/top.crl"))
+    cert("clock", "Test Clock", "top", (x509.ExtendedKeyUsage([ExtendedKeyUsageOID.TIME_STAMPING]), True), lists("/top.crl"))
+    for f, name in OFFICE.items(): cert(f, name, "office", ask(f"/ocsp/{f}" if f not in ("quiet", "partly") else f"/silent/{f}"))
+    (D / "top.crl").write_bytes(x509.CertificateRevocationListBuilder().issuer_name(P("Test Root")).last_update(now - dt.timedelta(hours=1)).next_update(now + dt.timedelta(9)).sign(keys["top"], hashes.SHA256()).public_bytes(ser.Encoding.DER))
+    (D / "clock.cnf").write_text((D / "stamps.cnf").read_text().replace("stamper", "clock").replace("house.pem", "top.pem")); (D / "asked.txt").write_text("")
+def asked(): return (D / "asked.txt").read_text().split()
 
 def card(file):
     """How the window remembers a digital ID."""
     c = x509.load_pem_x509_certificate((D / f"{file}.pem").read_bytes()); name = lambda n: n.get_attributes_for_oid(NameOID.COMMON_NAME)[0].value
     return {"path": str(D / f"{file}.p12"), "data": base64.b64encode(c.public_bytes(ser.Encoding.DER)).decode(), "name": name(c.subject), "issuer": "" if c.subject == c.issuer else name(c.issuer), "to": int(c.not_valid_after_utc.timestamp())}
-def known(file): return {k: v for k, v in card(file).items() if k != "path"} | {"print": ""}
+def known(file, issues=False): return {k: v for k, v in card(file).items() if k != "path"} | {"print": ""} | ({"issues": True} if issues else {})
 
 # ---- Documents
 FONT = b"/Font<</F1<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>>>"
@@ -86,6 +119,7 @@ def documents():
     # Signed with pypdf and the cryptography package.
     outside("three.pdf", "signed.pdf", "omar"); outside("three.pdf", "signed-house.pdf", "staff"); outside("form.pdf", "signed-form.pdf", "omar")
     for p in (1, 2, 3): outside("form.pdf", f"certified{p}.pdf", "omar", p)
+    for f in OFFICE: outside("three.pdf", f"by-{f}.pdf", f, chain=("office", "top"))
     b = (D / "signed.pdf").read_bytes(); i = b.index(b"100 euros"); (D / "x-byte.pdf").write_bytes(b[:i] + b"900" + b[i+3:])
     def more(a, b, f):
         w = pypdf.PdfWriter(str(D / a), incremental=True); f(w); w.write(str(D / b)); assert (D / b).read_bytes().startswith((D / a).read_bytes())
@@ -99,7 +133,7 @@ def documents():
     more("signed.pdf", "x-text.pdf", text); more("signed.pdf", "x-note.pdf", note); more("signed.pdf", "x-turn.pdf", turn)
     for p in (1, 2, 3): more(f"certified{p}.pdf", f"x-note{p}.pdf", note); more(f"certified{p}.pdf", f"x-fill{p}.pdf", fill)
 
-def outside(src, dst, who, mdp=None):
+def outside(src, dst, who, mdp=None, chain=()):
     """A signature by another program: a new field on page 1, appended to the file."""
     w = pypdf.PdfWriter(str(D / src), incremental=True); name = "Outside"
     v = DictionaryObject({N("/Type"): N("/Sig"), N("/Filter"): N("/Adobe.PPKLite"), N("/SubFilter"): N("/adbe.pkcs7.detached"), N("/ByteRange"): ArrayObject([NumberObject(0)] + [NumberObject(1111111111)] * 3), N("/Contents"): ByteStringObject(b"\xab" * 6000), N("/M"): TextStringObject(dt.datetime.now().strftime("D:%Y%m%d%H%M%S+01'00'"))})
@@ -114,13 +148,17 @@ def outside(src, dst, who, mdp=None):
     i = b.lower().index(b"<" + b"ab" * 6000); j = i + 12002; old = re.search(rb"\[\s*0 1111111111 1111111111 1111111111\s*\]", b)
     new = b"[0 %d %d %d]" % (i, j, len(b) - j); b = b[:old.start()] + new.ljust(len(old[0])) + b[old.end():]
     c = x509.load_pem_x509_certificate((D / f"{who}.pem").read_bytes()); k = ser.load_pem_private_key((D / f"{who}.key").read_bytes(), None)
-    s = pkcs7.PKCS7SignatureBuilder().set_data(b[:i] + b[j:]).add_signer(c, k, hashes.SHA256()).sign(ser.Encoding.DER, [pkcs7.PKCS7Options.DetachedSignature, pkcs7.PKCS7Options.Binary])
+    s = pkcs7.PKCS7SignatureBuilder().set_data(b[:i] + b[j:]).add_signer(c, k, hashes.SHA256())
+    for x in chain: s = s.add_certificate(x509.load_pem_x509_certificate((D / f"{x}.pem").read_bytes()))
+    s = s.sign(ser.Encoding.DER, [pkcs7.PKCS7Options.DetachedSignature, pkcs7.PKCS7Options.Binary])
     (D / dst).write_bytes(b[:i+1] + s.hex().encode().ljust(12000, b"0") + b[j-1:])
     good = signatures(str(D / dst)); assert good[-1]["ok"], (dst, good)
 
 # ---- Looking at signatures
 def openssl(*a):
     p = subprocess.run([OPENSSL, *map(str, a)], capture_output=True, text=True, errors="replace"); return p.returncode == 0, p.stdout + p.stderr
+# While files are judged they stay as they are, so each is looked at once.
+@functools.lru_cache(256)
 def signatures(path):
     """Every signature in the file, checked by openssl over the bytes it says it covers."""
     b, r, out = open(path, "rb").read(), pypdf.PdfReader(path), []
@@ -130,13 +168,30 @@ def signatures(path):
         data = b[br[0]:br[0]+br[1]] + b[br[2]:br[2]+br[3]]; der = bytes.fromhex(b[br[1]:br[2]].strip(b"<>").decode()); der = der[:int.from_bytes(der[2:4], "big") + 4]
         with tempfile.TemporaryDirectory() as t:
             open(t + "/s", "wb").write(der); open(t + "/d", "wb").write(data)
-            if v["/SubFilter"] == "/ETSI.RFC3161": ok, why = openssl("ts", "-verify", "-token_in", "-in", t + "/s", "-data", t + "/d", "-CAfile", D / "house.pem")
+            if v["/SubFilter"] == "/ETSI.RFC3161": ok, why = openssl("ts", "-verify", "-token_in", "-in", t + "/s", "-data", t + "/d", "-CAfile", D / "trusted.pem")
             else: ok, why = openssl("cms", "-verify", "-inform", "DER", "-in", t + "/s", "-content", t + "/d", "-binary", "-noverify", "-out", os.devnull)
             _, tree = openssl("asn1parse", "-inform", "DER", "-in", t + "/s")
         places = [(i, [round(float(x)) for x in a["/Rect"]], a) for i, p in enumerate(r.pages) for a in (x.get_object() for x in p.get("/Annots") or []) if a.get("/T") == f.get("/T") and a.get("/FT") == "/Sig"]
-        out.append({"field": f["/T"], "ok": ok, "why": why[:200], "to": br[2] + br[3], "all": br[2] + br[3] == len(b), "kind": v["/SubFilter"], "tree": tree, "who": [c.subject.rfc4514_string() for c in pkcs7.load_der_pkcs7_certificates(der)], "at": places, "level": next((x["/TransformParams"]["/P"] for x in v.get("/Reference", [])), None),
+        out.append({"field": f["/T"], "ok": ok, "why": why[:200], "to": br[2] + br[3], "all": br[2] + br[3] == len(b), "kind": v["/SubFilter"], "tree": tree, "who": [c.subject.rfc4514_string() for c in pkcs7.load_der_pkcs7_certificates(der)], "at": places, "level": next((x["/TransformParams"]["/P"] for x in v.get("/Reference", []) if x["/TransformMethod"] == "/DocMDP"), None),
             "time": bool(v.get("/M")), **{k: v.get("/" + k) for k in ("Name", "Reason", "Location", "ContactInfo")}})
     out.sort(key=lambda s: s["to"]); return out
+def store(path):
+    """The proof in a file: certificates, lists and answers, each accepted by the cryptography package, and for how many signatures."""
+    from cryptography.x509 import ocsp
+    r = pypdf.PdfReader(path); x = r.trailer["/Root"].get("/DSS")
+    if x is None: return None
+    x = x.get_object(); get = lambda k: [o.get_object().get_data() for o in x.get(k) or []]
+    certs = [x509.load_der_x509_certificate(c) for c in get("/Certs")]; by = {c.subject.rfc4514_string()[3:]: c for c in certs}
+    lists = [x509.load_der_x509_crl(c) for c in get("/CRLs")]
+    for l in lists: assert l.is_signature_valid(by[l.issuer.rfc4514_string()[3:]].public_key()), "a list with a wrong signature"
+    good = []
+    for a in map(ocsp.load_der_ocsp_response, get("/OCSPs")):
+        by["Test Office"].public_key().verify(a.signature, a.tbs_response_bytes, ec.ECDSA(a.signature_hash_algorithm)); assert a.certificate_status == ocsp.OCSPCertStatus.GOOD
+        good += [n for n, c in by.items() if c.serial_number == a.serial_number]
+    names = {hashlib.sha1(f["/V"]["/Contents"].original_bytes).hexdigest().upper() for f in r.get_fields().values() if f.get("/FT") == "/Sig" and "/V" in f}
+    assert {k[1:] for k in x["/VRI"]} <= names, (list(x["/VRI"]), names)
+    return {"certs": sorted(by), "lists": sorted(l.issuer.rfc4514_string()[3:] for l in lists), "good": sorted(good), "for": len(x["/VRI"])}
+@functools.lru_cache(256)
 def poppler(path):
     """What pdfsig says of each: (valid, covers the whole file)."""
     # Poppler for Windows comes without pdfsig. There only openssl judges.

@@ -345,6 +345,7 @@ fn letters_that_lean_over_the_next_one_keep_their_width() {
     assert!((r.w - (8114.4 + 3407.7) * 0.01125).abs() < 0.3, "{:?} {}", r.text, r.w);
 }
 
+#[test]
 fn other_programs_read_words_whose_letters_have_several_parts() {
     for t in ["Total মোট 25 টাকা", "বাংলা ভাষায় লেখা", "কৌশল", "हिन्दी में"] {
         let mut d = open(&one("", dictionary! {}));

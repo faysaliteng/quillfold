@@ -377,7 +377,9 @@ progress { width: 100%; accent-color: var(--accent); }
 .report article ul { margin: 6px 0 8px; padding-left: 17px; }
 .report article .row { flex-wrap: wrap; }
 .report > .row { margin: 8px 0 4px; }
-.report .row button, .find-row > div > button { border-color: var(--line); }
+.report .row button, .notes .row button, .find-row > div > button { border-color: var(--line); }
+.notes .row { margin: 4px 0 10px; }
+.report article > .row { margin-top: 8px; }
 .verdict { font-weight: 600; }
 .good .verdict { color: var(--good); }
 .warn .verdict { color: var(--warn); }
@@ -392,6 +394,14 @@ progress { width: 100%; accent-color: var(--accent); }
 .choices > button { justify-content: flex-start; padding: 8px 10px; border-color: var(--line); background: var(--raised); text-align: left; white-space: normal; }
 .id-text { display: grid; min-width: 0; overflow-wrap: anywhere; }
 .fingerprint { font: 11px/1.5 ui-monospace, Menlo, Consolas, monospace; color: var(--soft); overflow-wrap: anywhere; }
+
+.facts { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; margin: 8px 0; font-size: 12px; }
+.facts dt { color: var(--soft); }
+.facts dd { min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.asked { margin: 0 0 12px; padding-left: 17px; }
+.problem { color: var(--danger) !important; white-space: pre-line; }
+.look { width: 210px; height: 64px; object-fit: contain; border: 1px solid var(--line); border-radius: 4px; background: #fff; }
+.look-row { grid-template-columns: auto 1fr auto; align-items: center; }
 
 /* Ways of looking */
 .frame { position: absolute; border: calc(1.5 * var(--px)) solid #14666b; background: #14666b1f; pointer-events: none; }
@@ -866,3 +876,32 @@ dialog.table-box { width: min(760px, 94vw); }
 .samples { display: grid; gap: 2px; margin: 0; padding-left: 22px; }
 .samples li > span { display: inline-block; min-width: 0; max-width: 75%; margin-right: 6px; vertical-align: middle; }
 .samples li button { padding: 2px 5px; }
+
+/* Barcodes, and what buttons of a form do */
+.barcode-tool { width: 100%; display: grid; gap: 7px; }
+.barcode-tool p { margin: 0; }
+.trouble { color: var(--warn); }
+.scripts { display: grid; gap: 6px; max-height: 45vh; overflow: auto; }
+.scripts summary { cursor: pointer; }
+.scripts pre { margin: 6px 0; white-space: pre-wrap; }
+
+/* The accessibility setup */
+.setup-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 8px 14px; border-bottom: 1px solid var(--line); background: var(--chrome); }
+.setup-steps { display: flex; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.setup-steps button { min-width: 24px; min-height: 24px; padding: 0 6px; border-color: var(--line); border-radius: 12px; font-size: 12px; }
+.setup-steps .good button { border-color: var(--accent); color: var(--accent); }
+.setup-steps .bad button { border-color: var(--warn); color: var(--warn); }
+.setup-steps .on button { box-shadow: 0 0 0 2px var(--tint); font-weight: 700; }
+.setup-text { flex: 1 1 260px; display: grid; gap: 1px; }
+.setup-text span { color: var(--soft); }
+.setup-text .bad { color: var(--warn); }
+.setup-buttons { display: flex; align-items: center; gap: 6px; }
+.setup-buttons button:not(.primary) { border-color: var(--line); }
+.present .setup-bar { display: none; }
+.headbox { max-height: 40vh; margin: 10px 0; overflow: auto; border: 1px solid var(--line); border-radius: var(--radius); }
+.headbox table { width: 100%; border-collapse: collapse; }
+.headbox :is(td, th) { padding: 5px 10px; border: 1px solid var(--line); font-weight: 400; text-align: left; overflow-wrap: anywhere; }
+.headbox .head { font-weight: 700; background: var(--tint); }
+
+/* Required fields that are still empty */
+.show-wanted .field-input.wanted:not(:focus, .busy, :hover) { appearance: none; -webkit-appearance: none; opacity: 1; background: transparent; color: transparent; outline: var(--px) solid var(--wanted); outline-offset: 0; }

@@ -24,7 +24,15 @@ pub(crate) struct Frame {
     pub fill: Option<[f32; 3]>,
     pub border: Option<[f32; 3]>,
     pub width: f32,
-    pub dashed: bool,
+    /// The name of the way it is drawn: S, D, B, I or U.
+    pub line: String,
+}
+impl Frame {
+    /// How much of the field it takes on each side. A raised or sunken one has an edge inside of the line.
+    pub fn takes(&self) -> f32 {
+        let bent = matches!(self.line.as_str(), "B" | "I");
+        self.border.map_or(0.0, |_| self.width) + if bent { self.width } else { 0.0 }
+    }
 }
 
 /// Red, green and blue of a colour with one, three or four numbers.
@@ -88,7 +96,7 @@ pub(crate) fn frame_of(d: &Document, widget: ObjectId) -> Frame {
     let bs = dict(d, x, "BS");
     let old = list(d, x, "Border");
     let width = bs.and_then(|b| get(d, b, "W")).or(old.get(2)).and_then(|w| w.as_float().ok()).unwrap_or(1.0).clamp(0.0, 20.0);
-    Frame { fill: color("BG"), border: color("BC"), width, dashed: bs.is_some_and(|b| name(d, b, "S") == "D") }
+    Frame { fill: color("BG"), border: color("BC"), width, line: bs.map(|b| name(d, b, "S")).filter(|s| !s.is_empty()).unwrap_or("S".into()) }
 }
 
 /// The Windows code page, which the standard fonts are used with.
@@ -116,6 +124,29 @@ fn show(t: &[u8]) -> Vec<u8> {
     out.extend(t.iter().flat_map(|b| format!("{b:02X}").into_bytes()));
     out.extend(b"> Tj\n");
     out
+}
+/// One line around the middle `mid`, in the font /F1. It gets smaller if there is no room. Returns the size, too.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn line(e: &Engine, base: &str, t: &str, size: f32, mid: f32, y: f32, room: f32, ink: [f32; 3]) -> (String, f32) {
+    let t: Vec<u8> = t.chars().filter_map(code).collect();
+    let wide = width(e, base, &t).max(0.01);
+    let size = size.min((room - 2.0).max(1.0) / wide);
+    let x = (mid - size * wide / 2.0).clamp(1.0, (room - size * wide - 1.0).max(1.0));
+    (format!("BT /F1 {} Tf {}{} {} Td {}ET\n", num(size), paint(ink, "rg"), num(x), num(y), String::from_utf8_lossy(&show(&t))), size)
+}
+/// A sentence in the middle of a field, instead of what cannot be drawn there.
+fn notice(e: &Engine, t: &str, w: f32, h: f32) -> String {
+    let t: Vec<u8> = t.chars().filter_map(code).collect();
+    let mut size = 9.0f32;
+    let lines = loop {
+        let lines = wrap(e, "Helvetica", &t, (w - 4.0).max(1.0) / size);
+        if size <= 2.0 || lines.len() as f32 * size * 1.2 <= h - 2.0 {
+            break lines;
+        }
+        size -= 0.5;
+    };
+    let top = (h + lines.len() as f32 * size * 1.2) / 2.0;
+    lines.iter().enumerate().map(|(i, l)| line(e, "Helvetica", &l.iter().map(|&b| b as char).collect::<String>(), size, w / 2.0, top - size * (0.95 + 1.2 * i as f32), w, [0.6, 0.0, 0.0]).0).collect()
 }
 /// Breaks a line into pieces that fit.
 fn wrap(e: &Engine, base: &str, t: &[u8], room: f32) -> Vec<Vec<u8>> {
@@ -187,11 +218,27 @@ pub(crate) fn draw(d: &mut Document, e: &Engine, field: ObjectId, widget: Object
             let icon = dict(d, &x, "MK").and_then(|m| m.get(b"I").ok()?.as_reference().ok()).and_then(|i| Some((i, d.get_object(i).ok()?.as_stream().ok()?.dict.clone())));
             if let Some((i, [l, b, r, t])) = icon.and_then(|(i, x)| Some((i, numbers(d, &x, "BBox")?))) {
                 // Programs draw pictures up to whole dots, which would hide the frame.
-                let edge = frame.border.map_or(0.0, |_| frame.width + 1.0);
+                let edge = frame.takes() + if frame.border.is_some() { 1.0 } else { 0.0 };
                 let (iw, ih) = ((r - l).max(0.01), (t - b).max(0.01));
                 let k = ((w - 2.0 * edge) / iw).min((h - 2.0 * edge) / ih).max(0.0);
                 body += &format!("q {k} 0 0 {k} {} {} cm /Icon Do Q\n", num((w - k * iw) / 2.0 - l * k), num((h - k * ih) / 2.0 - b * k), k = num(k));
                 res.set("XObject", dictionary! { "Icon" => i });
+            }
+            dictionary! { "N" => put(d, body.into_bytes(), res) }
+        }
+        "barcode" => {
+            // One that another program made is only right as that program drew it.
+            if crate::barcode::read(d, field).is_none_or(|b| b.from == "other") {
+                return Ok(());
+            }
+            let ink = type_of(d, widget).color;
+            let (path, words) = crate::barcode::field(d, field, (w, h), ink)?;
+            let mut body = base + &path;
+            let mut res = Dictionary::new();
+            if let Some((t, size, mid, y)) = words {
+                let (_, font) = standard_font(d, "Helvetica")?;
+                res.set("Font", dictionary! { "F1" => font });
+                body += &if size > 0.0 { line(e, "Helvetica", &t, size, mid, y, w, ink).0 } else { notice(e, &t, w, h) };
             }
             dictionary! { "N" => put(d, body.into_bytes(), res) }
         }
@@ -208,7 +255,7 @@ pub(crate) fn draw(d: &mut Document, e: &Engine, field: ObjectId, widget: Object
             let mut res = Dictionary::new();
             if !words.is_empty() || what == "list" {
                 let (content, r) = written(d, e, field, widget, what, &words, &frame, (w, h))?;
-                let edge = frame.border.map_or(0.0, |_| frame.width);
+                let edge = frame.takes();
                 body.extend(format!("q {0} {0} {1} {2} re W n\n", num(edge), num((w - 2.0 * edge).max(0.0)), num((h - 2.0 * edge).max(0.0))).bytes());
                 body.extend(content);
                 body.extend(b"\nQ\n");
@@ -235,8 +282,18 @@ fn background(f: &Frame, w: f32, h: f32, round: bool) -> String {
     if let Some(c) = f.fill {
         s += &format!("q {}{} f Q\n", paint(c, "rg"), shape(0.0));
     }
+    if f.width > 0.0 && !round && matches!(f.line.as_str(), "B" | "I") {
+        // Light and shade inside of the line: above and to the left, then below and to the right.
+        let (a, b) = (f.border.map_or(0.0, |_| f.width), f.border.map_or(0.0, |_| f.width) + f.width);
+        let dark = f.fill.unwrap_or([0.75; 3]).map(|v| v * 0.6);
+        let corner = |x0: f32, y0: f32, x1: f32, y1: f32, x2: f32, y2: f32| format!("{} {} m {} {} l {} {} l {} {} l {} {} l {} {} l f", num(x0), num(y0), num(x0), num(y1), num(x1), num(y1), num(x2), num(y2), num(if x0 < x1 { b } else { w - b }), num(y2), num(if x0 < x1 { b } else { w - b }), num(if x0 < x1 { b } else { h - b }));
+        let (light, shade) = if f.line == "B" { ([1.0; 3], dark) } else { ([0.5; 3], [0.75; 3]) };
+        s += &format!("q {}{} Q\n", paint(light, "rg"), corner(a, a, w - a, h - a, w - b, h - b));
+        s += &format!("q {}{} Q\n", paint(shade, "rg"), corner(w - a, h - a, a, a, b, b));
+    }
     if let Some(c) = f.border.filter(|_| f.width > 0.0) {
-        s += &format!("q {}{} w {}{} S Q\n", paint(c, "RG"), num(f.width), if f.dashed { "[3 2] 0 d " } else { "" }, shape(f.width / 2.0));
+        let line = if f.line == "U" && !round { format!("0 {0} m {1} {0} l", num(f.width / 2.0), num(w)) } else { shape(f.width / 2.0) };
+        s += &format!("q {}{} w {}{line} S Q\n", paint(c, "RG"), num(f.width), if f.line == "D" { "[3 2] 0 d " } else { "" });
     }
     s
 }
@@ -247,7 +304,7 @@ fn circle(x: f32, y: f32, r: f32) -> String {
 }
 /// The sign in a tick box that is on. Drawn as a shape, because not every program has the font with the signs.
 fn tick(mark: &str, radio: bool, w: f32, h: f32, f: &Frame, ink: [f32; 3]) -> String {
-    let edge = f.border.map_or(0.0, |_| f.width);
+    let edge = f.takes();
     let s = (w.min(h) - 2.0 * edge).max(1.0);
     let (x0, y0) = ((w - s) / 2.0, (h - s) / 2.0);
     let path = |pts: &[(f32, f32)]| pts.iter().enumerate().map(|(i, (x, y))| format!("{} {} {}", num(x0 + x * s), num(y0 + y * s), if i == 0 { "m" } else { "l" })).collect::<Vec<_>>().join(" ");
@@ -270,11 +327,14 @@ fn tick(mark: &str, radio: bool, w: f32, h: f32, f: &Frame, ink: [f32; 3]) -> St
 /// The text of a field: its content and the fonts for it.
 #[allow(clippy::too_many_arguments)]
 fn written(d: &mut Document, e: &Engine, field: ObjectId, widget: ObjectId, what: &str, words: &str, frame: &Frame, (w, h): (f32, f32)) -> Result<(Vec<u8>, Dictionary)> {
-    let look = type_of(d, widget);
+    let mut look = type_of(d, widget);
+    if what == "text" && sums::red(d, field) {
+        look.color = [0.8, 0.0, 0.0];
+    }
     let ff = flags(d, field);
     let side = if what == "button" { 1 } else { inherited(d, widget, "Q").and_then(|q| q.as_i64().ok()).unwrap_or(0) };
     let many = what == "text" && ff & MULTILINE != 0;
-    let pad = 2.0f32.max(2.0 * frame.border.map_or(0.0, |_| frame.width));
+    let pad = 2.0f32.max(frame.takes() + frame.border.map_or(0.0, |_| frame.width));
     let room = (w - 2.0 * pad).max(1.0);
     let words = if ff & PASSWORD != 0 && what == "text" { "*".repeat(words.chars().count()) } else { words.replace("\r\n", "\n").replace('\r', "\n").replace('\t', " ") };
     let words = if many { words } else { words.replace('\n', " ") };

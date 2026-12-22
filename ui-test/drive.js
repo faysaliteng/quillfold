@@ -262,6 +262,14 @@ const STEPS = {
     S.view.el.style.translate = '';
   },
   aside: async (o) => { await rest(); (o.aside ??= []).push(document.querySelector('.inspector')?.innerText ?? ''); },
+  /** What was typed before and is offered in the field that is in use. */
+  earlier: async (o) => { await rest(); (o.earlier ??= []).push([...(document.activeElement.list?.options ?? [])].map((x) => x.value)); },
+  /** The colour of the page at a field, and whether the field has a frame that says it is wanted. */
+  fieldlook: async (o, name) => { await rest(); await S.view.mounted.get(S.doc.pages[0]).painted(); const el = await until(`the field ${name}`, () => [...document.querySelectorAll('.form .field-input')].find((e) => e.field?.name === name)); const pv = S.view.mounted.get(S.doc.pages[0]); const k = pv.base.width / pv.page.w; const f = el.field.rect; (o.fieldlook ??= []).push({ back: [...pv.base.getContext('2d').getImageData(Math.round((f.x + f.w - 6) * k), Math.round((f.y + f.h / 2) * k), 1, 1).data].slice(0, 3), frame: getComputedStyle(el).outlineStyle, over: el.matches(':hover'), kind: el.className }); },
+  /** The picture of a part of a page, to see whether it changed. */
+  patch: async (o, i, [x, y, w, hh]) => { await rest(); const pv = S.view.mounted.get(S.doc.pages[i]); await pv.painted(); const k = pv.base.width / pv.page.w; let sum = 0; for (const v of pv.base.getContext('2d').getImageData(Math.round(x * k), Math.round(y * k), Math.round(w * k), Math.round(hh * k)).data) sum = (sum * 31 + v) >>> 0; (o.patch ??= []).push(sum); },
+  until_bar: async (o, text) => { await until(`the setup to say “${text}”`, () => document.querySelector('.setup-bar')?.innerText.includes(text)); await rest(); },
+  gone: async (o, sel) => { await rest(); if (document.querySelector(sel)) throw new Error(`${sel} is still there`); },
   units: async (o) => { await rest(); (o.units ??= []).push([...document.querySelectorAll('.units li')].map((l) => l.innerText.replace(/\s+/g, ' ').trim())); },
   /** The one thing that a small window asks for. */
   setone: async (o, value) => { put((await until('a window', top)).querySelector('input, select, textarea'), value); },
@@ -273,6 +281,10 @@ const STEPS = {
   within: async (o, who, text) => { await rest(); const d = top(); const r = [...d.querySelectorAll('article, .find-row')].find((x) => x.innerText.includes(who)); const b = r && named(r, text); if (!b) throw new Error(`no ${text} for ${who}`); await hit(d, b); await rest(); },
   ticks: async (o) => { await rest(); (o.ticks ??= []).push([...top().querySelectorAll('input[type=checkbox]')].map((t) => [t.id.slice(2) || t.closest('.find-row, h3').innerText, t.checked, t.disabled])); },
   choices: async (o, id) => { (o.choices ??= []).push([...(await until('the choices', () => top()?.querySelector(`#f-${id}`))).options].map((x) => x.text)); },
+  /** Chooses a kept look by what it is called. */
+  chooselook: async (o, title) => { const s = (await until('the looks', () => top()?.querySelector('#f-look'))); put(s, [...s.options].find((x) => x.text === title)?.value); },
+  /** Whether the first field of the form can not be filled in. */
+  cityoff: async (o) => { (o.off ??= []).push((await until('the field', () => document.querySelector('.field-input'))).disabled); },
   boxshift: async (o, cls, corner, by) => { const c = middle(document.querySelector(`.box.${cls} [data-corner=${corner}]`)); await pull(c, [c[0] + by[0] * S.view.scale, c[1] + by[1] * S.view.scale], ['Shift']); await rest(); },
   yes: async (o) => { const d = await until('the question', () => top()?.getAttribute('aria-label').startsWith('This PDF is digitally signed') && top()); await hit(d, main(d)); await rest(); },
   fields: async (o) => { await rest(); o.fields = Object.fromEntries([...top().querySelectorAll('[id^=f-]')].map((e) => [e.id.slice(2), e.type === 'checkbox' ? e.checked : e.value])); },
@@ -499,7 +511,9 @@ export async function start(suite, part = 0, parts = 1, filter = '', kept = []) 
   const t = performance.now();
   window.testing = { done: results.length, of: list.length };
   for (const c of list.slice(results.length)) {
+    const began = performance.now();
     const o = await one(c, out);
+    o.ms = Math.round(performance.now() - began);
     o.hits = hits.slice(-24);
     results.push(o);
     window.testing.done++;
