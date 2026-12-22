@@ -411,6 +411,9 @@ fn pss(how: &AlgorithmIdentifierOwned) -> Option<(ObjectIdentifier, usize)> {
 }
 
 /// Whether the certificate vouches only for itself.
+pub(crate) fn is_rsa(key: &SubjectPublicKeyInfoOwned) -> bool {
+    key.algorithm.oid == RSA
+}
 pub(crate) fn self_signed(c: &Cert) -> bool {
     let t = c.tbs_certificate();
     let Ok(body) = t.to_der() else { return false };

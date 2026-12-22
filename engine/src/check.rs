@@ -60,6 +60,9 @@ pub struct SignatureView {
 impl Doc {
     /// Checks all signatures in the document as it would be saved now. `own` are the certificates that the person trusts.
     pub fn check_signatures(&mut self, own: &[Vec<u8>]) -> Result<Vec<SignatureView>> {
+        if self.signed && self.lock.as_ref().is_some_and(|l| l.for_chosen()) {
+            anyhow::bail!("This document is encrypted for chosen people. Signatures in such files cannot be checked here.");
+        }
         let bytes = self.to_bytes()?;
         let password = self.lock.as_ref().map(|l| l.password().to_owned()).unwrap_or_default();
         let now = load(&bytes, &password)?;

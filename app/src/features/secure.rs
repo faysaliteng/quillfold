@@ -3,7 +3,7 @@ use super::Done;
 use crate::arg;
 use anyhow::{Context, Result};
 use base64::{prelude::BASE64_STANDARD, Engine as _};
-use engine::{fingerprint, read_certificate, DigitalId, Doc, Engine, NewId, Rights, Signing, Wanted};
+use engine::{fingerprint, read_certificate, DigitalId, Doc, Engine, NewId, Person, Rights, Signing, Wanted};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use zeroize::Zeroizing;
@@ -17,6 +17,14 @@ fn digital_id(a: &Value) -> Result<DigitalId> {
     DigitalId::open(&read(arg(a, "id")?)?, &password)
 }
 
+/// The digital ID that comes with a request to open a file, if any.
+pub fn with_id(a: &Value) -> Result<Option<DigitalId>> {
+    a.get("id").filter(|i| i.is_string() && a.get("secret").is_some()).map(|_| digital_id(a)).transpose()
+}
+fn about(der: &[u8], person: Person) -> Value {
+    json!({ "data": BASE64_STANDARD.encode(der), "print": fingerprint(der), "person": person })
+}
+
 /// Commands that need no open document.
 pub fn alone(cmd: &str, a: &Value) -> Result<Option<Value>> {
     Ok(Some(match cmd {
@@ -25,12 +33,20 @@ pub fn alone(cmd: &str, a: &Value) -> Result<Option<Value>> {
             let password = Zeroizing::new(arg::<String>(a, "secret")?);
             let path = arg::<PathBuf>(a, "to")?;
             std::fs::write(&path, id.to_p12(&password)?).with_context(|| format!("Could not write {}", path.display()))?;
-            json!(id.person())
+            about(id.certificate(), id.person())
         }
-        "id_read" => json!(digital_id(a)?.person()),
+        "id_read" => {
+            let id = digital_id(a)?;
+            about(id.certificate(), id.person())
+        }
         "certificate_read" => {
             let (der, person) = read_certificate(&read(arg(a, "from")?)?)?;
-            json!({ "data": BASE64_STANDARD.encode(&der), "print": fingerprint(&der), "person": person })
+            about(&der, person)
+        }
+        "certificate_save" => {
+            let path = arg::<PathBuf>(a, "to")?;
+            std::fs::write(&path, BASE64_STANDARD.decode(arg::<String>(a, "data")?)?).with_context(|| format!("Could not write {}", path.display()))?;
+            Value::Null
         }
         _ => return Ok(None),
     }))
@@ -48,6 +64,7 @@ pub fn run(_engine: &Engine, d: &mut Doc, cmd: &str, a: &Value) -> Result<Option
     };
     let to = || arg::<PathBuf>(a, "to");
     Ok(Some(match cmd {
+        "may_sign" => Done::Told(json!(d.may_sign()?)),
         "signature_fields" => Done::Told(json!(d.empty_fields()?)),
         "signature_look" => Done::Told(json!(BASE64_STANDARD.encode(d.signature_png(&arg::<String>(a, "name")?, &options()?, arg(a, "w")?, arg(a, "h")?)?))),
         "sign" => {
@@ -78,6 +95,11 @@ pub fn run(_engine: &Engine, d: &mut Doc, cmd: &str, a: &Value) -> Result<Option
         "protection" => Done::Told(json!(d.protection())),
         "protect" => {
             d.protect(arg::<Option<String>>(a, "open")?.as_deref(), &arg::<String>(a, "owner")?, arg::<Rights>(a, "rights")?)?;
+            Done::Changed(Value::Null)
+        }
+        "encrypt_for" => {
+            let certs = arg::<Vec<String>>(a, "certificates")?.iter().map(|c| Ok(BASE64_STANDARD.decode(c)?)).collect::<Result<Vec<_>>>()?;
+            d.encrypt_for(&certs)?;
             Done::Changed(Value::Null)
         }
         "find_private" => Done::Told(json!(d.find_private(arg(a, "page")?, &arg::<Wanted>(a, "wanted")?)?)),

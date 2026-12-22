@@ -56,6 +56,8 @@ pub struct Protection {
     pub method: String,
     /// A password is needed to open it.
     pub password: bool,
+    /// Only chosen people can open it, with their digital IDs.
+    pub people: bool,
     pub rights: Rights,
     /// Whoever has it open now may do everything.
     pub owner: bool,
@@ -69,6 +71,8 @@ pub(crate) struct Lock {
     password: String,
     /// The file does not open without a password.
     asks: bool,
+    /// Stands in the file in place of the password, if only chosen people can open it.
+    people: Option<lopdf::Dictionary>,
 }
 
 impl Lock {
@@ -76,17 +80,20 @@ impl Lock {
     pub(crate) fn of(pdf: &[u8], password: &str, asks: bool) -> Result<Lock> {
         let d = Document::load_mem_with_options(pdf, lopdf::LoadOptions::with_password(password)).context("This PDF uses a kind of protection that is not supported.")?;
         let state = d.encryption_state.clone().context("This PDF uses a kind of protection that is not supported.")?;
-        Ok(Lock { state, id: d.trailer.get(b"ID").ok().cloned(), password: password.into(), asks })
+        Ok(Lock { state, id: d.trailer.get(b"ID").ok().cloned(), password: password.into(), asks, people: None })
     }
     /// `open` may be empty: then everybody can open the file, and the limits apply.
     fn new(open: &str, owner: &str, rights: Permissions) -> Result<Lock> {
         let mut key = [0u8; 32];
         getrandom::fill(&mut key).map_err(|e| anyhow!("No random numbers: {e}"))?;
+        Lock::with_key(open, owner, rights, &key)
+    }
+    fn with_key(open: &str, owner: &str, rights: Permissions, key: &[u8]) -> Result<Lock> {
         let filter: Arc<dyn CryptFilter> = Arc::new(Aes256CryptFilter);
         let state = EncryptionState::try_from(EncryptionVersion::V5 {
             encrypt_metadata: true,
             crypt_filters: [(b"StdCF".to_vec(), filter)].into(),
-            file_encryption_key: &key,
+            file_encryption_key: key,
             stream_filter: b"StdCF".to_vec(),
             string_filter: b"StdCF".to_vec(),
             owner_password: owner,
@@ -94,13 +101,30 @@ impl Lock {
             permissions: rights,
         })
         .context("This password cannot be used.")?;
-        Ok(Lock { state, id: None, password: owner.into(), asks: !open.is_empty() })
+        Ok(Lock { state, id: None, password: owner.into(), asks: !open.is_empty(), people: None })
+    }
+    /// The password is only a random one that never leaves this program.
+    pub(crate) fn for_people(key: people::FileKey, about: lopdf::Dictionary) -> Result<Lock> {
+        let mut b = [0u8; 16];
+        getrandom::fill(&mut b).map_err(|e| anyhow!("No random numbers: {e}"))?;
+        let password: String = b.iter().map(|b| format!("{b:02x}")).collect();
+        Ok(Lock { people: Some(about), asks: false, ..Lock::with_key(&password, &password, Permissions::all(), &*key)? })
     }
     pub(crate) fn password(&self) -> &str {
         &self.password
     }
     pub(crate) fn asks(&self) -> bool {
         self.asks
+    }
+    pub(crate) fn for_chosen(&self) -> bool {
+        self.people.is_some()
+    }
+    /// The saved file in a form that opens with `password`.
+    pub(crate) fn readable(&self, pdf: &[u8]) -> Result<Vec<u8>> {
+        match self.people {
+            Some(_) => people::with_password(pdf, Document::load_mem(pdf).context("This file is damaged.")?, self.state.encode()?),
+            None => Ok(pdf.to_vec()),
+        }
     }
     fn bits(&self) -> u32 {
         self.state.permissions().bits() as u32
@@ -121,6 +145,10 @@ impl Lock {
         }
         // Objects inside object streams have to be written on their own to be protected.
         d.encrypt(&self.state).context("The protected copy could not be made.")?;
+        if let Some(p) = &self.people {
+            let at = d.trailer.get(b"Encrypt")?.as_reference()?;
+            d.set_object(at, p.clone());
+        }
         let mut out = vec![];
         d.save_to(&mut out)?;
         Ok(out)
@@ -135,7 +163,7 @@ impl Doc {
     fn owner(&self) -> bool {
         Rights::of(self.rights) == Rights::of(u32::MAX)
     }
-    fn owns(&self) -> Result<()> {
+    pub(crate) fn owns(&self) -> Result<()> {
         if !self.owner() {
             bail!(if self.rights & MODIFY == 0 { RESTRICTED } else { NOT_OWNER });
         }
@@ -158,8 +186,8 @@ impl Doc {
         })
     }
     pub fn protection(&self) -> Protection {
-        let Some(l) = &self.lock else { return Protection { method: String::new(), password: false, rights: Rights::of(u32::MAX), owner: true } };
-        Protection { method: l.method(), password: l.asks, rights: Rights::of(l.bits()), owner: self.owner() }
+        let Some(l) = &self.lock else { return Protection { method: String::new(), password: false, people: false, rights: Rights::of(u32::MAX), owner: true } };
+        Protection { method: l.method(), password: l.asks, people: l.for_chosen(), rights: Rights::of(if l.for_chosen() { self.rights } else { l.bits() }), owner: self.owner() }
     }
     /// Limits what readers may do who do not know the owner's password. With `open`, they also need that one to open the file.
     pub fn protect(&mut self, open: Option<&str>, owner: &str, rights: Rights) -> Result<()> {

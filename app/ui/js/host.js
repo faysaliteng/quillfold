@@ -19,6 +19,7 @@ const KINDS = {
   png: { name: 'PNG picture', extensions: ['png'] },
   id: { name: 'Digital ID', extensions: ['p12', 'pfx'] },
   newid: { name: 'Digital ID', extensions: ['p12'] },
+  cer: { name: 'Certificate', extensions: ['cer'] },
   certificate: { name: 'Certificate', extensions: ['cer', 'crt', 'pem', 'der'] },
   text: { name: 'Text', extensions: ['txt'] },
 };

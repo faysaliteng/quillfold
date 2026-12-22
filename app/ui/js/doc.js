@@ -5,10 +5,14 @@ import { CANCELLED, ask, dialog, emit, fileName } from './ui.js';
 /** Whether opening failed only for want of the right password. */
 export const needsPassword = (e) => e.message.endsWith('PASSWORD_REQUIRED');
 
-/** Runs `cmd`, asking for a password as long as the file needs one. */
+/** Whether a file opens only with somebody's digital ID. */
+const needsId = (e) => e.message.startsWith('This file is encrypted for chosen people. It opens only');
+
+/** Runs `cmd`, asking for a password or a digital ID as long as the file needs one. */
 export async function withPassword(cmd, args) {
   for (let tries = 0; ; tries++) {
     try { return await call(cmd, args); } catch (e) {
+      if (needsId(e)) return (await import('./features/secure.js')).withId(cmd, args);
       if (!needsPassword(e)) throw e;
       const name = fileName(args.path);
       args = { ...args, password: await ask({ title: 'Password needed', type: 'password', label: 'Password', ok: 'Open', note: tries ? 'That password did not work. Try again.' : `“${name}” is protected with a password.` }) };

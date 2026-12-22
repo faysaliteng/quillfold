@@ -46,7 +46,7 @@ async function openPaths(paths) {
     }
   }
   if (last) await activate(last);
-  if (last?.info.has_form) toast('This PDF has a form. Click a field to fill it in.');
+  if (last?.info.has_form && !last.info.signed) toast('This PDF has a form. Click a field to fill it in.');
 }
 
 async function activate(doc) {

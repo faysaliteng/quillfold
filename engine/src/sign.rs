@@ -108,18 +108,38 @@ impl Doc {
     pub fn time_stamp(&mut self, server: &str, path: &Path) -> Result<()> {
         self.finish(By::Server(server), &Signing::default(), path)
     }
-    fn finish(&mut self, by: By, o: &Signing, path: &Path) -> Result<()> {
-        let need = if o.field.is_some() { lock::FILL } else { lock::MODIFY };
+    /// Refuses what cannot be signed as it is now. `field`: into a field that is there already.
+    fn ready(&self, field: bool) -> Result<()> {
+        let need = if field { lock::FILL } else { lock::MODIFY };
         if self.rights & (need | lock::MODIFY) == 0 {
             bail!(crate::RESTRICTED);
+        }
+        if self.lock.as_ref().is_some_and(|l| l.for_chosen()) {
+            bail!("This document is encrypted for chosen people. Such files cannot be signed here.");
         }
         if self.disk.is_some() && self.rev != 0 && (self.rewrite || self.scrub) {
             bail!("This document was signed before, and the changes you made since would break that signature. Undo them, or save the document first and sign the saved file.");
         }
+        Ok(())
+    }
+    /// Whether signatures may stand anywhere, and not only in the fields for them. An error says why nobody can sign.
+    pub fn may_sign(&mut self) -> Result<bool> {
+        let d = self.parsed()?;
+        let empty = sig_fields(&d).iter().any(|f| f.value.is_none());
+        let anywhere = self.ready(false).and_then(|_| self.allowed(&d, true, &Signing::default()));
+        if !empty {
+            return anywhere.map(|_| true);
+        }
+        self.ready(true)?;
+        self.allowed(&d, true, &Signing { field: Some(String::new()), ..Default::default() })?;
+        Ok(anywhere.is_ok())
+    }
+    fn finish(&mut self, by: By, o: &Signing, path: &Path) -> Result<()> {
+        self.ready(o.field.is_some())?;
         let password = self.password();
         let base = self.to_bytes()?;
         let before = load(&base, &password)?;
-        self.allowed(&before, &by, o)?;
+        self.allowed(&before, matches!(by, By::Id(_)), o)?;
 
         let field = match &o.field {
             Some(n) => Some(sig_fields(&before).into_iter().find(|f| f.name == *n && f.value.is_none()).context("That field is no longer there, or it is signed already.")?),
@@ -187,7 +207,7 @@ impl Doc {
         *self = new;
         Ok(())
     }
-    fn allowed(&self, d: &Document, by: &By, o: &Signing) -> Result<()> {
+    fn allowed(&self, d: &Document, person: bool, o: &Signing) -> Result<()> {
         let signed: Vec<_> = sig_fields(d).into_iter().filter_map(|f| f.value).collect();
         if o.certify.is_some_and(|c| !(1..=3).contains(&c)) {
             bail!("That is not a kind of certification.");
@@ -195,7 +215,7 @@ impl Doc {
         if o.certify.is_some() && !signed.is_empty() {
             bail!("Only the first signature in a document can certify it. This document is signed already.");
         }
-        if matches!(by, By::Server(_)) {
+        if !person {
             return Ok(());
         }
         match signed.iter().filter_map(|s| limit(d, s)).min() {

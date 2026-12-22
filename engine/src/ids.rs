@@ -160,6 +160,10 @@ impl DigitalId {
         store.add_entry(&label, KeyStoreEntry::PrivateKeyChain(PrivateKeyChain::new("1", key, certs)));
         store.writer(password).encryption_iterations(200_000).mac_iterations(200_000).write().context("The digital ID could not be written.")
     }
+    /// The part that others may have, to check signatures and to encrypt files for the owner.
+    pub fn certificate(&self) -> &[u8] {
+        &self.certs[0]
+    }
     pub fn person(&self) -> Person {
         person(&self.cert)
     }
@@ -213,7 +217,12 @@ impl BuilderProfile for Own {
     fn build_extensions(&self, key: SubjectPublicKeyInfoRef<'_>, _: SubjectPublicKeyInfoRef<'_>, tbs: &x509_cert::TbsCertificate) -> x509_cert::builder::Result<Vec<Extension>> {
         let (name, mut all) = (tbs.subject(), vec![]);
         all.push(BasicConstraints { ca: false, path_len_constraint: None }.to_extension(name, &all)?);
-        all.push(KeyUsage(KeyUsages::DigitalSignature | KeyUsages::NonRepudiation).to_extension(name, &all)?);
+        let mut uses = KeyUsages::DigitalSignature | KeyUsages::NonRepudiation;
+        if crate::cms::is_rsa(tbs.subject_public_key_info()) {
+            // Others can also encrypt files for the owner.
+            uses |= KeyUsages::KeyEncipherment;
+        }
+        all.push(KeyUsage(uses).to_extension(name, &all)?);
         all.push(SubjectKeyIdentifier::try_from(key)?.to_extension(name, &all)?);
         if let Some(m) = &self.mail {
             all.push(SubjectAltName(vec![GeneralName::Rfc822Name(m.clone())]).to_extension(name, &all)?);

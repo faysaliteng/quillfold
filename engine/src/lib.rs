@@ -14,6 +14,7 @@ mod ids;
 mod lock;
 mod objects;
 mod pages;
+mod people;
 mod private;
 mod redact;
 mod safety;
@@ -29,6 +30,7 @@ pub use forms::*;
 pub use ids::{fingerprint, read_certificate, DigitalId, NewId, Person};
 pub use lock::{Protection, Rights};
 pub use objects::*;
+pub use people::NEED_ID;
 pub use private::*;
 pub use safety::*;
 pub use sign::*;
@@ -146,8 +148,11 @@ impl Engine {
         Ok(d)
     }
     pub fn open_bytes(&self, data: Vec<u8>, password: Option<&str>) -> Result<Doc> {
-        let mut raw = Raw::load(self.p, Rc::new(data), password)?;
-        let file = raw.data.clone();
+        let file = Rc::new(data);
+        let mut raw = match Raw::load(self.p, file.clone(), password) {
+            Err(_) if people::about(&file).is_some() => bail!(NEED_ID),
+            r => r?,
+        };
         let (mut lock, mut rights) = (None, u32::MAX);
         if unsafe { self.p.FPDF_GetSecurityHandlerRevision(raw.doc) } >= 0 {
             // The bits of all rights are set for the owner's password.
@@ -626,7 +631,8 @@ impl Doc {
     /// Saves the document, after checking that what is written opens again.
     pub fn save(&mut self, path: &Path) -> Result<()> {
         let bytes = self.to_bytes()?;
-        Raw::load(self.p, Rc::new(bytes.clone()), self.lock.as_ref().map(|l| l.password())).map_err(|e| anyhow!("The saved copy did not open again ({e}), so the file was not replaced."))?;
+        let check = self.lock.as_ref().map_or(Ok(bytes.clone()), |l| l.readable(&bytes))?;
+        Raw::load(self.p, Rc::new(check), self.lock.as_ref().map(|l| l.password())).map_err(|e| anyhow!("The saved copy did not open again ({e}), so the file was not replaced."))?;
         replace_file(path, &bytes)?;
         self.path = Some(path.to_owned());
         self.saved_rev = self.rev;

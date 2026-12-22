@@ -21,11 +21,11 @@ async function pickOne(kind) {
   return path;
 }
 
-// ---- Digital IDs. Only the place of the file and the name in it are remembered, never a password or a key.
+// ---- Digital IDs. Only the place of the file and its certificate are remembered, never a password or a key.
 
 const ids = () => prefs.get('ids', []);
-function keepId(path, person) {
-  const id = { path, name: person.name, issuer: person.self_signed ? '' : person.issuer, to: person.to };
+function keepId(path, { person, data }) {
+  const id = { path, data, name: person.name, issuer: person.self_signed ? '' : person.issuer, to: person.to };
   prefs.set('ids', [id, ...ids().filter((i) => i.path !== path)].slice(0, 20));
   return id;
 }
@@ -65,20 +65,32 @@ async function makeId() {
   toast(`Digital ID saved as ${fileName(to)}. Keep a copy of that file in a safe place.`);
   return id;
 }
-const idText = (i) => h('span', {}, h('b', {}, i.name), h('small', {}, `${i.issuer ? `Issued by ${i.issuer}` : 'Self-signed'}, ${i.to * 1000 < Date.now() ? 'expired on' : 'valid until'} ${day(i.to)}`), h('small', {}, i.path));
+const idText = (i) => h('span', { class: 'id-text' }, h('b', {}, i.name), h('small', {}, `${i.issuer ? `Issued by ${i.issuer}` : 'Self-signed'}, ${i.to * 1000 < Date.now() ? 'expired on' : 'valid until'} ${day(i.to)}`), h('small', {}, i.path));
 
-async function chooseId() {
+/** Lets the person choose one of their digital IDs. `making` offers to make one too. */
+async function chooseId(title, why, making) {
   let picked = null;
   const list = h('div', { class: 'choices' }, ids().map((i) => h('button', { type: 'button', onclick: () => { picked = i; list.closest('dialog').close(); } }, icon('idcard'), idText(i))));
   const r = await dialog({
-    title: 'Sign with which digital ID?', wide: true,
-    body: [ids().length ? list : 'To sign with a certificate, you need a digital ID: a file that ends in .p12 or .pfx. You may have one from your work, your bank or a certificate authority. You can also make one yourself.'],
-    actions: [{ text: 'Make a New One…', value: 'new', apart: true }, { text: 'Cancel', value: '' }, { text: 'Use a File…', value: 'add', primary: !ids().length }],
+    title, wide: true,
+    body: [...(why && !ids().length ? [why] : []), ids().length ? list : making ? 'You may have one from your work, your bank or a certificate authority. You can also make one yourself.' : ''].filter(Boolean),
+    actions: [making && { text: 'Make a New One…', value: 'new', apart: true }, { text: 'Cancel', value: '' }, { text: 'Use a File…', value: 'add', primary: !ids().length }].filter(Boolean),
   });
   if (r === 'new') return makeId();
-  if (r === 'add') return addId();
+  // To open a file, the password is asked for right away, so it is enough to do that once.
+  if (r === 'add') return making ? addId() : { path: await pickOne('id'), unread: true };
   if (!picked) throw CANCELLED;
   return picked;
+}
+
+/** Runs a command on a file that is encrypted for chosen people. */
+export async function withId(cmd, args) {
+  const id = await chooseId('Open with which digital ID?', `“${fileName(args.path)}” is encrypted for chosen people. It opens with the digital ID of one of them: a file that ends in .p12 or .pfx.`);
+  return withSecret(id.name ?? fileName(id.path), 'Open', async (secret) => {
+    const info = await call(cmd, { ...args, id: id.path, secret });
+    if (id.unread) keepId(id.path, await call('id_read', { id: id.path, secret }));
+    return info;
+  });
 }
 
 const trusted = () => prefs.get('trusted', []);
@@ -102,16 +114,21 @@ async function manageIds() {
   const box = h('div', { class: 'report' });
   const act = (run) => safely(async () => { await run(); fill(); });
   const row = (text, extra, drop) => h('div', { class: 'find-row' }, icon('idcard'), h('div', {}, text, extra), button({ icon: 'trash', label: 'Take off the list', onclick: act(drop) }));
+  const hand = (i) => button({ text: 'Save certificate for others…', onclick: act(async () => {
+    const to = await saveAs('cer', i.name.replace(/[\\/:*?"<>|]/g, ' '), '.cer');
+    await call('certificate_save', { data: i.data, to });
+    toast(`Saved as ${fileName(to)}. Others can use it to check your signatures and to encrypt files for you. It does not hold your key.`);
+  }) });
   const fill = () => box.replaceChildren(
     h('h3', {}, 'Your digital IDs'),
-    ...(ids().length ? ids().map((i) => row(idText(i), null, () => prefs.set('ids', ids().filter((x) => x.path !== i.path)))) : [h('p', { class: 'small' }, 'None yet.')]),
+    ...(ids().length ? ids().map((i) => row(idText(i), i.data && hand(i), () => prefs.set('ids', ids().filter((x) => x.path !== i.path)))) : [h('p', { class: 'small' }, 'None yet.')]),
     h('div', { class: 'row' }, button({ text: 'Add from a file…', onclick: act(addId) }), button({ text: 'Make a new one…', onclick: act(makeId) })),
     h('h3', {}, 'Certificates of others that you trust'),
     ...(trusted().length ? trusted().map((t) => row(idText({ ...t, path: '' }), h('p', { class: 'fingerprint' }, t.print), () => distrust(t.data))) : [h('p', { class: 'small' }, 'None yet. You can also add the certificate of a signer while you check signatures.')]),
     h('div', { class: 'row' }, button({ text: 'Add a certificate…', onclick: act(async () => confirmTrust(await call('certificate_read', { from: await pickOne('certificate') }))) })),
   );
   fill();
-  await dialog({ title: 'Digital IDs and certificates', wide: true, body: [box, h('p', { class: 'small' }, 'Only the place of each file is remembered, never a password or a private key. Taking something off a list does not delete any file.')], actions: [{ text: 'Done', value: '', primary: true }] });
+  await dialog({ title: 'Digital IDs and certificates', wide: true, body: [box, h('p', { class: 'small' }, 'Only the place and the certificate of each digital ID are remembered, never a password or a private key. Taking something off a list does not delete any file.')], actions: [{ text: 'Done', value: '', primary: true }] });
 }
 
 // ---- Signing
@@ -135,7 +152,7 @@ const serverField = (more) => ({ id: 'server', label: 'Address of the time stamp
 const badServer = (s) => !/^https?:\/\/[^\s/]/i.test(s.trim()) && 'Type the address of the server. It starts with https:// or http://.';
 
 /** Asks how to sign. Returns the options for the engine, where the signature goes, and its picture. */
-async function signOptions(certify) {
+async function signOptions(certify, anywhere) {
   const empty = await call('signature_fields', { doc: S.doc.id });
   const [last, hasDrawn] = [prefs.get('sign-last', {}), !!prefs.get('signature')];
   const shows = (v) => v.where !== 'none';
@@ -143,8 +160,8 @@ async function signOptions(certify) {
     title: certify ? 'Certify this document' : 'Sign with a certificate',
     note: certify ? 'Certifying is a signature that also says which later changes you allow. It has to be the first signature in a document.' : 'The signature shows whether the document was changed later, and whose certificate was used.',
     fields: [
-      certify && { id: 'certify', label: 'Allowed after this', type: 'select', value: '2', options: [['1', 'No changes'], ['2', 'Filling in forms and signing'], ['3', 'Filling in forms, signing and comments']] },
-      { id: 'where', label: 'Where it shows', type: 'select', value: empty.length ? 'field:0' : 'page', options: [...empty.map((f, i) => [`field:${i}`, `In the field “${f.name}”${f.at ? `, page ${f.at[0] + 1}` : ''}`]), ['page', 'On the page, where I put it'], ['none', 'Nowhere (invisible signature)']] },
+      certify && { id: 'certify', label: 'Allowed after this', type: 'select', value: '2', options: [['1', 'No changes'], ['2', 'Filling in forms'], ['3', 'Filling in forms, comments and new signatures']], note: 'If only filling in forms is allowed, others can still sign in empty signature fields that are there already.' },
+      { id: 'where', label: 'Where it shows', type: 'select', value: empty.length ? 'field:0' : 'page', options: [...empty.map((f, i) => [`field:${i}`, `In the field “${f.name}”${f.at ? `, page ${f.at[0] + 1}` : ''}`]), ...(anywhere ? [['page', 'On the page, where I put it'], ['none', 'Nowhere (invisible signature)']] : [])] },
       { id: 'picture', label: 'Picture', type: 'select', value: 'none', options: [['none', 'No picture'], hasDrawn && ['drawn', 'My drawn signature'], ['file', 'From a file…']].filter(Boolean), when: shows },
       { id: 'text', label: 'Show the name, date and reason beside the picture', type: 'check', value: true, when: (f) => shows(f) && f.picture !== 'none' },
       { id: 'reason', label: 'Reason (optional)', value: '' },
@@ -198,8 +215,11 @@ function placeIt(name, options, picture) {
 
 async function sign(certify) {
   const { doc } = S;
-  const id = await chooseId();
-  const { options, picture, place } = await signOptions(certify);
+  // Says at the start what would fail at the end.
+  const anywhere = await call('may_sign', { doc: doc.id });
+  if (certify && doc.info.signed) throw new Error('This document is signed already. Only the first signature can certify it. Use “Sign with certificate” instead.');
+  const id = await chooseId('Sign with which digital ID?', 'To sign with a certificate, you need a digital ID: a file that ends in .p12 or .pfx.', true);
+  const { options, picture, place } = await signOptions(certify, anywhere);
   if (place) {
     if (!(await setTool('select'))) return;
     toast('Drag the signature into place, then choose “Sign here”.');
@@ -211,6 +231,7 @@ async function sign(certify) {
 }
 
 async function stampIt() {
+  if ((await call('protection', { doc: S.doc.id })).people) throw new Error('This document is encrypted for chosen people. Such files cannot get a time stamp here.');
   const v = await askForm({
     title: 'Add a time stamp', wide: false,
     note: 'A time stamp server confirms that this version of the document exists now. It does not say who made it. The server gets a check number of the file, not the document itself.',
@@ -269,8 +290,8 @@ async function checkSignatures() {
 // ---- Permissions
 
 const RIGHTS = [
-  ['print', 'Print'], ['print_well', 'Print in full quality'], ['copy', 'Copy text and pictures'], ['access', 'Let screen readers read the text'],
-  ['comment', 'Comment, and fill in forms'], ['fill', 'Fill in forms and sign'], ['assemble', 'Add, turn and remove pages'], ['change', 'Change everything else'],
+  ['print', 'print'], ['print_well', 'print in full quality'], ['copy', 'copy text and pictures'], ['access', 'use a screen reader'],
+  ['comment', 'comment, and fill in forms'], ['fill', 'fill in forms and sign'], ['assemble', 'add, turn and remove pages'], ['change', 'change everything else'],
 ];
 async function permissions() {
   const { doc } = S;
@@ -280,9 +301,9 @@ async function permissions() {
     const r = await dialog({
       title: 'Passwords and permissions', wide: true,
       body: [
-        `Protected with ${now.method}. ${now.password ? 'A password is needed to open the file.' : 'Everybody can open the file.'}`,
-        allowed.length === RIGHTS.length ? 'Readers may do everything.' : `Readers without the owner’s password may: ${allowed.join('; ') || 'only read'}.`,
-        !now.owner && 'You opened it without the owner’s password, so you cannot change this.',
+        `Protected with ${now.method}. ${now.people ? 'Only chosen people can open the file, with their digital IDs. “Change…” replaces that with passwords.' : now.password ? 'A password is needed to open the file.' : 'Everybody can open the file.'}`,
+        allowed.length === RIGHTS.length ? `${now.people ? 'They' : 'Readers'} may do everything.` : `${now.people ? 'They' : 'Readers without the owner’s password'} may: ${allowed.join('; ') || 'read it, and nothing else'}.`,
+        !now.owner && (now.people ? 'Whoever encrypted it did not let you change this.' : 'You opened it without the owner’s password, so you cannot change this.'),
       ].filter(Boolean),
       actions: now.owner ? [{ text: 'Remove Protection', value: 'remove', apart: true }, { text: 'Cancel', value: '' }, { text: 'Change…', value: 'change', primary: true }] : [{ text: 'Done', value: '', primary: true }],
     });
@@ -295,20 +316,59 @@ async function permissions() {
   }
   const v = await askForm({
     title: 'Set permissions',
-    note: 'These limits are requests: programs that respect them, such as most PDF readers, keep to them. A program that ignores them can still do everything once the file is open. Only the password for opening really locks the content.',
+    note: 'Choose what readers may do without the owner’s password. Whoever knows that password can do everything, and change these settings. These limits are requests: programs that respect them, such as most PDF readers, keep to them. A program that ignores them can still do everything once the file is open. Only the password for opening really locks the content.',
     fields: [
       { id: 'owner', label: 'Owner’s password', type: 'password' },
-      { id: 'again', label: 'Owner’s password again', type: 'password', note: 'Whoever knows it can do everything, and change these settings.' },
+      { id: 'again', label: 'Owner’s password again', type: 'password' },
+      ...RIGHTS.map(([id, label]) => ({ id, label: `Readers may ${label}`, type: 'check', value: now.method ? now.rights[id] : ['print', 'print_well', 'access'].includes(id) })),
       { id: 'locked', label: 'Also ask for a password to open the file', type: 'check', value: now.password },
       { id: 'open', label: 'Password for opening', type: 'password', when: (f) => f.locked },
       { id: 'open2', label: 'Password for opening again', type: 'password', when: (f) => f.locked },
-      ...RIGHTS.map(([id, label]) => ({ id, label, type: 'check', value: now.method ? now.rights[id] : ['print', 'print_well', 'access'].includes(id) })),
     ],
     ok: 'Set Permissions',
     check: (f) => (!f.owner ? 'Type an owner’s password.' : f.owner !== f.again ? 'The two owner’s passwords are not the same.' : f.locked && !f.open ? 'Type a password for opening.' : f.locked && f.open !== f.open2 ? 'The two passwords for opening are not the same.' : f.locked && f.open === f.owner && 'The password for opening has to differ from the owner’s password.'),
   });
   await doc.run('protect', { owner: v.owner, open: v.locked ? v.open : null, rights: Object.fromEntries(RIGHTS.map(([k]) => [k, v[k]])) }, { pages: [] });
   toast('Permissions set. Save the document to put them into the file.');
+}
+
+// ---- Encrypting for chosen people
+
+async function encryptFor() {
+  const { doc } = S;
+  const picked = new Set(ids().map((i) => i.data).filter(Boolean));
+  for (;;) {
+    const row = (c, extra) => h('label', { class: 'find-row' }, h('input', { type: 'checkbox', checked: picked.has(c.data), onchange: (e) => picked[e.target.checked ? 'add' : 'delete'](c.data) }), h('div', {}, idText({ ...c, path: '' })), h('small', {}, extra));
+    const mine = ids().filter((i) => i.data);
+    const others = trusted().filter((t) => !mine.some((i) => i.data === t.data));
+    const list = h('div', { class: 'report' }, mine.map((i) => row(i, 'Your own')), others.map((t) => row(t, 'Trusted')));
+    const r = await dialog({
+      title: 'Encrypt for chosen people', wide: true,
+      body: [
+        'Only the people you tick can open the saved file, each with their own digital ID. No password has to be sent around.',
+        mine.length + others.length ? list : 'You have no certificates yet. Ask the other person for theirs: a file that ends in .cer, .crt or .pem.',
+        h('p', { class: 'small' }, 'The other person needs a program that knows this kind of protection. Many simple PDF readers and web browsers do not. Such a file cannot be signed here.'),
+      ],
+      actions: [{ text: 'Add a Certificate…', value: 'add', apart: true }, { text: 'Cancel', value: '' }, { text: 'Encrypt', value: 'ok', primary: true }],
+    });
+    if (!r) return;
+    if (r === 'add') {
+      try {
+        const c = await call('certificate_read', { from: await pickOne('certificate') });
+        if (trusted().some((t) => t.data === c.data) || await confirmTrust(c)) picked.add(c.data);
+      } catch (e) { report(e); }
+      continue;
+    }
+    const certificates = [...mine, ...others].map((c) => c.data).filter((c) => picked.has(c));
+    if (!certificates.length) { toast('Tick at least one person.'); continue; }
+    if (!mine.some((i) => picked.has(i.data))) {
+      const sure = await dialog({ title: 'You are not on the list', body: ['You could not open the saved file yourself. Keep an unprotected copy, or tick one of your own digital IDs too.'], actions: [{ text: 'Back', value: '', primary: true }, { text: 'Encrypt Anyway', value: 'ok', danger: true }] });
+      if (!sure) continue;
+    }
+    try { await doc.run('encrypt_for', { certificates }, { pages: [] }); } catch (e) { report(e); continue; }
+    toast(`Encrypted for ${certificates.length === 1 ? 'one person' : `${certificates.length} people`}. Save the document to update the file.`);
+    return;
+  }
 }
 
 // ---- Private data
@@ -443,6 +503,7 @@ tool('check-signatures', 'Check signatures', 'See who signed, and whether the do
 tool('time-stamp', 'Time stamp', 'Have a server confirm that the document exists now.', 'clock', stampIt);
 tool('digital-ids', 'Digital IDs', 'Make or add a digital ID, and keep a list of certificates you trust.', 'idcard', manageIds, { always: true });
 tool('permissions', 'Permissions', 'Say what readers may do: print, copy, comment, fill in or change.', 'key', permissions);
+tool('encrypt-people', 'Encrypt for people', 'Let only chosen people open the file, without a shared password.', 'envelope', encryptFor);
 tool('find-private', 'Find private data', 'Find addresses, numbers and names, and mark them for redaction.', 'private', findPrivate);
 tool('redact-pages', 'Redact pages', 'Mark whole pages for redaction.', 'blackpage', redactPages);
 tool('safety-check', 'Safety check', 'List scripts, actions, attached files and links, and remove them.', 'shield', safetyCheck);

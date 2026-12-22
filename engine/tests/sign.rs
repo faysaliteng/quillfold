@@ -374,6 +374,31 @@ fn certification_limits_what_comes_later() {
 }
 
 #[test]
+fn it_is_known_beforehand_whether_signing_is_possible() {
+    let certified = |b: &[u8], c| sign(&mut open(b), &rsa(), &Signing { certify: Some(c), ..Default::default() });
+    let mut m = Mk::new();
+    let w = m.d.new_object_id();
+    m.page("", helv(), dictionary! { "Annots" => vec![Object::from(w)] });
+    m.d.objects.insert(w, dictionary! { "Type" => "Annot", "Subtype" => "Widget", "FT" => "Sig", "T" => Object::string_literal("Buyer"), "Rect" => ints(&[100, 300, 300, 360]) }.into());
+    let field = m.done_with(dictionary! { "AcroForm" => dictionary! { "Fields" => vec![Object::from(w)] } }, dictionary! {});
+    assert!(open(&plain()).may_sign().unwrap() && open(&field).may_sign().unwrap());
+    assert!(open(&certified(&plain(), 1)).may_sign().is_err() && open(&certified(&field, 1)).may_sign().is_err());
+    assert!(open(&certified(&plain(), 2)).may_sign().is_err());
+    // Only into the field that is there.
+    let mut d = open(&certified(&field, 2));
+    assert!(!d.may_sign().unwrap());
+    let to = dir().join("x.pdf");
+    assert!(d.sign(&rsa(), &Signing::default(), &to).is_err());
+    d.sign(&rsa(), &Signing { field: Some("Buyer".into()), ..Default::default() }, &to).unwrap();
+    assert_eq!(states(&std::fs::read(&to).unwrap()), [State::Later, State::Whole]);
+    assert!(open(&certified(&plain(), 3)).may_sign().unwrap());
+    // Changes that break a signature come first.
+    let mut d = open(&certified(&plain(), 3));
+    d.rotate_pages(&[0], 1).unwrap();
+    assert!(d.may_sign().unwrap_err().to_string().contains("signed before"));
+}
+
+#[test]
 fn protected_files_are_signed_and_stay_protected() {
     for (n, pw) in [("locked-rc4.pdf", "author"), ("locked-aes128.pdf", "author"), ("locked-aes256.pdf", "author"), ("locked-aes256.pdf", "reader")] {
         let mut d = eng().open(&root().join("tests-pdf").join(n), Some(pw)).unwrap();
