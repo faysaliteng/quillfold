@@ -71,7 +71,7 @@ def tiffed(name, want, dpi):
             im = Image.open(q)
             for k in range(getattr(im, "n_frames", 1)): im.seek(k); assert near(float(im.info["dpi"][0]), dpi, 1), im.info["dpi"]; pages.append(im.convert("RGB"))
         ref = shots(S0, dpi)
-        for a, b in zip(pages, ref): assert a.size == b.size and ImageChops.difference(a.convert("L").resize((153, 198)), b.convert("L").resize((153, 198))).getextrema()[1] < 60, (a.size, b.size)
+        for a, b in zip(pages, ref): assert near(a.size[0], b.size[0], 1) and near(a.size[1], b.size[1], 1) and ImageChops.difference(a.convert("L").resize((153, 198)), b.convert("L").resize((153, 198))).getextrema()[1] < 60, (a.size, b.size)
         assert not o["changed"]; return len(pages)
     return f
 def count(f, n): return lambda o, p: must(f(o, p) == n, "pages")

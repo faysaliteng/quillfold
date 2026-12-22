@@ -72,7 +72,7 @@ function fieldsOf(printers, at) {
     { id: 'direction', label: 'Turn the paper', type: 'select', options: [['auto', 'By itself, as the pages need'], ['upright', 'Always upright'], ['sideways', 'Always sideways']], value: last.direction ?? 'auto', when: is('pages', 'several', 'poster') },
     { id: 'sides', label: 'Both sides', type: 'select', options: [['one', 'Print on one side'], ['book', 'Turn over like a book'], ['pad', 'Turn over like a notepad']], value: last.sides ?? 'one', when: is('pages', 'several') },
     num('edge', `Empty edge of the paper (${UNIT})`, last.edge ?? toUnit(INCH ? 14.4 : 14.2), { min: 0, max: toUnit(200) }),
-    { id: 'content', label: 'Print', type: 'select', options: [['all', 'Pages, comments and form contents'], ['fields', 'Pages and form contents'], ['page', 'Only the pages'], ['filled', 'Only what was filled in']], value: 'all' },
+    { id: 'content', label: 'What to print', type: 'select', options: [['all', 'Pages, comments and form contents'], ['fields', 'Pages and form contents'], ['page', 'Only the pages'], ['filled', 'Only what was filled in']], value: 'all' },
     { id: 'collate', label: 'Sort the copies', type: 'check', value: last.collate ?? true, when: (v) => real(v) && v.copies > 1 },
     { id: 'reverse', label: 'Last sheet first', type: 'check', value: last.reverse },
     { id: 'centre', label: 'In the middle of the paper', type: 'check', value: last.centre ?? true, when: is('pages', 'poster') },

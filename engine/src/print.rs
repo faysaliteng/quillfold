@@ -227,7 +227,10 @@ impl PrintPlan {
             PrintWay::Booklet { .. } | PrintWay::Poster { .. } => return Turn::One,
             _ => {}
         }
-        let sideways = sheets.iter().find(|s| !s.parts.is_empty()).is_some_and(|s| s.sideways);
+        // A job has one way to turn the paper over, so what most of the sheets need counts.
+        let used = sheets.iter().filter(|s| !s.parts.is_empty());
+        let (lying, all) = used.fold((0, 0), |n, s| (n.0 + s.sideways as usize, n.1 + 1));
+        let sideways = 2 * lying > all;
         match self.sides {
             Sides::One => Turn::One,
             Sides::Book if sideways => Turn::Short,

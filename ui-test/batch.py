@@ -1,11 +1,12 @@
 """The same steps for many files."""
 from common import *
 S0 = str(OUT / "sample.pdf"); O3 = str(OUT / "other3.pdf"); LOCK = str(SAMPLES / "locked-aes256.pdf"); PH = str(OUT / "photo.pdf")
+if not Path(O3).exists(): other(O3, 3)
 def go(name, files, steps, *more, ends="done"):
     """Opens the window, takes out what is there, adds files and steps, and runs."""
     out = [["press", "batch"], ["dialog", "Batch"], ["emptyplan"], ["click", "Add files…"], ["type", ", ".join(files)]]
     for title, fields in steps: out += [["set", {"Add a step": title}], ["stepform", fields]]
-    return out + [*more, ["click", "Choose Folder and Start…"], ["type", str(folder(name))], ["until", ends], ["rest"], ["read"], ["shut"], ["done"]]
+    return out + [*more, ["click", "Choose Folder and Start…"], ["type", str(folder(name))], ["sleep", 60], ["work"], ["until", ends], ["rest"], ["read"], ["shut"], ["done"]]
 def made(name): return {q.name: str(q) for q in sorted(folder(name).iterdir())}
 def check(name, want, more=None):
     def f(o, p):
@@ -53,7 +54,7 @@ case("ba find fields", go("b31", [str(OUT / "paperform.pdf"), O3], [("findFields
 def gone(o, d):
     a, b = ("".join(texts(d[n])).lower() for n in ("sample.pdf", "other3.pdf")); assert "sheet" not in a and "sheet" in "".join(texts(S0)).lower(), a[:200]; assert b"Sheet" not in Path(d["sample.pdf"]).read_bytes(); assert "8 places removed" in o["read"][0], o["read"][0]
 case("ba remove words", go("b32", [S0, O3], [("redactWords", {"words": "SHEET\n\nno such words"})]), check("b32", two, gone))
-case("ba remove no words", [["press", "batch"], ["dialog", "Batch"], ["emptyplan"], ["set", {"Add a step": "redactWords"}], ["dialog", "Remove words"], ["ok"], ["read"], ["shut"], ["shut"]], lambda o, p: must("at least one word" in o["read"][0], o["read"][0]))
+case("ba remove no words", [["press", "batch"], ["dialog", "Batch"], ["emptyplan"], ["set", {"Add a step": "redactWords"}], ["dialog", "Remove words"], ["ok"], ["shut"]], refused="at least one word")
 def stamped(o, d):
     for n in two:
         for i in range(3):

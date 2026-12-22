@@ -266,6 +266,9 @@ fn order_copies_and_both_sides() {
     assert_eq!(g(&both), ["P3", "", "P1", "P2"]);
     let (tall, broad) = (both.sheets(&[(300.0, 400.0); 3]).unwrap(), both.sheets(&[(400.0, 300.0); 3]).unwrap());
     assert_eq!((both.turn(&tall), both.turn(&broad)), (Turn::Long, Turn::Short));
+    // One wide page among others does not change how the paper is turned over.
+    let mixed = both.sheets(&[(300.0, 400.0), (300.0, 400.0), (400.0, 300.0)]).unwrap();
+    assert_eq!(both.turn(&mixed), Turn::Long);
     let pad = PrintPlan { sides: Sides::Pad, ..both };
     assert_eq!((pad.turn(&tall), pad.turn(&broad)), (Turn::Short, Turn::Long));
     let c = |n, copies, collate, turn| with_copies(n, copies, collate, turn).into_iter().map(|s| s.map_or(0, |s| s + 1)).collect::<Vec<_>>();

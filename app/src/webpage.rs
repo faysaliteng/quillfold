@@ -7,8 +7,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use tauri::utils::config::BackgroundThrottlingPolicy;
 use tauri::webview::{NewWindowResponse, PageLoadEvent, PlatformWebview};
-use tauri::{AppHandle, Url, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 /// What the person asked for. Lengths are in points.
 #[derive(Deserialize, Serialize, Clone, Debug)]
@@ -127,6 +128,8 @@ pub fn capture(app: &AppHandle, ask: &Ask) -> Result<Page> {
     std::fs::set_permissions(&folder, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
     let to = (1..).map(|n| folder.join(format!("page-{n}.pdf"))).find(|p| !p.exists()).unwrap();
 
+    #[cfg(target_os = "macos")]
+    let _awake = awake::Awake::new();
     let seen = Arc::new(Mutex::new(Seen::default()));
     let label = format!("web-{}", to.file_stem().unwrap_or_default().to_string_lossy());
     let (moved, ended, named, trusted) = (seen.clone(), seen.clone(), seen.clone(), ask.own);
@@ -135,6 +138,8 @@ pub fn capture(app: &AppHandle, ask: &Ask) -> Result<Page> {
         .focused(false)
         .skip_taskbar(true)
         .incognito(true)
+        // The system would put a page to sleep that nobody sees, and then it is never printed.
+        .background_throttling(BackgroundThrottlingPolicy::Disabled)
         // As wide as the text on the paper, so that the page arranges itself for it.
         .inner_size(((ask.w - 2.0 * ask.margin) * 96.0 / 72.0).clamp(320.0, 2000.0), 1000.0)
         .on_navigation(move |u| {
@@ -155,7 +160,7 @@ pub fn capture(app: &AppHandle, ask: &Ask) -> Result<Page> {
         .build()
         .context("The page could not be opened.")?;
     let result = (|| {
-        wait(Duration::from_secs(60), "The page took too long to load.", || {
+        wait(&window, Duration::from_secs(60), "The page took too long to load.", || {
             let s = seen.lock().unwrap();
             match &s.refused {
                 Some(u) if !s.loaded => Err(anyhow!("The page leads on to {u}, which is not opened.")),
@@ -165,7 +170,7 @@ pub fn capture(app: &AppHandle, ask: &Ask) -> Result<Page> {
         // Pictures further down may be meant to load only when somebody gets there.
         let _ = window.eval("document.querySelectorAll('[loading=lazy]').forEach((e) => { e.loading = 'eager'; })");
         let until = Instant::now() + Duration::from_millis(1500);
-        wait(Duration::from_secs(5), "", || Ok(Instant::now() > until))?;
+        wait(&window, Duration::from_secs(5), "", || Ok(Instant::now() > until))?;
         // Names can lead into the own network as well.
         let now = window.url().context("The page is gone.")?;
         if !ask.own && own(&now) {
@@ -174,7 +179,7 @@ pub fn capture(app: &AppHandle, ask: &Ask) -> Result<Page> {
         let done = Arc::new(Mutex::new(None::<Result<(), String>>));
         let (ready, ask, file) = (done.clone(), ask.clone(), to.clone());
         window.with_webview(move |w| print(w, &ask, &file, ready)).context("The page could not be printed.")?;
-        wait(Duration::from_secs(90), "The page could not be printed.", || match &*done.lock().unwrap() {
+        wait(&window, Duration::from_secs(90), "The page could not be printed.", || match &*done.lock().unwrap() {
             Some(Err(e)) => Err(anyhow!("{e}")),
             Some(Ok(())) => Ok(whole(&to)),
             None => Ok(false),
@@ -188,7 +193,7 @@ pub fn capture(app: &AppHandle, ask: &Ask) -> Result<Page> {
     result
 }
 /// Waits until something is so. Gives up when the time is over or the person stops it.
-fn wait(most: Duration, late: &str, mut ready: impl FnMut() -> Result<bool>) -> Result<()> {
+fn wait(window: &WebviewWindow, most: Duration, late: &str, mut ready: impl FnMut() -> Result<bool>) -> Result<()> {
     let end = Instant::now() + most;
     while !ready()? {
         if STOP.load(Ordering::Relaxed) {
@@ -197,12 +202,46 @@ fn wait(most: Duration, late: &str, mut ready: impl FnMut() -> Result<bool>) -> 
         if Instant::now() > end {
             bail!("{late}");
         }
+        // macOS gives a page that nobody sees next to no time: on a busy Mac it did not even answer how many sheets it
+        // has. While it is asked for something it counts as being in use.
+        #[cfg(target_os = "macos")]
+        let _ = window.eval("0");
         std::thread::sleep(Duration::from_millis(40));
     }
     Ok(())
 }
 fn whole(p: &Path) -> bool {
     std::fs::read(p).is_ok_and(|b| b[b.len().saturating_sub(32)..].windows(5).any(|w| w == b"%%EOF"))
+}
+
+#[cfg(target_os = "macos")]
+mod awake {
+    use objc2::rc::Retained;
+    use objc2::runtime::AnyObject;
+    use objc2::{class, msg_send};
+    /// Keeps macOS from slowing the app down while it works for somebody who has gone to another window.
+    pub struct Awake(Option<Retained<AnyObject>>);
+    impl Awake {
+        pub fn new() -> Awake {
+            // `NSActivityUserInitiatedAllowingIdleSystemSleep`.
+            const WORK: u64 = 0x00FF_FFFF & !(1 << 20);
+            unsafe {
+                let me: Retained<AnyObject> = msg_send![class!(NSProcessInfo), processInfo];
+                let why: Option<Retained<AnyObject>> = msg_send![class!(NSString), stringWithUTF8String: c"Making a PDF of a web page".as_ptr()];
+                Awake(why.and_then(|why| msg_send![&me, beginActivityWithOptions: WORK, reason: &*why]))
+            }
+        }
+    }
+    impl Drop for Awake {
+        fn drop(&mut self) {
+            if let Some(a) = &self.0 {
+                unsafe {
+                    let me: Retained<AnyObject> = msg_send![class!(NSProcessInfo), processInfo];
+                    let _: () = msg_send![&me, endActivity: &**a];
+                }
+            }
+        }
+    }
 }
 
 type Done = Arc<Mutex<Option<Result<(), String>>>>;

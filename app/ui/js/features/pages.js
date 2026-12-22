@@ -646,13 +646,13 @@ const KINDS = { pictures: 'Pictures', fonts: 'Fonts', pages: 'Text and drawings'
 async function spaceReport() {
   const r = await tell('space');
   const share = (n) => (100 * n) / r.total;
-  const bar = (label, bytes) => h('div', { class: 'measure' }, h('span', {}, label), h('i', { style: { width: `${Math.max(0.5, share(bytes) * 0.6)}%` } }), h('b', {}, `${size(bytes)}, ${share(bytes) < 1 ? 'below 1' : Math.round(share(bytes))}%`));
+  const bar = (label, bytes) => h('div', { class: 'measure' }, h('span', {}, label), h('i', { style: { width: `${Math.max(1, share(bytes))}%` } }), h('b', {}, `${size(bytes)}, ${share(bytes) < 1 ? 'below 1' : Math.round(share(bytes))}%`));
   const what = (l) => (l.kind === 'fonts' ? `Font ${l.name || 'without a name'}` : `Picture, ${l.size[0]} × ${l.size[1]} dots${l.page == null ? '' : `, page ${l.page + 1}`}`);
   const go = await dialog({
     title: 'What takes the space', wide: true,
     body: [
       `The file has ${size(r.total)}${S.doc.info.dirty ? ', as it would be saved now' : ''}.`,
-      h('div', { class: 'measures' }, r.parts.map((p) => bar(`${KINDS[p.kind]}${p.count > 1 ? ` (${p.count})` : ''}`, p.bytes))),
+      h('div', { class: 'measures space' }, r.parts.map((p) => bar(`${KINDS[p.kind]}${p.count > 1 ? ` (${p.count})` : ''}`, p.bytes))),
       r.large.length ? h('h3', {}, 'The largest pictures and fonts') : '',
       r.large.length ? h('ol', { class: 'largest' }, r.large.map((l) => h('li', {}, `${what(l)}: ${size(l.bytes)}`))) : '',
     ],

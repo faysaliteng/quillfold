@@ -146,7 +146,7 @@ function show() {
   rows.replaceChildren(...f.files.map((a) => {
     const act = (name, label, run) => button({ icon: name, label: `${label} ${a.name}`, onclick: (e) => { e.stopPropagation(); run(a); } });
     return h('tr', { dataset: { id: a.id }, 'aria-selected': 'false', onclick: () => look(a) },
-      h('td', {}, icon(a.program ? 'warning' : 'file'), h('button', { type: 'button', class: 'name' }, a.name)), h('td', {}, sizeOf(a.size) || ''),
+      h('td', {}, h('div', { class: 'who' }, icon(a.program ? 'warning' : 'file'), h('button', { type: 'button', class: 'name' }, a.name))), h('td', {}, sizeOf(a.size) || ''),
       h('td', {}, dateOf(a)?.toLocaleDateString(undefined, { dateStyle: 'medium' }) ?? ''), h('td', {}, a.note),
       h('td', { class: 'acts' }, act('edit', 'Describe', describe), act('save', 'Save', save), act('trash', 'Take out', remove)));
   }));

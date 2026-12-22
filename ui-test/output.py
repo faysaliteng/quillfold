@@ -1,6 +1,7 @@
 """Printing, portfolios, messages with the file attached, and pages of the web."""
 from common import *
 import email, email.policy
+from PIL import ImageFilter
 S0 = str(OUT / "sample.pdf"); ALL = list(range(1, 9)); A4 = (595.28, 841.89); FILE = "\nfile"
 JOBS = folder("jobs")
 # The files are made once, before the window is opened. Checking only reads them.
@@ -41,8 +42,9 @@ P("print other printer", {"printer": "Label maker"}, ALL, "-d Label maker")
 def scale(want, i=0):
     """The gray box of the sample is 200 points wide."""
     def f(o, p):
-        im = shots(p, 72)[i]; box = im.point(lambda v: 255 if 200 < v < 232 else 0).convert("L").point(lambda v: 255 if v == 255 else 0).getbbox()
-        assert near(box[2] - box[0], 200 * want, 2.5), f"{(box[2] - box[0]) / 200:.3f}, not {want:.3f}"
+        # The edges of letters are gray too, but no area of that is as large as nine points.
+        im = shots(p, 72)[i].convert("L").point(lambda v: 255 if 200 < v < 232 else 0).filter(ImageFilter.MinFilter(9)); box = im.getbbox()
+        assert near(box[2] - box[0] + 8, 200 * want, 2.5), f"{(box[2] - box[0] + 8) / 200:.3f}, not {want:.3f}"
     return f
 P("print fit", {"size": "fit"}, ALL, extra=scale((595.28 - 2 * 14.2) / 612))
 P("print actual size", {"size": "actual"}, ALL, extra=scale(1))
