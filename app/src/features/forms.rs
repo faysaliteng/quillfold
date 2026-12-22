@@ -52,6 +52,9 @@ pub fn run(engine: &Engine, d: &mut Doc, cmd: &str, a: &Value) -> Result<Option<
             open_web(&arg::<String>(a, "url")?)?;
             Done::Told(Value::Null)
         }
+        // ---- 3D models
+        "models" => told(d.models(page()?)?)?,
+        "model" => Done::File(d.model(page()?, id()?)?),
         // ---- Data
         "form_data" => told(d.form_data()?)?,
         "export_form" => {

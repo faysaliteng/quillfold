@@ -533,4 +533,72 @@ case("set up step by step", [["press", "access-setup"], STEP("Step 1 of 8"), ["h
      STEP("2 of 2 fields have no tooltip"), ["hitit", ".setup-bar >> Tooltips…"], ["dialog", "Tooltips"], ["click", "Use the suggestions for empty ones"], ["ok"], STEP("All form fields have a tooltip"), NEXT,
      STEP("Step 5 of 8"), ["hitit", ".setup-bar >> Look at it"], ["units"], NEXT, STEP("There are no pictures"), NEXT, STEP("The tags know of no tables"), NEXT, STEP("Step 8 of 8"), ["hitit", ".setup-bar >> Run the check"], ["rest"], ["aside"], ["hitit", ".setup-bar >> Finish"], ["gone", ".setup-bar"]], set_up, file=FLAT, before=SUGGEST, changes=9)
 case("set up without tags", [["press", "access-setup"], STEP("Step 1 of 8"), ["hitit", ".setup-steps button", 5], STEP("This step needs tags"), ["hitit", ".setup-bar >> Close the setup"], ["gone", ".setup-bar"]], lambda o, p: must(not o["changed"], "changed"), file=FLAT)
+# ---- 3D models. What should be seen is worked out here from the corners that the text of the scene names.
+
+SCENES = SAMPLES / "3d"
+def corners(name):
+    t = (SCENES / f"{name}.idtf").read_text(); rows = re.search(r"MODEL_POSITION_LIST\s*{(.*?)}", t, re.S)[1].strip().splitlines()
+    return [tuple(a + b for a, b in zip(map(float, r_.split()), (-3.336568, -63.002571, 0))) for r_ in rows]
+def dot(a, b): return sum(x * y for x, y in zip(a, b))
+def cross(a, b): return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+def seen(points, up_, ahead, eye, k, w, h, flat=False):
+    """The sides of what is seen, as parts of the area. `k`: points of the paper for one unit, at the distance 1."""
+    right = cross(ahead, up_); out = []
+    for q in points:
+        v = [a - b for a, b in zip(q, eye)]; f = k / (1 if flat else dot(v, ahead))
+        out.append((.5 + dot(v, right) * f / w, .5 - dot(v, up_) * f / h))
+    return [f(o_[i] for o_ in out) for f, i in ((min, 0), (min, 1), (max, 0), (max, 1))]
+BOX = corners("box"); W3, H3 = 300, 200
+def of(up_, ahead, eye, side=(1, 0, 0)): return [*side, *up_, *ahead, *eye]
+FRONT = ((0, 0, 1), (0, 1, 0), (-20, -300, 10)); LEFT = ((0, 0, 1), (1, 0, 0), (-250, -80, 0)); TOP = ((0, 1, 0), (0, 0, -1), (-3, -63, 200))
+def nums(v): return ArrayObject([FloatObject(x) for x in v])
+def named_view(name, at, side, **more): return DictionaryObject({N("/XN"): TextStringObject(name), N("/IN"): TextStringObject(name), N("/MS"): N("/M"), N("/C2W"): nums(of(*at, side)), **{N("/" + k): v for k, v in more.items()}})
+def lens(kind, **more): return DictionaryObject({N("/Subtype"): N(kind), **{N("/" + k): v for k, v in more.items()}})
+if FRESH:
+    w = pypdf.PdfWriter()
+    def model(page, name, kind="/U3D", at=(100, 442, 100 + W3, 442 + H3), **more):
+        s = DecodedStreamObject(); s.set_data((SCENES / name).read_bytes() if (SCENES / name).exists() else name.encode())
+        for k, v in dict(Type=N("/3D"), Subtype=N(kind), **more).items(): s[N("/" + k)] = v
+        page[N("/Annots")] = ArrayObject([w._add_object(DictionaryObject({N("/Type"): N("/Annot"), N("/Subtype"): N("/3D"), N("/Rect"): nums(at), N("/Contents"): TextStringObject("A box"), N("/3DD"): w._add_object(s)}))])
+    # Most programs write the side to the right as if it were the left one, some do as the standard says.
+    views = ArrayObject([named_view("Front", FRONT, (-1, 0, 0), CO=NumberObject(240), P=lens("/P", FOV=NumberObject(30), PS=N("/Min"))),
+                         named_view("Front by the book", FRONT, (1, 0, 0), CO=NumberObject(240), P=lens("/P", FOV=NumberObject(30), PS=N("/Min"))),
+                         named_view("Left", LEFT, (0, 1, 0), P=lens("/P", FOV=NumberObject(40), PS=N("/W")), BG=DictionaryObject({N("/C"): nums((0, 0, 0))}), RM=lens("/Wireframe")),
+                         named_view("Top", TOP, (-1, 0, 0), P=lens("/O", OS=FloatObject(.01), OB=N("/Min")), RM=lens("/SolidWireframe")),
+                         named_view("Hidden", FRONT, (1, 0, 0), P=lens("/P", FOV=NumberObject(30), PS=N("/Min")), SA=ArrayObject([DictionaryObject()]), NA=ArrayObject([DictionaryObject({N("/N"): TextStringObject("Box01"), N("/V"): pypdf.generic.BooleanObject(False)})]))])
+    model(plain(w, [[72, 80, 20, "A model"]]), "box.u3d", VA=views)
+    model(plain(w, [[72, 80, 20, "Another kind"]]), "PRC and more", "/PRC")
+    model(plain(w, [[72, 80, 20, "Damaged"]]), "U3D\0 and nothing that makes sense")
+    model(plain(w, [[72, 80, 20, "No views"]]), "box_vertex_color.u3d")
+    write(w, "models.pdf")
+OPEN3 = [["press", "select"], ["model", 0]]
+def look3(k): return ["field", "View", k]
+def drawn3(m, at, k, flat=False, by=.012):
+    want = seen(BOX, *at, k, W3, H3, flat); must(m and all(near(a, b, by) for a, b in zip(m["sides"], want)), (m, want)); return m
+import math
+def angle(a, side): return side / 2 / math.tan(math.radians(a / 2))
+F30 = angle(30, H3)
+def m3(o, i=0): return o["model"][i]
+def quiet(o): must(not o["changed"], "changed the document")
+case("model opened", OPEN3, lambda o, p: (quiet(o), drawn3(m3(o), FRONT, F30), eq(m3(o)["views"], ["Front", "Front by the book", "Left", "Top", "Hidden"]), eq(m3(o)["mode"], "solid"), must(near(m3(o)["size"][0], W3, 1) and near(m3(o)["size"][1], H3, 1), m3(o)), must(m3(o)["back"] == [255] * 3 and m3(o)["tone"][0] > m3(o)["tone"][1] > m3(o)["tone"][2], m3(o))), file="models.pdf")
+case("model views", OPEN3 + [look3(1), ["model"], look3(2), ["model"], look3(3), ["model"]], lambda o, p: (quiet(o), drawn3(m3(o, 1), FRONT, F30), drawn3(m3(o, 2), LEFT, angle(40, W3)), drawn3(m3(o, 3), TOP, H3 / 100, True), eq([m["mode"] for m in o["model"]], ["solid", "solid", "wire", "both"]), eq(m3(o, 2)["back"], [0, 0, 0])), file="models.pdf")
+case("model view that is not shown whole", OPEN3 + [look3(4), ["model"]], lambda o, p: must(m3(o, 1)["share"] == 0, m3(o, 1)), file="models.pdf", toast="without the cut through the model")
+case("model as lines", OPEN3 + [["field", "How it is drawn", "wire"], ["model"], ["field", "How it is drawn", "both"], ["model"], ["field", "How it is drawn", "solid"], ["model"]], lambda o, p: ([drawn3(m, FRONT, F30) for m in o["model"]], must(m3(o, 1)["share"] < m3(o)["share"] / 3, o["model"]), must(m3(o, 2)["tone"] != m3(o)["tone"], o["model"]), eq(m3(o, 3)["tone"], m3(o)["tone"])), file="models.pdf")
+def shifted(o, dx, dy, i=1): must(all(near(b - a, d, .015) for a, b, d in zip(m3(o)["sides"], m3(o, i)["sides"], (dx, dy, dx, dy))), o["model"])
+case("model moved", OPEN3 + [["spin", .1, -.15, ["Shift"]], ["model"], ["hitit", "Move it by dragging"], ["spin", -.1, .15], ["model"]], lambda o, p: (shifted(o, .1, -.15), shifted(o, 0, 0, 2)), file="models.pdf")
+def turned3(at, right, orbit, a, b):
+    """The eye after turning around a point ahead: `a` sideways, `b` upwards, in points of the screen."""
+    u, z, e = at; x = cross(z, u); c = [p + q * orbit for p, q in zip(e, z)]; a, b = -a * .008, b * .008
+    turn = lambda v, q, t: tuple(i * math.cos(t) + j * math.sin(t) for i, j in zip(v, q))
+    x, z = turn(x, z, -a), turn(z, x, a); u, z = turn(u, z, b), turn(z, u, -b)
+    return u, z, [p - q * orbit for p, q in zip(c, z)]
+case("model turned", OPEN3 + [["spin", .2, 0], ["model"], ["hitit", "Show it as at first"], ["model"]], lambda o, p: (drawn3(m3(o, 1), turned3(FRONT, None, 240, .2 * W3 * m3(o)["scale"], 0), F30, by=.03), eq(m3(o, 2)["sides"], m3(o)["sides"])), file="models.pdf")
+def grown(o, k, i=1): a, b = [m["sides"][3] - m["sides"][1] for m in (m3(o), m3(o, i))]; must(near(b / a, k, .12), o["model"])
+case("model nearer and farther", OPEN3 + [["hitit", "Nearer"], ["model"], ["hitit", "Farther away"], ["hitit", "Farther away"], ["model"]], lambda o, p: (grown(o, 1.25), grown(o, .8, 2)), file="models.pdf")
+case("model by keyboard", OPEN3 + [["key", "+"], ["model"], ["key", "Home"], ["key", "ArrowRight", ["Shift"]], ["model"], ["key", "Home"], ["key", "ArrowUp"], ["model"], ["key", "Escape"], ["model"]], lambda o, p: (grown(o, 1.25), must(m3(o, 2)["sides"][0] > m3(o)["sides"][0] + .02, o["model"]), must(m3(o, 3)["sides"] != m3(o)["sides"], o["model"]), eq(m3(o, 4), None)), file="models.pdf")
+case("model closed", OPEN3 + [["hitit", "Close the 3D model"], ["model"], ["model", 0], ["press", "hand"], ["model"]], lambda o, p: (quiet(o), eq([bool(m) for m in o["model"]], [True, False, True, False])), file="models.pdf")
+case("model without views", [["press", "select"], ["model", 3]], lambda o, p: (eq(m3(o)["views"], None), must(m3(o)["share"] > .02 and max(m3(o)["tone"]) > min(m3(o)["tone"]) + 5, m3(o))), file="models.pdf")
+case("model of a kind that is not opened", [["press", "select"], ["model", 1]], lambda o, p: (quiet(o), eq(m3(o), None)), file="models.pdf", toast="PRC format, which cannot be opened here. Its picture stays")
+case("model that is damaged", [["press", "select"], ["model", 2]], lambda o, p: (quiet(o), eq(m3(o), None)), file="models.pdf", toast="3D")
+case("model where nothing can be drawn", [["press", "select"], ["flat", True], ["model", 0], ["flat", False], ["model", 0]], lambda o, p: (eq(m3(o), None), drawn3(m3(o, 1), FRONT, F30)), file="models.pdf", toast="cannot draw 3D models on this computer. The picture stays")
 main()

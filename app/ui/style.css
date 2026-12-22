@@ -855,3 +855,16 @@ dialog.table-box { width: min(760px, 94vw); }
 
 /* Required fields that are still empty */
 .show-wanted .field-input.wanted:not(:focus, .busy, :hover) { appearance: none; -webkit-appearance: none; opacity: 1; background: transparent; color: transparent; outline: var(--px) solid var(--wanted); outline-offset: 0; }
+
+/* 3D models */
+.model-spot span { position: absolute; right: calc(5 * var(--px)); bottom: calc(5 * var(--px)); display: flex; align-items: center; gap: calc(4 * var(--px)); padding: calc(3 * var(--px)) calc(7 * var(--px)); border-radius: calc(5 * var(--px)); background: #21292fdd; color: #fff; font: 600 calc(12 * var(--px)) / 1.3 system-ui, sans-serif; }
+.model-spot .icon { width: calc(15 * var(--px)); height: calc(15 * var(--px)); }
+.model-spot .icon .second { stroke: #9ddbd6; }
+.model { background: #fff; box-shadow: 0 0 0 calc(2 * var(--px)) #2a6fb0; }
+.model canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+.model canvas:active { cursor: grabbing; }
+.model canvas:focus-visible { outline-offset: calc(-2 * var(--px)); }
+.model-wait { position: absolute; inset: 0; display: grid; place-content: center; margin: 0; background: #ffffffd9; color: #1d1f21; font: calc(13 * var(--px)) / 1.4 system-ui, sans-serif; text-align: center; }
+.model.left .model-bar { right: auto; left: 0; }
+.model-bar { width: max-content; max-width: calc(520 * var(--px)); border-radius: calc(5 * var(--px)); }
+.model-bar select { min-height: 0; max-width: calc(170 * var(--px)); padding: calc(3 * var(--px)) calc(5 * var(--px)); font-size: calc(12 * var(--px)); }

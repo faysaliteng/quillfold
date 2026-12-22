@@ -9,6 +9,7 @@ import './features/edit.js';
 import './features/outside.js';
 import './features/marks.js';
 import './features/forms.js';
+import './features/models/index.js';
 import { filesToPdf } from './features/convert.js';
 import './features/secure.js';
 import { addCommands, checkIds, everything, find, refreshRibbon } from './ribbon.js';
