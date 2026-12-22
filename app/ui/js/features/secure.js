@@ -245,7 +245,7 @@ async function stampIt() {
 
 // ---- Permissions
 
-const RIGHTS = [
+export const RIGHTS = [
   ['print', 'print'], ['print_well', 'print in full quality'], ['copy', 'copy text and pictures'], ['access', 'use a screen reader'],
   ['comment', 'comment, and fill in forms'], ['fill', 'fill in forms and sign'], ['assemble', 'add, turn and remove pages'], ['change', 'change everything else'],
 ];

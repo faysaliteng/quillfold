@@ -20,8 +20,13 @@ pub struct Field {
     pub several: bool,
     pub multiline: bool,
     pub readonly: bool,
+    pub required: bool,
+    /// What is typed must not be seen, nor kept anywhere.
+    pub password: bool,
     /// The most characters a text field takes.
     pub max_len: Option<usize>,
+    /// A tick box or radio button that does something else when it is clicked.
+    pub acts: bool,
     pub rect: Rect,
 }
 
@@ -35,7 +40,7 @@ impl Doc {
         unsafe {
             for id in 0..p.FPDFPage_GetAnnotCount(h) {
                 let a = p.FPDFPage_GetAnnot(h, id);
-                if p.FPDFAnnot_GetSubtype(a) == FPDF_ANNOT_WIDGET as i32 && p.FPDFAnnot_GetFlags(a) & 2 == 0 {
+                if p.FPDFAnnot_GetSubtype(a) == FPDF_ANNOT_WIDGET as i32 && p.FPDFAnnot_GetFlags(a) & (fields::HIDDEN | fields::NO_VIEW) as i32 == 0 {
                     let kind = match p.FPDFAnnot_GetFormFieldType(form, a) as u32 {
                         FPDF_FORMFIELD_PUSHBUTTON => "button",
                         FPDF_FORMFIELD_CHECKBOX => "checkbox",
@@ -66,11 +71,14 @@ impl Doc {
                             custom: kind == "combo" && flags & (1 << 18) != 0,
                             multiline: kind == "text" && flags & (1 << 12) != 0,
                             readonly: flags & 1 != 0 || locked.contains(&name),
+                            required: flags & 2 != 0,
+                            password: kind == "text" && flags & (1 << 13) != 0,
                             name,
                             max_len: {
                                 let mut n = 0.0;
                                 (kind == "text" && p.FPDFAnnot_GetNumberValue(a, c"MaxLen".as_ptr(), &mut n) != 0 && n > 0.0).then_some(n as usize)
                             },
+                            acts: matches!(kind, "checkbox" | "radio") && [c"A", c"AA"].iter().any(|k| p.FPDFAnnot_HasKey(a, k.as_ptr()) != 0),
                             rect: geo.view_rect(r.left, r.bottom, r.right, r.top),
                         });
                     }
@@ -94,7 +102,7 @@ impl Doc {
         let typed = known.map_or(Ok(value.to_owned()), |(d, id)| sums::accept(d, id, value, false))?;
         let value = typed.as_str();
         let own = known.is_some_and(|(d, id)| sums::formatted(d, id) || matches!(f.kind.as_str(), "text" | "combo") && paint::standard(d, id));
-        let sums = file.as_ref().is_some_and(sums::any);
+        let sums = file.as_ref().is_some_and(|d| sums::any(d) || crate::barcode::any(d));
         if let Some(n) = f.max_len.filter(|&n| value.encode_utf16().count() > n) {
             bail!("This field takes at most {n} characters.");
         }

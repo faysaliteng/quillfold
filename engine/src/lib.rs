@@ -2,11 +2,13 @@
 #[allow(warnings, clippy::all)]
 mod ffi;
 mod access;
+mod actions;
 mod annots;
 mod append;
 mod arrange;
 mod articles;
 mod attach;
+mod barcode;
 mod bookmarks;
 mod chain;
 mod check;
@@ -25,8 +27,10 @@ mod file;
 mod flatten;
 mod fonts;
 mod formdata;
+mod formula;
 mod forms;
 mod frames;
+mod gradient;
 mod graphics;
 mod guess;
 mod ids;
@@ -35,10 +39,12 @@ mod layers;
 mod links;
 mod helper;
 mod incoming;
+mod keep;
 mod layout;
 mod lock;
 mod media;
 mod objects;
+mod ocg;
 mod order;
 mod outlines;
 mod ocr;
@@ -46,6 +52,7 @@ mod office;
 mod pages;
 mod paint;
 mod people;
+mod places;
 mod pictures;
 mod private;
 mod proof;
@@ -56,6 +63,7 @@ mod report;
 mod safety;
 mod seal;
 mod shapes;
+mod show;
 mod shrink;
 mod sign;
 mod split;
@@ -63,6 +71,8 @@ mod stamps;
 mod sums;
 mod surgery;
 mod tags;
+mod tagtables;
+mod tagtree;
 mod talk;
 mod text;
 mod textbox;
@@ -73,9 +83,11 @@ mod webfont;
 mod withdrawn;
 
 pub use access::*;
+pub use actions::{send, Action, Letter, Unrun};
 pub use annots::*;
 pub use articles::*;
 pub use attach::*;
+pub use barcode::Barcode;
 pub use bookmarks::*;
 pub use chain::{certificate_details, Details, Own};
 pub use check::*;
@@ -85,13 +97,16 @@ pub use compare::*;
 pub use design::*;
 pub use exchange::*;
 pub use fonts::FontStore;
+pub use fields::set_field_tint;
 pub use formdata::*;
 pub use forms::*;
 pub use frames::*;
+pub use gradient::Paint;
 pub use ids::{fingerprint, read_certificate, DigitalId, NewId, Person};
 pub use links::*;
 pub use lock::{Protection, Rights};
 pub use objects::*;
+pub use ocg::{Layer, LayerChange};
 pub use people::{cannot_receive, NEED_ID};
 pub use media::*;
 pub use outlines::*;
@@ -100,9 +115,11 @@ pub use export::*;
 pub use helper::Helper;
 pub use incoming::*;
 pub use lasting::*;
+pub use keep::Copy;
 pub use layout::*;
 pub use ocr::*;
 pub use pictures::PictureInfo;
+pub use places::Named;
 pub use private::*;
 pub use proof::*;
 pub use props::*;
@@ -110,12 +127,15 @@ pub use report::*;
 pub use safety::*;
 pub use seal::*;
 pub use shapes::{Copied, Moved, Shape};
+pub use show::Turn;
 pub use shrink::{Level, Shrunk};
 pub use sign::*;
 pub use split::*;
 pub use stamps::*;
-pub use sums::{Calc, FieldFormat};
+pub use sums::{Allowed, Calc, FieldFormat};
 pub use tags::*;
+pub use tagtables::{Faults, TagCell, TagTable};
+pub use tagtree::*;
 pub use text::*;
 pub use textbox::*;
 
@@ -259,6 +279,7 @@ impl Engine {
             raw,
             path: None,
             name: None,
+            disk_lock: lock.clone(),
             lock,
             rights,
             undo: vec![],
@@ -279,6 +300,7 @@ impl Engine {
             job: None,
             found: None,
             packed: false,
+            seen: ocg::Seen::default(),
         })
     }
     pub fn blank(&self, w: f32, h: f32) -> Result<Doc> {
@@ -358,8 +380,6 @@ impl Raw {
             i.FFI_ExecuteNamedAction = Some(cb_named);
             i.FFI_SetTextFieldFocus = Some(cb_focus);
             let form = p.FPDFDOC_InitFormFillEnvironment(doc, &mut info.info);
-            p.FPDF_SetFormFieldHighlightColor(form, 0, 0xFFE6D9); // Blue, green, red.
-            p.FPDF_SetFormFieldHighlightAlpha(form, 90);
             Ok(Raw { p, doc, form, pages, _info: info, data, clean: false })
         }
     }
@@ -472,8 +492,10 @@ pub struct Doc {
     raw: Raw,
     pub path: Option<PathBuf>,
     /// What it is called until it is saved.
-    name: Option<String>,
+    pub name: Option<String>,
     lock: Option<Rc<lock::Lock>>,
+    /// The protection of the file on the disk.
+    disk_lock: Option<Rc<lock::Lock>>,
     /// What the author lets readers do.
     rights: u32,
     undo: Vec<Snap>,
@@ -506,6 +528,8 @@ pub struct Doc {
     found: Option<(u64, lopdf::Document, Vec<lopdf::ObjectId>)>,
     /// Objects are packed together when the file is written.
     packed: bool,
+    /// Layers that are switched for looking.
+    seen: ocg::Seen,
 }
 
 #[derive(Serialize)]
@@ -568,6 +592,10 @@ impl Doc {
 
     /// Renders part of a page as RGBA. `clip` is in pixels of the page scaled by `scale`.
     pub fn render(&mut self, i: usize, scale: f32, clip: Option<(i32, i32, i32, i32)>) -> Result<(u32, u32, Vec<u8>)> {
+        self.draw(i, scale, clip, true)
+    }
+    /// `tinted` shows where fields are.
+    pub(crate) fn draw(&mut self, i: usize, scale: f32, clip: Option<(i32, i32, i32, i32)>, tinted: bool) -> Result<(u32, u32, Vec<u8>)> {
         let (pw, ph) = self.geo(i)?.size();
         let (fw, fh) = (((pw * scale).round() as i32).max(1), ((ph * scale).round() as i32).max(1));
         let (x, y, w, h) = clip.unwrap_or((0, 0, fw, fh));
@@ -581,6 +609,9 @@ impl Doc {
             let bmp = self.p.FPDFBitmap_CreateEx(w, h, FPDFBitmap_BGRA as i32, buf.as_mut_ptr() as _, w * 4);
             let flags = (FPDF_ANNOT | FPDF_REVERSE_BYTE_ORDER) as i32;
             self.p.FPDF_RenderPageBitmap(bmp, page, -x, -y, fw, fh, 0, flags);
+            let tint = if tinted { fields::TINT.load(std::sync::atomic::Ordering::Relaxed) } else { fields::NO_TINT };
+            self.p.FPDF_SetFormFieldHighlightColor(self.raw.form, 0, tint as _);
+            self.p.FPDF_SetFormFieldHighlightAlpha(self.raw.form, if tint == fields::NO_TINT { 0 } else { 90 });
             self.p.FPDF_FFLDraw(self.raw.form, bmp, page, -x, -y, fw, fh, 0, flags);
             self.p.FPDFBitmap_Destroy(bmp);
         }
@@ -695,12 +726,7 @@ impl Doc {
     }
     /// The objects of the file as it is now.
     pub(crate) fn parsed(&self) -> Result<lopdf::Document> {
-        let d = lopdf::Document::load_mem(&self.bytes()?).context("This file is built in a way that this change does not support.")?;
-        let lost = d.reference_table.entries.iter().any(|(id, e)| matches!(e, lopdf::xref::XrefEntry::Normal { generation, .. } if *id > 0 && !d.objects.contains_key(&(*id, *generation))));
-        if lost {
-            bail!("This file has damaged parts that this change could lose, so nothing was changed.");
-        }
-        Ok(d)
+        whole(&self.bytes()?)
     }
     /// The document as a file. Free of charge if nothing has changed since it was loaded.
     fn bytes(&self) -> Result<Rc<Vec<u8>>> {
@@ -754,8 +780,19 @@ impl Doc {
         replace_file(path, &bytes)?;
         self.path = Some(path.to_owned());
         self.saved_rev = self.rev;
+        self.disk_lock = self.lock.clone();
         Ok(())
     }
+}
+
+/// The objects of a file. An error if some of them cannot be read.
+pub(crate) fn whole(bytes: &[u8]) -> Result<lopdf::Document> {
+    let d = lopdf::Document::load_mem(bytes).context("This file is built in a way that this change does not support.")?;
+    let lost = d.reference_table.entries.iter().any(|(id, e)| matches!(e, lopdf::xref::XrefEntry::Normal { generation, .. } if *id > 0 && !d.objects.contains_key(&(*id, *generation))));
+    if lost {
+        bail!("This file has damaged parts that this change could lose, so nothing was changed.");
+    }
+    Ok(d)
 }
 
 /// Writes through a temporary file, so a crash never leaves half a file.

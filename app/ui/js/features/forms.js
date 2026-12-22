@@ -1,8 +1,12 @@
 import { feature } from '../features.js';
 import { addCommands } from '../ribbon.js';
 import { S, setTool } from '../tools.js';
-import { checkAccess, describePictures, readingOrder, tagDocument } from './forms-access.js';
+import { checkAccess, checkTables, describePictures, readingOrder, tagDocument } from './forms-access.js';
+import { showScripts } from './forms-actions.js';
+import './forms-barcode.js';
 import { allTips, exportData, importData, mergeForms, repeatPage, requiredFields, resetForm } from './forms-data.js';
+import { fillingOptions } from './forms-fill.js';
+import { startSetup } from './forms-setup.js';
 import { findFields, kindButtons, startOrder } from './forms-design.js';
 
 const add = (id, title, icon, text, run, group = 'Forms', on = undefined) => feature({ id, group, title, text, icon, run, on });
@@ -16,9 +20,13 @@ add('form-import', 'Import data', 'formImport', 'Fills in the form from an FDF, 
 add('form-export', 'Export data', 'formExport', 'Saves what is filled in as FDF, XFDF, CSV or JSON.', exportData);
 add('form-merge', 'Forms to table', 'formTable', 'Puts many filled copies of a form into one CSV table.', mergeForms);
 add('form-reset', 'Reset form', 'formReset', 'Sets all fields back to how they were at the start.', resetForm);
+add('form-scripts', 'Scripts', 'formScripts', 'Lists the scripts of a form that do not run here.', showScripts);
+add('form-filling', 'Filling in', 'formFilling', 'Colours of the fields, and suggestions from what was typed before.', fillingOptions);
 addCommands(kindButtons);
 
 add('access-check', 'Accessibility check', 'access', 'Finds what makes the document hard to read with a screen reader, and fixes some of it.', checkAccess, 'Check');
+add('access-setup', 'Accessibility setup', 'accessSetup', 'Goes through title, language, tags, fields, order, pictures and tables step by step.', startSetup, 'Check');
+add('access-tables', 'Table headings', 'accessTable', 'Says which cells of a table are headings.', checkTables, 'Check');
 add('access-pictures', 'Describe pictures', 'accessPicture', 'Goes through the pictures and asks for words that say what they show.', describePictures, 'Check');
 add('access-tag', 'Tag document', 'accessTag', 'Marks headings, paragraphs, lists, tables and pictures for screen readers.', tagDocument, 'Check');
 add('access-order', 'Reading order', 'accessOrder', 'Shows and changes the order in which a page is read out.', readingOrder, 'Check', () => S.tool === 'reading');

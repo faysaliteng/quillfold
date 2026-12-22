@@ -65,7 +65,7 @@ impl Doc {
         let mut out = vec![];
         for n in &all {
             let kind = kind(&d, n.id);
-            if helper(&d, n.id) || matches!(kind, "" | "button" | "picture") {
+            if helper(&d, n.id) || matches!(kind, "" | "button" | "picture" | "barcode") {
                 continue;
             }
             let ff = flags(&d, n.id);
@@ -134,7 +134,7 @@ impl Doc {
                     out.unknown.push(name.clone());
                     continue;
                 };
-                if matches!(kind(d, n.id), "button" | "picture" | "signature" | "") {
+                if matches!(kind(d, n.id), "button" | "picture" | "signature" | "barcode" | "") {
                     continue;
                 }
                 if locked.contains(name) {
@@ -172,7 +172,7 @@ pub(crate) fn start_over(d: &mut Document, e: &Engine, which: &dyn Fn(&Node) -> 
     let mut redraw = BTreeSet::new();
     for n in nodes(d).iter().filter(|n| !n.places.is_empty() && which(n)) {
         let what = kind(d, n.id);
-        if helper(d, n.id) || matches!(what, "button" | "picture" | "signature" | "") {
+        if helper(d, n.id) || matches!(what, "button" | "picture" | "signature" | "barcode" | "") {
             continue;
         }
         let start = inherited(d, n.id, "DV");
@@ -346,7 +346,7 @@ fn tree(data: &[Datum]) -> Vec<(String, Tree<'_>)> {
     }
     root
 }
-fn write_fdf(data: &[Datum], file: &str) -> Vec<u8> {
+pub(crate) fn write_fdf(data: &[Datum], file: &str) -> Vec<u8> {
     let s = |t: &str| -> String {
         let Object::String(b, _) = text_string(t) else { return "()".into() };
         format!("<{}>", b.iter().map(|b| format!("{b:02X}")).collect::<String>())
@@ -370,7 +370,7 @@ fn write_fdf(data: &[Datum], file: &str) -> Vec<u8> {
     out.extend(format!("1 0 obj\n<</FDF <</F {}/Fields [\n{}]>>>>\nendobj\ntrailer\n<</Root 1 0 R>>\n%%EOF\n", s(file), go(&tree(data), &s, &name)).bytes());
     out
 }
-fn write_xfdf(data: &[Datum], file: &str) -> String {
+pub(crate) fn write_xfdf(data: &[Datum], file: &str) -> String {
     fn esc(t: &str) -> String {
         t.chars().filter(|c| !c.is_control() || matches!(c, '\n' | '\t')).map(|c| match c {
             '&' => "&amp;".into(),

@@ -212,6 +212,7 @@ fn a_page_that_is_only_a_picture() {
 #[test]
 fn words_in_the_reading_order_have_spaces() {
     let v = sample("report.pdf").reading_order(0).unwrap();
+    assert!(["$12.50", "$125.00", "Quarterly Report"].iter().all(|t| v.iter().any(|u| u.text.contains(t))), "{v:?}");
     assert_eq!(v[0].text, "Quarterly Report");
     assert!(v[1].text.starts_with("This is an important paragraph about our results."), "{}", v[1].text);
 }
@@ -278,4 +279,107 @@ fn tags_a_form_in_the_order_in_which_it_is_filled_in() {
     let t = structure(&d.to_bytes().unwrap());
     let short: Vec<&str> = t.lines().map(str::trim).filter(|l| l.starts_with('"') || l.starts_with("Object")).map(|l| if l.starts_with('"') { l } else { "field" }).take(15).collect();
     assert_eq!(short, ["\"Membership\"", "\"First name:\"", "field", "\"Last name:\"", "field", "field", "\"Adult\"", "field", "\"Student\"", "field", "\"Family\"", "\"Quantity\"", "field", "\"Price\"", "field"], "{t}");
+}
+
+/// Tables: which cells are headings, seen by poppler, too.
+#[test]
+fn says_which_cells_of_a_table_are_headings() {
+    let b = paper();
+    let mut d = open(&b);
+    tag(&mut d);
+    assert!(d.tables(0).unwrap().is_empty());
+    let t = d.tables(1).unwrap().remove(0);
+    let words: Vec<Vec<&str>> = t.rows.iter().map(|r| r.iter().map(|c| c.text.as_str()).collect()).collect();
+    assert_eq!(words, [["Plant", "Kilos"], ["Tomatoes", "12"], ["Beans", "7"]]);
+    assert!(t.top && !t.side && t.rect.is_some());
+    let heads = |b: &[u8]| -> Vec<String> {
+        let t = structure(b);
+        t.lines().map(str::trim).filter(|l| l.starts_with("TH") || l.starts_with("TD")).map(|l| l[..2].to_owned()).collect()
+    };
+    d.set_table_heads(t.id, false, true).unwrap();
+    assert_eq!(heads(&d.to_bytes().unwrap()), ["TH", "TD", "TH", "TD", "TH", "TD"]);
+    d.set_table_heads(t.id, true, true).unwrap();
+    let out = d.to_bytes().unwrap();
+    assert_eq!(heads(&out), ["TH", "TH", "TH", "TD", "TH", "TD"]);
+    let scopes = |b: &[u8]| -> Vec<String> {
+        let f = lopdf::Document::load_mem(b).unwrap();
+        let mut v = vec![];
+        for o in f.objects.values().filter_map(|o| o.as_dict().ok()).filter(|x| x.get(b"S").and_then(Object::as_name).is_ok_and(|s| s == b"TH" || s == b"TD")) {
+            let a = o.get(b"A").ok().and_then(|a| f.dereference(a).ok()?.1.as_dict().ok());
+            v.push(a.and_then(|a| a.get(b"Scope").ok()?.as_name().ok()).map_or(String::new(), |s| String::from_utf8_lossy(s).into()));
+        }
+        v.sort();
+        v
+    };
+    assert_eq!(scopes(&out), ["", "", "Column", "Column", "Row", "Row"]);
+    let t = open(&out).tables(1).unwrap().remove(0);
+    assert!(t.top && t.side);
+    assert!(poppler(&b, 1).px == poppler(&out, 1).px, "nothing looks different");
+    // Without any heading the check says so.
+    d.set_table_heads(t.id, false, false).unwrap();
+    assert_eq!(d.access().unwrap().tables_without_head, 1);
+    assert_eq!(scopes(&d.to_bytes().unwrap()), [""; 6]);
+    d.undo().unwrap();
+    assert_eq!(d.access().unwrap().tables_without_head, 0);
+    assert!(d.set_table_heads(999_999, true, false).is_err());
+    // One of another program, whose cells name their headings one by one, and whose numbers are in pieces.
+    let mut d = sample("report.pdf");
+    let t = d.tables(0).unwrap().remove(0);
+    assert_eq!(t.rows[1].iter().map(|c| c.text.as_str()).collect::<Vec<_>>(), ["Paper", "$12.50", "$125.00"]);
+    assert!(t.top && structure(&d.to_bytes().unwrap()).contains("/Headers"));
+    d.set_table_heads(t.id, false, true).unwrap();
+    let s = structure(&d.to_bytes().unwrap());
+    assert!(!s.contains("/Headers") && s.matches("/Scope /Row").count() == 3, "{s}");
+}
+
+/// A structure that is put together wrongly in every way that the check knows.
+#[test]
+fn finds_faults_in_the_structure() {
+    let mut d = open(&paper());
+    tag(&mut d);
+    let good = d.access().unwrap().faults;
+    assert_eq!((good.misplaced, good.uneven, good.alt_inside, good.alt_empty, good.notes, good.media.len()), (0, 0, 0, 0, 0, 0), "{good:?}");
+    let mut f = lopdf::Document::load_mem(&d.to_bytes().unwrap()).unwrap();
+    let of = |f: &lopdf::Document, kind: &str| -> Vec<lopdf::ObjectId> { f.objects.iter().filter(|(_, o)| o.as_dict().is_ok_and(|x| x.get(b"S").and_then(Object::as_name).is_ok_and(|s| s == kind.as_bytes()) && x.has(b"P"))).map(|(i, _)| *i).collect() };
+    // A row loses a cell, and that cell goes into a heading.
+    let (td, h1) = (of(&f, "TD")[0], of(&f, "H1")[0]);
+    let tr = f.get_dictionary(td).unwrap().get(b"P").unwrap().as_reference().unwrap();
+    let k = f.get_dictionary(tr).unwrap().get(b"K").unwrap().as_array().unwrap().iter().filter(|o| o.as_reference().unwrap() != td).cloned().collect::<Vec<_>>();
+    f.get_dictionary_mut(tr).unwrap().set("K", k);
+    f.get_dictionary_mut(td).unwrap().set("P", h1);
+    let mut k = match f.get_dictionary(h1).unwrap().get(b"K").unwrap() { Object::Array(a) => a.clone(), o => vec![o.clone()] };
+    k.push(td.into());
+    // Two descriptions in one another, and one of nothing.
+    let empty = f.add_object(dictionary! { "Type" => "StructElem", "S" => "Figure", "P" => h1, "Alt" => Object::string_literal("Nothing at all") });
+    k.push(empty.into());
+    let h = f.get_dictionary_mut(h1).unwrap();
+    h.set("K", k);
+    h.set("Alt", Object::string_literal("The title"));
+    f.get_dictionary_mut(td).unwrap().set("Alt", Object::string_literal("A cell"));
+    // A comment that is not in the structure, one that is hidden, and a film.
+    let p = f.page_iter().next().unwrap();
+    let note = |k: &str, flags: i64| Object::from(dictionary! { "Type" => "Annot", "Subtype" => k, "Rect" => ints(&[10, 10, 30, 30]), "F" => flags });
+    f.get_dictionary_mut(p).unwrap().set("Annots", vec![note("Text", 4), note("Text", 2), note("Movie", 4)]);
+    let mut out = vec![];
+    f.save_to(&mut out).unwrap();
+    let a = open(&out).access().unwrap();
+    let bad = &a.faults;
+    assert_eq!((bad.misplaced, bad.uneven, bad.alt_inside, bad.alt_empty, bad.notes, bad.media.as_slice()), (1, 1, 2, 1, 2, [0].as_slice()), "{bad:?}");
+}
+
+/// The report of the check in every format.
+#[test]
+fn the_check_can_be_saved() {
+    let groups = vec![("To fix".to_owned(), vec![("No title".to_owned(), "It has *none*.\nReally.".to_owned())]), ("Look at".to_owned(), vec![]), ("In order".to_owned(), vec![("Tags".to_owned(), String::new()), ("=1+1".to_owned(), String::new())])];
+    let get = |f: Format| engine::access_report(eng(), "Größe.pdf", "1 to fix", &groups, f).unwrap();
+    let text = String::from_utf8(get(Format::Text)).unwrap();
+    assert_eq!(text, "Accessibility of Größe.pdf\n1 to fix\n\nTO FIX\n\nNo title\n  It has *none*.\n  Really.\n\nIN ORDER\n\nTags\n\n=1+1\n");
+    let md = String::from_utf8(get(Format::Markdown)).unwrap();
+    assert!(md.contains("## To fix\n\n- **No title**  \n  It has \\*none\\*.") && !md.contains("Look at"), "{md}");
+    let csv = String::from_utf8(get(Format::Csv)).unwrap();
+    assert!(csv.contains("\"To fix\",\"No title\",\"It has *none*.\nReally.\"\r\n") && csv.contains("\"'=1+1\""), "{csv}");
+    let pdf = poppler_text(&get(Format::Pdf));
+    for w in ["Accessibility of Größe.pdf", "1 to fix", "To fix: No title", "It has *none*.", "In order: Tags"] {
+        assert!(pdf.contains(w), "{w}: {pdf}");
+    }
 }

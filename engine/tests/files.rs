@@ -250,7 +250,7 @@ fn properties_can_be_read_and_changed() {
     assert_eq!((&*f.producer, &*f.created, &*f.version), ("Test", "2026-12-22 10:15", "1.7"));
     assert_eq!(f.sizes, [(612.0, 792.0, 1), (792.0, 612.0, 1)]);
     assert_eq!(f.fonts, [FontUse { name: "Helvetica".into(), kind: "Type 1".into(), embedded: false }]);
-    let p = Props { title: "Nieuw – নতুন".into(), author: "A & B".into(), subject: "S".into(), keywords: "one, two".into(), language: "bn".into(), panel: "none".into(), layout: "facing".into(), page: 0, zoom: "width".into(), show_title: true };
+    let p = Props { title: "Nieuw – নতুন".into(), author: "A & B".into(), subject: "S".into(), keywords: "one, two".into(), language: "bn".into(), panel: "none".into(), layout: "facing".into(), page: 0, zoom: "width".into(), show_title: true, ..Props::default() };
     d.set_props(&p).unwrap();
     let out = d.to_bytes().unwrap();
     assert_eq!(open(&out).facts().unwrap().props, p);

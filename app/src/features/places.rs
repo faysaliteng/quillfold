@@ -55,10 +55,10 @@ pub fn run(d: &mut Doc, cmd: &str, a: &Value) -> Result<Option<Value>> {
         "active" => {
             let all = d.risks()?;
             let count = |k: RiskKind| all.iter().filter(|r| r.kind == k && r.what != COMMON).count();
-            let (scripts, starts, sends) = (count(RiskKind::Script), count(RiskKind::Launch), count(RiskKind::Send));
+            let (scripts, starts) = (count(RiskKind::Script), count(RiskKind::Launch));
             // The same file can be in the list and on a page.
             let programs: BTreeSet<_> = d.attachments()?.into_iter().filter(|x| x.program).map(|x| (x.name, x.size)).collect();
-            json!({ "scripts": scripts, "starts": starts, "sends": sends, "programs": programs.len() })
+            json!({ "scripts": scripts, "starts": starts, "programs": programs.len() })
         }
         _ => return Ok(None),
     }))

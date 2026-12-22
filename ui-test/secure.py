@@ -169,6 +169,8 @@ for level in "123":
     for where in ("page", "none"):
         case_sign(f"certify {level} {where}", {"certify": level, "where": where}, lambda s, o, f, level=level, where=where: (field(s[0], level=int(level)), must("/DocMDP" in reader(f).trailer["/Root"]["/Perms"]), hidden(s, o, f) if where == "none" else visible(s, o, f, 0, "Omar Sample")), certify=True)
 case_sign("certify in a field with a time stamp", {"certify": "2", "where": "field:0", **SERVER(STAMPS)}, lambda s, o, f: field(s[0], level=2, field="Buyer"), file="form.pdf", certify=True, shown=False)
+secure("signatures panel", [["press", "panel-signatures"], ["rest"], ["see"], ["hitit", "#side >> Details…"], ["rest"], ["see"], ["click", "Done"]], lambda o, p: must("Omar" in o["see"][0]["side"] and "Page" in o["see"][0]["side"] and "Omar" in o["see"][1]["dialog"], (o["see"][0]["side"], o["see"][1]["dialog"][:80])), file="signed.pdf")
+secure("signatures panel with empty fields", [["press", "panel-signatures"], ["rest"], ["see"]], lambda o, p: must("Waits for a signature. Page 1" in o["see"][0]["side"] and "Buyer" in o["see"][0]["side"], o["see"][0]["side"]), file="form.pdf")
 secure("certify what is signed", [["press", "certify"], ["rest"], ["see"]], lambda o, p: must(not last(o)["dialog"]), file="signed.pdf", toast="Only the first signature can certify")
 c1 = made("again1", "c.pdf")
 secure("sign after certify 1", sign(c1, {"certify": "1", "where": "none"}, certify=True) + [["press", "sign-certificate"], ["rest"], ["see"]], lambda o, p: must(not last(o)["dialog"]), toast="allows no more changes")
@@ -471,7 +473,7 @@ LINK = [["tap", 0, [135, 132]]]
 ASKED = LINK + [["dialog", "Open this web page"], ["click", "Cancel"], ["opened"], ["see"]]
 FREE = LINK + [["rest"], ["opened"], ["see"]]
 RISKY = "places/out/risky.pdf"
-WARNS = bar("an attached program, a link or button that starts a program or opens a file, 4 scripts and a button that sends the form", "Nothing of it runs here", "Trust this file")
+WARNS = bar("an attached program, a link or button that starts a program or opens a file and 4 scripts", "None of it runs here", "Trust this file")
 secure("places, a bar over an active file", [["see"]], both(WARNS, untouched), file=RISKY)
 secure("places, no bar over a plain file", [["see"]], bar())
 secure("places, no bar for common scripts of forms", [["see"]], bar(), file="usual.pdf")
@@ -490,15 +492,18 @@ if sys.platform in ("darwin", "win32"): secure("places, trusts in other letter c
 SITE = [["tap", 0, [115, 280]]]
 secure("places, a button of a form asks", SITE + [["dialog", "Open this web page"], ["click", "Cancel"], ["opened"]], web(), file="usual.pdf")
 secure("places, a button of a form that is trusted", SITE + [["opened"]], web("https://example.org/site"), file="usual.pdf", prefs={"trusted-places": [{"path": os.path.realpath(D / "usual.pdf"), "folder": False, "shown": "usual.pdf"}]})
+SEND = [["tap", 0, [116, 280]], ["dialog", "Send this form"], ["read"], ["click", "Cancel"], ["rest"]]
+secure("places, a trusted form still asks before it sends", SEND, both(says("example.org/collect"), untouched), file=RISKY, prefs=trust("out"))
 def program(name, asked): return [["hitit", "#strip [aria-label='Attached files']"], ["hitit", ".item.file [aria-label^='Save']"], *([["until", "is a program"], ["click", "Save It Anyway"]] if asked else []), ["type", made(name, "t.exe")], ["rest"]]
 got = lambda name: lambda o, p: must(open(made(name, "t.exe"), "rb").read() == b"PAYLOAD99")
 secure("places, an attached program is warned of", program("place1", True), got("place1"), file=RISKY)
 secure("places, an attached program from a trusted file", program("place2", False), got("place2"), file=RISKY, prefs=trust("out"))
 # Making and changing the list.
 remembered = lambda o: json.loads(json.loads(o["stored"]).get("trusted-places", "[]"))
+secure("places, found in the settings", [["press", "settings"], ["hitit", ".settings-nav >> Privacy"], ["hitit", ".setting >> Show…", 1], ["dialog", "Trusted files"], ["read"], ["click", "Done"]], says("None yet"))
 def on_list(*ps): return lambda o, p: must([(x["path"], x["folder"]) for x in remembered(o)] == [(AT(q), not q.endswith(".pdf")) for q in ps], remembered(o))
 THIS = [["hitit", "#active >> Trust this file…"], ["dialog", "Trust “risky.pdf”"], ["read"]]
-secure("places, this file from the bar", THIS + [["click", "Trust This File"], ["rest"], ["stored"]] + FREE, both(on_list("out/risky.pdf"), bar(), web("https://example.org/link"), says("Scripts never run"), untouched), file=RISKY)
+secure("places, this file from the bar", THIS + [["click", "Trust This File"], ["rest"], ["stored"]] + FREE, both(on_list("out/risky.pdf"), bar(), web("https://example.org/link"), says("Scripts never run", "never sent without a question"), untouched), file=RISKY)
 secure("places, its folder from the bar", THIS + [["click", "Trust Its Folder…"], ["dialog", "Trust everything in"], ["read"], ["click", "Trust the Folder"], ["rest"], ["stored"], ["open", AT("out/risky.pdf")], ["see"]], both(on_list("out"), bar(), says(AT("out"))), file=RISKY)
 secure("places, not after all", THIS + [["click", "Cancel"], ["rest"], ["stored"], ["see"]], both(on_list(), WARNS), file=RISKY)
 PLACES = [["press", "trusted-places"], ["dialog", "Trusted files"]]

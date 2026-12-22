@@ -19,7 +19,7 @@ async function keep(path) {
   emit('places');
   return p;
 }
-const EFFECT = 'In what you trust, links to web pages and mail open without a question, attached programs are saved without a warning, and no bar tells of scripts. Scripts never run in Quillfold, trusted or not.';
+const EFFECT = 'In what you trust, links to web pages and mail open without a question, attached programs are saved without a warning, and no bar tells of scripts. Scripts never run in Quillfold, and a form is never sent without a question, trusted or not.';
 
 async function manage() {
   const box = h('div', { class: 'report' });
@@ -59,7 +59,6 @@ const inWords = (a) => [
   a.programs && (a.programs === 1 ? 'an attached program' : `${a.programs} attached programs`),
   a.starts && (a.starts === 1 ? 'a link or button that starts a program or opens a file' : `${a.starts} links or buttons that start programs or open files`),
   a.scripts && plural(a.scripts, 'script'),
-  a.sends && (a.sends === 1 ? 'a button that sends the form' : `${a.sends} buttons that send the form`),
 ].filter(Boolean);
 async function look() {
   const { doc } = S;
@@ -69,7 +68,7 @@ async function look() {
   if (!found.has(doc)) found.set(doc, await call('active', { doc: doc.id }));
   const what = inWords(found.get(doc));
   if (!what.length || (await isTrusted(doc)) || doc !== S.doc) return;
-  bar.replaceChildren(icon('warning'), h('span', {}, `This document holds ${what.length > 1 ? `${what.slice(0, -1).join(', ')} and ${what.at(-1)}` : what[0]}. Nothing of it runs here, but it may in other programs.`),
+  bar.replaceChildren(icon('warning'), h('span', {}, `This document holds ${what.length > 1 ? `${what.slice(0, -1).join(', ')} and ${what.at(-1)}` : what[0]}. None of it runs here, but it may in other programs.`),
     button({ text: 'Look at it…', onclick: safely(() => runFeature('safety-check')) }),
     doc.info.path && button({ text: 'Trust this file…', onclick: safely(async () => { await trustThis(doc); toast('Trusted from now on. “Trusted places” shows the list.'); }) }),
     button({ icon: 'close', label: 'Put this away', onclick: () => { away.add(doc); bar.hidden = true; } }));
@@ -82,6 +81,8 @@ on('places', later);
 // It may have been saved to another place.
 let at;
 on('changed', (doc) => { if (doc === S.doc && doc.info.path !== at) later(); });
+// Everything was forgotten, and this list with it.
+on('settings', (what) => { if (what === 'keys') later(); });
 // Some of it was taken out.
 on('active-content', (doc) => { found.delete(doc); later(); });
 

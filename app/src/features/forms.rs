@@ -1,12 +1,20 @@
 //! Designing forms, their data, and the accessibility check.
-use super::Done;
+use super::{Done, Made};
 use crate::arg;
 use anyhow::{Context, Result};
-use engine::{read_form_data, At, Doc, Engine, DataKind, NewField, PagePlan, Rect, Row};
+use engine::{read_form_data, At, Barcode, Doc, Engine, DataKind, NewField, PagePlan, Rect, Row};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
+/// What concerns all documents.
+pub fn make(cmd: &str, a: &Value) -> Result<Option<Made>> {
+    if cmd != "field_tint" {
+        return Ok(None);
+    }
+    engine::set_field_tint(arg(a, "color")?);
+    Ok(Some(Made::Told(Value::Null)))
+}
 pub fn run(engine: &Engine, d: &mut Doc, cmd: &str, a: &Value) -> Result<Option<Done>> {
     let page = || arg::<usize>(a, "page");
     let id = || arg::<usize>(a, "id");
@@ -27,6 +35,19 @@ pub fn run(engine: &Engine, d: &mut Doc, cmd: &str, a: &Value) -> Result<Option<
             let data = arg::<Option<PathBuf>>(a, "path")?.map(|p| read(&p)).transpose()?;
             changed(d.set_picture(page()?, id()?, data.as_deref())?)
         }
+        "add_barcode" => changed(d.add_barcode(page()?, arg(a, "rect")?, &arg::<Barcode>(a, "barcode")?, arg(a, "ink")?)?),
+        "reset_fields" => changed(d.reset_fields(&arg::<Vec<String>>(a, "of")?, arg(a, "except")?)?),
+        "show_fields" => changed(d.show_fields(&arg::<Vec<String>>(a, "of")?, arg(a, "hide")?)?),
+        "letter" => {
+            let l = letter(d, a)?;
+            Done::Told(json!({ "names": l.names, "size": l.data.len() }))
+        }
+        "submit_form" => {
+            // The window has shown the address and what is sent, and asked.
+            let l = letter(d, a)?;
+            Done::Told(json!(engine::send(&arg::<String>(a, "url")?, &l)?))
+        }
+        "unrun" => told(d.unrun()?)?,
         // ---- Data
         "form_data" => told(d.form_data()?)?,
         "export_form" => {
@@ -48,6 +69,13 @@ pub fn run(engine: &Engine, d: &mut Doc, cmd: &str, a: &Value) -> Result<Option<
         "access" => told(d.access()?)?,
         "access_page" => told(d.access_page(page()?)?)?,
         "set_access" => changed(d.set_access(arg::<Option<String>>(a, "title")?.as_deref(), arg::<Option<String>>(a, "lang")?.as_deref(), arg(a, "show")?)?),
+        "tables" => told(d.tables(page()?)?)?,
+        "set_table_heads" => changed(d.set_table_heads(arg(a, "id")?, arg(a, "top")?, arg(a, "side")?)?),
+        "save_access" => {
+            let groups = arg::<Vec<(String, Vec<(String, String)>)>>(a, "groups")?;
+            let data = engine::access_report(engine, &d.info().name, &arg::<String>(a, "sum")?, &groups, arg(a, "format")?)?;
+            write(&path()?, &data)?
+        }
         "tips" => told(d.tips()?)?,
         "set_tips" => changed(d.set_tips(&arg::<Vec<(usize, usize, String)>>(a, "tips")?)?),
         "mend_tabs" => changed(d.mend_tabs()?),
@@ -64,6 +92,9 @@ pub fn run(engine: &Engine, d: &mut Doc, cmd: &str, a: &Value) -> Result<Option<
         "decorate" => changed(d.decorate(page()?, arg(a, "id")?, arg(a, "picture")?)?),
         _ => return Ok(None),
     }))
+}
+fn letter(d: &mut Doc, a: &Value) -> Result<engine::Letter> {
+    d.letter(&arg::<String>(a, "format")?, &arg::<Vec<String>>(a, "of")?, arg(a, "except")?)
 }
 fn told(v: impl Serialize) -> Result<Done> {
     Ok(Done::Told(serde_json::to_value(v)?))

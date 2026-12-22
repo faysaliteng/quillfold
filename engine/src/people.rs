@@ -228,6 +228,7 @@ impl Engine {
         let lock = lock::Lock::for_people(key, about)?;
         let mut d = self.open_bytes(lock.readable(&data)?, Some(lock.password()))?;
         d.lock = Some(Rc::new(lock));
+        d.disk_lock = d.lock.clone();
         d.rights = rights;
         if d.signed {
             // Saved unchanged it stays as it is. Nothing can be added behind the signatures, though.
