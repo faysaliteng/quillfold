@@ -250,7 +250,7 @@ fn read_all(p: &Pixels, languages: &[String]) -> Result<(usize, Vec<Row>)> {
         let (w, h) = ((r - l) as usize, (b - t) as usize);
         let px = (t as usize..t as usize + h).flat_map(|y| &p.px[(y * p.w as usize + l as usize) * 4..][..w * 4]).copied().collect();
         // What cannot be read there was no text.
-        let Ok(more) = recognise::read(&Pixels { w: w as u32, h: h as u32, px }, languages) else { continue };
+        let Ok(more) = read_in(&Pixels { w: w as u32, h: h as u32, px }, languages) else { continue };
         for mut row in more {
             for q in &mut row {
                 q.at.iter_mut().for_each(|c| *c = (c.0 + l as f32, c.1 + t as f32));
@@ -263,16 +263,83 @@ fn read_all(p: &Pixels, languages: &[String]) -> Result<(usize, Vec<Row>)> {
             if row.iter().map(|q| q.text.chars().filter(|c| c.is_alphanumeric()).count()).sum::<usize>() < 2 {
                 continue;
             }
-            // In front of the line that follows, seen the way this line stands.
-            let ([a, b, c], n) = (row[0].at, row.len() - 1);
-            let (down, along) = ((a.0 - c.0, a.1 - c.1), (b.0 - a.0, b.1 - a.1));
-            let on = |v: (f32, f32), d: (f32, f32)| v.0 * d.0 + v.1 * d.1;
-            let below = |r: &Row| on(r[0].at[0], down) > on(a, down) && on(r[0].at[0], along) < on(row[n].at[1], along) && on(r[r.len() - 1].at[1], along) > on(a, along);
-            let at = rows.iter().position(|r| !r.is_empty() && below(r)).unwrap_or(rows.len());
-            rows.insert(at, row);
+            put_in(&mut rows, row);
         }
     }
     Ok((turns, rows))
+}
+
+/// Puts a line in front of the line that follows, seen the way this line stands.
+fn put_in(rows: &mut Vec<Row>, row: Row) {
+    let ([a, b, c], n) = (row[0].at, row.len() - 1);
+    let (down, along) = ((a.0 - c.0, a.1 - c.1), (b.0 - a.0, b.1 - a.1));
+    let on = |v: (f32, f32), d: (f32, f32)| v.0 * d.0 + v.1 * d.1;
+    let below = |r: &Row| on(r[0].at[0], down) > on(a, down) && on(r[0].at[0], along) < on(row[n].at[1], along) && on(r[r.len() - 1].at[1], along) > on(a, along);
+    let at = rows.iter().position(|r| !r.is_empty() && below(r)).unwrap_or(rows.len());
+    rows.insert(at, row);
+}
+
+/// Languages that the system can only read well by themselves, each with the letters that tell them.
+fn letters_of(language: &str) -> fn(char) -> bool {
+    match language.split('-').next().unwrap_or("") {
+        "ar" | "ars" => |c| matches!(c as u32, 0x600..=0x77F | 0xFB50..=0xFEFF),
+        "hi" | "mr" => |c| matches!(c as u32, 0x900..=0x97F),
+        "th" => |c| matches!(c as u32, 0xE00..=0xE7F),
+        "ja" => |c| matches!(c as u32, 0x3040..=0x30FF | 0x3400..=0x9FFF),
+        "ko" => |c| matches!(c as u32, 0x1100..=0x11FF | 0xAC00..=0xD7AF),
+        "zh" | "yue" => |c| matches!(c as u32, 0x3400..=0x9FFF),
+        _ => |c| matches!(c as u32, 0x41..=0x58F),
+    }
+}
+
+/// Reads the picture once for each kind of letters, and keeps for every line the reading that fits its language.
+/// Given a language with Latin and one with other letters, Vision only sees those of the first.
+fn read_in(p: &Pixels, languages: &[String]) -> Result<Vec<Row>> {
+    let probe = ['a', 'ب', 'क', 'ก', 'か', '한'];
+    let kind = |l: &String| (probe.map(letters_of(l)), l.starts_with("ja"));
+    let mut groups: Vec<Vec<String>> = vec![];
+    for l in languages {
+        // Chinese has no letter among those above, which tells it as well.
+        match groups.iter_mut().find(|g| kind(&g[0]) == kind(l)) {
+            Some(g) => g.push(l.clone()),
+            None => groups.push(vec![l.clone()]),
+        }
+    }
+    if groups.len() < 2 {
+        return recognise::read(p, languages);
+    }
+    let readings = groups.iter().map(|g| Ok((letters_of(&g[0]), recognise::read(p, g)?))).collect::<Result<Vec<_>>>()?;
+    Ok(best_lines(readings))
+}
+fn best_lines(readings: Vec<(fn(char) -> bool, Vec<Row>)>) -> Vec<Row> {
+    let mut lines: Vec<(f32, [f32; 4], Row)> = vec![];
+    for (fits, rows) in readings {
+        for row in rows.into_iter().filter(|r| !r.is_empty()) {
+            let all = || row.iter().flat_map(|q| q.text.chars()).filter(|c| c.is_alphabetic());
+            let share = if all().next().is_none() { 0.3 } else { all().filter(|c| fits(*c)).count() as f32 / all().count() as f32 };
+            let sure = row.iter().map(|q| q.sure.unwrap_or(75) as f32).sum::<f32>() / row.len() as f32;
+            let area = row.iter().map(edges).reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]).unwrap();
+            lines.push((share * sure, area, row));
+        }
+    }
+    lines.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let size = |a: &[f32; 4]| (a[2] - a[0]).max(0.0) * (a[3] - a[1]).max(0.0);
+    let mut kept: Vec<(f32, [f32; 4], Row)> = vec![];
+    for l in lines {
+        let same = |k: &(f32, [f32; 4], Row)| {
+            let (a, b) = (&k.1, &l.1);
+            size(&[a[0].max(b[0]), a[1].max(b[1]), a[2].min(b[2]), a[3].min(b[3])]) > 0.3 * size(a).min(size(b))
+        };
+        if !kept.iter().any(same) {
+            kept.push(l);
+        }
+    }
+    kept.sort_by(|a, b| a.1[1].total_cmp(&b.1[1]));
+    let mut rows = vec![];
+    for (_, _, row) in kept {
+        put_in(&mut rows, row);
+    }
+    rows
 }
 
 /// Left, top, right and bottom of a piece.
@@ -355,7 +422,7 @@ fn missed(p: &Pixels, boxes: &[[f32; 4]]) -> Vec<[u32; 4]> {
 fn best_way_up(p: &Pixels, languages: &[String]) -> Result<(usize, Vec<Row>)> {
     let letters = |q: &Piece| q.text.chars().filter(|c| c.is_alphanumeric()).count() as f32;
     let worth = |rows: &[Row]| rows.iter().flatten().filter(|q| letters(q) > 1.0).map(|q| letters(q) * q.sure.unwrap_or(75) as f32 / 100.0).sum::<f32>();
-    let rows = recognise::read(p, languages)?;
+    let rows = read_in(p, languages)?;
     let n = rows.iter().flatten().count().max(1) as f32;
     let sure = rows.iter().flatten().map(|q| q.sure.unwrap_or(75) as f32).sum::<f32>() / n;
     let junk = rows.iter().flatten().all(|q| q.sure.is_none()) && rows.iter().flatten().map(letters).sum::<f32>() / n < 2.5;
@@ -364,7 +431,7 @@ fn best_way_up(p: &Pixels, languages: &[String]) -> Result<(usize, Vec<Row>)> {
     }
     let mut best = (worth(&rows) * 1.2 + 3.0, 0, rows);
     for turns in 1..4 {
-        let rows = recognise::read(&p.turned(turns), languages)?;
+        let rows = read_in(&p.turned(turns), languages)?;
         let v = worth(&rows);
         if v > best.0 {
             best = (v, turns, rows);
@@ -771,6 +838,15 @@ mod tests {
         let found = missed(&p, &[[100.0, 200.0, 800.0, 240.0]]);
         assert_eq!(found, [[48, 208, 552, 352]]);
         assert!(missed(&p, &[[100.0, 200.0, 800.0, 240.0], [100.0, 260.0, 500.0, 300.0]]).is_empty());
+    }
+
+    #[test]
+    fn each_line_is_taken_from_the_language_that_fits() {
+        let line = |y: f32, text: &str, sure: u8| vec![Piece { text: text.into(), at: [(10.0, y + 10.0), (110.0, y + 10.0), (10.0, y)], sure: Some(sure), blank: false }];
+        let latin = vec![line(0.0, "Straße", 100), line(40.0, "7EB", 30)];
+        let arabic = vec![line(1.0, "StraBe", 75), line(20.0, "مرحبا", 75), line(40.0, "الطقس", 75)];
+        let out = best_lines(vec![(letters_of("de-DE"), latin), (letters_of("ar-SA"), arabic)]);
+        assert_eq!(out.iter().map(|r| r[0].text.as_str()).collect::<Vec<_>>(), ["Straße", "مرحبا", "الطقس"]);
     }
 
     #[test]

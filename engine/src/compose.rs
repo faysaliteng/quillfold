@@ -187,7 +187,7 @@ impl Engine {
         if text.len() > 10 << 20 {
             bail!("This file is too long to be turned into pages.");
         }
-        let mut paper = Paper { size: paper.size.clamp(6.0, 36.0), w: paper.w.clamp(144.0, 5000.0), h: paper.h.clamp(144.0, 5000.0), ..paper.clone() };
+        let mut paper = Paper { size: paper.size.clamp(6.0, 36.0), w: paper.w.clamp(144.0, 14400.0), h: paper.h.clamp(144.0, 14400.0), ..paper.clone() };
         paper.margin = paper.margin.clamp(10.0, paper.w.min(paper.h) / 3.0);
         let mut title = String::new();
         let blocks = match kind {

@@ -125,7 +125,7 @@ async function checkWords() {
     const y = clamp(w.rect.y - high * 1.3, 0, Math.max(ph - high * 3.6, 0));
     const clip = { x, y, w: Math.min(wide, pw), h: Math.min(high * 3.6, ph) };
     const scale = (520 * devicePixelRatio) / clip.w;
-    const img = await picture(doc, w.page, scale, clip);
+    const img = await picture(doc, w.page, scale, [clip.x, clip.y, clip.w, clip.h].map((v) => Math.round(v * scale)));
     if (all[at] !== w) return;
     paint(canvas, img);
     canvas.setAttribute('aria-label', 'The word in the picture of the page');
@@ -221,7 +221,12 @@ const sizeFields = (v = {}, when = () => true) => [
   { id: 'w', label: `Width (${UNIT})`, type: 'number', min: toUnit(36), max: toUnit(14400), step: 'any', value: v.w ?? toUnit(420), when: (x) => when(x) && x.size === 'own' },
   { id: 'h', label: `Height (${UNIT})`, type: 'number', min: toUnit(36), max: toUnit(14400), step: 'any', value: v.h ?? toUnit(595), when: (x) => when(x) && x.size === 'own' },
 ];
-const sizeCheck = (v) => (v.size === 'own' && (!v.w || !v.h) ? 'Type the width and the height of the page.' : null);
+/** Text needs some room, empty pages and pictures do not. */
+const sizeCheck = (v, text) => {
+  if (v.size !== 'own') return null;
+  if (!v.w || !v.h) return 'Type the width and the height of the page.';
+  return text && Math.min(toPt(v.w), toPt(v.h)) < 143.9 ? `Pages with text have to be at least ${toUnit(144)} ${UNIT} wide and high.` : null;
+};
 function sizeOf(v) {
   if (v.size === 'own') return { w: clamp(toPt(v.w), 36, 14400), h: clamp(toPt(v.h), 36, 14400) };
   const [, w, hh] = SIZES[v.size];
@@ -246,7 +251,7 @@ export async function filesToPdf(files) {
       { id: 'numbers', label: 'Page numbers', note: 'On pages with text, if there is more than one.', type: 'check', value: last.numbers ?? true, when: drawn },
     ],
     extra: h('div', { class: 'to-pdf' }, fileList(files, 'any', () => box.querySelector('.fields').dispatchEvent(new Event('change')))),
-    change: (_, d) => { box = d; }, check: sizeCheck,
+    change: (_, d) => { box = d; }, check: (x) => (shaped() ? sizeCheck(x, drawn()) : null) ?? (drawn() && !x.points ? 'Type the size of the text.' : null),
   });
   prefs.set('paper', { size: v.size, turned: v.turned, w: v.w, h: v.h, points: v.points, edge: v.edge, numbers: v.numbers });
   const paper = { ...sizeOf(v), size: v.points ?? 11, numbers: v.numbers, edge: toPt(v.edge) };
@@ -304,7 +309,7 @@ async function template() {
     note: 'Letters and invoices are in English. Change their text with “Edit text”.',
     fields: [...sizeFields(last), { id: 'pages', label: 'Pages', type: 'number', min: 1, max: 1000, step: 1, value: 1, when: paper }],
     extra: h('div', { class: 'templates', role: 'radiogroup', 'aria-label': 'Template', onchange: () => form.querySelector('.fields').dispatchEvent(new Event('change')) }, cards),
-    change: (_, d) => { form = d; }, check: (x) => sizeCheck(x) ?? (!paper() || x.pages ? null : 'Type how many pages it should have.'),
+    change: (_, d) => { form = d; }, check: (x) => sizeCheck(x, !paper()) ?? (!paper() || x.pages ? null : 'Type how many pages it should have.'),
   });
   prefs.set('blank', { size: v.size, turned: v.turned, w: v.w, h: v.h });
   emit('new-doc', await call('new_doc', { ...sizeOf(v), pages: v.pages ?? 1, pattern: kind, name: `${TEMPLATES[kind][0]}.pdf` }));

@@ -752,7 +752,38 @@ impl Grid {
             }
             out.push(Row { height: self.ys[r + 1] - self.ys[r], cells: row });
         }
-        Ok(Table { rect: self.rect(), widths: self.xs.windows(2).map(|w| w[1] - w[0]).collect(), rows: out, ruled: true })
+        let mut t = Table { rect: self.rect(), widths: self.xs.windows(2).map(|w| w[1] - w[0]).collect(), rows: out, ruled: true };
+        align_cells(&mut t, &self.xs);
+        Ok(t)
+    }
+}
+
+/// Between lines, the space on both sides of the text tells how it is aligned. `xs` holds the upright lines.
+fn align_cells(t: &mut Table, xs: &[f32]) {
+    let gaps = |c: &Cell| {
+        let area = c.paras.iter().map(|p| p.rect).reduce(Rect::union)?;
+        Some(((area.x - xs[c.column]).max(0.0), (xs[c.column + c.columns] - area.x - area.w).max(0.0)))
+    };
+    // The space that every cell keeps to its lines.
+    let least = t.rows.iter().flat_map(|r| &r.cells).filter_map(gaps).map(|g| g.0.min(g.1)).fold(f32::MAX, f32::min);
+    for c in t.rows.iter_mut().flat_map(|r| &mut r.cells) {
+        let Some((l, r)) = gaps(c) else { continue };
+        let align = if l < least + 2.0 {
+            continue;
+        } else if (l - r).abs() < 1.5 {
+            Align::Center
+        } else if r < least + 2.0 {
+            Align::Right
+        } else {
+            continue;
+        };
+        // Lines of different kinds in one cell keep what they have.
+        if c.paras.iter().any(|p| p.item.is_some() || p.rtl || p.align == Align::Both) {
+            continue;
+        }
+        for p in &mut c.paras {
+            (p.align, p.left, p.first, p.right) = (align, 0.0, 0.0, 0.0);
+        }
     }
 }
 

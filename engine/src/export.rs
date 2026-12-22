@@ -608,7 +608,8 @@ fn md_runs(p: &Para, heading: bool) -> String {
             t = format!("<{tag}>{t}</{tag}>");
         }
         if let Some(l) = r.link.as_ref().filter(|l| safe_link(l)) {
-            t = format!("[{t}](<{}>)", l.replace(['<', '>', '\n'], ""));
+            let l = l.replace(['<', '>', '\n'], "");
+            t = if l.contains([' ', '(', ')']) { format!("[{t}](<{l}>)") } else { format!("[{t}]({l})") };
         }
         let _ = write!(o, "{a}{t}{b}");
     }
@@ -655,7 +656,12 @@ fn markdown<'a>(sheets: &'a [Sheet], plan: &Plan, folder: &str) -> (String, Vec<
                         }
                         let _ = writeln!(o, "| {} |", cells.join(" | "));
                         if k == 0 {
-                            let _ = writeln!(o, "|{}", " --- |".repeat(t.widths.len()));
+                            let line: String = (0..t.widths.len()).map(|c| {
+                                let all = || t.rows.iter().skip(1).flat_map(|r| &r.cells).filter(|x| x.column == c && !x.paras.is_empty());
+                                let every = |a| all().next().is_some() && all().all(|x| x.paras.iter().all(|p| p.align == a));
+                                if every(Align::Right) { " ---: |" } else if every(Align::Center) { " :---: |" } else { " --- |" }
+                            }).collect();
+                            let _ = writeln!(o, "|{line}");
                         }
                     }
                     o.push('\n');

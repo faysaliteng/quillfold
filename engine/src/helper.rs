@@ -22,7 +22,7 @@ const SETTINGS: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 </oor:items>"#;
 const LIMIT: Duration = Duration::from_secs(300);
 /// Files that the text tool of macOS can read.
-const TEXTUTIL: [&str; 6] = ["doc", "docx", "rtf", "odt", "wordml", "webarchive"];
+const TEXTUTIL: [&str; 4] = ["doc", "docx", "rtf", "odt"];
 pub(crate) const OFFICE: [&str; 17] = ["doc", "docx", "docm", "dot", "dotx", "rtf", "odt", "xls", "xlsx", "xlsm", "ods", "ppt", "pptx", "pptm", "ppsx", "odp", "odg"];
 
 /// A folder for one job. It goes away with the job.
@@ -32,6 +32,7 @@ impl Folder {
         let mut b = [0u8; 8];
         getrandom::fill(&mut b).map_err(|e| anyhow!("{e}"))?;
         let f = std::env::temp_dir().join(format!("quillfold-{:016x}", u64::from_le_bytes(b)));
+        #[cfg_attr(not(unix), allow(unused_mut))]
         let mut d = std::fs::DirBuilder::new();
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut d, 0o700);
@@ -77,13 +78,16 @@ fn quiet(c: &mut Command) -> &mut Command {
 
 impl Helper {
     pub fn start(path: &Path) -> Result<Helper> {
+        Helper::start_with(path, libre_office())
+    }
+    fn start_with(path: &Path, office: Option<PathBuf>) -> Result<Helper> {
         let ending = path.extension().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
         let folder = Folder::new()?;
         // A copy, so that the file is neither locked nor given a name that reads like an option.
         let copy = folder.0.join(format!("file.{ending}"));
         std::fs::copy(path, &copy).with_context(|| format!("Could not read {}", path.display()))?;
         let mut simple = false;
-        let mut c = if let Some(program) = libre_office() {
+        let mut c = if let Some(program) = office {
             let profile = folder.0.join("profile");
             std::fs::create_dir_all(profile.join("user"))?;
             std::fs::write(profile.join("user").join("registrymodifications.xcu"), SETTINGS)?;
@@ -157,6 +161,35 @@ pub(crate) fn system_picture(_: &Path) -> Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn without_libre_office() {
+        let here = Folder::new().unwrap();
+        let file = |n: &str, t: &str| {
+            let p = here.0.join(n);
+            std::fs::write(&p, t).unwrap();
+            p
+        };
+        let e = Helper::start_with(&file("a.xlsx", "x"), None).err().unwrap();
+        assert!(e.to_string().contains("needs LibreOffice"));
+        let letter = file("a b.rtf", r"{\rtf1 A {\b lantern} for you}");
+        if cfg!(target_os = "macos") {
+            let mut h = Helper::start_with(&letter, None).unwrap();
+            assert!(h.simple);
+            let out = loop {
+                match h.poll().unwrap() {
+                    Some(p) => break p,
+                    None => std::thread::sleep(Duration::from_millis(20)),
+                }
+            };
+            assert!(std::fs::read_to_string(&out).unwrap().contains("<b>lantern</b>"));
+            // Nothing stays behind.
+            drop(h);
+            assert!(!out.exists() && !out.parent().unwrap().exists());
+        } else {
+            assert!(Helper::start_with(&letter, None).is_err());
+        }
+    }
 
     #[test]
     fn urls_of_folders() {

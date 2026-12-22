@@ -412,6 +412,8 @@ dialog.batch { width: min(820px, 94vw); }
 .templates svg { width: 60px; height: 80px; border: 1px solid #0003; border-radius: 2px; background: #fff; }
 .templates path { fill: none; stroke: #7d93ad; stroke-width: 1; stroke-linecap: round; }
 .paste-box { display: grid; place-items: center; min-height: 180px; max-height: 44vh; overflow: auto; padding: 12px; border: 1.5px dashed var(--line); border-radius: 8px; background: var(--raised); }
+.paste-box + .tick { margin-top: 12px; }
+.paste-box + .tick input { accent-color: var(--accent); }
 .paste-box:focus { border-color: var(--accent); }
 .paste-box p { display: grid; justify-items: center; gap: 8px; margin: 0; color: var(--soft); }
 .paste-box .icon { width: 32px; height: 32px; }

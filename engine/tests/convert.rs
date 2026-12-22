@@ -235,6 +235,28 @@ fn tables_become_sheets_with_numbers() {
 }
 
 #[test]
+fn numbers_between_lines_stay_at_the_right() {
+    let mut c = String::from("0.5 w ");
+    for i in 0..5 {
+        c += &format!("72 {y} m 372 {y} l S ", y = 700 - 24 * i);
+    }
+    for x in [72, 222, 372] {
+        c += &format!("{x} 604 m {x} 700 l S ");
+    }
+    // In Courier every letter is 6 points wide at size 10.
+    for (i, (a, b)) in [("Tool", "Price"), ("Fork", "18.50"), ("Can", "9.99"), ("Rake", "1204")].iter().enumerate() {
+        let y = 684 - 24 * i as i32;
+        c += &format!("BT /F2 10 Tf 76 {y} Td ({a}) Tj ET BT /F2 10 Tf {} {y} Td ({b}) Tj ET ", 368 - 6 * b.len());
+    }
+    let mut m = Mk::new();
+    m.page(&c, dictionary! { "Font" => dictionary! { "F2" => dictionary! { "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Courier" } } }, dictionary! {});
+    let mut d = open(&m.done());
+    let x = parts(export(&mut d, "docx").unwrap().0)["word/document.xml"].clone();
+    assert_eq!(x.matches("<w:jc w:val=\"right\"/>").count(), 4, "{x}");
+    assert!(text(&mut d, "md").contains("| --- | ---: |"));
+}
+
+#[test]
 fn pages_become_slides_with_text() {
     let mut d = set(Source::Text, "Page one\u{c}Page two");
     let p = parts(export(&mut d, "pptx").unwrap().0);

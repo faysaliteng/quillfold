@@ -198,13 +198,39 @@ const STEPS = {
   goto: async (o, i) => { S.view.goTo(i); await until('the page', () => S.view.current === i); },
   done: async () => { await rest(); await until('the work to end', () => !dialogs().length, 60000); },
   sleep: async () => rest(),
+  // Text recognition and converting.
+  /** Waits until a long job has ended, however many windows with a bar it shows. */
+  work: async () => { do { await until('the work to end', () => !document.querySelector('dialog[open] progress'), 180000); await rest(); await sleep(60); } while (document.querySelector('dialog[open] progress')); },
+  /** How much of the picture in the window is dark, and how much has the colour of the mark around the word. */
+  canvas: async (o) => {
+    const c = await until('the picture', () => { const x = top().querySelector('canvas'); return x?.width > 300 && x; });
+    await rest();
+    const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+    let [dark, mark] = [0, 0];
+    for (let i = 0; i < d.length; i += 4) { if (d[i] < 110 && d[i + 1] < 110) dark++; if (d[i] > 190 && d[i + 1] < 130 && d[i + 2] < 90) mark++; }
+    (o.canvas ??= []).push({ size: [c.width, c.height], dark: dark / (c.width * c.height), mark });
+  },
+  later: async (o) => { const b = top() && named(top(), 'Later'); if (b) { await STEPS.read(o); await hit(top(), b); } },
+  /** Presses “Stop” as soon as the window with the bar says this. */
+  halt: async (o, words) => { const d = await until(words, () => dialogs().find((x) => x.querySelector('progress') && x.innerText.includes(words)), 60000); named(d, 'Stop').click(); },
+  /** A paste of our own making. The clipboard of the computer is left alone. */
+  paste: async (o, { text, html, file }) => {
+    const data = new DataTransfer();
+    if (text) data.setData('text/plain', text);
+    if (html) data.setData('text/html', html);
+    if (file) { const b = await (await ask(`/test/out/${file}`)).arrayBuffer(); data.items.add(new File([b], file, { type: `image/${file.split('.').pop()}` })); }
+    (document.activeElement ?? document.body).dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+    await sleep(80); await rest();
+  },
+  /** Which buttons of the window can be pressed, and what is hidden. */
+  buttons: async (o) => { const d = top(); (o.buttons ??= []).push({ on: [...d.querySelectorAll('button:enabled')].map((b) => b.innerText.trim() || b.ariaLabel), off: [...d.querySelectorAll('button:disabled')].map((b) => b.innerText.trim() || b.ariaLabel), fields: [...d.querySelectorAll('.field')].filter((f) => !f.closest('[hidden]')).map((f) => f.querySelector('input, select')?.id.slice(2)), value: d.querySelector('input[type=text]')?.value }); },
 };
 
 async function one(c, out) {
   const o = { name: c.name };
   clip = null;
   const old = S.doc;
-  for (const k of Object.keys(localStorage)) if (/^(mark-|page-pictures|batch-)/.test(k)) localStorage.removeItem(k);
+  for (const k of Object.keys(localStorage)) if (/^(mark-|page-pictures|batch-|ocr$|paper$|blank$)/.test(k)) localStorage.removeItem(k);
   for (const [k, v] of Object.entries(c.prefs ?? {})) prefs.set(k, v);
   document.getElementById('toast').textContent = '';
   try {
