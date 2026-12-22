@@ -137,7 +137,7 @@ fn resized_pages_keep_their_way_up_and_what_was_cropped_stays_hidden() {
 #[test]
 fn a_stamp_can_go_on_a_resized_page() {
     let mut d = open(&odd());
-    let s = Stamp::Background { color: [255, 255, 0] };
+    let s = Stamp::Background { color: [255, 255, 0], fit: String::new(), opacity: 1.0 };
     d.stamp(&[0, 1], &s, None, true).unwrap();
     d.resize_pages(&[0, 1], (842.0, 1191.0), true, true).unwrap();
     d.stamp(&[0, 1], &s, None, true).unwrap();

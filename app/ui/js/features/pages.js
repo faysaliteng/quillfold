@@ -46,7 +46,7 @@ export function readPages(text, n, strict = true) {
 /** What the form for a choice of pages needs to know about the document. `many` is for several files. */
 const place = () => ({ n: S.doc.pages.length, now: S.view.current ?? 0, chosen: S.tool === 'pages' ? pagesToUse() : [] });
 function pageFields(at, first) {
-  const which = [['all', at ? `All ${plural(at.n, 'page')}` : 'All pages']];
+  const which = [['all', at?.n > 1 ? `All ${plural(at.n, 'page')}` : 'All pages']];
   if (at?.chosen.length) which.push(['chosen', `The chosen ${plural(at.chosen.length, 'page')}`]);
   if (at) which.push(['now', `This page (${at.now + 1})`]);
   else which.push(['first', 'The first page'], ['rest', 'All but the first page']);

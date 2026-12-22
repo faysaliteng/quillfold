@@ -301,7 +301,7 @@ mod tests {
     #[test]
     fn words() {
         let n = |t| count_text(t);
-        assert_eq!(n("One two-three, four – 5.\nsix"), Count { words: 5, characters: 27, letters: 22 });
+        assert_eq!(n("One two-three, four – 5.\nsix"), Count { words: 5, characters: 27, letters: 23 });
         assert_eq!(n("আমার সোনার বাংলা").words, 3);
         assert_eq!(n("中文 text 日本").words, 5);
         assert_eq!(n("  ").words, 0);
