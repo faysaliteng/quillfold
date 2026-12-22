@@ -66,6 +66,21 @@ fn finds_places_and_nothing_else() {
     }
 }
 
+/// Many forms have all labels in one column, and the places to write in another.
+#[test]
+fn finds_labels_in_a_column_of_their_own() {
+    let mut c = String::from("0.5 w\n");
+    c += &(text_at(60, 715, "First name:") + "170 712 m 330 712 l S\n" + &text_at(60, 685, "Last name:") + "170 682 m 330 682 l S 380 682 m 500 682 l S\n");
+    for (i, t) in ["Quantity", "Price", "Total"].iter().enumerate() {
+        let y = 530 - 25 * i as i32;
+        c += &(text_at(60, y, t) + &format!("170 {} 80 18 re S\n", y - 6));
+    }
+    c += &(text_at(60, 440, "This sentence is much too long to say what belongs on the line beside it, is it not?") + "560 438 m 600 438 l S\n");
+    let v = open(&one(&c, dictionary! {})).guess_fields(0, "").unwrap();
+    // The second line of the same row has a place in between, so its label is not known.
+    assert_eq!(v.iter().map(|f| &*f.spec.name).collect::<Vec<_>>(), ["First name", "Last name", "Quantity", "Price", "Total"]);
+}
+
 /// The fields of a real form are taken out, and most of them are found again.
 #[test]
 fn finds_the_fields_of_a_real_form() {

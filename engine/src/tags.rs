@@ -147,6 +147,7 @@ impl Doc {
         unsafe {
             let top: Vec<FPDF_PAGEOBJECT> = (0..p.FPDFPage_CountObjects(h)).map(|k| p.FPDFPage_GetObject(h, k)).collect();
             let mut todo: Vec<(Vec<FPDF_PAGEOBJECT>, Option<i64>, bool, [f32; 6], usize)> = vec![(top, None, false, [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], 0)];
+            let mut before = Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 };
             while let Some((objs, up, off, m, depth)) = todo.pop() {
                 for o in objs {
                     let id = Some(p.FPDFPageObj_GetMarkedContentID(o) as i64).filter(|i| *i >= 0).filter(|_| up.is_none()).or(up);
@@ -178,7 +179,13 @@ impl Doc {
                         Some(i) => {
                             let e = out.marks.entry(i).or_insert((rect, String::new()));
                             e.0 = e.0.union(rect);
-                            e.1 += text.map_or("", |t| t);
+                            if let Some(t) = text {
+                                // The space between two words is often only a gap.
+                                let apart = rect.y > before.y + before.h || before.y > rect.y + rect.h || rect.x - before.x - before.w > 0.28 * rect.h.max(before.h) || rect.x < before.x - rect.h;
+                                e.1 += if apart && !e.1.is_empty() && !e.1.ends_with(char::is_whitespace) && !t.starts_with(char::is_whitespace) { " " } else { "" };
+                                e.1 += t;
+                                before = rect;
+                            }
                         }
                         None if !off => out.loose += text.map_or(0, |t| t.chars().filter(|c| !c.is_whitespace()).count()),
                         None => {}
@@ -473,6 +480,8 @@ fn mark_page(d: &mut Document, page: ObjectId, want: &Wanted, first: i64, tag: &
         Decor,
     }
     let mut labels = vec![];
+    // Open marks that carry a hidden text, and how many things were drawn before them.
+    let mut spans: Vec<Option<(usize, usize)>> = vec![];
     // What to write instead of an operator.
     let mut swap: HashMap<usize, Vec<u8>> = HashMap::new();
     // First and last operator of each thing that is drawn.
@@ -483,12 +492,13 @@ fn mark_page(d: &mut Document, page: ObjectId, want: &Wanted, first: i64, tag: &
     for (i, op) in ops.iter().enumerate() {
         let decor = labels.iter().any(|l| matches!(l, Label::Decor));
         let mut thing = |from: usize, key: Option<&Key>| {
-            if !decor {
-                things.push((from, i, key.copied().or(want.whole.then_some(DECOR))));
+            if !decor && (key.is_some() || want.whole) {
+                things.push((from, i, Some(key.copied().unwrap_or(DECOR))));
             }
         };
         match op.name.as_slice() {
             b"BMC" | b"BDC" => {
+                spans.push((op.name == b"BDC" && hides_text(d, &props, &s, op)).then_some((i, things.len())));
                 let number = if op.name == b"BDC" { mark_number(d, &props, &s, op) } else { None };
                 let name = op.args.first().map(|a| &s[a.clone()]).unwrap_or_default();
                 if want.whole && number.is_some() {
@@ -513,6 +523,14 @@ fn mark_page(d: &mut Document, page: ObjectId, want: &Wanted, first: i64, tag: &
             b"EMC" => {
                 if let Some(Label::Gone) = labels.pop() {
                     swap.insert(i, vec![]);
+                }
+                // PDFium and other programs look for the hidden text in the innermost mark, so the new mark goes around it.
+                if let Some((from, n)) = spans.pop().flatten() {
+                    let mut keys = things[n..].iter().filter_map(|t| t.2);
+                    if let Some(key) = keys.next().filter(|k| keys.all(|x| x == *k)) {
+                        things.truncate(n);
+                        things.push((from, i, Some(key)));
+                    }
                 }
             }
             b"q" => fstack.push(font),
@@ -670,11 +688,17 @@ fn listed(t: &str) -> bool {
 }
 
 /// The order in which boxes on a page are read: columns one after the other, everything else from the top down.
-fn in_order(r: &[Rect], of: Vec<usize>) -> Vec<usize> {
+fn in_order(r: &[Rect], picture: &[bool], of: Vec<usize>) -> Vec<usize> {
     if of.len() < 2 {
         return of;
     }
     let (top, low) = (|i: &usize| r[*i].y, |i: &usize| r[*i].y + r[*i].h);
+    // Places where nothing crosses from above to below, among things sorted from the top.
+    let level = |s: &[usize]| -> Vec<usize> {
+        let mut end = low(&s[0]);
+        (1..s.len()).filter(|&k| { let cut = top(&s[k]) >= end - 2.0; end = end.max(low(&s[k])); cut }).collect()
+    };
+    let down = |of: &[usize]| { let mut s = of.to_vec(); s.sort_by(|a, b| top(a).total_cmp(&top(b)).then(r[*a].x.total_cmp(&r[*b].x))); s };
     let gutter = |of: &[usize]| -> Option<(Vec<usize>, Vec<usize>)> {
         let mut s = of.to_vec();
         s.sort_by(|a, b| r[*a].x.total_cmp(&r[*b].x));
@@ -686,7 +710,9 @@ fn in_order(r: &[Rect], of: Vec<usize>) -> Vec<usize> {
                 let (p, q) = (span(&a), span(&b));
                 // Pairs that stand side by side, like a label and its value, are read line by line.
                 let pairs = a.iter().filter(|i| b.iter().any(|j| low(i).min(low(j)) - top(i).max(top(j)) > 0.6 * r[**i].h.max(r[*j].h))).count();
-                if p.0 < q.1 && q.0 < p.1 && !(pairs == a.len() && a.len() == b.len()) {
+                // Pictures beside the text are not a column of their own. They are read where they stand.
+                let beside = (a.iter().all(|i| picture[*i]) || b.iter().all(|i| picture[*i])) && !level(&down(of)).is_empty();
+                if p.0 < q.1 && q.0 < p.1 && !beside && !(pairs == a.len() && a.len() == b.len()) {
                     return Some((a, b));
                 }
             }
@@ -695,23 +721,15 @@ fn in_order(r: &[Rect], of: Vec<usize>) -> Vec<usize> {
         None
     };
     if let Some((a, b)) = gutter(&of) {
-        return in_order(r, a).into_iter().chain(in_order(r, b)).collect();
+        return in_order(r, picture, a).into_iter().chain(in_order(r, picture, b)).collect();
     }
-    let mut s = of;
-    s.sort_by(|a, b| top(a).total_cmp(&top(b)).then(r[*a].x.total_cmp(&r[*b].x)));
-    let mut cuts = vec![];
-    let mut end = low(&s[0]);
-    for k in 1..s.len() {
-        if top(&s[k]) >= end - 2.0 {
-            cuts.push(k);
-        }
-        end = end.max(low(&s[k]));
-    }
+    let mut s = down(&of);
+    let cuts = level(&s);
     // The biggest part at the top that has columns, or else the first thing.
     match cuts.iter().rev().copied().find(|&k| k > 1 && gutter(&s[..k]).is_some()).or(cuts.first().copied()) {
         Some(k) => {
             let rest = s.split_off(k);
-            in_order(r, s).into_iter().chain(in_order(r, rest)).collect()
+            in_order(r, picture, s).into_iter().chain(in_order(r, picture, rest)).collect()
         }
         None => crate::design::by_rows(&s.iter().map(|&i| (i, r[i])).collect::<Vec<_>>()),
     }
@@ -841,7 +859,7 @@ impl Doc {
             parts.push(p);
         }
         parts.retain(|p| p.image.is_some() || p.kind == "table" || !p.text.trim().is_empty());
-        let order = in_order(&parts.iter().map(|p| p.rect).collect::<Vec<_>>(), (0..parts.len()).collect());
+        let order = in_order(&parts.iter().map(|p| p.rect).collect::<Vec<_>>(), &parts.iter().map(|p| p.image.is_some()).collect::<Vec<_>>(), (0..parts.len()).collect());
         Ok(PagePlan { page, height: h, parts: order.into_iter().map(|i| parts[i].clone()).collect(), lumps })
     }
 

@@ -18,6 +18,11 @@ const KINDS = {
   picture: { name: 'Pictures', extensions: ['png', 'jpg', 'jpeg'] },
   png: { name: 'PNG picture', extensions: ['png'] },
   text: { name: 'Text', extensions: ['txt'] },
+  fdf: { name: 'FDF form data', extensions: ['fdf'] },
+  xfdf: { name: 'XFDF form data', extensions: ['xfdf'] },
+  csv: { name: 'CSV table', extensions: ['csv'] },
+  json: { name: 'JSON', extensions: ['json'] },
+  formdata: { name: 'Form data', extensions: ['fdf', 'xfdf', 'csv', 'json'] },
 };
 
 /** Lets the person choose files. Returns a list of paths, empty if they changed their mind. */

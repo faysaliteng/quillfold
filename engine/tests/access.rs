@@ -106,12 +106,18 @@ fn tags_files_from_other_programs() {
             assert!(poppler(&b, p).px == poppler(&out, p).px, "{name}, page {p}");
             let a = d.access_page(p).unwrap();
             assert_eq!(a.loose, 0, "{name}, page {p}");
+            // Copying and searching find the same words, also where the file says what the letters mean.
+            assert_eq!(d.text(p).unwrap(), open(&b).text(p).unwrap(), "{name}, page {p}");
         }
         let t = structure(&out);
         match name {
             "quartz.pdf" => assert!(sum.lists == 1 && t.matches("LI (").count() == 2 && t.find("First thing").unwrap() < t.find("Second thing").unwrap(), "{t}"),
             "report.pdf" => assert!(sum.tables == 1 && t.contains("H1") && t.find("Quarterly").unwrap() < t.find("$125.00").unwrap(), "{t}"),
-            _ => assert!(sum.pictures == 3 && t.contains("Link"), "{t}"),
+            _ => {
+                assert!(sum.pictures == 3 && t.contains("Link"), "{t}");
+                // The picture beside the others is read before the text that is further down.
+                assert!(t.rfind("Figure").unwrap() < t.find("A link to").unwrap(), "{t}");
+            }
         }
     }
 }
@@ -199,4 +205,33 @@ fn a_page_that_is_only_a_picture() {
     m.page("q 612 0 0 792 0 0 cm /Im Do Q", dictionary! { "XObject" => dictionary! { "Im" => pic } }, dictionary! {});
     let mut d = open(&m.done());
     assert!(d.access_page(0).unwrap().scanned);
+}
+
+/// Words are often only set apart, without a space between them in the file.
+#[test]
+fn words_in_the_reading_order_have_spaces() {
+    let v = sample("report.pdf").reading_order(0).unwrap();
+    assert_eq!(v[0].text, "Quarterly Report");
+    assert!(v[1].text.starts_with("This is an important paragraph about our results."), "{}", v[1].text);
+}
+
+/// Pictures that are not part of the tags yet are described one after the other.
+#[test]
+fn describes_pictures_outside_of_the_tags() {
+    let mut d = open(&paper());
+    tag(&mut d);
+    let n = d.figures(1).unwrap().len();
+    let png = { let mut b = std::io::Cursor::new(vec![]); image::RgbImage::from_pixel(8, 8, image::Rgb([200, 0, 0])).write_to(&mut b, image::ImageFormat::Png).unwrap(); b.into_inner() };
+    d.add_image(1, &png, r(300., 400., 60., 60.)).unwrap();
+    d.add_image(1, &png, r(300., 500., 60., 60.)).unwrap();
+    for (k, words) in ["First red square", "Second red square"].iter().enumerate() {
+        let v = d.figures(1).unwrap();
+        assert_eq!(v.len(), n + 2, "{v:?}");
+        let f = v.iter().find(|f| f.id.is_none()).unwrap();
+        assert!(close(f.rect, r(300., 400. + 100. * k as f32, 60., 60.), 1.));
+        d.describe(1, f.id, f.picture, words).unwrap();
+    }
+    let t = structure(&d.to_bytes().unwrap());
+    assert!(t.contains("First red square") && t.contains("Second red square"), "{t}");
+    assert_eq!(d.access_page(1).unwrap().loose, 0);
 }

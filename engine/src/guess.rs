@@ -235,6 +235,13 @@ impl Look {
         }
         out.iter().rev().collect()
     }
+    /// The words further left on the same line, as in forms that have all labels in one column. Nothing else may be in between.
+    fn column_of(&self, x: f32, base: f32) -> String {
+        let t = self.left_of(x, base, 170.0);
+        let end = self.chars.iter().filter(|(c, r)| !blank(*c) && right(r) <= x + 2.0 && r.y < base && bottom(r) > base - 4.0 && bottom(r) < base + 8.0).map(|c| right(&c.1)).fold(f32::MIN, f32::max);
+        let other = self.level.iter().any(|l| l[0] > base - 20.0 && l[0] < base + 6.0 && l[1] < x - 2.0 && l[2] > end + 1.0);
+        if other || t.chars().count() > 60 || !t.chars().any(char::is_alphabetic) { String::new() } else { t }
+    }
     /// The words directly right of a place, on the same line.
     fn right_of(&self, at: &Rect) -> String {
         let mid = at.y + at.h / 2.0;
@@ -491,7 +498,7 @@ impl Look {
         let below = Rect { x: l - 3.0, y: base, w: r - l + 6.0, h: 15.0 };
         let mut row: Vec<&(char, Rect)> = self.chars.iter().filter(|(c, q)| !blank(*c) && q.y >= base - 3.0 && holds(&below, q) && q.h < 15.0).collect();
         row.sort_by(|a, b| a.1.x.total_cmp(&b.1.x));
-        let Some((first, last)) = row.first().zip(row.last()) else { return String::new() };
+        let Some((first, last)) = row.first().zip(row.last()) else { return self.column_of(l, base) };
         // Words that go on beside the line are a normal sentence, and a number in front means a footnote.
         let on = |x: f32| self.chars.iter().any(|(c, q)| !blank(*c) && (q.y - first.1.y).abs() < 2.0 && (q.x + q.w / 2.0 - x).abs() < 5.0);
         if first.0.is_ascii_digit() || on(below.x - 4.0) || on(right(&below) + 4.0) {
@@ -521,7 +528,9 @@ impl Look {
             }
             top = *up;
         }
-        self.words_in(&Rect { x: c.x - 2.0, y: top.y - 16.0, w: c.w.max(200.0), h: 16.0 }).chars().take(80).collect()
+        let above: String = self.words_in(&Rect { x: c.x - 2.0, y: top.y - 16.0, w: c.w.max(200.0), h: 16.0 }).chars().take(80).collect();
+        let beside = self.column_of(c.x, c.y + c.h / 2.0 + 5.0);
+        if !beside.is_empty() && (above.is_empty() || beside.ends_with(':')) { beside } else { above }
     }
 }
 

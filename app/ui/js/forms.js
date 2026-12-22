@@ -1,6 +1,6 @@
 // Real controls lie over the form fields. They show themselves only while in use; at rest the page picture is seen.
 import { S, addDecorator } from './tools.js';
-import { h, report } from './ui.js';
+import { emit, h, report } from './ui.js';
 
 addDecorator(async (pv, ok) => {
   if (S.tool !== 'select' || !S.doc.info.has_form) return pv.form.replaceChildren();
@@ -9,7 +9,7 @@ addDecorator(async (pv, ok) => {
   // Controls are kept between revisions, so that Tab and typing go on while the page is redrawn.
   const old = new Map([...pv.form.children].map((el) => [el.dataset.key, el]));
   for (const f of fields) {
-    if (f.kind === 'button' || f.kind === 'signature') continue;
+    if (f.kind === 'signature') continue;
     const key = `${f.id} ${f.kind}`;
     const el = old.get(key) ?? control(pv, f);
     old.delete(key);
@@ -23,6 +23,7 @@ addDecorator(async (pv, ok) => {
 
 function show(el, f) {
   el.field = f;
+  if (f.kind === 'button') return;
   if (el.type === 'checkbox' || el.type === 'radio') el.checked = f.checked;
   else el.value = f.value.replace(/\r\n?/g, '\n');
 }
@@ -31,6 +32,7 @@ function control(pv, f) {
   const props = { class: 'field-input', 'aria-label': f.hint || f.name, title: f.hint || null, disabled: f.readonly };
   const size = Math.max(4, Math.min(12, f.rect.h * 0.7));
   let el;
+  if (f.kind === 'button') return h('button', { ...props, type: 'button', class: 'field-input push', onclick: (e) => emit('push', { page: pv.i, id: e.currentTarget.field.id }) });
   if (f.kind === 'checkbox' || f.kind === 'radio') {
     el = h('input', { ...props, type: f.kind, name: `field ${f.name}` });
   } else if ((f.kind === 'combo' && !f.custom) || f.kind === 'list') {
