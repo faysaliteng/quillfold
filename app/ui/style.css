@@ -377,7 +377,9 @@ progress { width: 100%; accent-color: var(--accent); }
 .report article ul { margin: 6px 0 8px; padding-left: 17px; }
 .report article .row { flex-wrap: wrap; }
 .report > .row { margin: 8px 0 4px; }
-.report .row button, .find-row > div > button { border-color: var(--line); }
+.report .row button, .notes .row button, .find-row > div > button { border-color: var(--line); }
+.notes .row { margin: 4px 0 10px; }
+.report article > .row { margin-top: 8px; }
 .verdict { font-weight: 600; }
 .good .verdict { color: var(--good); }
 .warn .verdict { color: var(--warn); }

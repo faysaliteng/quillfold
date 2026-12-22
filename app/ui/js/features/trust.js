@@ -124,7 +124,7 @@ export async function checkSignatures() {
   const { doc } = S;
   const box = h('div', { class: 'report' });
   const summary = h('p');
-  const notes = h('div');
+  const notes = h('div', { class: 'notes' });
   let wrong = [];
   const act = (run) => safely(async () => { await run(); await fill(); });
   const fill = async () => {
@@ -136,7 +136,7 @@ export async function checkSignatures() {
       : `${plural(n, 'signature')}. ${
         bad ? `${one ? 'It has' : bad === n ? 'All have' : `${bad} of them ${bad === 1 ? 'has' : 'have'}`} a problem.`
           : all.some((s) => s.state === 'unknown') ? `${one ? 'It' : 'Not every one'} could ${one ? 'not ' : ''}be checked.`
-            : all.every((s) => tone(s) === 'good') ? 'No problem was found.'
+            : all.every((s) => tone(s) === 'good') ? `No problem was found${all.some((s) => s.standing === 'unasked') ? ', but it is not known whether a certificate was withdrawn' : ''}.`
               : `What was signed is unchanged, but ${one ? 'the name of the signer is not confirmed' : 'not every signer’s name is confirmed'}.`}`;
     box.hidden = !all.length;
     box.replaceChildren(...all.map((s) => h('article', { class: tone(s) },
