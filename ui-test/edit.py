@@ -292,4 +292,13 @@ for f_, (at_, area_) in RTL.items():
         ls = mine(o, p, area, text=False); must("שלישי (בדיקה( עם מספר 1,250" in told(p) and "ראשון" not in told(p), told(p)[:300]); must(near(max(edges(ls)[1]), 540, 1.5), edges(ls))
     case(f"typing in a right-to-left text [{n_}]", open_ + [["edmark", "ראשון"], ["write", "שלישי"]] + APPLY, typed_, file=f_)
 
+# The last line ends at about 497, so these points are beside its words.
+O_ = EDIT + [["edtap", 0, RTL["rtl.pdf"][0]]]
+def last_(want, gone=""):          # Poppler puts the space on either side of a sign, so spaces do not count.
+    return lambda o, p: (lambda t: must(want.replace(" ", "") in t and (not gone or gone not in t), told(p)[:300]))(told(p).replace(" ", ""))
+case("click past the end of a right-to-left line", O_ + [["tap", 0, [480, 167]], ["write", " סוף"]] + APPLY, last_("נשברות. סוף"), file="rtl.pdf")
+case("click before the start of a right-to-left line", O_ + [["tap", 0, [540.5, 167]], ["write", "אחרי "]] + APPLY, last_("אחרי נשברות."), file="rtl.pdf")
+case("drag over a right-to-left line", O_ + [["drag", 0, [480, 167], [540.5, 167]], ["write", "סיום"]] + APPLY, last_("השורות סיום", "נשברות"), file="rtl.pdf")
+case("drag back over a right-to-left line", O_ + [["drag", 0, [540.5, 167], [480, 167]], ["write", "סיום"]] + APPLY, last_("השורות סיום", "נשברות"), file="rtl.pdf")
+
 if __name__ == "__main__": main()

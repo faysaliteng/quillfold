@@ -386,6 +386,8 @@ impl Doc {
                 };
                 let h = p.FPDFText_GetTextObject(tp, k);
                 if h.is_null() {
+                    // In lines that run from right to left, PDFium does not say that such a space is its own.
+                    apart |= u == ' ';
                     continue;
                 }
                 let o = match index.get(&(h as usize)) {
@@ -1073,6 +1075,11 @@ impl Line {
     fn new(objs: &[Obj], os: Vec<usize>) -> Option<Line> {
         let mut raw: Vec<Ch> = os.iter().flat_map(|&o| objs[o].chars.clone()).collect();
         raw.sort_by(|a, b| a.s.total_cmp(&b.s));
+        // PDFium also names spaces without a width in the middle of a letter, where signs stand on letters.
+        if raw.iter().any(|c| crate::order::rtl(c.u)) {
+            let letters: Vec<(f32, f32)> = raw.iter().filter(|c| c.u != ' ').map(|c| (c.s, c.s + c.adv)).collect();
+            raw.retain(|c| c.u != ' ' || c.adv > 0.0 || !letters.iter().any(|l| l.0 < c.s && c.s < l.1));
+        }
         while raw.last()?.u == ' ' {
             raw.pop();
         }
@@ -1091,7 +1098,9 @@ impl Line {
             if let Some(n) = chars.iter().rposition(|p| sign || !crate::order::sign(p.u)) {
                 let p = chars[n];
                 let g = c.s - chars[n..].iter().map(|p| p.s + p.adv).fold(f32::MIN, f32::max);
-                let wide = 0.17 * objs[c.obj].eff().min(objs[p.obj].eff());
+                // Joined letters reach into the space beside them. PDFium has seen it there if it counts one between them.
+                let seen = crate::order::rtl(c.u) && crate::order::rtl(p.u) && c.seq == p.seq - 2 && p.apart;
+                let wide = if seen { 0.05 } else { 0.17 } * objs[c.obj].eff().min(objs[p.obj].eff());
                 // Letters that run from right to left are counted the other way.
                 let turn = crate::order::rtl(c.u) != crate::order::rtl(p.u);
                 let apart = turn || if c.seq == p.seq - 1 { p.apart } else { c.apart || c.seq != p.seq + 1 };
@@ -1127,12 +1136,17 @@ impl Line {
             let before = (0..letters.len()).filter(|k| same(k) && letters[*k].seq < s.seq).max_by_key(|&k| letters[k].seq);
             let after = (0..letters.len()).filter(|k| same(k) && letters[*k].seq > s.seq).min_by_key(|&k| letters[k].seq);
             // A glyph that stands for a letter with its signs is cut into even parts. Where these run on to a letter
-            // on the right, the file names them from left to right, and the letter comes last.
-            let part = |k: usize| {
-                let n = (letters[k].s - s.s) / s.adv.max(1e-3);
+            // on the right, the file names them from left to right, and the letter comes last. Else it comes first.
+            let part = |k: usize, way: f32| {
+                let n = way * (letters[k].s - s.s) / s.adv.max(1e-3);
                 order::rtl(letters[k].u) && (letters[k].adv - s.adv).abs() < 0.01 * self.size && n > 0.5 && n < 6.5 && (n - n.round()).abs() < 0.05
             };
-            let before = after.filter(|&k| part(k)).or(before).or(after).filter(|&k| near(&letters[k]) || part(k));
+            let whole = after.filter(|&k| part(k, 1.0)).or(before.filter(|&k| part(k, -1.0)));
+            // Where its middle is well inside of just one letter, that is the one.
+            let m = s.s + s.adv / 2.0;
+            let mut inside = (0..letters.len()).filter(|&k| letters[k].u != ' ' && m > letters[k].s + 0.12 * letters[k].adv && m < letters[k].s + 0.88 * letters[k].adv);
+            let inside = inside.next().filter(|_| inside.next().is_none());
+            let before = whole.or(inside.or(before).or(after).filter(|&k| near(&letters[k])));
             let k = before.or_else(|| (0..letters.len()).filter(|&k| letters[k].u != ' ').min_by(|&a, &b| mid(&letters[a]).total_cmp(&mid(&letters[b])))).unwrap_or(0);
             // How high it stands comes from the font; it is not raised text.
             on.entry(k).or_default().push(Ch { t: letters.get(k).map_or(s.t, |l| l.t), ..s });

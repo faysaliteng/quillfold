@@ -96,7 +96,8 @@ pub fn tool(name: &str, before: &[&str], bytes: &[u8], after: &[&str]) -> Vec<u8
     let f = file(bytes, "pdf");
     let o = Command::new(name).args(before).arg(&f).args(after).output().unwrap_or_else(|e| panic!("{name} is needed for the tests (brew install poppler qpdf): {e}"));
     std::fs::remove_file(&f).ok();
-    let err = String::from_utf8_lossy(&o.stderr);
+    // Poppler for Windows says at every start which of the usual fonts are not on the computer.
+    let err: String = String::from_utf8_lossy(&o.stderr).lines().filter(|l| !l.contains("No display font for")).collect();
     assert!(o.status.success() && !err.contains("Error"), "{name}: {err}");
     o.stdout
 }

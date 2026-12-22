@@ -70,21 +70,27 @@ fn openssl_with(b: &[u8], clock: &[u8]) -> usize {
             n += 1;
             continue;
         }
-        let (ok, out) = run("openssl", &["cms", "-verify", "-inform", "DER", "-in", "sig", "-content", "data", "-binary", "-noverify", "-out", "/dev/null"], &t);
+        let (ok, out) = run("openssl", &["cms", "-verify", "-inform", "DER", "-in", "sig", "-content", "data", "-binary", "-noverify", "-out", if cfg!(windows) { "NUL" } else { "/dev/null" }], &t);
         assert!(ok, "{out}");
         std::fs::remove_dir_all(t).unwrap();
         n += 1;
     }
     n
 }
-fn pdfsig(b: &[u8]) -> String {
-    pdfsig_with(&["-nocert"], b)
+/// Whether poppler finds this many valid signatures, and says all of this about them.
+fn pdfsig(b: &[u8], valid: usize, says: &[&str]) {
+    pdfsig_with(&["-nocert"], b, valid, says)
 }
-fn pdfsig_with(args: &[&str], b: &[u8]) -> String {
+fn pdfsig_with(args: &[&str], b: &[u8], valid: usize, says: &[&str]) {
+    // Poppler for Windows comes without this program. There, openssl alone checks the signatures.
+    if cfg!(windows) {
+        return;
+    }
     // Several at once disturb each other's list of certificates.
     static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
-    String::from_utf8_lossy(&tool("pdfsig", args, b, &[])).into()
+    let p: String = String::from_utf8_lossy(&tool("pdfsig", args, b, &[])).into();
+    assert!(p.matches("Signature is Valid").count() == valid && says.iter().all(|w| p.contains(w)), "{p}");
 }
 const BOX: Rect = Rect { x: 60.0, y: 400.0, w: 200.0, h: 60.0 };
 
@@ -165,9 +171,7 @@ fn a_signature_shows_and_other_programs_accept_it() {
         let o = Signing { reason: "Approved".into(), place: "Test Town".into(), at: Some((0, BOX)), older, ..Default::default() };
         let b = sign(&mut d, &id, &o);
         assert_eq!(openssl(&b), 1);
-        let p = pdfsig(&b);
-        assert!(p.contains("Signature is Valid") && p.contains("Total document signed") && p.contains("Rita Sample"), "{p}");
-        assert!(p.contains(if older { "adbe.pkcs7.detached" } else { "ETSI.CAdES.detached" }), "{p}");
+        pdfsig(&b, 1, &["Total document signed", "Rita Sample", if older { "adbe.pkcs7.detached" } else { "ETSI.CAdES.detached" }]);
         let text = poppler_text(&b);
         for w in ["Rita Sample", "Approved", "Test Town", "The price is 100"] {
             assert!(text.contains(w), "{w}: {text}");
@@ -235,7 +239,7 @@ fn several_people_sign_and_every_signature_stays_valid() {
     let third = sign(&mut open(&second), &anna, &Signing { at: Some((1, BOX)), ..Default::default() });
     assert!(third.starts_with(&second));
     assert_eq!(openssl(&third), 3);
-    assert_eq!(pdfsig(&third).matches("Signature is Valid").count(), 3);
+    pdfsig(&third, 3, &[]);
     assert_eq!(states(&third), [State::Later, State::Later, State::Whole]);
     let v = views(&third);
     assert!(v[0].facts.iter().any(|f| f.contains("2 signatures")), "{:?}", v[0].facts);
@@ -276,7 +280,7 @@ fn comments_and_form_entries_go_behind_the_signature_and_other_changes_break_it(
     let v = &views(&c)[0];
     assert_eq!(v.state, State::Later, "{:?}", v.facts);
     assert!(v.facts.iter().any(|f| f.contains("page 2")), "{:?}", v.facts);
-    assert!(pdfsig(&c).contains("Signature is Valid"));
+    pdfsig(&c, 1, &[]);
     assert_eq!(open(&c).annots(1).unwrap().len(), 1);
     // Signing is possible after that, and the first signature stays good.
     let two = sign(&mut d, &new_id("Ben Sample", true), &Signing::default());
@@ -297,7 +301,7 @@ fn comments_and_form_entries_go_behind_the_signature_and_other_changes_break_it(
 fn a_filled_field_is_reported_and_the_form_still_works() {
     let form = std::fs::read(root().join("tests-pdf/form.pdf")).unwrap();
     let s = sign(&mut open(&form), &rsa(), &Signing { certify: Some(2), ..Default::default() });
-    assert!(pdfsig(&s).contains("Signature is Valid"));
+    pdfsig(&s, 1, &[]);
     assert_eq!(states(&s), [State::Whole]);
     // Another program fills in a field behind the signature.
     let f = field_id(&s, |k| k == "Tx");
@@ -313,7 +317,7 @@ fn a_filled_field_is_reported_and_the_form_still_works() {
     assert!(u.starts_with(&s));
     let v = &views(&u)[0];
     assert_eq!(v.state, State::Later, "{:?}", v.facts);
-    assert!(pdfsig(&u).contains("Signature is Valid"));
+    pdfsig(&u, 1, &[]);
     // A comment is more than this certification allows.
     let mut d = open(&s);
     d.add_annot(0, &NewAnnot::Note { x: 20.0, y: 20.0, text: "Hm".into(), color: [255, 200, 0] }).unwrap();
@@ -353,7 +357,8 @@ fn an_empty_field_is_used_and_its_neighbours_stay() {
     let s = sign(&mut d, &rsa(), &Signing { field: Some("Buyer".into()), ..Default::default() });
     assert!(d.empty_fields().unwrap().is_empty());
     assert_eq!(views(&s)[0].field, "Buyer");
-    assert!(pdfsig(&s).contains("Buyer") && poppler_text(&s).contains("Rita Sample"));
+    pdfsig(&s, 1, &["Buyer"]);
+    assert!(poppler_text(&s).contains("Rita Sample"));
     let e = d.sign(&rsa(), &Signing { field: Some("Buyer".into()), ..Default::default() }, &dir().join("x.pdf"));
     assert!(e.is_err());
 }
@@ -410,8 +415,7 @@ fn protected_files_are_signed_and_stay_protected() {
             assert_eq!(v[0].state, State::Whole, "{n} {:?}", v[0].facts);
             assert!(v[0].facts.iter().any(|f| f.contains("Read")));
         }
-        let p = pdfsig_with(&["-nocert", "-upw", "reader"], &s);
-        assert!(p.contains("Signature is Valid"), "{n}: {p}");
+        pdfsig_with(&["-nocert", "-upw", "reader"], &s, 1, &[]);
         assert!(String::from_utf8_lossy(&tool("pdftotext", &["-upw", "reader"], &s, &["-"])).contains("Rita Sample"), "{n}");
     }
 }
@@ -422,7 +426,7 @@ fn files_with_compressed_lists_can_be_signed_twice() {
         let mut d = sample(n);
         sign(&mut d, &rsa(), &Signing::default());
         let s = sign(&mut d, &new_id("Ben Sample", true), &Signing { at: Some((0, BOX)), ..Default::default() });
-        assert_eq!(pdfsig(&s).matches("Signature is Valid").count(), 2, "{n}");
+        pdfsig(&s, 2, &[]);
         assert_eq!(states(&s), [State::Later, State::Whole], "{n}");
     }
 }
@@ -555,7 +559,7 @@ fn server(good: bool) -> (String, Vec<u8>) {
 fn a_time_stamp_comes_with_the_signature_or_alone() {
     let s = sign(&mut open(&plain()), &rsa(), &Signing { stamp: Some(server(true).0), ..Default::default() });
     assert_eq!(openssl(&s), 1);
-    assert!(pdfsig(&s).contains("Signature is Valid"));
+    pdfsig(&s, 1, &[]);
     let v = &views(&s)[0];
     assert_eq!(v.state, State::Whole);
     assert!(v.facts.iter().any(|f| f.contains("Test Clock") && f.contains("does not vouch")), "{:?}", v.facts);

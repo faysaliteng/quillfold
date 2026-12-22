@@ -193,7 +193,8 @@ fn foreign(t: &Path, how: &str, bits: [u8; 4]) -> Vec<u8> {
 #[test]
 fn files_from_other_programs_open_with_their_limits() {
     let t = dir("in");
-    for how in ["-aes256", "-aes128", "-des3", "-rc2-128", "-aes256 -keyid"] {
+    // Openssl for Windows cannot write the last one.
+    for how in ["-aes256", "-aes128", "-des3", "-aes256 -keyid", "-rc2-128"].into_iter().take(if cfg!(windows) { 4 } else { 5 }) {
         let b = foreign(&t, how, [0xFF; 4]);
         assert_eq!(error(eng().open_bytes(b.clone(), None)), NEED_ID);
         let mut d = eng().open_bytes_for(b, &id(0)).unwrap_or_else(|e| panic!("{how}: {e}"));

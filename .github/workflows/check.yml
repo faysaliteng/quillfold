@@ -90,14 +90,7 @@ jobs:
       - name: Build what the tests press
         working-directory: app
         run: cargo build --profile checks --locked --features devserver --bin devserver
-      - name: Which programs are used (bash)
-        if: runner.os == 'Windows'
-        shell: bash
-        run: which -a pdftotext pdftoppm openssl; pdftotext -v
-      - name: Which programs are used
-        if: runner.os == 'Windows'
-        run: Get-Command -All pdftotext, pdftoppm, openssl | Format-List Source; pdftotext -v
-      # Not in bash: on Windows that puts an old pdftotext of its own first.
+      # Not in bash: on Windows that puts another program called pdftotext first, which is not poppler.
       - name: Click through the window
         run: node ui-test/run.mjs --parts=3 ${{ matrix.sets }}
         env:

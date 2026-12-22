@@ -238,26 +238,45 @@ export class Editor {
     el.scrollTop += by(r.top, r.bottom, v.top, v.bottom);
     el.scrollLeft += by(r.left, r.left, v.left, v.right);
   }
-  #caret(click) {
-    const r = click && document.caretRangeFromPoint?.(click.x, click.y);
-    if (r && this.ed.contains(r.startContainer)) this.select(this.#pos(r.startContainer, r.startOffset));
-    else this.select(click ? this.#nearest(click) : this.layout.length);
+  #caret(click) { this.select(click ? this.#at(click) : this.layout.length); }
+  /** The place in the text of a point on screen. */
+  #at(click) {
+    const r = !this.#beside(click) && document.caretRangeFromPoint?.(click.x, click.y);
+    return r && this.ed.contains(r.startContainer) ? this.#pos(r.startContainer, r.startOffset) : this.#nearest(click);
   }
-  /** The place closest to a point on screen. */
-  #nearest(at) {
+  /** Which line is closest to a point on screen, where that is on the page, and where the words of the line are. */
+  #line(at) {
     // On the page, so that it does not matter how the view is turned.
     const { x, y } = this.pv.toPoint(at.x, at.y);
     const rects = this.divs.map((d) => this.pv.toRect(d.getBoundingClientRect()));
     const far = (r) => Math.abs(r.y + r.h / 2 - y);
     const i = rects.reduce((best, r, k) => (far(r) < far(rects[best]) ? k : best), 0);
-    const row = this.layout.rows()[i];
-    if (row.par.rtl) {
-      const range = document.createRange();
-      range.selectNodeContents(this.divs[i]);
-      const text = this.pv.toRect(range.getBoundingClientRect());
-      return x > text.x + text.w / 2 ? row.start : row.start + (row.last ? row.line.chars.length : trimmed(row.line.chars).length);
-    }
-    return x < rects[i].x + 2 / this.pv.view.scale ? row.start : row.start + (row.last ? row.line.chars.length : Math.max(0, trimmed(row.line.chars).length));
+    const range = document.createRange();
+    range.selectNodeContents(this.divs[i]);
+    return { x, i, rect: rects[i], text: this.pv.toRect(range.getBoundingClientRect()), row: this.layout.rows()[i] };
+  }
+  /** Whether a point is next to the words of a line that runs to the left. The Mac's web view takes the wrong end there. */
+  #beside(at) {
+    const { x, text, row } = this.#line(at);
+    return row.par.rtl && (x < text.x || x > text.x + text.w);
+  }
+  /** The place closest to a point on screen. */
+  #nearest(at) {
+    const { x, rect, text, row } = this.#line(at);
+    const end = row.start + (row.last ? row.line.chars.length : trimmed(row.line.chars).length);
+    return (row.par.rtl ? x > text.x + text.w / 2 : x < rect.x + 2 / this.pv.view.scale) ? row.start : end;
+  }
+  /** Chooses text with the mouse in a line that runs to the left. */
+  #sweep(e) {
+    if (e.button || e.detail !== 1 || e.shiftKey || !this.#line(e).row.par.rtl) return;
+    e.preventDefault();
+    this.ed.focus({ preventScroll: true });
+    const from = this.#at(e);
+    this.select(from);
+    const move = (m) => this.select(from, this.#at(m));
+    const up = () => { removeEventListener('mousemove', move); removeEventListener('mouseup', up); };
+    addEventListener('mousemove', move);
+    addEventListener('mouseup', up);
   }
 
   // ---- Changes, each of which can be undone
@@ -492,7 +511,7 @@ export class Editor {
     // Coming back from the panel or a menu, the caret is where it was.
     let away = false;
     ed.addEventListener('blur', () => { away = true; });
-    ed.addEventListener('mousedown', () => { away = false; });
+    ed.addEventListener('mousedown', (e) => { away = false; this.#sweep(e); });
     ed.addEventListener('focus', () => { if (away && this.kept) this.select(this.kept.from, this.kept.to); away = false; });
     ed.addEventListener('beforeinput', (e) => this.#before(e));
     ed.addEventListener('input', () => { if (!this.composing) this.#read(); });
