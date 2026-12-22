@@ -174,23 +174,29 @@ pub(crate) fn start_over(d: &mut Document, e: &Engine, which: &dyn Fn(&Node) -> 
             turn(d, n, &start.map(|v| text(&v)).unwrap_or("Off".into()))?;
             continue;
         }
-        let x = d.get_dictionary_mut(n.id)?;
-        match start {
-            Some(v) => x.set("V", v),
-            None => drop(x.remove(b"V")),
-        }
-        x.remove(b"I");
-        x.remove(b"RV");
-        // A value of a group above would show through.
-        if inherited(d, n.id, "V").is_some() && !d.get_dictionary(n.id)?.has(b"V") {
-            d.get_dictionary_mut(n.id)?.set("V", text_string(""));
-        }
+        hold(d, n.id, start)?;
         redraw.insert(n.id);
     }
     design::settle(d, e, redraw)
 }
+/// Stores a value as it is, or makes the field empty.
+pub(crate) fn hold(d: &mut Document, id: ObjectId, value: Option<Object>) -> Result<()> {
+    let x = d.get_dictionary_mut(id)?;
+    let bare = value.is_none();
+    match value {
+        Some(v) => x.set("V", v),
+        None => drop(x.remove(b"V")),
+    }
+    x.remove(b"I");
+    x.remove(b"RV");
+    // The value of a group above would show through, or in some programs the one at the start.
+    if bare && ["V", "DV"].iter().any(|k| inherited(d, id, k).is_some()) {
+        d.get_dictionary_mut(id)?.set("V", text_string(""));
+    }
+    Ok(())
+}
 /// Takes out the second copy of the form, which Adobe programs would show instead of the new values.
-fn without_copy(d: &mut Document) -> Result<()> {
+pub(crate) fn without_copy(d: &mut Document) -> Result<()> {
     let mut f = form(d);
     if f.remove(b"XFA").is_some() {
         set_form(d, f)?;

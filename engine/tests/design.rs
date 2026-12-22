@@ -461,3 +461,83 @@ fn a_list_scrolls_to_its_choice() {
         assert!(like(top, PAPER), "{words:?} {top:?}");
     }
 }
+#[test]
+fn several_choices_in_a_list() {
+    let mut d = open(&one("", dictionary! {}));
+    d.add_fields(&new(all())).unwrap();
+    let list = |d: &mut Doc| { let (p, i) = at(d, "list"); d.fields(p).unwrap().into_iter().find(|f| f.id == i).unwrap() };
+    assert!(list(&mut d).several && list(&mut d).value == "Two");
+    fill(&mut d, "list", "One\nThree").unwrap();
+    assert!(fill(&mut d, "list", "One\nFour").is_err());
+    let mut e = open(&d.to_bytes().unwrap());
+    assert_eq!(list(&mut e).value, "One\nThree");
+    assert_eq!(e.form_data().unwrap().into_iter().find(|f| f.name == "list").unwrap().values, ["One", "Three"]);
+    fill(&mut e, "list", "Two").unwrap();
+    assert_eq!(value(&mut e, "list"), "Two");
+    fill(&mut e, "list", "").unwrap();
+    assert_eq!(value(&mut e, "list"), "");
+}
+#[test]
+fn protected_files() {
+    let path = |n: &str| root().join("tests-pdf").join(n);
+    let mut d = eng().open(&path("restricted.pdf"), None).unwrap();
+    assert_eq!(d.add_fields(&new(all())).unwrap_err().to_string(), RESTRICTED);
+    assert_eq!(d.repeat_page(0, 1).unwrap_err().to_string(), RESTRICTED);
+    for n in ["locked-rc4.pdf", "locked-aes128.pdf", "locked-aes256.pdf"] {
+        let mut d = eng().open(&path(n), Some("author")).unwrap();
+        d.add_fields(&new(all())).unwrap();
+        fill(&mut d, "one line", "Zoë").unwrap();
+        let out = d.to_bytes().unwrap();
+        assert!(eng().open_bytes(out.clone(), None).is_err(), "{n}");
+        let mut e = eng().open_bytes(out.clone(), Some("reader")).unwrap();
+        assert_eq!(value(&mut e, "one line"), "Zoë", "{n}");
+        // Another program reads the same words with the password.
+        let t = String::from_utf8_lossy(&tool("pdftotext", &["-upw", "reader"], &out, &["-"])).into_owned();
+        assert!(t.contains("Zoë") && t.contains("Clear all"), "{n}: {t}");
+    }
+}
+#[test]
+#[cfg(target_os = "macos")]
+fn apple_shows_them_too() {
+    let mut d = open(&one("", dictionary! {}));
+    d.add_fields(&new(all())).unwrap();
+    fill(&mut d, "land", "United States").unwrap();
+    let dir = root().join("tmp/apple");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("fields.pdf"), d.to_bytes().unwrap()).unwrap();
+    let code = r#"
+import PDFKit
+let d = PDFDocument(url: URL(fileURLWithPath: CommandLine.arguments[1]))!, p = d.page(at: 0)!
+let rep = NSBitmapImageRep(data: p.thumbnail(of: NSSize(width: 612, height: 792), for: .cropBox).tiffRepresentation!)!
+let s = Double(rep.pixelsWide) / 612
+// How many dark, red and green points a box has.
+for (x, y, w, h) in [(50, 50, 150, 20), (80, 200, 16, 16), (110, 200, 16, 16), (50, 230, 150, 20), (50, 260, 150, 60), (50, 330, 100, 24), (50, 370, 200, 40)] {
+    var dark = 0, red = 0, green = 0
+    for i in Int(Double(x) * s)...Int(Double(x + w) * s) {
+        for j in Int(Double(y) * s)...Int(Double(y + h) * s) {
+            let c = rep.colorAt(x: i, y: j)!, (r, g, b) = (c.redComponent, c.greenComponent, c.blueComponent)
+            if r < 0.4 && g < 0.4 && b < 0.4 { dark += 1 }
+            if r > 0.8 && g < 0.5 && b < 0.5 { red += 1 }
+            if g > r + 0.2 && g > b + 0.2 { green += 1 }
+        }
+    }
+    print("INK", dark, red, green)
+}
+for a in p.annotations {
+    let state = a.widgetFieldType == .button && a.widgetControlType != .pushButtonControl ? String(a.buttonWidgetState.rawValue) : "-"
+    print("FIELD", a.fieldName ?? "?", a.widgetFieldType.rawValue, a.widgetStringValue ?? "", state, a.isPasswordField, a.hasComb, a.maximumLength, a.choices?.count ?? 0, separator: "|")
+}
+"#;
+    std::fs::write(dir.join("fields.swift"), code).unwrap();
+    let o = std::process::Command::new("/usr/bin/swift").arg(dir.join("fields.swift")).arg(dir.join("fields.pdf")).output().unwrap();
+    let t = String::from_utf8_lossy(&o.stdout).into_owned();
+    println!("{t}{}", String::from_utf8_lossy(&o.stderr));
+    let ink: Vec<Vec<i32>> = t.lines().filter_map(|l| l.strip_prefix("INK ")).map(|l| l.split(' ').map(|n| n.parse().unwrap()).collect()).collect();
+    assert_eq!(ink.len(), 7);
+    assert!(ink.iter().all(|c| c[1] > 20), "frames");
+    assert!([0, 3, 4, 5].iter().all(|&i| ink[i][0] > 20), "words");
+    assert!(ink[1][2] == 0 && ink[2][2] > 5, "the chosen button");
+    for want in ["FIELD|one line|/Tx|Start|-|false|false|0|0", "FIELD|comb|/Tx||-|false|true|8|0", "FIELD|secret|/Tx||-|true|", "FIELD|land|/Ch|", "FIELD|sign|/Sig|"] {
+        assert!(t.contains(want), "{want}");
+    }
+}

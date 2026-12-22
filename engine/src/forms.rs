@@ -1,6 +1,6 @@
 //! Fillable form fields.
-use crate::{design, ffi::*, fields, paint, read_wide, sums, wide, Doc, Rect};
-use anyhow::{bail, Result};
+use crate::{design, ffi::*, fields, formdata, paint, read_wide, sums, wide, Doc, Rect};
+use anyhow::{bail, Context, Result};
 use serde::Serialize;
 use std::ffi::c_int;
 
@@ -16,6 +16,8 @@ pub struct Field {
     pub options: Vec<String>,
     /// A combo box that also takes text that is not among the options.
     pub custom: bool,
+    /// A list in which more than one can be chosen. The value has a line for each.
+    pub several: bool,
     pub multiline: bool,
     pub readonly: bool,
     /// The most characters a text field takes.
@@ -49,15 +51,17 @@ impl Doc {
                     if !kind.is_empty() {
                         let options: Vec<String> = (0..p.FPDFAnnot_GetOptionCount(form, a)).map(|i| read_wide(|b, n| p.FPDFAnnot_GetOptionLabel(form, a, i, b, n as _) as u64)).collect();
                         // The stored value of a choice can differ from what is shown.
-                        let chosen = (0..options.len()).find(|&i| p.FPDFAnnot_IsOptionSelected(form, a, i as c_int) != 0);
+                        let several = kind == "list" && flags & FPDF_FORMFLAG_CHOICE_MULTI_SELECT as i32 != 0;
+                        let chosen: Vec<&str> = (0..options.len()).filter(|&i| p.FPDFAnnot_IsOptionSelected(form, a, i as c_int) != 0).map(|i| options[i].as_str()).take(if several { options.len() } else { 1 }).collect();
                         out.push(Field {
                             id: id as usize,
                             kind: kind.into(),
                             name: read_wide(|b, n| p.FPDFAnnot_GetFormFieldName(form, a, b, n as _) as u64),
                             hint: read_wide(|b, n| p.FPDFAnnot_GetFormFieldAlternateName(form, a, b, n as _) as u64),
-                            value: chosen.map_or_else(|| read_wide(|b, n| p.FPDFAnnot_GetFormFieldValue(form, a, b, n as _) as u64).replace("\r\n", "\n").replace('\r', "\n"), |i| options[i].clone()),
+                            value: if chosen.is_empty() { read_wide(|b, n| p.FPDFAnnot_GetFormFieldValue(form, a, b, n as _) as u64).replace("\r\n", "\n").replace('\r', "\n") } else { chosen.join("\n") },
                             checked: p.FPDFAnnot_IsChecked(form, a) != 0,
                             options,
+                            several,
                             custom: kind == "combo" && flags & (1 << 18) != 0,
                             multiline: kind == "text" && flags & (1 << 12) != 0,
                             readonly: flags & 1 != 0,
@@ -92,8 +96,18 @@ impl Doc {
         if let Some(n) = f.max_len.filter(|&n| value.encode_utf16().count() > n) {
             bail!("This field takes at most {n} characters.");
         }
-        if matches!(f.kind.as_str(), "combo" | "list") && !f.custom && !value.is_empty() && !f.options.iter().any(|o| o == value) {
+        let picks: Vec<&str> = if f.several { value.split('\n').collect() } else { vec![value] };
+        if matches!(f.kind.as_str(), "combo" | "list") && !f.custom && !value.is_empty() && !picks.iter().all(|v| f.options.iter().any(|o| o == v)) {
             bail!("That choice is not in the list.");
+        }
+        // PDFium does not store that nothing is chosen any more.
+        if known.is_some() && f.kind == "list" && value.is_empty() {
+            return self.reform("Fill in form", crate::lock::FILL, |d, e| {
+                formdata::without_copy(d)?;
+                let id = node(d).map(|n| n.id).context("That form field is no longer there.")?;
+                formdata::hold(d, id, None)?;
+                design::settle(d, e, [id].into())
+            });
         }
         self.change("Fill in form", crate::lock::FILL, |d| {
             let geo = d.geo(page)?;
@@ -112,15 +126,16 @@ impl Doc {
                     }
                     _ => {
                         p.FORM_SetFocusedAnnot(form, a);
-                        let pick = f.options.iter().position(|o| o == value);
-                        if f.kind == "text" || f.custom && pick.is_none() {
+                        let picked = |i: &usize| picks.contains(&f.options[*i].as_str());
+                        let some = (0..f.options.len()).any(|i| picked(&i));
+                        if f.kind == "text" || f.custom && !some {
                             p.FORM_SelectAllText(form, h);
                             p.FORM_ReplaceSelection(form, h, wide(value).as_ptr());
                         } else {
-                            for i in (0..f.options.len()).filter(|&i| f.kind == "list" && Some(i) != pick) {
+                            for i in (0..f.options.len()).filter(|i| f.kind == "list" && !picked(i)) {
                                 p.FORM_SetIndexSelected(form, h, i as c_int, 0);
                             }
-                            if let Some(i) = pick {
+                            for i in (0..f.options.len()).filter(picked).take(if f.several { f.options.len() } else { 1 }) {
                                 p.FORM_SetIndexSelected(form, h, i as c_int, 1);
                             }
                         }
@@ -132,6 +147,7 @@ impl Doc {
             let now = d.fields(page)?.into_iter().find(|f| f.id == id);
             let ok = now.is_some_and(|n| match f.kind.as_str() {
                 "checkbox" | "radio" => n.checked == (value == "true"),
+                _ if f.several => n.value.lines().all(|l| picks.contains(&l)) && picks.iter().all(|v| v.is_empty() || n.value.lines().any(|l| l == *v)),
                 _ => n.value.trim_end() == value.replace('\r', "").trim_end(),
             });
             if !ok {

@@ -25,6 +25,7 @@ function show(el, f) {
   el.field = f;
   if (f.kind === 'button') return;
   if (el.type === 'checkbox' || el.type === 'radio') el.checked = f.checked;
+  else if (el.multiple) for (const o of el.options) o.selected = f.value.split('\n').includes(o.value);
   else el.value = f.value.replace(/\r\n?/g, '\n');
 }
 
@@ -36,8 +37,8 @@ function control(pv, f) {
   if (f.kind === 'checkbox' || f.kind === 'radio') {
     el = h('input', { ...props, type: f.kind, name: `field ${f.name}` });
   } else if ((f.kind === 'combo' && !f.custom) || f.kind === 'list') {
-    const options = f.options.includes(f.value) ? f.options : ['', ...f.options];
-    el = h('select', { ...props, size: f.kind === 'list' ? Math.max(2, f.options.length) : 0, style: { fontSize: `${size}px` } }, options.map((o) => h('option', { value: o }, o)));
+    const options = f.several || f.options.includes(f.value) ? f.options : ['', ...f.options];
+    el = h('select', { ...props, multiple: f.several, title: f.hint || (f.several ? 'Hold Command or Ctrl to choose more than one' : null), size: f.kind === 'list' ? Math.max(2, f.options.length) : 0, style: { fontSize: `${size}px` } }, options.map((o) => h('option', { value: o }, o)));
   } else {
     if (f.max_len) props.maxLength = f.max_len;
     el = h(f.multiline ? 'textarea' : 'input', { ...props, spellcheck: false, autocomplete: 'off', style: { fontSize: `${f.multiline ? Math.min(12, f.rect.h * 0.7) : size}px` } });
@@ -49,7 +50,7 @@ function control(pv, f) {
     el.addEventListener('focus', () => document.body.append(list));
     el.addEventListener('blur', () => list.remove());
   }
-  const value = () => (el.type === 'checkbox' || el.type === 'radio' ? String(el.checked) : el.value);
+  const value = () => (el.type === 'checkbox' || el.type === 'radio' ? String(el.checked) : el.multiple ? [...el.selectedOptions].map((o) => o.value).join('\n') : el.value);
   const before = () => (el.type === 'checkbox' || el.type === 'radio' ? String(el.field.checked) : el.field.value.replace(/\r\n?/g, '\n'));
   el.addEventListener('change', async () => {
     if (value() === before()) return;
