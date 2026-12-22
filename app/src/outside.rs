@@ -40,10 +40,17 @@ pub fn start(data: Vec<u8>, kind: &str, with: Option<&Path>) -> Result<PathBuf> 
     Ok(path)
 }
 
+/// The file next to a copy. Each copy has its own, also where two differ only in their kind.
+#[cfg(feature = "devserver")]
+fn note(copy: &Path) -> PathBuf {
+    let mut n = copy.as_os_str().to_owned();
+    n.push(".opened");
+    n.into()
+}
 /// In the test server nothing is opened: a file next to the copy tells what would have been.
 #[cfg(feature = "devserver")]
 fn open(path: &Path, with: Option<&Path>) -> std::io::Result<()> {
-    std::fs::write(path.with_extension("opened"), with.map(|w| w.display().to_string()).unwrap_or_default())
+    std::fs::write(note(path), with.map(|w| w.display().to_string()).unwrap_or_default())
 }
 #[cfg(not(feature = "devserver"))]
 fn open(path: &Path, with: Option<&Path>) -> std::io::Result<()> {
@@ -109,11 +116,11 @@ pub fn data(path: &Path) -> Option<Vec<u8>> {
 /// Plays the other program: saves `with` over the newest copy. Tells what that copy is and which program was asked for.
 #[cfg(feature = "devserver")]
 pub fn play(with: Option<&Path>) -> Result<(PathBuf, String)> {
-    let copy = WATCHED.with(|w| w.borrow().keys().max_by_key(|p| std::fs::metadata(p.with_extension("opened")).and_then(|m| m.modified()).ok()).cloned()).context("nothing is open")?;
+    let copy = WATCHED.with(|w| w.borrow().keys().max_by_key(|p| std::fs::metadata(note(p)).and_then(|m| m.modified()).ok()).cloned()).context("nothing is open")?;
     if let Some(w) = with {
         std::fs::copy(w, &copy)?;
     }
-    let asked = std::fs::read_to_string(copy.with_extension("opened"))?;
+    let asked = std::fs::read_to_string(note(&copy))?;
     Ok((copy, asked))
 }
 pub fn end(path: &Path) {
@@ -121,7 +128,7 @@ pub fn end(path: &Path) {
     if WATCHED.with(|w| w.borrow_mut().remove(path)).is_some() {
         let _ = std::fs::remove_file(path);
         #[cfg(feature = "devserver")]
-        let _ = std::fs::remove_file(path.with_extension("opened"));
+        let _ = std::fs::remove_file(note(path));
     }
 }
 
@@ -136,7 +143,7 @@ mod tests {
     #[test]
     fn a_saved_copy_is_noticed_once_it_is_complete() {
         let p = start(png(1), "png", None).unwrap();
-        assert_eq!(std::fs::read(p.with_extension("opened")).unwrap(), b"");
+        assert_eq!(std::fs::read(note(&p)).unwrap(), b"");
         assert_eq!((look(&p), look(&p)), ("same", "same"));
         // Half of a file is not taken, the whole one is, and only once.
         let new = png(200);
@@ -156,5 +163,14 @@ mod tests {
         assert_eq!((0..7).map(|_| look(&p)).filter(|s| *s == "bad").count(), 1);
         end(&p);
         assert!(!p.exists() && look(&p) == "same");
+    }
+    #[test]
+    fn copies_of_two_kinds_are_not_mixed_up() {
+        let (a, b) = (start(png(1), "tif", None).unwrap(), start(png(2), "bmp", Some(Path::new("Paint"))).unwrap());
+        assert!(a.file_stem() == b.file_stem() && note(&a) != note(&b));
+        assert_eq!(std::fs::read(note(&a)).unwrap(), b"");
+        end(&a);
+        assert!(b.exists() && std::fs::read(note(&b)).unwrap() == b"Paint");
+        end(&b);
     }
 }
