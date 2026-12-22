@@ -389,7 +389,7 @@ progress { width: 100%; accent-color: var(--accent); }
 .dots { fill: #fff; stroke: #14666b; stroke-width: calc(1.5 * var(--px)); }
 .live-value { fill: #14666b; stroke: #fff; paint-order: stroke; font-weight: 600; font-family: system-ui, sans-serif; }
 .rubber { fill: none; stroke: #6668; stroke-linecap: round; stroke-linejoin: round; }
-.spoken i { position: absolute; background: #ffd23f73; border-radius: calc(2 * var(--px)); pointer-events: none; mix-blend-mode: multiply; }
+.spoken i { position: absolute; background: #ffc80059; border-radius: calc(2 * var(--px)); pointer-events: none; }
 .card { width: 272px; grid-template-columns: minmax(0, 1fr); }
 .card footer button { padding: 3px 7px; }
 .card > small { margin-top: -6px; }

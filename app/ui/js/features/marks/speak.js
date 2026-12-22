@@ -46,7 +46,9 @@ function sentences(blocks) {
 function cut(text) {
   const lang = current()?.lang;
   const all = window.Intl?.Segmenter ? [...new Intl.Segmenter(lang, { granularity: 'sentence' }).segment(text)].map((s) => [s.index, s.segment]) : [...text.matchAll(/[^.!?]+[.!?]*\s*/g)].map((m) => [m.index, m[0]]);
-  return all.flatMap(([at, s]) => {
+  // The number in front of a heading is no sentence of its own.
+  const whole = all.reduce((out, [at, s]) => { const up = out.at(-1); if (up && !/\p{L}/u.test(up[1])) up[1] += s; else out.push([at, s]); return out; }, []);
+  return whole.flatMap(([at, s]) => {
     const out = [];
     while (s.length > 260) {
       const end = Math.max(s.lastIndexOf(', ', 240) + 2, 0) || Math.max(s.lastIndexOf(' ', 240) + 1, 0) || 240;
@@ -89,9 +91,12 @@ async function next() {
   u.rate = rate;
   // An old sentence that was cut off must not move on the new one.
   now.said = u;
+  let begun = false;
+  u.onstart = () => { begun = true; };
   const over = (e) => {
-    if (now !== job || now.said !== u || now.paused) return;
-    if (e.type === 'error' && !['canceled', 'interrupted'].includes(e.error)) { toast('This voice could not read the text. Try another one.', 'error'); return stop(); }
+    if (now !== job || now.said !== u) return;
+    // Without this check a voice that does not work would race through the document in silence.
+    if (e.type === 'error' || !begun) { stop(); return toast('This voice could not read the text. Try another one.', 'error'); }
     now.at++;
     next().catch(stop);
   };
