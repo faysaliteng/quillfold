@@ -3,15 +3,17 @@
 use crate::chain::{Link, SignedPart};
 use crate::ids::Cert;
 use anyhow::{anyhow, bail, Context, Result};
-use der::asn1::{Any, ObjectIdentifier, OctetString};
+use der::asn1::{Any, BitString, ObjectIdentifier, OctetString};
 use der::{Decode, Encode, Sequence, Tag, Tagged};
 use std::io::Read;
-use x509_cert::certificate::Raw;
-use x509_cert::crl::CertificateList;
+use x509_cert::certificate::{Raw, Version};
+use x509_cert::crl::RevokedCert;
 use x509_cert::ext::pkix::crl::IssuingDistributionPoint;
 use x509_cert::ext::pkix::name::{DistributionPointName, GeneralName};
 use x509_cert::ext::Extension;
+use x509_cert::name::Name;
 use x509_cert::spki::AlgorithmIdentifierOwned;
+use x509_cert::time::Time;
 
 const BASIC: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.6.1.5.5.7.48.1.1");
 const NONCE: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.6.1.5.5.7.48.1.2");
@@ -42,6 +44,25 @@ struct AskAll {
     ask: Ask,
 }
 
+/// A list of withdrawn certificates. The one of the crate cannot read those of the first version, which have no number.
+#[derive(Clone, Sequence)]
+struct List {
+    body: Listed,
+    how: AlgorithmIdentifierOwned,
+    signature: BitString,
+}
+#[derive(Clone, Sequence)]
+struct Listed {
+    version: Option<Version>,
+    how: AlgorithmIdentifierOwned,
+    issuer: Name,
+    from: Time,
+    until: Option<Time>,
+    gone: Option<Vec<RevokedCert<Raw>>>,
+    #[asn1(context_specific = "0", tag_mode = "EXPLICIT", optional = "true")]
+    more: Option<Vec<Extension>>,
+}
+
 /// What an issuer said at some time.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Said {
@@ -57,7 +78,7 @@ struct Answer {
     until: Option<i64>,
 }
 enum Kind {
-    List(Box<CertificateList<Raw>>),
+    List(Box<Listed>),
     Answers { made: i64, all: Vec<Answer>, certs: Vec<Vec<u8>>, nonce: Option<Vec<u8>> },
 }
 /// A list or an answer, not yet checked.
@@ -88,7 +109,7 @@ fn inner(a: &Any) -> Option<Vec<Any>> {
 
 impl Evidence {
     pub fn list(der: &[u8]) -> Option<Evidence> {
-        let l = CertificateList::<Raw>::from_der(der).ok()?;
+        let l = List::from_der(der).ok()?.body;
         Some(Evidence { part: SignedPart::read(der)?, der: der.to_vec(), kind: Kind::List(Box::new(l)) })
     }
     pub fn is_list(&self) -> bool {
@@ -161,18 +182,17 @@ impl Evidence {
         // The signature takes longest, so it comes last.
         (fits && self.from(issuer)).then_some(said)
     }
-    fn listed(&self, l: &CertificateList<Raw>, cert: &Link, issuer: &Link) -> Option<(Said, Option<i64>)> {
-        let t = &l.tbs_cert_list;
+    fn listed(&self, t: &Listed, cert: &Link, issuer: &Link) -> Option<(Said, Option<i64>)> {
         if t.issuer != *issuer.cert.tbs_certificate().subject() || !issuer.may_sign_lists() {
             return None;
         }
-        for e in t.crl_extensions.iter().flatten().filter(|e| e.critical) {
+        for e in t.more.iter().flatten().filter(|e| e.critical) {
             if e.extn_id.to_string() != "2.5.29.28" {
                 return None;
             }
         }
         // A list can be only for some of the certificates.
-        for e in t.crl_extensions.iter().flatten().filter(|e| e.extn_id.to_string() == "2.5.29.28") {
+        for e in t.more.iter().flatten().filter(|e| e.extn_id.to_string() == "2.5.29.28") {
             let p = IssuingDistributionPoint::from_der(e.extn_value.as_bytes()).ok()?;
             if p.only_some_reasons.is_some() || p.indirect_crl || p.only_contains_attribute_certs || p.only_contains_user_certs && cert.is_issuer() || p.only_contains_ca_certs && !cert.is_issuer() {
                 return None;
@@ -188,10 +208,10 @@ impl Evidence {
                 Some(_) => return None,
             }
         }
-        let secs = |t: &x509_cert::time::Time| t.to_unix_duration().as_secs() as i64;
+        let secs = |t: &Time| t.to_unix_duration().as_secs() as i64;
         let serial = cert.cert.tbs_certificate().serial_number().as_bytes();
-        let gone = t.revoked_certificates.iter().flatten().find(|r| r.serial_number.as_bytes() == serial);
-        Some((gone.map_or(Said::Fine(secs(&t.this_update)), |g| Said::Gone(secs(&g.revocation_date))), t.next_update.as_ref().map(secs)))
+        let gone = t.gone.iter().flatten().find(|r| r.serial_number.as_bytes() == serial);
+        Some((gone.map_or(Said::Fine(secs(&t.from)), |g| Said::Gone(secs(&g.revocation_date))), t.until.as_ref().map(secs)))
     }
     /// Whether the issuer signed this, or somebody whom it appointed for that.
     fn from(&self, issuer: &Link) -> bool {

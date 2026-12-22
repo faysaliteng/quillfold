@@ -13,9 +13,14 @@ fn dir() -> PathBuf {
     std::fs::create_dir_all(&d).unwrap();
     d
 }
+/// Apple's own openssl signs answers about certificates with SHA-1 only, which does not count here.
+fn program() -> &'static str {
+    const NEW: &str = "/opt/homebrew/opt/openssl@3/bin/openssl";
+    if Path::new(NEW).exists() { NEW } else { "openssl" }
+}
 /// Runs OpenSSL with these words, and says whether that went well and what it wrote.
 fn try_ssl(at: &Path, words: &str) -> (bool, String) {
-    let o = Command::new("openssl").env("IDX", "none").args(words.split(' ')).current_dir(at).output().expect("openssl is needed for the tests");
+    let o = Command::new(program()).args(words.split(' ')).current_dir(at).output().expect("openssl is needed for the tests");
     (o.status.success(), String::from_utf8_lossy(&o.stdout).into_owned() + &String::from_utf8_lossy(&o.stderr))
 }
 fn ssl(at: &Path, words: &str) -> String {
@@ -41,6 +46,8 @@ enum How {
     /// An answer about another certificate.
     Other,
     Refuses,
+    /// Knows only a list that is for other certificates.
+    Partly,
     /// Sends us somewhere else.
     Elsewhere,
 }
@@ -60,7 +67,10 @@ impl House {
         let url = format!("http://{}", l.local_addr().unwrap());
         let (how, log) = (Arc::new(Mutex::new(How::Issuer)), Arc::new(Mutex::new(vec![])));
         let write = |n: &str, t: &str| std::fs::write(at.join(n), t).unwrap();
-        write("c.cnf", "[req]\ndistinguished_name=dn\n[dn]\n[ca]\ndefault_ca=c\n[c]\ndatabase=$ENV::IDX\nserial=serial\nnew_certs_dir=.\ndefault_md=sha256\ndefault_crl_days=20\npolicy=p\nunique_subject=no\n[p]\ncommonName=supplied\n[t]\n");
+        write("c.cnf", "[req]\ndistinguished_name=dn\n[dn]\n");
+        for by in ["root", "mid"] {
+            write(&format!("{by}.ca"), &format!("[ca]\ndefault_ca=c\n[c]\ndatabase={by}.idx\nserial=serial\nnew_certs_dir=.\ndefault_md=sha256\ndefault_crl_days=20\npolicy=p\nunique_subject=no\n{}[p]\ncommonName=supplied\n[x]\nissuingDistributionPoint=critical,@i\n[i]\nfullname=URI:{url}/mid.crl\n", if by == "mid" { "crl_extensions=x\n" } else { "" }));
+        }
         write("serial", "7001\n");
         write("tsa.cnf", "[tsa]\ndefault_tsa=t\n[t]\ndir=.\nserial=./tserial\nsigner_cert=./tsa.crt\nsigner_key=./tsa.key\nsigner_digest=sha256\ndefault_policy=1.2.3.4.1\ndigests=sha256\nordering=no\ntsa_name=no\ness_cert_id_chain=no\naccuracy=secs:1\n");
         write("tserial", "01\n");
@@ -86,7 +96,7 @@ impl House {
     }
     /// The name can have a space in it, so it does not go with the other words.
     fn ssl_named(&self, words: &str, name: &str) {
-        let o = Command::new("openssl").env("IDX", "none").args(words.split(' ')).args(["-subj", &format!("/CN={name}")]).current_dir(&self.at).output().unwrap();
+        let o = Command::new(program()).args(words.split(' ')).args(["-subj", &format!("/CN={name}")]).current_dir(&self.at).output().unwrap();
         assert!(o.status.success(), "{words}: {}", String::from_utf8_lossy(&o.stderr));
     }
     fn der(&self, n: &str) {
@@ -174,13 +184,16 @@ fn answer(mut c: std::net::TcpStream, at: &Path, how: How, log: &Mutex<Vec<(Stri
         _ if how == How::Elsewhere => {
             return c.write_all(b"HTTP/1.1 302 Found\r\nLocation: /elsewhere\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
         }
+        "POST /ocsp" if how == How::Partly => return c.write_all(b"HTTP/1.1 404 Nothing\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
         "POST /ocsp" => {
             std::fs::write(at.join("q"), body)?;
             let by = match how { How::Helper => "helper", How::Impostor => "impostor", How::Double => "double", _ => "mid" };
             if how == How::Other {
                 ssl(at, "ocsp -issuer mid.crt -serial 5 -reqout q");
             }
-            ssl(at, &format!("ocsp -index mid.idx -CA mid.crt -rsigner {by}.crt -rkey {by}.key -reqin q -respout r -ndays 1"));
+            // Without the certificate behind it, the signature is what stands at the end.
+            let bare = if how == How::Damaged { " -resp_no_certs" } else { "" };
+            ssl(at, &format!("ocsp -index mid.idx -CA mid.crt -rsigner {by}.crt -rkey {by}.key -reqin q -respout r -ndays 1 -rmd sha256{bare}"));
             std::fs::read(at.join("r"))?
         }
         "GET /root.crl" | "GET /mid.crl" => list(at, if line.contains("root") { "root" } else { "mid" }, how),
@@ -196,8 +209,10 @@ fn answer(mut c: std::net::TcpStream, at: &Path, how: How, log: &Mutex<Vec<(Stri
     c.write_all(&out)
 }
 fn list(at: &Path, by: &str, how: How) -> Vec<u8> {
+    let conf = std::fs::read_to_string(at.join(format!("{by}.ca"))).unwrap();
+    std::fs::write(at.join("now.ca"), if how == How::Partly { conf.replace("/mid.crl", "/else.crl") } else { conf }).unwrap();
     let signer = if how == How::Double && by == "mid" { "double" } else { by };
-    let o = Command::new("openssl").env("IDX", format!("{by}.idx")).current_dir(at).args(format!("ca -gencrl -config c.cnf -cert {signer}.crt -keyfile {signer}.key -out {by}.pem").split(' ')).output().unwrap();
+    let o = Command::new(program()).current_dir(at).args(format!("ca -gencrl -config now.ca -cert {signer}.crt -keyfile {signer}.key -out {by}.pem").split(' ')).output().unwrap();
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     ssl(at, &format!("crl -in {by}.pem -outform DER -out {by}.crl"));
     std::fs::read(at.join(format!("{by}.crl"))).unwrap()
@@ -367,7 +382,7 @@ fn only_a_proper_answer_counts() {
     h.top("double", "Test Office");
     let own = [h.own("mid", true)];
     let b = h.sign("u", &plain(), Signing::default());
-    for (how, good) in [(How::Issuer, true), (How::Helper, true), (How::Impostor, false), (How::Double, false), (How::Damaged, false), (How::Other, false), (How::Refuses, false), (How::Elsewhere, false)] {
+    for (how, good) in [(How::Issuer, true), (How::Helper, true), (How::Impostor, false), (How::Double, false), (How::Damaged, false), (How::Other, false), (How::Refuses, false), (How::Partly, false), (How::Elsewhere, false)] {
         h.set(how);
         // Without the list, so that this is about the answer alone.
         let mut d = open(&b);
@@ -402,10 +417,32 @@ fn store(b: &[u8]) -> [Vec<Vec<u8>>; 3] {
 }
 fn pdfsig(b: &[u8], n: usize) {
     // Poppler for Windows comes without this program.
-    if !cfg!(windows) {
-        let p = String::from_utf8_lossy(&tool("pdfsig", &["-nocert"], b, &[])).into_owned();
-        assert_eq!(p.matches("Signature is Valid").count(), n, "{p}");
+    if cfg!(windows) {
+        return;
     }
+    let f = dir().join("s.pdf");
+    std::fs::write(&f, b).unwrap();
+    let o = Command::new("pdfsig").arg("-nocert").arg(&f).output().expect("pdfsig is needed for the tests");
+    std::fs::remove_dir_all(f.parent().unwrap()).unwrap();
+    let p = String::from_utf8_lossy(&o.stdout).into_owned();
+    assert_eq!(p.matches("Signature is Valid").count(), n, "{} {p} {}", o.status, String::from_utf8_lossy(&o.stderr));
+    // It ends with an error if there is a kind that it does not know, which goes for time stamps around the whole document.
+    assert!(o.status.success() || p.contains("Signature Type: unknown"), "{} {p} {}", o.status, String::from_utf8_lossy(&o.stderr));
+}
+
+/// Has OpenSSL check the time stamps around the whole document, up to the root. Returns how many there are.
+fn clocks(h: &House, b: &[u8]) -> usize {
+    let d = Document::load_mem(b).unwrap();
+    let all: Vec<&Dictionary> = d.objects.values().filter_map(|o| o.as_dict().ok()).filter(|o| o.has_type(b"DocTimeStamp")).collect();
+    for s in &all {
+        let r: Vec<usize> = s.get(b"ByteRange").unwrap().as_array().unwrap().iter().map(|v| v.as_i64().unwrap() as usize).collect();
+        std::fs::write(h.at.join("data"), [&b[..r[1]], &b[r[2]..r[2] + r[3]]].concat()).unwrap();
+        std::fs::write(h.at.join("token"), s.get(b"Contents").unwrap().as_str().unwrap()).unwrap();
+        let out = ssl(&h.at, "ts -verify -data data -in token -token_in -CAfile root.crt");
+        assert!(out.contains("Verification: OK"), "{out}");
+        assert_eq!(r[2] + r[3], b.len(), "it does not cover the whole file");
+    }
+    all.len()
 }
 
 #[test]
@@ -462,7 +499,9 @@ fn the_file_can_hold_all_proof_itself() {
     let v = last.check_signatures(&own).unwrap();
     assert_eq!((v.len(), v[1].stamp, v[1].state, v[1].trust, v[0].lasting, v[1].lasting), (2, true, State::Whole, Trust::Own, true, true), "{v:?}");
     assert_eq!(h.asked(), []);
+    // Poppler does not know time stamps around the whole document, so OpenSSL looks at that one.
     pdfsig(&all, 1);
+    assert_eq!(clocks(&h, &all), 1);
 }
 
 #[test]
@@ -529,7 +568,7 @@ fn a_signature_with_proof_outlives_its_certificate() {
         std::fs::write(h.at.join("u.ext"), format!("basicConstraints=CA:FALSE\ncrlDistributionPoints=URI:{}/mid.crl\n", h.url)).unwrap();
         let end = chrono::Utc::now().timestamp() + life;
         let to = chrono::DateTime::from_timestamp(end, 0).unwrap().format("%y%m%d%H%M%SZ");
-        let o = Command::new("openssl").env("IDX", "mid.idx").current_dir(&h.at).args(format!("ca -batch -notext -config c.cnf -in u.csr -cert mid.crt -keyfile mid.key -extfile u.ext -enddate {to} -out u.crt").split(' ')).output().unwrap();
+        let o = Command::new(program()).current_dir(&h.at).args(format!("ca -batch -notext -config mid.ca -in u.csr -cert mid.crt -keyfile mid.key -extfile u.ext -enddate {to} -out u.crt").split(' ')).output().unwrap();
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
         h.der("u");
         h.p12("u", &["mid", "root"]);
