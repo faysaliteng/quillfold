@@ -111,8 +111,10 @@ V("tabs by mouse", [["open", str(SAMPLES / "report.pdf")], ["hitit", "#tabs .tab
 
 # ---- Search field and help
 SEEK = lambda t: [["hitit", "#seek input"], ["write", t]]
+V("search finds a tool that has a menu", SEEK("edit objects") + [["key", "Enter"], ["hitit", ".menu:popover-open:not(.seek-list) button", 1], ["see"]], lambda o: must(see(o)["tool"] == "edit", see(o)["tool"]))
 V("search a tool", SEEK("watermark") + [["key", "Enter"], ["see"]], lambda o: must("Watermark" in see(o)["dialog"], see(o)["dialog"][:80]), keepsOpen=True)
 V("search with arrow keys", SEEK("rotate") + [["key", "ArrowDown"], ["key", "Escape"], ["see"]], lambda o: must(see(o)["dialog"] == ""))
+V("search begins anew after Esc", SEEK("rotate") + [["key", "Escape"], ["pause", 250]] + SEEK("Sheet 4") + [["hitit", "Find “Sheet 4” in the document"], ["pause", 300], ["see"]], lambda o: must("1 of 1" in see(o)["side"], see(o)["side"]))
 V("search words of the document", SEEK("Sheet 4") + [["hitit", "Find “Sheet 4” in the document"], ["pause", 300], ["see"]], lambda o: must("1 of 1" in see(o)["side"] and see(o)["page"] == 3, (see(o)["side"], see(o)["page"])))
 V("all tools", [["press", "tools"], ["dialog", "All tools"], ["write", "crop"], ["key", "Enter"], ["rest"], ["see"]], lambda o: must(see(o)["tool"] == "crop", see(o)["tool"]))
 V("shortcuts", [["press", "shortcuts"], ["dialog", "Keyboard shortcuts"], ["read"], ["shut"]], lambda o: must("Fit width" in o["read"][0]))
