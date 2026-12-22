@@ -14,7 +14,7 @@ const since = (t) => Math.round((Date.now() - t) / 1000);
 
 /** Runs the Python side of a set. Returns whether it is content, and what it said. */
 const judge = (...args) => new Promise((done) => {
-  const p = spawn(python, [join(here, args[0]), ...args.slice(1)], { stdio: ['ignore', 'pipe', 'pipe'] });
+  const p = spawn(python, ['-W', 'ignore::DeprecationWarning', join(here, args[0]), ...args.slice(1)], { stdio: ['ignore', 'pipe', 'pipe'] });
   const said = [];
   for (const s of [p.stdout, p.stderr]) s.on('data', (d) => said.push(d));
   p.on('close', (code) => done([code === 0, Buffer.concat(said).toString()]));
@@ -25,35 +25,34 @@ const windows = Array.from({ length: PARTS }, async (_, k) => {
   await Promise.all([browser, serve(PORT + k)]);
   return (await newPage({ late: +option('late', 0), slow: +option('slow', 1) })).sessionId;
 });
-// Several sets make the same samples, so they do that one after the other. Everything else starts meanwhile.
-const plan = [];
-for (const s of sets) {
-  const [ok, said] = await judge(`${s}.py`);
-  process.stdout.write(`${s}: ${said}`);
+/** The sets in the order they run. A set is prepared shortly before its first case, because the time stamp server that `secure` starts ends after some quiet minutes. */
+const plan = sets.map((name) => { const s = { name, next: 0, results: [] }; s.verdict = new Promise((done) => { s.done = done; }); return s; });
+const prepare = (s) => (s.ready ??= (async () => {
+  const [ok, said] = await judge(`${s.name}.py`);
+  process.stdout.write(`${s.name}: ${said}`);
   if (!ok) process.exit(1);
-  const { cases, out, id } = JSON.parse(readFileSync(join(here, 'out', `cases-${s}.json`)));
+  const { cases, out, id } = JSON.parse(readFileSync(join(here, 'out', `cases-${s.name}.json`)));
   const list = cases.filter((c) => only.test(c.name));
-  plan.push({ name: s, out, id, list, next: 0, left: list.length, results: [] });
-}
-
+  Object.assign(s, { out, id, list, left: list.length });
+  if (!s.left) finish(s);
+})());
 /** Judges a set whose cases have all run, while the others go on. */
-const verdicts = plan.map((s) => new Promise((done) => {
-  s.end = async () => {
-    writeFileSync(join(here, 'out', `results-${s.name}-0.json`), JSON.stringify({ id: s.id, parts: 1, results: s.results }));
-    const spent = s.results.reduce((n, o) => n + o.ms, 0) / 1000;
-    const [ok, said] = await judge(`${s.name}.py`, 'check');
-    done([ok, `${s.name}: ${s.results.length} cases, ${s.results.filter((o) => o.error).length} with an error, ${Math.round(spent)} s in the window\n${said}`]);
-  };
-  if (!s.left) s.end();
-}));
+async function finish(s) {
+  writeFileSync(join(here, 'out', `results-${s.name}-0.json`), JSON.stringify({ id: s.id, parts: 1, results: s.results }));
+  const spent = s.results.reduce((n, o) => n + o.ms, 0) / 1000;
+  const [ok, said] = await judge(`${s.name}.py`, 'check');
+  s.done([ok, `${s.name}: ${s.results.length} cases, ${s.results.filter((o) => o.error).length} with an error, ${Math.round(spent)} s in the window\n${said}`]);
+}
 
 // Every window takes the next case that nobody has begun, so none stands idle while another has a long list.
 const worker = async (k) => {
   const sessionId = await windows[k];
   let fresh = true;
-  for (const s of plan) {
+  for (const [i, s] of plan.entries()) {
+    await prepare(s);
     while (s.next < s.list.length) {
       const n = s.next++;
+      if (s.list.length - n < 5 * PARTS && plan[i + 1]) prepare(plan[i + 1]);
       if (fresh) await load(sessionId, PORT + k);
       const t = Date.now();
       const o = await ask(sessionId, `import('/test/drive.js').then((m) => m.one(${JSON.stringify(s.list[n])}, ${JSON.stringify(s.out)}))`);
@@ -61,16 +60,17 @@ const worker = async (k) => {
       // A case went wrong. The next one starts in a new window.
       fresh = o.fresh;
       s.results[n] = o;
-      if (!--s.left) s.end();
+      if (!--s.left) finish(s);
     }
   }
 };
+if (plan.length) prepare(plan[0]);
 const work = Promise.all(windows.map((_, k) => worker(k)));
 work.catch((e) => { console.log(e.message); process.exit(1); });
 
 let bad = 0;
-for (const v of verdicts) {
-  const [ok, said] = await v;
+for (const s of plan) {
+  const [ok, said] = await s.verdict;
   process.stdout.write(said);
   if (!ok) bad++;
 }

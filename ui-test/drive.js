@@ -22,7 +22,7 @@ async function until(what, get, ms = 8000) {
   }
 }
 // The window is at rest when the engine has answered everything, no picture is still being read, no short timer runs, and
-// two frames later nothing new has begun. Long timers wait for the person, not for the window.
+// two frames later nothing new has begun and nothing in the window has changed. Long timers wait for the person, not for the window.
 let [asked, begun] = [0, 0];
 const ask = window.fetch.bind(window);
 window.fetch = async (...a) => {
@@ -45,6 +45,10 @@ window.setTimeout = (fn, ms = 0, ...a) => {
   return id;
 };
 window.clearTimeout = (id) => { timers.delete(id); never(id); };
+// A panel that is filled anew may move a button away while the mouse is on its way.
+new MutationObserver(() => { begun++; }).observe(document, { subtree: true, childList: true, characterData: true, attributes: true });
+// So may the panel that follows the caret: it is filled one picture after the caret has moved.
+document.addEventListener('selectionchange', () => { begun++; }, true);
 /** Two pictures of the window: a panel that opens moves the page only in the second one. */
 const drawn = () => Promise.race([new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))), sleep(500)]);
 const idle = () => !asked && !timers.size && document.fonts.status === 'loaded' && [...document.images].every((i) => i.complete) && !document.querySelector('dialog:not([open])');
@@ -195,7 +199,8 @@ const STEPS = {
   // Full screen needs a real click.
   present: async () => { for (const t of document.querySelectorAll('#ribbon-tabs [role=tab]')) { t.click(); const b = document.querySelector('#ribbon [data-id=present]'); if (b) { await tap(middle(b)); break; } } await until('full screen', () => document.body.classList.contains('present')); await sleep(300); await rest(); },
   sidepages: async () => { document.querySelector('#strip [aria-label="Pages"][aria-selected="false"]')?.click(); },
-  pause: async (o, ms) => { await sleep(ms); await rest(); },
+  // Short pauses only wait for the window, and `rest` does that. Longer ones are about time.
+  pause: async (o, ms) => { if (ms > 100) await sleep(ms); await rest(); },
   passw: async (o, text) => { const d = await until('the password', () => top()?.querySelector('input[type=password]') && top()); put(d.querySelector('input'), text); await hit(d, main(d)); await rest(); },
   open2: async (o, path, words) => { const old = S.doc; emit('open-files', [path]); for (const w of words) { await STEPS.passw(o, w); } await until('the file', () => S.doc !== old); },
   scribble: async () => { const r = (await until('the pad', () => document.querySelector('.pad'))).getBoundingClientRect(); await pull([r.left + r.width * 0.2, r.top + r.height * 0.7], [r.left + r.width * 0.7, r.top + r.height * 0.3]); await sleep(20); },
@@ -309,7 +314,7 @@ const STEPS = {
   /** Types into a field of the panel, whatever it may say to that. */
   edfield: async (o, label, text) => {
     const el = await until(label, () => document.querySelector(`#props :is(input, select, textarea)[aria-label="${label}"]`));
-    await tap(middle(el), { clicks: 1 }); el.select?.(); await robot([['text', String(text)], ['down', 'Enter'], ['up', 'Enter']]); await sleep(150); await rest();
+    await tap(middle(el), { clicks: 1 }); el.select?.(); await robot([['text', String(text)], ['down', 'Enter'], ['up', 'Enter']]); await rest();
   },
   /** Sets a control of the panel that the mouse cannot reach, such as the colours of the system. */
   setit: async (o, sel, value) => { const el = await until(sel, () => document.querySelector(sel)); el.value = value; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); await sleep(100); await rest(); },
