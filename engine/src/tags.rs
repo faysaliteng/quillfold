@@ -755,8 +755,8 @@ impl Doc {
         let (w, h) = geo.size();
         let pieces = self.page_text(page)?.pieces();
         let (at, _) = self.addresses(page)?;
-        let view = |p: &crate::text::Piece| geo.view_rect(p.rect.0, p.rect.1, p.rect.2, p.rect.3);
-        let numbers = |p: &crate::text::Piece| -> Vec<usize> { p.mates.iter().chain([&p.h]).filter_map(|h| at.get(h)).filter(|a| a.0.is_empty()).map(|a| a.1).collect() };
+        let view = |p: &crate::text::TextRun| geo.view_rect(p.rect.0, p.rect.1, p.rect.2, p.rect.3);
+        let numbers = |p: &crate::text::TextRun| -> Vec<usize> { p.mates.iter().chain([&p.h]).filter_map(|h| at.get(h)).filter(|a| a.0.is_empty()).map(|a| a.1).collect() };
         let mut parts: Vec<Part> = vec![];
         let new = |kind: &str, rect: Rect| Part { kind: kind.into(), rect, size: 0.0, bold: false, text: String::new(), lines: 0, texts: vec![], rows: vec![], form: None, image: None };
 

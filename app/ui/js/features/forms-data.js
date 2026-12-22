@@ -10,7 +10,7 @@ const hasForm = async () => {
   return false;
 };
 const stem = () => S.doc.info.name.replace(/\.pdf$/i, '');
-const bullets = (list) => h('ul', { class: 'plain' }, list.slice(0, 30).map((t) => h('li', {}, t)), list.length > 30 && h('li', {}, `and ${list.length - 30} more`));
+const bullets = (list) => h('ul', { class: 'names-list' }, list.slice(0, 30).map((t) => h('li', {}, t)), list.length > 30 && h('li', {}, `and ${list.length - 30} more`));
 
 export async function exportData() {
   if (!(await hasForm())) return;
@@ -132,7 +132,7 @@ export async function allTips() {
   });
   const fill = button({ text: 'Use the suggestions for empty ones', disabled: !tips.some((t) => t.idea && !t.tip), onclick: () => { for (const r of rows) if (!r.el.value.trim()) r.el.value = r.t.idea; count(); } });
   count();
-  const ok = await dialog({ title: 'Tooltips', wide: 'table-box', body: [h('p', { class: 'small' }, 'A tooltip says what belongs in a field. It shows when the mouse rests on it, and screen readers read it out.'), table, h('div', { class: 'under' }, left, fill)], actions: [{ text: 'Cancel', value: '' }, { text: 'Save', value: 'ok', primary: true }] });
+  const ok = await dialog({ title: 'Tooltips', wide: 'table-box', body: [h('p', { class: 'small' }, 'A tooltip says what belongs in a field. It shows when the mouse rests on it, and screen readers read it out.'), table, h('div', { class: 'below-table' }, left, fill)], actions: [{ text: 'Cancel', value: '' }, { text: 'Save', value: 'ok', primary: true }] });
   if (!ok) return;
   const changed = rows.filter((r) => r.el.value.trim() !== r.t.tip);
   if (!changed.length) return;

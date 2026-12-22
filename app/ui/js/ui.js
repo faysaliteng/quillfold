@@ -137,6 +137,43 @@ const PATHS = {
   accessPicture: 'M2.500 3h11v8.500h-11zM2.500 9.500l3-2.700 2.300 2 2-1.600 3.700 2.800|M6.500 14.500h11M6.500 17h7',
   accessTag: 'M10.500 3H17v6.500l-7.500 7.500L3 10.500z|M13.800 6.100v.1M7.300 10.300l2.500 2.500M9.500 8.100l2.500 2.500',
   accessOrder: 'M8 4h9M8 8h9M8 12h6M8 16h8|M3.500 3v13M1.700 14.200l1.800 2 1.800-2',
+  alignleft: 'M3 4h14M3 12h14|M3 8h9M3 16h9',
+  aligncenter: 'M3 4h14M3 12h14|M5.500 8h9M5.500 16h9',
+  alignright: 'M3 4h14M3 12h14|M8 8h9M8 16h9',
+  alignboth: 'M3 4h14M3 12h14|M3 8h14M3 16h14',
+  bullets: 'M8 5h9M8 10h9M8 15h9|M4 5h.1M4 10h.1M4 15h.1',
+  numbers: 'M8 5h9M8 10h9M8 15h9|M3.300 4l1.200-.8v3.600M3 9h2l-2 2.800h2M3 13.500h2l-1 1.300c1.500 0 1.200 2-.1 2-.5 0-.9-.2-1-.5',
+  indent: 'M3 4h14M10 8h7M10 12h7M3 16h14|M3 7.500l3.500 2.500L3 12.500z',
+  outdent: 'M3 4h14M10 8h7M10 12h7M3 16h14|M6.500 7.500L3 10l3.500 2.500z',
+  bold: 'M6 3.500h5a3.200 3.200 0 0 1 0 6.400H6zM6 9.900h6a3.300 3.300 0 0 1 0 6.600H6zM7.200 3.500v13',
+  italic: 'M8.500 3.500h6M5.500 16.500h6M11.800 3.500l-3.600 13',
+  raised: 'M3 7l7 9M10 7l-7 9|M13 4.500c.3-2 3.500-1.800 3.200.2-.2 1.300-2.300 2-3.200 3.800h3.500',
+  lowered: 'M3 3.500l7 9M10 3.500l-7 9|M13 12.500c.3-2 3.500-1.800 3.200.2-.2 1.300-2.300 2-3.200 3.800h3.500',
+  smallertext: 'M4 15.500l4-10 4 10M5.400 12h5.200|M14 9l2 2.200L18 9',
+  largertext: 'M2.500 16.500L7.500 4l5 12.500M4.300 12h6.400|M14 8.200L16 6l2 2.200',
+  tofront: 'M3 3h8v3M3 3v8h3|M7.500 7.500h9.500v9.500H7.500z',
+  toback: 'M7.500 7.500h9.500v9.500H7.500z|M3 3h8v3M3 3v8h3',
+  mirror: 'M10 2.500v15|M8 5.500v9H2.500zM12 5.500v9h5.500z',
+  flip: 'M2.500 10h15|M5.500 8h9V2.500zM5.500 12h9v5.500z',
+  alignl: 'M3.500 2.500v15|M6 5h10v3.500H6zM6 11.500h6V15H6z',
+  alignc: 'M10 2.500V5M10 8.500v3M10 15v2.500|M5 5h10v3.500H5zM7 11.500h6V15H7z',
+  alignr: 'M16.500 2.500v15|M4 5h10v3.500H4zM8 11.500h6V15H8z',
+  alignt: 'M2.500 3.500h15|M5 6h3.500v10H5zM11.500 6H15v6h-3.500z',
+  alignm: 'M2.500 10H5M8.500 10h3M15 10h2.500|M5 5h3.500v10H5zM11.500 7H15v6h-3.500z',
+  alignb: 'M2.500 16.500h15|M5 4h3.500v10H5zM11.500 8H15v6h-3.500z',
+  centerpage: 'M4 2.500h12v15H4z|M7.500 8h5v4h-5zM10 5v1.500M10 13.500V15',
+  spreadx: 'M3 3v14M17 3v14|M8 5.500h4v9H8z',
+  spready: 'M3 3h14M3 17h14|M5.500 8h9v4h-9z',
+  cutbox: 'M3 3h14v5.500H3z|M3 12h14v5H3zM2 10.200h2M7 10.200h2M11.500 10.200h2M16 10.200h2',
+  joinbox: 'M3 3h14v14H3z|M6 7h8M6 10h8M6 13h5',
+  linkbox: 'M3 3h14v14H3z|M6 6h8M6 8.500h5M6 12h8M6 14.500h5',
+  arrowstart: 'M4 16L16 4M4 9v7h7',
+  rounded: 'M6.500 5h7a3.500 3.500 0 0 1 3.500 3.500v3a3.500 3.500 0 0 1-3.500 3.500h-7A3.500 3.500 0 0 1 3 11.500v-3A3.500 3.500 0 0 1 6.500 5z',
+  polygon: 'M10 3l7 5-2.700 8.500H5.700L3 8z',
+  polyline: 'M3 15l4.500-8 4 5.500L17 4|M3 15h.1M7.500 7h.1M11.500 12.500h.1M17 4h.1',
+  curve: 'M3 14c1.500-9 5-11 6.500-6.500S14 14.500 17 5',
+  whiteout: 'M2.500 4.500h15M2.500 15.500h15M2.500 10h2|M6.500 7.500h8.500v5H6.500zM17 10h.5',
+  spelling: 'M3 11l3.200-8 3.200 8M4 8.500h4.500M12 3v8M12 7.500c0-3 4.500-3 4.500.7s-4.500 3.700-4.500.7|M7 15l2.500 2.500L15 13',
 };
 /** What comes after a bar in a path is drawn in the accent colour. */
 export const icon = (name) => svg('svg', { viewBox: '0 0 20 20', class: 'icon', 'aria-hidden': 'true' }, ...(PATHS[name] ?? PATHS.tools).split('|').map((d, i) => svg('path', i ? { d, class: 'second' } : { d })));
@@ -175,12 +212,13 @@ export const prefs = {
 };
 
 let hideToast;
-export function toast(text, kind = '') {
+/** `act` adds a button: {text, run}. */
+export function toast(text, kind = '', act = null) {
   const t = $('toast');
   t.className = kind;
-  t.replaceChildren(h('span', {}, text), button({ icon: 'close', label: 'Dismiss', onclick: () => (t.className = 'off') }));
+  t.replaceChildren(h('span', {}, text), act ? button({ class: 'act', text: act.text, onclick: () => { t.className = 'off'; act.run(); } }) : '', button({ icon: 'close', label: 'Dismiss', onclick: () => (t.className = 'off') }));
   clearTimeout(hideToast);
-  hideToast = setTimeout(() => (t.className = 'off'), kind === 'error' ? 9000 : 4500);
+  hideToast = setTimeout(() => (t.className = 'off'), kind === 'error' || act ? 9000 : 4500);
 }
 
 /** Thrown when the person backs out of something. Not an error to show. */

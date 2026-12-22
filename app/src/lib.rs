@@ -1,6 +1,7 @@
 //! Runs editor commands on the one thread that owns the PDF engine.
 //! Both front doors use it: the Tauri window (main.rs) and the test server (bin/devserver.rs).
 mod features;
+mod spelling;
 
 use anyhow::{anyhow, bail, Context, Result};
 use base64::{prelude::BASE64_STANDARD, Engine as _};
@@ -156,7 +157,11 @@ impl Session {
         let mut extra = json!({});
         match cmd {
             "render" => {
-                let (w, h, mut px) = d.render(page()?, arg(&a, "scale")?, arg(&a, "clip")?)?;
+                let (scale, clip) = (arg(&a, "scale")?, arg(&a, "clip")?);
+                let (w, h, mut px) = match arg::<Option<Vec<usize>>>(&a, "without")? {
+                    Some(ids) => d.render_without(page()?, &ids, scale, clip)?,
+                    None => d.render(page()?, scale, clip)?,
+                };
                 // The size follows the pixels, so that they do not have to be moved.
                 px.extend(w.to_le_bytes());
                 px.extend(h.to_le_bytes());

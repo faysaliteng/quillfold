@@ -166,7 +166,7 @@ export async function describePictures() {
   let note = '';
   while (i < list.length) {
     const f = list[i];
-    const canvas = h('canvas', { class: 'preview', role: 'img', 'aria-label': `Picture ${i + 1}` });
+    const canvas = h('canvas', { class: 'figure', role: 'img', 'aria-label': `Picture ${i + 1}` });
     const scale = Math.min(3, 560 / f.rect.w, 300 / f.rect.h);
     paint(canvas, await picture(doc, f.page, scale, [f.rect.x, f.rect.y, f.rect.w, f.rect.h].map((v, k) => (k < 2 ? Math.floor(v * scale) : Math.max(1, Math.round(v * scale))))));
     const words = h('textarea', { rows: 3, value: f.alt, 'aria-label': 'Description', placeholder: 'For example: Bar chart, sales grow from 10 in May to 25 in June', autofocus: true });
@@ -248,7 +248,7 @@ addDecorator((pv) => {
     if (!u.rect) return null;
     const at = R.set?.indexOf(u.id) ?? -1;
     const n = !R.set ? i + 1 : at >= 0 ? at + 1 : R.set.length + rest.indexOf(u) + 1;
-    const el = h('button', { type: 'button', class: `box unit${u.id === R.on ? ' on' : ''}${at >= 0 ? ' set' : ''}`, 'aria-label': `${n}: ${KINDS[u.kind] ?? u.kind}`, title: KINDS[u.kind] ?? u.kind, onclick: () => {
+    const el = h('button', { type: 'button', class: `box readbox${u.id === R.on ? ' on' : ''}${at >= 0 ? ' set' : ''}`, 'aria-label': `${n}: ${KINDS[u.kind] ?? u.kind}`, title: KINDS[u.kind] ?? u.kind, onclick: () => {
       if (!R.set) return pick(u.id);
       if (at >= 0) R.set.splice(at, 1); else R.set.push(u.id);
       drawOrder();

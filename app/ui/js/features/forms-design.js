@@ -246,7 +246,7 @@ function panel() {
   const scrolled = ['.props', '.picks'].map((q) => document.querySelector(`.inspector ${q}`)?.scrollTop ?? 0);
   if (D.found) {
     const kinds = Object.entries(TITLES).map(([k, t]) => [t, D.found.filter((f) => !f.off && (f.format?.kind === 'date' ? 'date' : f.kind) === k).length]).filter(([, n]) => n);
-    body.append(h('p', {}, `${plural(D.found.length, 'place')} found. Click one on the page to leave it out.`), kinds.length ? h('ul', { class: 'plain' }, kinds.map(([t, n]) => h('li', {}, `${t}: ${n}`))) : '',
+    body.append(h('p', {}, `${plural(D.found.length, 'place')} found. Click one on the page to leave it out.`), kinds.length ? h('ul', { class: 'names-list' }, kinds.map(([t, n]) => h('li', {}, `${t}: ${n}`))) : '',
       h('p', { class: 'small' }, 'Names, kinds and places are only good guesses. You can change everything afterwards.'));
   } else if (D.order) {
     body.append(h('p', {}, 'Click the fields in the order in which the Tab key should reach them. Fields that are not clicked come after the others.'), h('p', { class: 'small' }, 'Each page has an order of its own. The two buttons above order the page on the screen at once.'));
