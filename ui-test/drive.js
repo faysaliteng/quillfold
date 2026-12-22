@@ -436,7 +436,7 @@ const STEPS = {
   values: async (o) => { await rest(); if (document.querySelector('.ed')) await sleep(120); (o.values ??= []).push(Object.fromEntries([...document.querySelectorAll('#props :is(input, button, select)[aria-label]')].map((e) => [e.ariaLabel, e.value !== undefined && e.tagName !== 'BUTTON' ? e.value : e.disabled ? 'off' : e.ariaPressed]))); },
   typed: async (o) => { (o.typed ??= []).push(document.querySelector('.ed')?.innerText ?? null); },
   cutclip: async () => { const e = new ClipboardEvent('cut', { clipboardData: new DataTransfer(), bubbles: true, cancelable: true }); document.activeElement.dispatchEvent(e); clip = new Blob([e.clipboardData.getData('text/plain')], { type: 'text/plain' }); await rest(); },
-  pasteclip: async (o, text) => { const d = new DataTransfer(); d.setData('text/plain', text ?? (await clip.text())); (document.activeElement ?? document.body).dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); await sleep(50); await rest(); },
+  pasteclip: async (o, text, windows) => { const d = new DataTransfer(); const t = text ?? (await clip.text()); d.setData('text/plain', windows ? t.replaceAll('\n', '\r\n') : t); (document.activeElement ?? document.body).dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); await sleep(50); await rest(); },
   pastepicture: async (o, kind) => {
     const c = new OffscreenCanvas(80, 40); const g = c.getContext('2d'); g.fillStyle = '#c81e1e'; g.fillRect(0, 0, 80, 40);
     const d = new DataTransfer(); d.items.add(new File([await c.convertToBlob({ type: `image/${kind}` })], `a.${kind}`, { type: `image/${kind}` }));
