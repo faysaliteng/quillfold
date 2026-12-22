@@ -13,6 +13,7 @@ const setRect = (el, r) => Object.assign(el.style, { left: `${r.x}px`, top: `${r
  *   border           only the border drags; the inside is for clicks,
  *   resize           corner handles, keeping the shape unless Shift is held,
  *   free             the other way round: Shift keeps the shape,
+ *   sides            handles at the sides as well, which change only one direction,
  *   inside           keeps all of it on the page,
  *   min              the smallest width and height,
  *   ghost            whether to drag a copy of the page picture along.
@@ -21,6 +22,11 @@ export function makeBox(pv, rect, o) {
   const el = h('div', { class: `box ${o.class ?? ''}`, tabIndex: 0, role: 'button', 'aria-label': o.label, title: o.title });
   if (o.border && o.move) el.append(...['n', 'e', 's', 'w'].map((s) => h('i', { class: `grip ${s}` })));
   if (o.resize) el.append(...['nw', 'ne', 'sw', 'se'].map((c) => h('b', { class: `corner ${c}`, dataset: { corner: c } })));
+  // On a small frame they would lie on top of the corners.
+  if (o.resize && o.sides) {
+    const room = 34 / pv.view.scale;
+    el.append(...[...(rect.w > room ? 'ns' : ''), ...(rect.h > room ? 'ew' : '')].map((c) => h('b', { class: `corner ${c}`, dataset: { corner: c } })));
+  }
   let start = { ...rect };
   let at = { ...rect };
   let ghost;
@@ -58,7 +64,8 @@ export function makeBox(pv, rect, o) {
     }
   };
   const resized = (corner, dx, dy, free) => {
-    const [left, top] = [corner[1] === 'w', corner[0] === 'n'];
+    const [left, top] = [corner.includes('w'), corner.includes('n')];
+    if (corner.length === 1) return pushed(corner, left, top, dx, dy, free !== !!o.free);
     // Corners stop at the edge of the page.
     const maxW = Math.max(start.w, left ? start.x + start.w : pv.page.w - start.x);
     const maxH = Math.max(start.h, top ? start.y + start.h : pv.page.h - start.y);
@@ -70,6 +77,16 @@ export function makeBox(pv, rect, o) {
       [w, hh] = [start.w * k, start.h * k];
     }
     return { x: left ? start.x + start.w - w : start.x, y: top ? start.y + start.h - hh : start.y, w, h: hh };
+  };
+
+  /** One side is moved. To keep the shape, the frame grows or shrinks to both sides of the other direction. */
+  const pushed = (side, left, top, dx, dy, shift) => {
+    const min = o.min ?? MIN;
+    const flat = 'ew'.includes(side);
+    const [p, s, q, t, far, by, back] = flat ? ['x', 'w', 'y', 'h', pv.page.w, dx, left] : ['y', 'h', 'x', 'w', pv.page.h, dy, top];
+    const size = clamp(start[s] + (back ? -by : by), min, Math.max(start[s], back ? start[p] + start[s] : far - start[p]));
+    const other = shift ? (start[t] * size) / start[s] : start[t];
+    return { [p]: back ? start[p] + start[s] - size : start[p], [s]: size, [q]: start[q] + (start[t] - other) / 2, [t]: other };
   };
 
   el.addEventListener('pointerdown', (e) => {

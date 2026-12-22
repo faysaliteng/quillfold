@@ -28,9 +28,9 @@ export function pump() {
   }
 }
 
-/** `without` lists paragraphs that are left out. */
-export async function picture(doc, page, scale, clip = null, without = null) {
-  const buf = await call('render', { doc: doc.id, page, scale, clip, without });
+/** `without` lists paragraphs that are left out, `bare` leaves out all comments. */
+export async function picture(doc, page, scale, clip = null, without = null, bare = false) {
+  const buf = await call('render', { doc: doc.id, page, scale, clip, without, ...(bare && { bare }) });
   const n = buf.byteLength - 8;
   const size = new DataView(buf, n);
   return new ImageData(new Uint8ClampedArray(buf, 0, n), size.getUint32(0, true), size.getUint32(4, true));
@@ -79,6 +79,12 @@ class PageView {
     const { w, h: hh } = this.page;
     return [{ x, y }, { x: y, y: hh - x }, { x: w - x, y: hh - y }, { x: w - y, y: x }][this.view.turned];
   }
+  /** Where a point of the page is on the screen. */
+  toScreen(px, py) {
+    const r = this.el.getBoundingClientRect();
+    const { x, y } = this.view.placeOf(this.i, { x: px, y: py, w: 0, h: 0 });
+    return { x: r.left + x * this.view.scale, y: r.top + y * this.view.scale };
+  }
   /** The part of the page under a part of the screen. */
   toRect(r) {
     const a = this.toPoint(r.left, r.top);
@@ -104,7 +110,7 @@ class PageView {
     const scale = this.wantScale;
     this.loading = true;
     try {
-      const img = await picture(this.view.doc, this.i, scale);
+      const img = await picture(this.view.doc, this.i, scale, null, null, this.view.bare);
       if (!this.el.isConnected || ver !== page.ver) return;
       paint(this.base, img);
       const changed = this.have.ver !== ver;
@@ -154,7 +160,7 @@ class PageView {
     const clip = [x - mx, y - my, w + 2 * mx, hh + 2 * my];
     this.loading = true;
     try {
-      const img = await picture(this.view.doc, this.i, scale, clip);
+      const img = await picture(this.view.doc, this.i, scale, clip, null, this.view.bare);
       if (ver !== page.ver || scale !== this.fullScale) return;
       paint(this.sharp, img);
       const pc = (v, of) => `${(v / (of * scale)) * 100}%`;
@@ -256,6 +262,14 @@ export class View {
   placeOf(i, { x, y, w, h: hh }) {
     const p = this.doc.pages[i];
     return [{ x, y, w, h: hh }, { x: p.h - y - hh, y: x, w: hh, h: w }, { x: p.w - x - w, y: p.h - y - hh, w, h: hh }, { x: y, y: p.w - x - w, w: hh, h: w }][this.turned];
+  }
+  /** Shows the comments, or the pages without them. Only for looking: the document stays as it is. */
+  showNotes(yes) {
+    if (!this.bare === yes) return;
+    this.bare = !yes;
+    for (const p of this.doc.pages) p.ver++;
+    this.update();
+    emit('notes-shown', yes);
   }
   /** Turns what is shown, and leaves the document alone. */
   turnView(by) {

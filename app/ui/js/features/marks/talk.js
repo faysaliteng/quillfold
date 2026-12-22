@@ -1,5 +1,5 @@
 // The list of comments with its filters, the name of the person, reports, and comments in files of their own.
-import { STATES, byLine, dateOf, nameOf, pick, threadOf } from '../../comment.js';
+import { STATES, byLine, dateOf, groupOf, nameOf, pick, threadOf } from '../../comment.js';
 import { feature } from '../../features.js';
 import { call, pickFiles, pickSave } from '../../host.js';
 import { addPanel, showSide } from '../../side.js';
@@ -21,18 +21,30 @@ export const askName = safely(async () => {
 const ICONS = { highlight: 'highlight', underline: 'underline', strikeout: 'strikeout', squiggly: 'squiggly', note: 'note', ink: 'pen', line: 'line', square: 'square', circle: 'circle', freetext: 'textbox', polygon: 'polygon', stamp: 'stamp', caret: 'caret', file: 'pin' };
 const MORE_ICONS = { callout: 'callout', cloud: 'cloud', polyline: 'polyline', distance: 'distance', path: 'pathlength', area: 'surface', replace: 'replace' };
 let order = prefs.get('comment-order', 'page');
-let [words, person, status] = ['', '', ''];
+let [words, person, status, sort, color] = ['', '', '', '', ''];
 const rows = h('div', { class: 'list', 'aria-label': 'Comments' });
 const search = h('input', { type: 'search', placeholder: 'Filter', 'aria-label': 'Only comments with these words', oninput: () => { words = search.value.toLowerCase(); draw(); } });
 const people = h('select', { 'aria-label': 'Whose comments', onchange: () => { person = people.value; draw(); } });
 const states = h('select', { 'aria-label': 'Status', onchange: () => { status = states.value; draw(); } }, h('option', { value: '' }, 'Any status'), Object.entries(STATES).map(([v, text]) => h('option', { value: v }, text)));
+const kinds = h('select', { 'aria-label': 'Kind of comment', onchange: () => { sort = kinds.value; draw(); } });
+const colors = h('select', { 'aria-label': 'Colour of the comment', onchange: () => { color = colors.value; draw(); } });
+/** The name of the nearest plain colour. */
+export function colorName([r, g, b]) {
+  const [most, least] = [Math.max(r, g, b), Math.min(r, g, b)];
+  if (most < 60) return 'Black';
+  if (most - least < 28) return least > 225 ? 'White' : 'Grey';
+  const d = most - least;
+  const turn = (60 * (most === r ? ((g - b) / d + 6) % 6 : most === g ? (b - r) / d + 2 : (r - g) / d + 4));
+  if (turn < 45 && most < 150 && turn > 12) return 'Brown';
+  return [[15, 'Red'], [43, 'Orange'], [68, 'Yellow'], [170, 'Green'], [255, 'Blue'], [290, 'Violet'], [345, 'Pink'], [361, 'Red']].find(([to]) => turn < to)[1];
+}
 const panel = h('div', { class: 'panel' },
   h('div', { class: 'panel-bar' }, search,
     button({ icon: 'sort', label: 'Order of the list', onclick: (e) => popupMenu(e.currentTarget, [['page', 'By page'], ['date', 'Newest first'], ['author', 'By name'], ['kind', 'By kind']].map(([v, text]) => ({ text: `${v === order ? '✓ ' : '\u2003'}${text}`, run: () => { order = v; prefs.set('comment-order', v); draw(); } }))) }),
     button({ icon: 'more', label: 'Reports and files', onclick: (e) => popupMenu(e.currentTarget, [
       { text: 'Save a report…', run: report }, null, { text: 'Export comments…', run: exportAll }, { text: 'Import comments…', run: importAll }, null, { text: 'Your name…', run: askName },
     ]) })),
-  h('div', { class: 'panel-bar filters' }, people, states), rows);
+  h('div', { class: 'panel-bar filters' }, people, states), h('div', { class: 'panel-bar filters' }, kinds, colors), rows);
 
 /** All comments with their answers: [{a, page, i, answers, status}]. */
 let found = [];
@@ -55,7 +67,13 @@ function draw() {
   const known = [...new Set(found.flatMap(names))].filter(Boolean).sort((a, b) => a.localeCompare(b));
   if (!known.includes(person)) person = '';
   people.replaceChildren(h('option', { value: '' }, 'Everyone'), ...known.map((n) => h('option', { value: n, selected: n === person }, n)));
-  const fits = (c) => (!words || [nameOf(c.a), c.a.contents, ...c.answers.map((r) => r.contents), ...names(c)].join(' ').toLowerCase().includes(words)) && (!person || names(c).includes(person)) && (!status || c.status === status);
+  const list = (el, first, all, now) => el.replaceChildren(h('option', { value: '' }, first), ...[...new Set(all)].sort((a, b) => a.localeCompare(b)).map((n) => h('option', { value: n, selected: n === now }, n)));
+  const [allKinds, allColors] = [found.map((c) => nameOf(c.a)), found.map((c) => colorName(c.a.color))];
+  if (!allKinds.includes(sort)) sort = '';
+  if (!allColors.includes(color)) color = '';
+  list(kinds, 'Any kind', allKinds, sort);
+  list(colors, 'Any colour', allColors, color);
+  const fits = (c) => (!sort || nameOf(c.a) === sort) && (!color || colorName(c.a.color) === color) && (!words || [nameOf(c.a), c.a.contents, ...c.answers.map((r) => r.contents), ...names(c)].join(' ').toLowerCase().includes(words)) && (!person || names(c).includes(person)) && (!status || c.status === status);
   const kept = found.filter(fits);
   const when = (c) => +(dateOf(c.a) ?? 0);
   const by = { date: (a, b) => when(b) - when(a), author: (a, b) => a.a.author.localeCompare(b.a.author), kind: (a, b) => nameOf(a.a).localeCompare(nameOf(b.a)), page: (a, b) => a.i - b.i || a.a.rect.y - b.a.rect.y };
@@ -75,7 +93,8 @@ function line({ a, page, i, answers, status: state }) {
   return h('button', { type: 'button', class: 'item remark', onclick: safely(async () => {
     if (!(await setTool('select'))) return;
     S.view.goTo(S.doc.pages.indexOf(page), a.rect);
-    pick(S.view.mounted.get(page), a);
+    S.view.showNotes(true);
+    pick(S.view.mounted.get(page), groupOf(a, await S.doc.get('annots', S.doc.pages.indexOf(page))));
   }) }, h('span', { class: 'kind', style: { borderColor: color ?? 'transparent' } }, icon(MORE_ICONS[a.variant] ?? ICONS[a.kind])), h('span', { class: 'what' },
     h('b', {}, nameOf(a), order !== 'page' && h('small', {}, `  page ${i + 1}`)), byLine(a) && h('small', {}, byLine(a)), a.contents && h('span', { class: 'said' }, a.contents),
     state !== 'None' && h('span', { class: `state ${state.toLowerCase()}` }, STATES[state]), answers.map((r) => h('span', { class: 'reply' }, h('small', {}, r.author || 'Answer'), ' ', r.contents))));

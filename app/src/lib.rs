@@ -6,7 +6,7 @@ mod spelling;
 
 use anyhow::{anyhow, bail, Context, Result};
 use base64::{prelude::BASE64_STANDARD, Engine as _};
-use engine::{read_pictures, Doc, Engine, NewAnnot, Rect, Restyle};
+use engine::{read_pictures, Doc, Engine, Look, NewAnnot, Rect, Restyle};
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
@@ -193,6 +193,7 @@ impl Session {
                 let (scale, clip) = (arg(&a, "scale")?, arg(&a, "clip")?);
                 let (w, h, mut px) = match arg::<Option<Vec<usize>>>(&a, "without")? {
                     Some(ids) => d.render_without(page()?, &ids, scale, clip)?,
+                    None if arg::<Option<bool>>(&a, "bare")? == Some(true) => d.render_bare(page()?, scale, clip)?,
                     None => d.render(page()?, scale, clip)?,
                 };
                 // The size follows the pixels, so that they do not have to be moved.
@@ -265,6 +266,10 @@ impl Session {
                 Some(features::Done::Changed(v)) => extra = v,
                 None => bail!("unknown command: {cmd}"),
             },
+        }
+        // How a new comment looks beyond what its kind asks for, as part of the same step.
+        if let Some(look) = arg::<Option<Look>>(&a, "dress")? {
+            d.dress_last(page()?, &look)?;
         }
         info(d, extra)
     }

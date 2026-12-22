@@ -251,6 +251,28 @@ const PATHS = {
   whiteout: 'M2.500 4.500h15M2.500 15.500h15M2.500 10h2|M6.500 7.500h8.500v5H6.500zM17 10h.5',
   spelling: 'M3 11l3.200-8 3.200 8M4 8.500h4.500M12 3v8M12 7.500c0-3 4.500-3 4.500.7s-4.500 3.700-4.500.7|M7 15l2.500 2.500L15 13',
 
+  // Comments: pictures of notes, several at once, copies.
+  noteNote: 'M3 3.500h14v13H3z|M6 7.500h8M6 10.500h8M6 13.500h5',
+  noteComment: 'M4.500 4h11A1.500 1.500 0 0 1 17 5.500v6a1.500 1.500 0 0 1-1.500 1.500H9.500L6 16.500V13H4.500A1.500 1.500 0 0 1 3 11.500v-6A1.500 1.500 0 0 1 4.500 4z|M6 7.500h8M6 10h5',
+  noteHelp: 'M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14z|M7.800 8.200c0-3 4.400-3 4.400 0 0 1.700-2.200 1.900-2.200 3.600M10 14v.1',
+  noteKey: 'M7 5a4 4 0 1 0 3.700 5.500H17v3.500M14.500 10.500v2.500|M6.500 9h.1',
+  noteInsert: 'M10 4l6.500 12.500L10 13l-6.500 3.500z',
+  noteNewParagraph: 'M10 2.500l5.500 7h-11z|M5 17.500v-5l3.500 5v-5M11.500 17.500v-5h2a1.500 1.500 0 0 1 0 3h-2',
+  noteParagraph: 'M4 2.500h12v15H4z|M13 6H9a2 2 0 0 0 0 4h1M10 6v8M12.200 6v8',
+  noteCheck: 'M3.500 10.500l4.500 5 8.500-11',
+  noteCross: 'M4.500 4.500l11 11M15.500 4.500l-11 11',
+  noteStar: 'M10 3l2.200 4.800 5.200.6-3.900 3.500 1.100 5.100-4.600-2.600L5.400 17l1.100-5.100L2.600 8.400l5.200-.6z',
+  samewidth: 'M3 4h14v4H3zM3 12h14v4H3z|M3 10h14',
+  sameheight: 'M4 3h4v14H4zM12 3h4v14h-4z|M10 3v14',
+  samesize: 'M3 3h7v6H3zM10 11h7v6h-7z|M13 3h4v4M3 13v4h4',
+  group: 'M3 3h2.500M3 3v2.500M17 3h-2.500M17 3v2.500M3 17h2.500M3 17v-2.500M17 17h-2.500M17 17v-2.500|M6 6h5v4H6zM9.500 10v4H14V8h-3',
+  ungroup: 'M3 3h7v6H3z|M10 11h7v6h-7z',
+  pasteon: 'M13 4.500h2.500v12h-11v-12H7M7 3h6v3H7z|M7.500 9h5M7.500 12h5',
+  pastesame: 'M13 4.500h2.500v12h-11v-12H7M7 3h6v3H7z|M10 8.500v5M7.500 11h5',
+  hidenotes: 'M4 4h12v9h-5l-3.500 3.500V13H4z|M3 17L17 3',
+  opennotes: 'M3 4h8v6H6.500L4.500 12v-2H3z|M13 8h4v6h-1.500v2L13.500 14H9v-2',
+  findhere: 'M5 3h6v11l-3-2.500L5 14z|M17 10h-4.500M14.500 7.500L12 10l2.500 2.500',
+  sample: 'M3 15.500L7 5l4 10.500M4.500 12h5|M13 6h4M13 10h4M13 14h4',
 };
 /** What comes after a bar in a path is drawn in the accent colour. */
 export const icon = (name) => svg('svg', { viewBox: '0 0 20 20', class: 'icon', 'aria-hidden': 'true' }, ...(PATHS[name] ?? PATHS.tools).split('|').map((d, i) => svg('path', i ? { d, class: 'second' } : { d })));

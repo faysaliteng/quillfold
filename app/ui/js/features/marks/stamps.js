@@ -1,9 +1,10 @@
 // Stamps: words in a frame, own pictures, and small marks for checking.
-import { put } from '../../comment.js';
+import { put, usual } from '../../comment.js';
 import { feature } from '../../features.js';
 import { call, pickFiles } from '../../host.js';
 import { S, css, hint, numberBox, refreshBar, setTool, swatch, tools } from '../../tools.js';
 import { askForm, button, fileName, h, prefs, report, safely, svg } from '../../ui.js';
+import { usualRows } from './looks.js';
 import { check, row } from './parts.js';
 import { askName } from './talk.js';
 
@@ -77,6 +78,7 @@ tools.stamp = {
         prefs.set('stamp-name', named);
         refreshBar();
       })),
+      ...usualRows('stamp'),
       row('Width of pictures', numberBox('Width of picture stamps in points', wide, { min: 10, max: 600, step: 5 }, (v) => { wide = v; prefs.set('stamp-width', v); })),
       hint('Click where the stamp should go. With Select, stamps can be moved, resized and deleted.'),
     ]],
@@ -85,8 +87,8 @@ tools.stamp = {
     e.preventDefault();
     const s = current();
     try {
-      if (s.data) await put(pv, 'add_picture_stamp', { at: [x, y], width: wide, data: s.data });
-      else await put(pv, 'add_stamp', { at: [x, y], stamp: { title: s.title, line: line(), color: s.color, look: s.look } });
+      if (s.data) await put(pv, 'add_picture_stamp', { at: [x, y], width: wide, data: s.data, dress: usual('stamp') });
+      else await put(pv, 'add_stamp', { at: [x, y], stamp: { title: s.title, line: line(), color: s.color, look: s.look }, dress: usual('stamp') });
     } catch (err) { report(err); }
   },
 };
@@ -109,11 +111,12 @@ tools.tick = {
       svg('svg', { viewBox: '0 0 20 20', class: 'icon', 'aria-hidden': 'true' }, svg('path', { d, 'stroke-width': k === 'dot' ? 9 : 2.4, fill: k === 'star' ? 'currentColor' : 'none' }))))),
     row('Colour', swatch('Colour', ink, (c) => { ink = c; prefs.set('tick-color', c); })),
     row('Size', numberBox('Size in points', size, { min: 4, max: 200, step: 1 }, (v) => { size = v; prefs.set('tick-size', v); })),
+    ...usualRows('tick'),
     hint('Click where the mark should go.'),
   ],
   async press(pv, e, { x, y }) {
     e.preventDefault();
-    try { await put(pv, 'add_tick', { at: [x, y], tick, size, color: ink }); } catch (err) { report(err); }
+    try { await put(pv, 'add_tick', { at: [x, y], tick, size, color: ink, dress: usual('tick') }); } catch (err) { report(err); }
   },
 };
 const as = (id) => () => setTool(id);
