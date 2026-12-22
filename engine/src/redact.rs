@@ -171,7 +171,7 @@ impl Doc {
 
 impl Engine {
     /// The width of a letter in one of the 14 fonts that every reader has, in parts of the font size.
-    fn standard_width(&self, font: &str, code: u8) -> Option<f32> {
+    pub(crate) fn standard_width(&self, font: &str, code: u8) -> Option<f32> {
         // Text in these fonts is almost always in the Windows code page, which is Latin-1 but for these.
         const REST: [u32; 32] = [0x20AC, 0, 0x201A, 0x192, 0x201E, 0x2026, 0x2020, 0x2021, 0x2C6, 0x2030, 0x160, 0x2039, 0x152, 0, 0x17D, 0, 0, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x2DC, 0x2122, 0x161, 0x203A, 0x153, 0, 0x17E, 0x178];
         let c = if (0x80..0xA0).contains(&code) { REST[code as usize - 0x80] } else { code as u32 };

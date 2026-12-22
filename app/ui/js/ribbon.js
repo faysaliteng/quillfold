@@ -68,7 +68,13 @@ const TABS = [
     ['Paper', 'shade', 'ruler gridlines'],
     ['Window', 'theme', 'sidebar format'],
   ]],
-  ['forms', 'Form', [['Use', 'hand select', '']], 'Forms'],
+  ['forms', 'Form', [
+    ['Use', 'hand select', ''],
+    ['Design', 'form-fields form-find', ''],
+    ['Add a field', 'field-text field-check field-radio field-combo', 'field-list field-date field-signature field-button field-picture'],
+    ['Arrange', 'form-order form-tips form-required', 'form-repeat'],
+    ['Data', 'form-import form-export', 'form-merge form-reset'],
+  ], 'Forms'],
   ['protect', 'Protect', [
     ['Use', 'hand select', ''],
     ['Remove', 'redact find-private whiteout clean-up', 'redact-pages safety-check flatten'],
@@ -76,7 +82,11 @@ const TABS = [
     ['Sign', 'sign sign-certificate certify', 'time-stamp digital-ids'],
     ['Check', 'check-signatures', ''],
   ], 'Protect and sign'],
-  ['check', 'Accessibility', [['Document', 'check-file properties word-count', '']], 'Check'],
+  ['check', 'Accessibility', [
+    ['Check', 'access-check', ''],
+    ['Tags', 'access-tag access-order access-pictures', ''],
+    ['Document', 'check-file properties word-count', ''],
+  ], 'Check'],
   ['help', 'Help', [['Help', 'tools shortcuts about', '']]],
 ];
 

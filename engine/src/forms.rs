@@ -1,7 +1,6 @@
 //! Fillable form fields.
-use crate::{annots::annot_dict, ffi::*, read_wide, wide, Doc, Engine, Rect, Restyle};
-use anyhow::{bail, Result};
-use lopdf::{dictionary, Dictionary, Object, Stream};
+use crate::{design, ffi::*, fields, formdata, paint, read_wide, sums, wide, Doc, Rect};
+use anyhow::{bail, Context, Result};
 use serde::Serialize;
 use std::ffi::c_int;
 
@@ -17,6 +16,8 @@ pub struct Field {
     pub options: Vec<String>,
     /// A combo box that also takes text that is not among the options.
     pub custom: bool,
+    /// A list in which more than one can be chosen. The value has a line for each.
+    pub several: bool,
     pub multiline: bool,
     pub readonly: bool,
     /// The most characters a text field takes.
@@ -50,15 +51,17 @@ impl Doc {
                     if !kind.is_empty() {
                         let options: Vec<String> = (0..p.FPDFAnnot_GetOptionCount(form, a)).map(|i| read_wide(|b, n| p.FPDFAnnot_GetOptionLabel(form, a, i, b, n as _) as u64)).collect();
                         // The stored value of a choice can differ from what is shown.
-                        let chosen = (0..options.len()).find(|&i| p.FPDFAnnot_IsOptionSelected(form, a, i as c_int) != 0);
+                        let several = kind == "list" && flags & FPDF_FORMFLAG_CHOICE_MULTI_SELECT as i32 != 0;
+                        let chosen: Vec<&str> = (0..options.len()).filter(|&i| p.FPDFAnnot_IsOptionSelected(form, a, i as c_int) != 0).map(|i| options[i].as_str()).take(if several { options.len() } else { 1 }).collect();
                         out.push(Field {
                             id: id as usize,
                             kind: kind.into(),
                             name: read_wide(|b, n| p.FPDFAnnot_GetFormFieldName(form, a, b, n as _) as u64),
                             hint: read_wide(|b, n| p.FPDFAnnot_GetFormFieldAlternateName(form, a, b, n as _) as u64),
-                            value: chosen.map_or_else(|| read_wide(|b, n| p.FPDFAnnot_GetFormFieldValue(form, a, b, n as _) as u64).replace("\r\n", "\n").replace('\r', "\n"), |i| options[i].clone()),
+                            value: if chosen.is_empty() { read_wide(|b, n| p.FPDFAnnot_GetFormFieldValue(form, a, b, n as _) as u64).replace("\r\n", "\n").replace('\r', "\n") } else { chosen.join("\n") },
                             checked: p.FPDFAnnot_IsChecked(form, a) != 0,
                             options,
+                            several,
                             custom: kind == "combo" && flags & (1 << 18) != 0,
                             multiline: kind == "text" && flags & (1 << 12) != 0,
                             readonly: flags & 1 != 0,
@@ -82,11 +85,29 @@ impl Doc {
         if f.readonly {
             bail!("This form field is read-only.");
         }
+        // What is in the file itself: formats, calculations, and a second copy of the form.
+        let file = self.parsed().and_then(|mut d| fields::tidy(&mut d).map(|_| d)).ok();
+        let node = |d: &lopdf::Document| fields::nodes(d).into_iter().find(|n| n.places.iter().any(|p| (p.page, p.at) == (page, id)));
+        let known = file.as_ref().and_then(|d| node(d).map(|n| (d, n.id)));
+        let typed = known.map_or(Ok(value.to_owned()), |(d, id)| sums::accept(d, id, value, false))?;
+        let value = typed.as_str();
+        let own = known.is_some_and(|(d, id)| sums::formatted(d, id) || matches!(f.kind.as_str(), "text" | "combo") && paint::standard(d, id));
+        let sums = file.as_ref().is_some_and(sums::any);
         if let Some(n) = f.max_len.filter(|&n| value.encode_utf16().count() > n) {
             bail!("This field takes at most {n} characters.");
         }
-        if matches!(f.kind.as_str(), "combo" | "list") && !f.custom && !value.is_empty() && !f.options.iter().any(|o| o == value) {
+        let picks: Vec<&str> = if f.several { value.split('\n').collect() } else { vec![value] };
+        if matches!(f.kind.as_str(), "combo" | "list") && !f.custom && !value.is_empty() && !picks.iter().all(|v| f.options.iter().any(|o| o == v)) {
             bail!("That choice is not in the list.");
+        }
+        // PDFium does not store that nothing is chosen any more.
+        if known.is_some() && f.kind == "list" && value.is_empty() {
+            return self.reform("Fill in form", crate::lock::FILL, |d, e| {
+                formdata::without_copy(d)?;
+                let id = node(d).map(|n| n.id).context("That form field is no longer there.")?;
+                formdata::hold(d, id, None)?;
+                design::settle(d, e, [id].into())
+            });
         }
         self.change("Fill in form", crate::lock::FILL, |d| {
             let geo = d.geo(page)?;
@@ -105,15 +126,16 @@ impl Doc {
                     }
                     _ => {
                         p.FORM_SetFocusedAnnot(form, a);
-                        let pick = f.options.iter().position(|o| o == value);
-                        if f.kind == "text" || f.custom && pick.is_none() {
+                        let picked = |i: &usize| picks.contains(&f.options[*i].as_str());
+                        let some = (0..f.options.len()).any(|i| picked(&i));
+                        if f.kind == "text" || f.custom && !some {
                             p.FORM_SelectAllText(form, h);
                             p.FORM_ReplaceSelection(form, h, wide(value).as_ptr());
                         } else {
-                            for i in (0..f.options.len()).filter(|&i| f.kind == "list" && Some(i) != pick) {
+                            for i in (0..f.options.len()).filter(|i| f.kind == "list" && !picked(i)) {
                                 p.FORM_SetIndexSelected(form, h, i as c_int, 0);
                             }
-                            if let Some(i) = pick {
+                            for i in (0..f.options.len()).filter(picked).take(if f.several { f.options.len() } else { 1 }) {
                                 p.FORM_SetIndexSelected(form, h, i as c_int, 1);
                             }
                         }
@@ -125,100 +147,35 @@ impl Doc {
             let now = d.fields(page)?.into_iter().find(|f| f.id == id);
             let ok = now.is_some_and(|n| match f.kind.as_str() {
                 "checkbox" | "radio" => n.checked == (value == "true"),
+                _ if f.several => n.value.lines().all(|l| picks.contains(&l)) && picks.iter().all(|v| v.is_empty() || n.value.lines().any(|l| l == *v)),
                 _ => n.value.trim_end() == value.replace('\r', "").trim_end(),
             });
             if !ok {
                 bail!("This form field did not accept that value.");
             }
-            if matches!(f.kind.as_str(), "text" | "combo") && !value.chars().all(simple) {
-                d.draw_value(page, &f, value)?;
-            }
-            if unsafe { d.p.FPDF_GetFormType(d.raw.doc) } >= 2 {
-                // Types 2 and 3 have an XFA copy.
-                // The second copy of the form, which Adobe programs would show instead of the new values.
+            // PDFium shows only letters of a few scripts in fields, does not store the fonts for them, knows no formats,
+            // and draws an arrow into drop-downs that would be printed.
+            let own = own || matches!(f.kind.as_str(), "text" | "combo") && !value.chars().all(|c| c.is_ascii_whitespace() || paint::code(c).is_some());
+            // Types 2 and 3 have an XFA copy, which Adobe programs would show instead of the new values.
+            let xfa = unsafe { d.p.FPDF_GetFormType(d.raw.doc) } >= 2;
+            if own || sums || xfa {
+                let e = d.maker();
                 d.surgery(|l| {
-                    let form = l.catalog()?.get(b"AcroForm")?.clone();
-                    match form {
-                        Object::Reference(id) => l.get_dictionary_mut(id)?.remove(b"XFA"),
-                        _ => l.catalog_mut()?.get_mut(b"AcroForm")?.as_dict_mut()?.remove(b"XFA"),
-                    };
-                    Ok(())
+                    fields::tidy(l)?;
+                    let mut form = fields::form(l);
+                    if form.remove(b"XFA").is_some() {
+                        fields::set_form(l, form)?;
+                    }
+                    let me = node(l).map(|n| n.id).filter(|_| own);
+                    design::settle(l, &e, me.into_iter().collect())
                 })?;
             }
             Ok(())
         })
     }
-
-    /// PDFium shows only letters of a few scripts in fields, and does not store the fonts for them.
-    /// This draws the value with shaped text and embedded fonts.
-    fn draw_value(&mut self, page: usize, f: &Field, value: &str) -> Result<()> {
-        let h = self.raw.page(page)?;
-        let (p, form) = (self.p, self.raw.form);
-        let (mut size, mut c, mut r) = (0.0, (0, 0, 0), FS_RECTF { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 });
-        unsafe {
-            let a = p.FPDFPage_GetAnnot(h, f.id as c_int);
-            p.FPDFAnnot_GetFontSize(form, a, &mut size);
-            p.FPDFAnnot_GetFontColor(form, a, &mut c.0, &mut c.1, &mut c.2);
-            p.FPDFAnnot_GetRect(a, &mut r);
-            p.FPDFPage_CloseAnnot(a);
-        }
-        let (w, h) = (r.right - r.left, r.top - r.bottom);
-        let room = (w - 4.0).max(1.0);
-        let auto = size < 0.5;
-        if auto {
-            size = if f.multiline { 11.0 } else { (h * 0.62).clamp(4.0, 12.0) };
-        }
-        let e = Engine { p, fonts: self.fonts.clone() };
-        let look = crate::fonts::Look { family: "Helvetica".into(), ..Default::default() };
-        let first = self.fonts.pick(&look)?;
-        let family = value.chars().find(|&c| !simple(c)).and_then(|c| self.fonts.for_char(first, c, &look)).map(|f| self.fonts.family_of(f));
-        let (mut t, used) = loop {
-            let mut t = e.blank(w.max(1.0), h.max(1.0))?;
-            let y = if f.multiline { 1.0 } else { h / 2.0 - 0.65 * size };
-            let style = Restyle { family: family.clone(), size: Some(size), color: Some([c.0 as u8, c.1 as u8, c.2 as u8]), ..Default::default() };
-            t.add_text(0, 2.0, y, f.multiline.then_some(room), value, &style)?;
-            let used = t.blocks(0)?.iter().map(|b| b.rect).reduce(Rect::union).unwrap_or_default();
-            let fits = if f.multiline { used.y + used.h <= h } else { used.w <= room };
-            if !auto || size <= 4.0 || fits {
-                break (t, used);
-            }
-            size -= 0.5;
-        };
-        let bytes = t.to_bytes()?;
-        self.surgery(|d| {
-            let mut from = lopdf::Document::load_mem(&bytes)?;
-            from.renumber_objects_with(d.max_id + 1);
-            let src = from.page_iter().next().unwrap_or_default();
-            let content = from.get_page_content(src);
-            let res = from.get_dictionary(src)?.get(b"Resources").cloned().unwrap_or(Dictionary::new().into());
-            d.max_id = from.max_id.max(d.max_id);
-            d.objects.append(&mut from.objects);
-
-            let me = annot_dict(d, page, f.id)?.clone();
-            let side = inherited(d, &me, b"Q").and_then(|q| q.as_i64().ok()).unwrap_or(0);
-            let dx = [0.0, (w - used.w) / 2.0 - used.x, w - 2.0 - used.w - used.x][side.clamp(0, 2) as usize].max(0.0);
-            let data = [format!("/Tx BMC q 1 1 {:.2} {:.2} re W n 1 0 0 1 {dx:.2} 0 cm\n", w - 2.0, h - 2.0).as_bytes(), &content, b"\nQ EMC"].concat();
-            let bbox: Vec<Object> = [0.0, 0.0, w, h].map(|v| Object::Real(v.into())).to_vec();
-            let ap = d.add_object(Stream::new(dictionary! { "Type" => "XObject", "Subtype" => "Form", "BBox" => bbox, "Resources" => res }, data));
-            annot_dict(d, page, f.id)?.set("AP", dictionary! { "N" => ap });
-            // The other places that show the same field.
-            if let (false, Ok(up)) = (me.has(b"T"), me.get(b"Parent").and_then(Object::as_reference)) {
-                let kids: Vec<_> = d.get_dictionary(up)?.get(b"Kids")?.as_array()?.iter().filter_map(|k| k.as_reference().ok()).collect();
-                for k in kids {
-                    d.get_dictionary_mut(k)?.set("AP", dictionary! { "N" => ap });
-                }
-            }
-            Ok(())
-        })
-    }
 }
 
-/// Characters that every viewer can show in the usual form fonts.
-fn simple(c: char) -> bool {
-    matches!(c, '\n' | '\r' | '\t' | ' '..='~' | '\u{a0}'..='ÿ') || "€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ".contains(c)
-}
-
-pub(crate) fn inherited(d: &lopdf::Document, a: &Dictionary, key: &[u8]) -> Option<Object> {
+pub(crate) fn inherited(d: &lopdf::Document, a: &lopdf::Dictionary, key: &[u8]) -> Option<lopdf::Object> {
     let mut at = a;
     for _ in 0..32 {
         if let Ok(v) = at.get(key) {

@@ -154,7 +154,7 @@ pub(crate) fn word(sheets: &[Laid], plan: &Plan, furniture: &Furniture, title: &
                 for (i, part) in c.parts.iter().enumerate() {
                     // Tables have no space of their own above and below.
                     let gap = match (part, c.parts.get(i + 1)) {
-                        (Part::LaidPara(p), Some(Part::Table(t))) => (t.rect.y - p.rect.y - p.rect.h).clamp(0.0, 100.0),
+                        (LaidPart::LaidPara(p), Some(LaidPart::Table(t))) => (t.rect.y - p.rect.y - p.rect.h).clamp(0.0, 100.0),
                         _ => 0.0,
                     };
                     w.part(part, edge, c, start, gap);
@@ -194,17 +194,17 @@ pub(crate) fn word(sheets: &[Laid], plan: &Plan, furniture: &Furniture, title: &
 const W_NS: &str = "xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:pic=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"";
 
 impl Word<'_> {
-    fn part(&mut self, part: &Part, edge: f32, c: &Column, start: &str, after: f32) {
-        if !matches!(part, Part::Picture(_)) {
+    fn part(&mut self, part: &LaidPart, edge: f32, c: &Column, start: &str, after: f32) {
+        if !matches!(part, LaidPart::Picture(_)) {
             self.beside = None;
         }
         match part {
-            Part::LaidPara(p) => {
+            LaidPart::LaidPara(p) => {
                 self.after = after;
                 self.para(p, (c.x0 - edge).max(0.0), start, false);
                 self.after = 0.0;
             }
-            Part::Rule(..) => {
+            LaidPart::Rule(..) => {
                 if !start.is_empty() {
                     self.empty(start);
                 }
@@ -212,7 +212,7 @@ impl Word<'_> {
                 self.tail = Some(self.body.len());
                 self.body.push_str("</w:pPr></w:p>");
             }
-            Part::Picture(i) => {
+            LaidPart::Picture(i) => {
                 // Pictures side by side stay on one line.
                 if let Some(at) = self.beside.filter(|b| start.is_empty() && i.rect.y < b.1 && i.rect.x > b.2).map(|b| b.0) {
                     let rest = self.body.split_off(at);
@@ -235,7 +235,7 @@ impl Word<'_> {
                 self.beside = Some((self.body.len(), i.rect.y + 0.8 * i.rect.h, i.rect.x + i.rect.w - 2.0));
                 self.body.push_str("</w:p>");
             }
-            Part::Table(t) => {
+            LaidPart::Table(t) => {
                 // Two tables in a row would grow together.
                 if !start.is_empty() || self.body.ends_with("</w:tbl>") {
                     self.empty(start);

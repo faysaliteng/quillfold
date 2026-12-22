@@ -221,7 +221,7 @@ pub(crate) fn furniture(sheets: &mut [Laid]) -> Furniture {
     };
     let mut count: HashMap<(bool, i32, String), usize> = HashMap::new();
     for s in sheets.iter() {
-        let mut seen: Vec<_> = s.parts().filter_map(|x| if let Part::LaidPara(p) = x { Some(p) } else { None }).filter(|p| p.lines < 3).filter_map(|p| Some(key(p, edge(p, s.h)?))).collect();
+        let mut seen: Vec<_> = s.parts().filter_map(|x| if let LaidPart::LaidPara(p) = x { Some(p) } else { None }).filter(|p| p.lines < 3).filter_map(|p| Some(key(p, edge(p, s.h)?))).collect();
         seen.sort();
         seen.dedup();
         seen.into_iter().for_each(|k| *count.entry(k).or_default() += 1);
@@ -231,7 +231,7 @@ pub(crate) fn furniture(sheets: &mut [Laid]) -> Furniture {
         let h = s.h;
         for c in s.bands.iter_mut().flat_map(|b| &mut b.columns) {
             c.parts.retain(|x| {
-                let Part::LaidPara(p) = x else { return true };
+                let LaidPart::LaidPara(p) = x else { return true };
                 let Some(top) = edge(p, h).filter(|_| p.lines < 3) else { return true };
                 if count.get(&key(p, top)).copied().unwrap_or(0) < least {
                     return true;
@@ -284,14 +284,14 @@ pub(crate) fn mend(sheets: &mut [Laid]) {
     }
 }
 /// Adds a part to the one before, or gives it back.
-fn joined(a: &mut Part, b: Part) -> Option<Part> {
+fn joined(a: &mut LaidPart, b: LaidPart) -> Option<LaidPart> {
     match (a, b) {
-        (Part::LaidPara(p), Part::LaidPara(q)) => {
+        (LaidPart::LaidPara(p), LaidPart::LaidPara(q)) => {
             let (x, y) = (p.text(), q.text());
             let open = x.trim_end().ends_with(|c: char| c.is_alphanumeric() || ",;-\u{2010}".contains(c));
             let same = (p.size / q.size - 1.0).abs() < 0.05 && p.bold() == q.bold() && p.lines > 1;
             if !(open && same && q.item.is_none() && y.trim_start().starts_with(char::is_lowercase)) {
-                return Some(Part::LaidPara(q));
+                return Some(LaidPart::LaidPara(q));
             }
             if let Some(r) = p.runs.last_mut() {
                 r.text.truncate(r.text.trim_end().len());
@@ -305,13 +305,13 @@ fn joined(a: &mut Part, b: Part) -> Option<Part> {
             p.runs.extend(q.runs);
             None
         }
-        (Part::Table(p), Part::Table(q)) => {
+        (LaidPart::Table(p), LaidPart::Table(q)) => {
             let same = p.widths.len() == q.widths.len() && p.ruled == q.ruled && p.widths.len() > 1 && p.widths.iter().zip(&q.widths).all(|(a, b)| (a - b).abs() < if p.ruled { 3.0 } else { 0.15 * a.max(*b) });
             if !same {
-                return Some(Part::Table(q));
+                return Some(LaidPart::Table(q));
             }
             // The first row is often said again on every page.
-            let text = |r: &Row| r.cells.iter().map(Cell::text).collect::<Vec<_>>();
+            let text = |r: &LaidRow| r.cells.iter().map(Cell::text).collect::<Vec<_>>();
             let skip = !p.rows.is_empty() && !q.rows.is_empty() && text(&p.rows[0]) == text(&q.rows[0]);
             p.rows.extend(q.rows.into_iter().skip(skip as usize));
             None
@@ -338,7 +338,7 @@ impl Plan {
         let size = sizes.into_iter().max_by_key(|s| (s.1, s.0)).map_or(11.0, |s| s.0 as f32 / 2.0);
         let family = families.into_iter().max_by(|a, b| a.1.cmp(&b.1).then(b.0.cmp(&a.0))).map_or("Arial".into(), |f| f.0);
         let mut plan = Plan { size, family, sizes: vec![] };
-        let mut found: Vec<f32> = sheets.iter().flat_map(Laid::parts).filter_map(|p| if let Part::LaidPara(p) = p { Some(p) } else { None }).filter(|p| plan.large(p)).map(|p| p.size).collect();
+        let mut found: Vec<f32> = sheets.iter().flat_map(Laid::parts).filter_map(|p| if let LaidPart::LaidPara(p) = p { Some(p) } else { None }).filter(|p| plan.large(p)).map(|p| p.size).collect();
         found.sort_by(|a, b| b.total_cmp(a));
         found.dedup_by(|a, b| *b / *a < 1.07);
         found.truncate(4);
@@ -508,16 +508,16 @@ fn html(sheets: &[Laid], plan: &Plan, title: &str) -> String {
     let mut open = vec![];
     for s in sheets {
         for part in s.parts() {
-            if !matches!(part, Part::LaidPara(_)) {
+            if !matches!(part, LaidPart::LaidPara(_)) {
                 html_close(&mut o, &mut open);
             }
             match part {
-                Part::LaidPara(p) => html_paras(&mut o, &mut open, p, plan, false),
-                Part::Rule(..) => o.push_str("<hr>\n"),
-                Part::Picture(i) => {
+                LaidPart::LaidPara(p) => html_paras(&mut o, &mut open, p, plan, false),
+                LaidPart::Rule(..) => o.push_str("<hr>\n"),
+                LaidPart::Picture(i) => {
                     let _ = writeln!(o, "<p><img alt=\"\" width=\"{}\" src=\"data:image/{};base64,{}\"></p>", (i.rect.w * 96.0 / 72.0).round(), if i.jpeg { "jpeg" } else { "png" }, base64(&i.data));
                 }
-                Part::Table(t) => {
+                LaidPart::Table(t) => {
                     let _ = writeln!(o, "<table{}>", if t.ruled { " class=\"ruled\"" } else { "" });
                     for (k, r) in t.rows.iter().enumerate() {
                         o.push_str("<tr>");
@@ -556,7 +556,7 @@ fn html(sheets: &[Laid], plan: &Plan, title: &str) -> String {
     o
 }
 /// Whether the cells of a row are all bold or coloured.
-pub(crate) fn heading_row(r: &Row) -> bool {
+pub(crate) fn heading_row(r: &LaidRow) -> bool {
     r.cells.iter().filter(|c| !c.paras.is_empty()).all(|c| c.fill.is_some() || c.paras.iter().all(LaidPara::bold))
 }
 fn base64(b: &[u8]) -> String {
@@ -621,13 +621,13 @@ fn markdown<'a>(sheets: &'a [Laid], plan: &Plan, folder: &str) -> (String, Vec<(
     let mut list = false;
     for s in sheets {
         for part in s.parts() {
-            let item = matches!(part, Part::LaidPara(p) if p.item.is_some() && plan.level(p) == 0);
+            let item = matches!(part, LaidPart::LaidPara(p) if p.item.is_some() && plan.level(p) == 0);
             if list && !item {
                 o.push('\n');
             }
             list = item;
             match part {
-                Part::LaidPara(p) => {
+                LaidPart::LaidPara(p) => {
                     let level = plan.level(p);
                     let t = md_runs(p, level > 0);
                     match &p.item {
@@ -642,13 +642,13 @@ fn markdown<'a>(sheets: &'a [Laid], plan: &Plan, folder: &str) -> (String, Vec<(
                         }
                     }
                 }
-                Part::Rule(..) => o.push_str("---\n\n"),
-                Part::Picture(i) => {
+                LaidPart::Rule(..) => o.push_str("---\n\n"),
+                LaidPart::Picture(i) => {
                     let name = format!("picture-{}.{}", pictures.len() + 1, if i.jpeg { "jpg" } else { "png" });
                     let _ = write!(o, "![](<{folder}/{name}>)\n\n");
                     pictures.push((name, i));
                 }
-                Part::Table(t) => {
+                LaidPart::Table(t) => {
                     for (k, r) in t.rows.iter().enumerate() {
                         let mut cells = vec![String::new(); t.widths.len()];
                         for c in &r.cells {
@@ -785,11 +785,11 @@ fn rtf(sheets: &[Laid], plan: &Plan) -> String {
             let x = if s.bands.iter().any(|b| b.columns.len() > 1) { 0.0 } else { x };
             for part in &c.parts {
                 match part {
-                    Part::LaidPara(p) => {
+                    LaidPart::LaidPara(p) => {
                         let _ = writeln!(o, "{}\\par", para(p, x, false));
                     }
-                    Part::Rule(..) => o.push_str("\\pard\\brdrb\\brdrs\\brdrw10\\fs4\\par\n"),
-                    Part::Picture(i) => {
+                    LaidPart::Rule(..) => o.push_str("\\pard\\brdrb\\brdrs\\brdrw10\\fs4\\par\n"),
+                    LaidPart::Picture(i) => {
                         let _ = write!(o, "\\pard\\sb120 {{\\pict\\{}\\picwgoal{}\\pichgoal{}\n", if i.jpeg { "jpegblip" } else { "pngblip" }, tw(i.rect.w), tw(i.rect.h));
                         for l in i.data.chunks(64) {
                             l.iter().for_each(|b| {
@@ -799,7 +799,7 @@ fn rtf(sheets: &[Laid], plan: &Plan) -> String {
                         }
                         o.push_str("}\\par\n");
                     }
-                    Part::Table(t) => {
+                    LaidPart::Table(t) => {
                         let ends: Vec<f32> = t.widths.iter().scan(0.0, |a, w| { *a += w; Some(*a) }).collect();
                         // Cells that a cell from above covers are written as well.
                         let mut above: HashMap<usize, usize> = HashMap::new();
@@ -853,7 +853,7 @@ pub(crate) fn margins(sheets: &[Laid], w: f32, h: f32) -> (f32, f32, f32, f32) {
     let mut m = (w, w, h, h);
     for s in sheets.iter().filter(|s| (s.w - w).abs() < 1.0 && (s.h - h).abs() < 1.0) {
         for c in s.bands.iter().flat_map(|b| &b.columns) {
-            for r in c.parts.iter().map(Part::rect) {
+            for r in c.parts.iter().map(LaidPart::rect) {
                 m = (m.0.min(r.x), m.1.min(w - r.x - r.w), m.2.min(r.y), m.3.min(h - r.y - r.h));
             }
         }

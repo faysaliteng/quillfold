@@ -26,11 +26,11 @@ pub struct Band {
 pub struct Column {
     pub x0: f32,
     pub x1: f32,
-    pub parts: Vec<Part>,
+    pub parts: Vec<LaidPart>,
     /// The last paragraph of the column before goes on here.
     pub flows: bool,
 }
-pub enum Part {
+pub enum LaidPart {
     LaidPara(LaidPara),
     Table(Table),
     Picture(Image),
@@ -89,10 +89,10 @@ pub struct Run {
 pub struct Table {
     pub rect: Rect,
     pub widths: Vec<f32>,
-    pub rows: Vec<Row>,
+    pub rows: Vec<LaidRow>,
     pub ruled: bool,
 }
-pub struct Row {
+pub struct LaidRow {
     pub height: f32,
     pub cells: Vec<Cell>,
 }
@@ -128,17 +128,17 @@ impl Cell {
     }
 }
 impl Laid {
-    pub fn parts(&self) -> impl Iterator<Item = &Part> {
+    pub fn parts(&self) -> impl Iterator<Item = &LaidPart> {
         self.bands.iter().flat_map(|b| &b.columns).flat_map(|c| &c.parts)
     }
     pub fn tables(&self) -> impl Iterator<Item = &Table> {
-        self.parts().filter_map(|p| if let Part::Table(t) = p { Some(t) } else { None })
+        self.parts().filter_map(|p| if let LaidPart::Table(t) = p { Some(t) } else { None })
     }
     /// All paragraphs, also those in tables.
     pub fn paras(&self) -> impl Iterator<Item = &LaidPara> {
         self.parts().flat_map(|p| match p {
-            Part::LaidPara(p) => vec![p],
-            Part::Table(t) => t.rows.iter().flat_map(|r| &r.cells).flat_map(|c| &c.paras).collect(),
+            LaidPart::LaidPara(p) => vec![p],
+            LaidPart::Table(t) => t.rows.iter().flat_map(|r| &r.cells).flat_map(|c| &c.paras).collect(),
             _ => vec![],
         }).chain(&self.leaning)
     }
@@ -167,7 +167,7 @@ struct Line {
 
 enum Thing {
     Text(Seg),
-    Box(Part),
+    Box(LaidPart),
 }
 impl Thing {
     fn x(&self) -> (f32, f32) {
@@ -190,13 +190,13 @@ impl Thing {
         }
     }
 }
-impl Part {
+impl LaidPart {
     pub fn rect(&self) -> Rect {
         match self {
-            Part::LaidPara(p) => p.rect,
-            Part::Table(t) => t.rect,
-            Part::Picture(i) => i.rect,
-            Part::Rule(r, _) => *r,
+            LaidPart::LaidPara(p) => p.rect,
+            LaidPart::Table(t) => t.rect,
+            LaidPart::Picture(i) => i.rect,
+            LaidPart::Rule(r, _) => *r,
         }
     }
 }
@@ -255,7 +255,7 @@ impl Doc {
                     let near = t.rect.grow(2.0);
                     art.level.retain(|l| !(l.0 > near.y && l.0 < near.y + near.h && l.1 > near.x && l.2 < near.x + near.w));
                     art.fills.retain(|f| f.0.meet(near).w * f.0.meet(near).h < 0.8 * f.0.w * f.0.h);
-                    things.push(Thing::Box(Part::Table(t)));
+                    things.push(Thing::Box(LaidPart::Table(t)));
                 }
                 Err(mut back) => segs.append(&mut back),
             }
@@ -285,14 +285,14 @@ impl Doc {
             segs.retain(|s| !inside(s));
             leaning.retain(|s| !inside(s));
             art.level.retain(|l| !r.overlaps(Rect { x: l.1, y: l.0, w: l.2 - l.1, h: HOLE }));
-            things.push(Thing::Box(Part::Picture(self.cutout(page, r)?)));
+            things.push(Thing::Box(LaidPart::Picture(self.cutout(page, r)?)));
         }
         for i in if pictures { self.images(page, &geo)? } else { vec![] } {
             let all = i.rect.w * i.rect.h > 0.6 * w * h;
-            let drawn = things.iter().any(|t| matches!(t, Thing::Box(Part::Picture(p)) if p.rect.meet(i.rect) == i.rect));
+            let drawn = things.iter().any(|t| matches!(t, Thing::Box(LaidPart::Picture(p)) if p.rect.meet(i.rect) == i.rect));
             // The picture of a page that was read is not needed twice, and neither is a background.
             if !(drawn || scanned && all || all && count(&segs) > 200) {
-                things.push(Thing::Box(Part::Picture(i)));
+                things.push(Thing::Box(LaidPart::Picture(i)));
             }
         }
         for l in &art.level {
@@ -300,7 +300,7 @@ impl Doc {
             if text {
                 info.under.push((l.0, l.1, l.2));
             } else if l.2 - l.1 > 0.3 * w {
-                things.push(Thing::Box(Part::Rule(Rect { x: l.1, y: l.0, w: l.2 - l.1, h: 0.0 }, l.3)));
+                things.push(Thing::Box(LaidPart::Rule(Rect { x: l.1, y: l.0, w: l.2 - l.1, h: 0.0 }, l.3)));
             }
         }
         things.extend(segs.into_iter().map(Thing::Text));
@@ -750,7 +750,7 @@ impl Grid {
                 let paras = inside.remove(&(r, c)).map(|s| paras(info, s, area.x + 1.0, area.x + area.w - 1.0)).unwrap_or_default();
                 row.push(Cell { column: c, columns: wide, rows: tall, fill, paras });
             }
-            out.push(Row { height: self.ys[r + 1] - self.ys[r], cells: row });
+            out.push(LaidRow { height: self.ys[r + 1] - self.ys[r], cells: row });
         }
         let mut t = Table { rect: self.rect(), widths: self.xs.windows(2).map(|w| w[1] - w[0]).collect(), rows: out, ruled: true };
         align_cells(&mut t, &self.xs);
@@ -847,7 +847,7 @@ fn arrange(info: &Page, mut things: Vec<Thing>, room: (f32, f32), depth: usize) 
             }
             Found::Table(before, t, back) => {
                 plain.extend(before);
-                plain.push(Thing::Box(Part::Table(t)));
+                plain.push(Thing::Box(LaidPart::Table(t)));
                 back.into_iter().rev().for_each(|s| rest.push_front(s));
             }
             Found::Nothing(mut run) => {
@@ -860,9 +860,9 @@ fn arrange(info: &Page, mut things: Vec<Thing>, room: (f32, f32), depth: usize) 
     flush(info, &mut plain, room, &mut bands);
     let mut bottom = None;
     for b in &mut bands {
-        let rects = |b: &Band| b.columns.iter().flat_map(|c| &c.parts).map(Part::rect).map(|r| r.y + r.h).fold(0.0, f32::max);
+        let rects = |b: &Band| b.columns.iter().flat_map(|c| &c.parts).map(LaidPart::rect).map(|r| r.y + r.h).fold(0.0, f32::max);
         for c in &mut b.columns {
-            if let (Some(y), Some(Part::LaidPara(p))) = (bottom, c.parts.first_mut()) {
+            if let (Some(y), Some(LaidPart::LaidPara(p))) = (bottom, c.parts.first_mut()) {
                 p.before = f32::max(p.rect.y - y, 0.0);
             }
         }
@@ -875,21 +875,21 @@ fn flush(info: &Page, plain: &mut Vec<Thing>, (x0, x1): (f32, f32), bands: &mut 
     if plain.is_empty() {
         return;
     }
-    let mut parts: Vec<Part> = vec![];
+    let mut parts: Vec<LaidPart> = vec![];
     let mut segs = vec![];
     for t in std::mem::take(plain) {
         match t {
             Thing::Text(s) => segs.push(s),
             Thing::Box(b) => {
-                parts.extend(paras(info, std::mem::take(&mut segs), x0, x1).into_iter().map(Part::LaidPara));
+                parts.extend(paras(info, std::mem::take(&mut segs), x0, x1).into_iter().map(LaidPart::LaidPara));
                 parts.push(b);
             }
         }
     }
-    parts.extend(paras(info, segs, x0, x1).into_iter().map(Part::LaidPara));
+    parts.extend(paras(info, segs, x0, x1).into_iter().map(LaidPart::LaidPara));
     // Pictures side by side are read from the left.
     for i in 1..parts.len() {
-        if let (Part::Picture(a), Part::Picture(b)) = (&parts[i - 1], &parts[i]) {
+        if let (LaidPart::Picture(a), LaidPart::Picture(b)) = (&parts[i - 1], &parts[i]) {
             if b.rect.y < a.rect.y + 0.5 * a.rect.h && b.rect.x + b.rect.w < a.rect.x + 2.0 {
                 parts.swap(i - 1, i);
             }
@@ -898,7 +898,7 @@ fn flush(info: &Page, plain: &mut Vec<Thing>, (x0, x1): (f32, f32), bands: &mut 
     // The space above a paragraph is also measured against pictures and tables.
     for i in 1..parts.len() {
         let above = parts[i - 1].rect();
-        if let Part::LaidPara(p) = &mut parts[i] {
+        if let LaidPart::LaidPara(p) = &mut parts[i] {
             p.before = (p.rect.y - above.y - above.h).max(0.0);
         }
     }
@@ -933,7 +933,7 @@ fn columns_or_table(info: &Page, mut run: Vec<Strip>, gutters: &[(f32, f32)], si
         prose += (t.len() >= 3 && long >= 22.0 && median(t.iter().map(|t| t.0).collect()) > 0.6 * full) as usize;
         tall += (t.len() >= 4) as usize;
     }
-    let pictures = run.iter().flat_map(|s| &s.2).any(|t| matches!(t, Thing::Box(p) if !matches!(p, Part::Rule(..))));
+    let pictures = run.iter().flat_map(|s| &s.2).any(|t| matches!(t, Thing::Box(p) if !matches!(p, LaidPart::Rule(..))));
     let several = |s: &Strip| {
         let mut c: Vec<usize> = s.2.iter().filter(|t| matches!(t, Thing::Text(_))).map(|t| column(t, &edges)).collect();
         c.dedup();
@@ -1022,7 +1022,7 @@ fn columns_or_table(info: &Page, mut run: Vec<Strip>, gutters: &[(f32, f32)], si
     let area = |r: &(f32, f32, Vec<Vec<Seg>>)| r.2.iter().flatten().map(|s| s.rect).reduce(Rect::union).unwrap_or_default();
     let rect = rows.iter().map(area).reduce(Rect::union).unwrap_or_default();
     let tops: Vec<f32> = rows.iter().map(|r| area(r).y).chain([rect.y + rect.h]).collect();
-    let rows = rows.into_iter().enumerate().map(|(i, r)| Row {
+    let rows = rows.into_iter().enumerate().map(|(i, r)| LaidRow {
         height: (tops[i + 1] - tops[i]).max(size),
         cells: r.2.into_iter().enumerate().map(|(c, s)| Cell { column: c, columns: 1, rows: 1, fill: None, paras: paras(info, s, bounds[c], bounds[c + 1]) }).collect(),
     }).collect();

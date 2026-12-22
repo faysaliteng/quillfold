@@ -10,7 +10,7 @@ which ends by itself after ten quiet minutes. All its certificates and passwords
 
 ```sh
 (cd app && cargo build --profile checks --features devserver --bin devserver)
-node ui-test/run.mjs marks order files batch core view secure annotate edit objects convert     # everything
+node ui-test/run.mjs marks order files batch core view secure annotate edit objects convert forms     # everything
 node ui-test/run.mjs --only='^redact' core                 # only cases whose name fits
 ```
 
@@ -21,6 +21,7 @@ node ui-test/run.mjs --only='^redact' core                 # only cases whose na
 | `files.py` | Pages and pictures as picture files, making a file smaller, hidden data, flattening, properties, word count |
 | `batch.py` | The same steps for many files |
 | `core.py` | Opening, saving, passwords, combining, finding, redacting, forms, comments, signatures |
+| `forms.py` | Designing form fields, finding them, tab order, calculations, form data, repeated pages, the accessibility check, tags, reading order and descriptions |
 | `secure.py` | Digital IDs, certificate signatures, time stamps, permissions, encryption for people, private data, whole pages, safety check |
 | `annotate.py` | Text boxes, shapes, marks on text, stamps, measuring, answers, links, bookmarks, attached files, reports, comparing |
 | `convert.py` | Text recognition, saving as Word, Excel, PowerPoint, web page, Markdown, rich and plain text, files of other kinds to PDF, new documents, the clipboard, the file check. LibreOffice reads and makes the office files, and `openpyxl` is needed for the sheets |

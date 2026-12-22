@@ -689,7 +689,7 @@ fn deflate(raw: &[u8]) -> Result<Vec<u8>> {
     Ok(e.finish()?)
 }
 /// Writes a picture into the file, with its transparency if it has any.
-fn picture(d: &mut Document, w: u32, h: u32, rgba: &[u8]) -> Result<ObjectId> {
+pub(crate) fn picture(d: &mut Document, w: u32, h: u32, rgba: &[u8]) -> Result<ObjectId> {
     let make = |d: &mut Document, space: &str, raw: Vec<u8>, mask: Option<ObjectId>| -> Result<ObjectId> {
         let mut k = dictionary! { "Type" => "XObject", "Subtype" => "Image", "Width" => w as i64, "Height" => h as i64, "ColorSpace" => space, "BitsPerComponent" => 8, "Filter" => "FlateDecode" };
         if let Some(m) = mask {
