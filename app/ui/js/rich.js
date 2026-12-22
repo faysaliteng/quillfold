@@ -2,7 +2,7 @@
 // The browser only types: what the text is, where lines end and how it is undone is decided here.
 import { call } from './host.js';
 import { chain, finishChain } from './flow.js';
-import { Layout, dress, family, known, loadFonts, look, plain, trimmed, widen, width } from './layout.js';
+import { Layout, SIGNS, dress, family, known, loadFonts, look, plain, trimmed, widen, width } from './layout.js';
 import { S, refreshBar, setUnfinished, tools } from './tools.js';
 import { CANCELLED, clamp, h, mod, on, prefs, report, toast } from './ui.js';
 import { paint, picture } from './view.js';
@@ -365,7 +365,11 @@ export class Editor {
   /** The panel follows once the typing pauses, so that no letter has to wait for it. */
   #tell() {
     clearTimeout(this.soon);
-    this.soon = setTimeout(() => { if (editor === this) refreshBar(); }, 90);
+    this.soon = setTimeout(() => {
+      if (editor !== this) return;
+      // A button that is being pressed must not be replaced by a new one, or its click is lost.
+      if (document.querySelector('#props :active')) this.#tell(); else refreshBar();
+    }, 90);
   }
   #erase(type) {
     let { a, b } = this.range;
@@ -519,7 +523,7 @@ export class Editor {
       family: get('family'), size: one(list, (l) => +l.size.toFixed(1)), color: get('color'), bold: list.every((l) => l.bold), italic: list.every((l) => l.italic),
       under: list.every((l) => l.under), strike: list.every((l) => l.strike), raised: list.every((l) => l.rise > 0.1), lowered: list.every((l) => l.rise < -0.05),
       wide: one(list, (l) => Math.round(l.wide * 100)), track: one(list, (l) => +l.ls.toFixed(1)), space: one(list, (l) => +l.ws.toFixed(1)), textSize: size,
-      align: one(pars, (p) => p.align), rtl: one(pars, (p) => !!p.rtl), list: one(pars, (p) => p.list), k: one(pars, (p) => +p.k.toFixed(2)), before: one(pars, (p) => +p.before.toFixed(1)), left: one(pars, (p) => +p.left.toFixed(1)), first: one(pars, (p) => +p.first.toFixed(1)),
+      align: one(pars, (p) => p.align), rtl: one(pars, (p) => !!p.rtl), list: one(pars, (p) => p.list), sign: one(pars, (p) => (p.list ? p.sign ?? Object.keys(SIGNS[p.list])[0] : null)), from: pars[0]?.list === 'number' ? layout.place().find((r) => r.par === pars[0])?.num : null, k: one(pars, (p) => +p.k.toFixed(2)), before: one(pars, (p) => +p.before.toFixed(1)), left: one(pars, (p) => +p.left.toFixed(1)), first: one(pars, (p) => +p.first.toFixed(1)),
     };
   }
   /** Raised and lowered text is smaller, and gets its old size back. */

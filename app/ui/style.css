@@ -832,3 +832,6 @@ dialog.table-box { width: min(760px, 94vw); }
 
 /* A colour on the way from the first to the last one */
 .between { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: end; }
+
+/* What stands in front of the entries of a list */
+.sign { min-width: 30px; padding-inline: 6px; justify-content: center; }

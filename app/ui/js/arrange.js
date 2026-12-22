@@ -241,13 +241,15 @@ export async function removePick() {
 }
 const objects = () => chosen().filter((i) => i.kind !== 'text');
 let pasted = 0;
+/** Copies what is chosen, text boxes too. They are kept in here with their fonts and their look, to be pasted into any document. */
 export async function copyPick(cut) {
-  const list = objects();
-  if (!list.length) return toast('Pictures and drawings can be copied here. To copy words, open the paragraph and select them.');
+  const list = chosen();
+  if (!list.length) return;
+  if (list.some((i) => i.locked)) return toast('This text cannot be copied as a box.');
   const pv = viewOf(pick.page);
   await S.doc.last;
   const { call } = await import('./host.js');
-  await call('copy_objects', { doc: S.doc.id, page: pv.i, ids: list.map((i) => i.id) });
+  await call('copy_objects', { doc: S.doc.id, page: pv.i, ids: list.filter((i) => i.kind !== 'text').map((i) => i.id), texts: list.filter((i) => i.kind === 'text').map((i) => i.id) });
   copyPick.has = list.map((i) => i.kind);
   copyPick.rect = union(list.map((i) => i.rect));
   copyPick.from = pick.page;
@@ -256,22 +258,24 @@ export async function copyPick(cut) {
   if (cut) await removePick();
 }
 copyPick.has = null;
-export async function pastePick() {
+/** `same`: exactly where the original is, also on another page. */
+export async function pastePick(same = false) {
   if (!copyPick.has) return;
   const { pv, x, y } = S.view.middle();
   // Next to the original on the same page, otherwise in the middle of what is on screen.
   const r = copyPick.rect;
-  pasted++;
+  if (!same) pasted++;
   const near = pv.page === copyPick.from;
-  const [dx, dy] = near ? [12 * pasted, 12 * pasted] : [clamp(x - r.w / 2, 0, Math.max(0, pv.page.w - r.w)) - r.x, clamp(y - r.h / 2, 0, Math.max(0, pv.page.h - r.h)) - r.y];
+  const [dx, dy] = same ? [0, 0] : near ? [12 * pasted, 12 * pasted] : [clamp(x - r.w / 2, 0, Math.max(0, pv.page.w - r.w)) - r.x, clamp(y - r.h / 2, 0, Math.max(0, pv.page.h - r.h)) - r.y];
   const before = (await S.doc.get('objects', pv.i)).length;
+  const old = new Set((await S.doc.get('blocks', pv.i)).map((b) => b.own));
   await S.doc.run('paste', { page: pv.i, dx, dy }, { pages: [pv.i] });
   const now = await S.doc.get('objects', pv.i);
-  chooseLater(pv.page, now.slice(before - now.length).map((o) => ({ kind: o.kind, rect: o.rect })));
+  chooseLater(pv.page, [...now.slice(before).map((o) => ({ kind: o.kind, rect: o.rect })), ...(await S.doc.get('blocks', pv.i)).filter((b) => b.own != null && !old.has(b.own)).map((b) => ({ kind: 'text', id: b.id, rect: b.rect }))]);
   await pv.painted();
 }
 export async function duplicate() {
-  if (!objects().length) return copyPick();
+  if (!chosen().length || chosen().some((i) => i.locked)) return copyPick();
   await copyPick();
   await pastePick();
 }
@@ -322,14 +326,25 @@ document.addEventListener('keydown', (e) => {
   if (pv) keys(pv, e);
 }, true);
 const free = (e) => S.doc && S.tool === 'edit' && !editor && !e.target.closest?.('input, textarea, [contenteditable]');
+// The browser would take this for an ordinary paste.
+document.addEventListener('keydown', (e) => {
+  if (!mod(e) || !e.shiftKey || e.key.toLowerCase() !== 'v' || !free(e) || !copyPick.has || document.querySelector('dialog[open]')) return;
+  e.preventDefault();
+  pastePick(true).catch(report);
+});
 for (const type of ['copy', 'cut']) document.addEventListener(type, (e) => {
   if (!free(e) || !pick) return;
   e.preventDefault();
+  // Other programs get the words.
+  const words = chosen('text').flatMap((i) => i.block.lines.map((l) => l.text)).join('\n');
+  if (words) e.clipboardData.setData('text/plain', words);
   copyPick(type === 'cut').catch(report);
 });
 document.addEventListener('paste', (e) => {
   if (!free(e)) return;
   const file = [...(e.clipboardData?.files ?? [])].find((f) => /^image\/(png|jpeg)$/.test(f.type));
+  // Words of other programs are for whoever asks what to do with them.
+  if (!file && !copyPick.has) return;
   e.preventDefault();
   if (file) hooks.pasteFile(file).catch(report); else pastePick().catch(report);
 });

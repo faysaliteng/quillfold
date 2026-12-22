@@ -12,6 +12,7 @@ which ends by itself after ten quiet minutes. All its certificates and passwords
 ```sh
 (cd app && cargo build --profile checks --features devserver --bin devserver)
 node ui-test/run.mjs marks order files batch core view secure annotate edit objects convert forms     # everything
+node ui-test/run.mjs --parts=1 speed                       # how smooth editing is, alone, so that nothing else slows it
 node ui-test/run.mjs --only='^redact' core                 # only cases whose name fits
 ```
 
@@ -24,6 +25,7 @@ node ui-test/run.mjs --only='^redact' core                 # only cases whose na
 | `core.py` | Opening, saving, passwords, combining, finding, redacting, forms, comments, signatures |
 | `edit.py` | Editing text: typing, fonts, sizes, colours, styles, lists, indents, spacing, joining, splitting, spelling, find and replace |
 | `objects.py` | Pictures, drawings and shadings: choosing, moving, sizing, turning, order, alignment, cutting to a frame, effects, editing in another app |
+| `speed.py` | How long typing, dragging, sizing and the first click into a paragraph take in the window |
 | `forms.py` | Designing form fields, finding them, tab order, calculations, form data, repeated pages, the accessibility check, tags, reading order and descriptions |
 | `secure.py` | Digital IDs, certificate signatures, time stamps, permissions, encryption for people, private data, whole pages, safety check |
 | `annotate.py` | Text boxes, shapes, marks on text, stamps, measuring, answers, links, bookmarks, attached files, reports, comparing, articles, sound and video |

@@ -120,12 +120,25 @@ const median = (v) => v.slice().sort((a, b) => a - b)[v.length >> 1];
 // ---- The paragraphs of a box
 
 const STEP = 18;
+const roman = (n) => [[1000, 'm'], [900, 'cm'], [500, 'd'], [400, 'cd'], [100, 'c'], [90, 'xc'], [50, 'l'], [40, 'xl'], [10, 'x'], [9, 'ix'], [5, 'v'], [4, 'iv'], [1, 'i']].reduce((s, [v, t]) => { for (; n >= v; n -= v) s += t; return s; }, '');
+/** After z comes aa. */
+const abc = (n) => { let s = ''; for (; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(97 + ((n - 1) % 26)) + s; return s; };
+/** What stands in front of the paragraphs of a list. The first of each kind is the usual one. */
+export const SIGNS = {
+  bullet: { dot: '•', ring: '◦', square: '▪', dash: '–', arrow: '›' },
+  number: { one: (n) => `${n}.`, paren: (n) => `${n})`, both: (n) => `(${n})`, a: (n) => `${abc(n)}.`, A: (n) => `${abc(n).toUpperCase()}.`, i: (n) => `${roman(n)}.`, I: (n) => `${roman(n).toUpperCase()}.` },
+};
+export function signOf(list, sign, n = 1) { const all = SIGNS[list]; const s = all[sign] ?? Object.values(all)[0]; return typeof s === 'function' ? s(n) : s; }
+/** The number of a paragraph after one with number `n`. Another kind of number starts again. */
+const counted = (p, last, n) => (p.list !== 'number' ? 0 : p.num ?? (last?.list === 'number' && (last.sign ?? 'one') === (p.sign ?? 'one') ? n + 1 : 1));
 export class Layout {
   /** From what the engine tells about a paragraph. */
   static from(sheet) {
     const me = new Layout();
     me.old = sheet.lines.map((l) => ({ x: l.x, y: l.y, w: l.w, n: [...l.runs.map((r) => r.text).join('')].length }));
-    const notes = sheet.lines.map((l) => { try { return JSON.parse(l.note); } catch { return null; } });
+    const told = sheet.lines.map((l) => { try { return JSON.parse(l.note); } catch { return null; } });
+    // Text that was pasted only has the number of its box. How it is set shows in its lines.
+    const notes = told.map((n) => (n?.p == null ? null : n));
     const lines = sheet.lines.map((l, i) => {
       const chars = l.runs.flatMap((r) => {
         const s = look({ ...r, color: r.color.slice(0, 3), alpha: r.color[3], d: {} });
@@ -137,8 +150,8 @@ export class Layout {
     const noted = notes.find(Boolean);
     // Pieces that stand far apart would become several boxes without a note that they belong together.
     // Which way a paragraph runs is noted too, as its letters do not always tell.
-    me.noted = !!noted || sheet.lines.some((l) => l.rtl) || sheet.lines.some((l) => l.runs.some((r) => r.ws > 0.4 * r.size));
-    me.id = noted?.b ?? fresh();
+    me.noted = told.some(Boolean) || sheet.lines.some((l) => l.rtl) || sheet.lines.some((l) => l.runs.some((r) => r.ws > 0.4 * r.size));
+    me.id = told.find(Boolean)?.b ?? fresh();
     // The left edge of the box, which no line may touch, for example when all are centred.
     const x0 = noted ? sheet.lines[notes.indexOf(noted)].x - noted.o : sheet.left;
     me.x = x0;
@@ -152,7 +165,7 @@ export class Layout {
       if (!par) {
         const n = notes[i];
         const text = l.chars;
-        par = { align: n?.a ?? sheet.align, was: n?.a ?? sheet.align, left: n?.l ?? 0, first: n?.f ?? 0, rtl: sheet.lines[i].rtl, list: n?.m ?? null, num: n?.n, k: n?.k, before: n?.s ?? 0, cont: !!n?.j, more: !!n?.g, auto: !!n?.u, lines: [], note: !!n, mark: text[0]?.s };
+        par = { align: n?.a ?? sheet.align, was: n?.a ?? sheet.align, left: n?.l ?? 0, first: n?.f ?? 0, rtl: sheet.lines[i].rtl, list: n?.m ?? null, num: n?.n, sign: n?.y, k: n?.k, before: n?.s ?? 0, cont: !!n?.j, more: !!n?.g, auto: !!n?.u, lines: [], note: !!n, mark: text[0]?.s };
         me.pars.push(par);
       }
       par.lines.push(l);
@@ -412,8 +425,8 @@ export class Layout {
     const rest = [];
     const keep = [];
     let num = 0;
-    for (const p of this.pars) {
-      num = p.list === 'number' ? (p.num ?? num + 1) : 0;
+    for (const [i, p] of this.pars.entries()) {
+      num = counted(p, this.pars[i - 1], num);
       if (n >= p.lines.length) keep.push(p);
       else {
         const goes = { ...p, lines: p.lines.slice(n), ...(!rest.length && num && p.num == null && { num, auto: true }) };
@@ -450,7 +463,7 @@ export class Layout {
     if (other) for (const p of this.pars.slice(from)) this.wrap(p);
   }
   /** What makes the text of a box different from another one. */
-  get print() { return JSON.stringify(this.pars.map((p) => [!!p.cont, !!p.more, p.num, p.align, p.left, p.first, p.k, ...p.lines.map((l) => trimmed(l.chars).map((c) => (c.at ? `${c.at} ${c.s.v}` : c.c + c.s.v)))])); }
+  get print() { return JSON.stringify(this.pars.map((p) => [!!p.cont, !!p.more, p.num, p.list, p.sign, p.align, p.left, p.first, p.k, ...p.lines.map((l) => trimmed(l.chars).map((c) => (c.at ? `${c.at} ${c.s.v}` : c.c + c.s.v)))])); }
   /** Gives the lines of the page other numbers, so that those of several boxes can be told apart. */
   shift(by) {
     const to = (at) => at && [at[0] + by, at[1]];
@@ -472,7 +485,7 @@ export class Layout {
     if (this.tall && top?.chars.length) y += 0.8 * (biggest(top.chars) - this.tall);
     let num = 0;
     this.pars.forEach((p, pi) => {
-      num = p.list === 'number' ? (p.num ?? num + 1) : 0;
+      num = counted(p, this.pars[pi - 1], num);
       p.lines.forEach((l, i) => {
         const big = biggest(l.chars) || p.mark?.size || l.big;
         if (pi || i) y += l.dy != null ? (l.dy * big) / l.big : p.k * big + (i ? 0 : p.before);
@@ -481,7 +494,7 @@ export class Layout {
         const row = this.same(l);
         const text = trimmed(l.chars);
         const soft = i < p.lines.length - 1 || p.more;
-        const at = { line: l, par: p, y, big, max, x: start, fill: null, spread: null, row };
+        const at = { line: l, par: p, y, big, max, x: start, fill: null, spread: null, row, num };
         if (p.align === 'both' && soft && text.some((c) => c.c === ' ')) {
           at.fill = max;
           at.spread = (max - width(text, true)) / text.filter((c) => c.c === ' ').length;
@@ -494,7 +507,9 @@ export class Layout {
           if (fits) Object.assign(at, { x: was.x, fill: null, spread: null, max: null });
         } else if (l.chars[0]?.at && Math.abs(this.old[l.chars[0].at[0]]?.x - at.x) < 0.6 && at.fill == null) at.x = this.old[l.chars[0].at[0]].x;
         if (p.list && !i && !p.cont) {
-          at.mark = { text: p.list === 'number' ? `${num}.` : '•', x: (p.align === 'center' || p.align === 'right' ? at.x : this.x + p.left) - STEP, s: look({ ...p.mark, under: null, strike: null, rise: 0, d: { ...p.mark.d, ...(p.mark.under && { under: false }), ...(p.mark.strike && { strike: false }) } }), like: l.chars[0]?.at ?? l.chars[0]?.like };
+          at.mark = { text: signOf(p.list, p.sign, num), x: (p.align === 'center' || p.align === 'right' ? at.x : this.x + p.left) - STEP, s: look({ ...p.mark, under: null, strike: null, rise: 0, d: { ...p.mark.d, ...(p.mark.under && { under: false }), ...(p.mark.strike && { strike: false }) } }), like: l.chars[0]?.at ?? l.chars[0]?.like };
+          // A long number needs more room than others.
+          at.mark.x -= Math.max(0, width([...at.mark.text].map((c) => ({ c, s: at.mark.s }))) + 3 - STEP);
           if (p.rtl) at.mark.x = this.x + this.w - p.left + STEP - width([...at.mark.text].map((c) => ({ c, s: at.mark.s })));
         }
         out.push(at);
@@ -516,7 +531,7 @@ export class Layout {
         else pieces.push({ text: c.c, at: c.at ?? null, like: c.like ?? null, ...c.s.d });
         last = c;
       }
-      const note = this.noted ? JSON.stringify({ b: p.box ?? this.id, p: nth.get(p), i: n, a: p.align, ...(this.fixed && { w: r(this.w) }), ...(p.rtl ? { d: 'r' } : at.line.chars.some((c) => RTL.test(c.c)) && { d: 'l' }), ...(!this.fixed && this.pars.some((q) => q.rtl) && { e: r(this.w) }), l: r(p.left), f: r(p.first), k: r(p.k), s: r(p.before), o: r(at.x - this.x), ...(p.list && { m: p.list }), ...(p.num && { n: p.num }), ...(this.flows && { c: this.flows, ...(p.cont && { j: 1 }), ...(p.more && { g: 1 }), ...(p.auto && { u: 1 }) }), ...(at.line.chars.some((c) => c.s.ls > 0.1 * c.s.size) && { t: 1 }) }) : null;
+      const note = this.noted ? JSON.stringify({ b: p.box ?? this.id, p: nth.get(p), i: n, a: p.align, ...(this.fixed && { w: r(this.w) }), ...(p.rtl ? { d: 'r' } : at.line.chars.some((c) => RTL.test(c.c)) && { d: 'l' }), ...(!this.fixed && this.pars.some((q) => q.rtl) && { e: r(this.w) }), l: r(p.left), f: r(p.first), k: r(p.k), s: r(p.before), o: r(at.x - this.x), ...(p.list && { m: p.list }), ...(p.num && { n: p.num }), ...(p.sign && { y: p.sign }), ...(this.flows && { c: this.flows, ...(p.cont && { j: 1 }), ...(p.more && { g: 1 }), ...(p.auto && { u: 1 }) }), ...(at.line.chars.some((c) => c.s.ls > 0.1 * c.s.size) && { t: 1 }) }) : null;
       return { x: at.x, y: at.y, fill: at.fill, max: at.max, rtl: !!p.rtl, note, pieces, mark: at.mark ? [{ text: at.mark.text, like: at.mark.like ?? null, ...at.mark.s.d }] : [], mark_x: at.mark?.x ?? 0 };
     });
   }
