@@ -55,10 +55,11 @@ const TABS = [
     ['Draw', MARKS[2], ''],
   ], 'Comment and mark'],
   ['view', 'View', [
-    ['Layout', 'one-page scrolled two-pages cover', ''],
+    ['Layout', 'one-page scrolled two-pages cover split', ''],
+    ['Turn', '', 'view-left view-right'],
     ['Zoom', 'zoom', 'fit-width fit-page zoom-100'],
     ['Look closer', 'marquee loupe', ''],
-    ['Reading', 'autoscroll present', 'word-count'],
+    ['Reading', 'autoscroll present', 'effect word-count'],
     ['Paper', 'shade', 'ruler gridlines'],
     ['Window', 'theme', 'sidebar format'],
   ]],

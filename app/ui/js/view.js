@@ -66,16 +66,29 @@ class PageView {
   place(left, top) {
     const { w, h: hh } = this.page;
     const s = this.view.scale;
-    Object.assign(this.el.style, { left: `${left}px`, top: `${top}px`, width: `${w * s}px`, height: `${hh * s}px` });
+    const { turned } = this.view;
+    // A turned page turns about its middle, so one that lies on its side starts elsewhere.
+    const off = turned % 2 ? ((hh - w) * s) / 2 : 0;
+    Object.assign(this.el.style, { left: `${left + off}px`, top: `${top - off}px`, width: `${w * s}px`, height: `${hh * s}px`, transform: turned ? `rotate(${turned * 90}deg)` : '' });
     Object.assign(this.pt.style, { width: `${w}px`, height: `${hh}px` });
   }
+  /** The point of the page under a place on the screen. */
   toPoint(clientX, clientY) {
     const r = this.el.getBoundingClientRect();
-    return { x: (clientX - r.left) / this.view.scale, y: (clientY - r.top) / this.view.scale };
+    const [x, y] = [(clientX - r.left) / this.view.scale, (clientY - r.top) / this.view.scale];
+    const { w, h: hh } = this.page;
+    return [{ x, y }, { x: y, y: hh - x }, { x: w - x, y: hh - y }, { x: w - y, y: x }][this.view.turned];
   }
+  /** The part of the page under a part of the screen. */
   toRect(r) {
     const a = this.toPoint(r.left, r.top);
-    return { x: a.x, y: a.y, w: r.width / this.view.scale, h: r.height / this.view.scale };
+    const b = this.toPoint(r.left + r.width, r.top + r.height);
+    return { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y) };
+  }
+  /** How far the pointer went on the page between two events. */
+  way(from, to) {
+    const [a, b] = [this.toPoint(from.clientX, from.clientY), this.toPoint(to.clientX, to.clientY)];
+    return [b.x - a.x, b.y - a.y];
   }
 
   get fullScale() { return this.view.scale * (window.devicePixelRatio || 1); }
@@ -98,7 +111,7 @@ class PageView {
       this.have = { ver, scale };
       if (changed) {
         this.sharp.hidden = true;
-        emit('decorate', this);
+        if (!this.view.plain) emit('decorate', this);
         this.waiting.splice(0).forEach((f) => f());
       }
     } catch (e) {
@@ -120,10 +133,10 @@ class PageView {
     if (s <= this.wantScale * 1.001) return null;
     const v = this.view.el.getBoundingClientRect();
     const r = this.el.getBoundingClientRect();
-    const k = s / this.view.scale;
-    const [x0, y0] = [Math.max(v.left, r.left) - r.left, Math.max(v.top, r.top) - r.top];
-    const [x1, y1] = [Math.min(v.right, r.right) - r.left, Math.min(v.bottom, r.bottom) - r.top];
-    return x1 > x0 && y1 > y0 ? [Math.floor(x0 * k), Math.floor(y0 * k), Math.ceil((x1 - x0) * k), Math.ceil((y1 - y0) * k)] : null;
+    const [left, top, right, bottom] = [Math.max(v.left, r.left), Math.max(v.top, r.top), Math.min(v.right, r.right), Math.min(v.bottom, r.bottom)];
+    if (right <= left || bottom <= top) return null;
+    const c = this.toRect({ left, top, width: right - left, height: bottom - top });
+    return [Math.floor(c.x * s), Math.floor(c.y * s), Math.ceil(c.w * s), Math.ceil(c.h * s)];
   }
   blurry() {
     const c = this.sharpClip();
@@ -185,11 +198,15 @@ class PageView {
 // ---- The scrolling area of one document
 
 export class View {
-  constructor(doc) {
+  /** A `plain` view only shows the pages: no text to select, no fields, no tools. */
+  constructor(doc, plain = false) {
     this.doc = doc;
+    this.plain = plain;
+    /** Quarter turns to the right, for looking only. */
+    this.turned = 0;
     this.scale = FULL_SIZE;
     this.fit = 'width';
-    Object.assign(this, { spread: 'one', paged: false }, prefs.get('layout', {}));
+    Object.assign(this, { spread: 'one', paged: false }, plain ? {} : prefs.get('layout', {}));
     this.mounted = new Map();
     this.body = h('div', { class: 'body' });
     this.el = h('div', { class: 'view', tabIndex: 0, 'aria-label': 'Pages' }, this.body);
@@ -230,7 +247,25 @@ export class View {
     for (let i = 0; i < n; i += rows.at(-1).length) rows.push(this.spread === 'one' || i + 1 === n || (this.spread === 'cover' && !i) ? [i] : [i, i + 1]);
     return rows;
   }
-  #width(row) { return row.reduce((n, i) => n + this.doc.pages[i].w, 0); }
+  /** The size of a page as it is shown, in points. */
+  size(i) {
+    const { w, h: hh } = this.doc.pages[i];
+    return this.turned % 2 ? { w: hh, h: w } : { w, h: hh };
+  }
+  /** Where a part of a page is on the page as it is shown. */
+  placeOf(i, { x, y, w, h: hh }) {
+    const p = this.doc.pages[i];
+    return [{ x, y, w, h: hh }, { x: p.h - y - hh, y: x, w: hh, h: w }, { x: p.w - x - w, y: p.h - y - hh, w, h: hh }, { x: y, y: p.w - x - w, w: hh, h: w }][this.turned];
+  }
+  /** Turns what is shown, and leaves the document alone. */
+  turnView(by) {
+    const now = this.current ?? 0;
+    this.turned = (this.turned + by + 4) % 4;
+    this.layout();
+    if (this.fit) this.applyFit();
+    this.goTo(now);
+  }
+  #width(row) { return row.reduce((n, i) => n + this.size(i).w, 0); }
   /** Changes how pages are laid out: `spread` is one, two or cover, `paged` shows one row at a time. */
   arrange({ spread = this.spread, paged = this.paged }) {
     const now = this.current ?? 0;
@@ -246,7 +281,7 @@ export class View {
     this.rows = this.#rows();
     if (this.paged) this.rows = [this.rows.find((r) => r.includes(clamp(this.current ?? 0, 0, pages.length - 1)))];
     const wide = (r) => this.#width(r) * s + (r.length - 1) * BETWEEN;
-    const tall = (r) => Math.max(...r.map((i) => pages[i].h)) * s;
+    const tall = (r) => Math.max(...r.map((i) => this.size(i).h)) * s;
     const width = Math.max(this.el.clientWidth, Math.max(...this.rows.map(wide)) + 2 * PAD);
     let y = this.paged ? Math.max(GAP, (this.el.clientHeight - tall(this.rows[0])) / 2) : GAP;
     this.tops = [];
@@ -255,7 +290,7 @@ export class View {
       let x = (width - wide(r)) / 2;
       // A cover stands on the right, where it opens.
       if (this.spread === 'cover' && r[0] === 0) x = Math.max(PAD, (width + BETWEEN) / 2);
-      for (const i of r) { this.tops[i] = y; this.lefts[i] = x; x += pages[i].w * s + BETWEEN; }
+      for (const i of r) { this.tops[i] = y; this.lefts[i] = x; x += this.size(i).w * s + BETWEEN; }
       const top = y;
       y += tall(r) + GAP;
       return top;
@@ -334,7 +369,7 @@ export class View {
     x ??= r.left + r.width / 2;
     y ??= r.top + r.height / 2;
     const [ox, oy] = [x - r.left, y - r.top];
-    const total = this.doc.pages.reduce((n, p) => n + p.h, 0);
+    const total = this.doc.pages.reduce((n, p, k) => n + this.size(k).h, 0);
     const old = this.scale;
     const i = this.tops ? this.pageAt(this.el.scrollTop + oy, this.el.scrollLeft + ox) : 0;
     const at = this.tops && { x: (this.el.scrollLeft + ox - this.lefts[i]) / old, y: (this.el.scrollTop + oy - this.tops[i]) / old };
@@ -351,12 +386,11 @@ export class View {
     emit('zoom', this);
   }
   applyFit(fit = this.fit) {
-    const { pages } = this.doc;
     const rows = this.#rows();
     const room = this.el.clientWidth - 2 * PAD - (this.spread === 'one' ? 0 : BETWEEN);
     const row = rows.find((r) => r.includes(this.current ?? 0)) ?? rows[0];
     const byWidth = room / Math.max(...rows.map((r) => this.#width(r)));
-    const scale = fit === 'width' ? Math.min(byWidth, 2.5 * FULL_SIZE) : Math.min((this.el.clientHeight - 2 * GAP) / Math.max(...row.map((i) => pages[i].h)), room / this.#width(row));
+    const scale = fit === 'width' ? Math.min(byWidth, 2.5 * FULL_SIZE) : Math.min((this.el.clientHeight - 2 * GAP) / Math.max(...row.map((i) => this.size(i).h)), room / this.#width(row));
     const top = this.tops && this.el.scrollTop < 2 * GAP;
     this.zoomTo(scale, undefined, undefined, fit);
     if (top) this.el.scrollTop = 0;
@@ -371,6 +405,7 @@ export class View {
     if (!this.tops) this.layout();
     if (this.tops[i] == null) { this.current = i; this.layout(); el.scrollTop = 0; emit('page', this); }
     if (!rect) { el.scrollTop = this.tops[i] - GAP; return this.update(); }
+    rect = this.placeOf(i, rect);
     const [x, y] = [this.lefts[i] + rect.x * s, this.tops[i] + rect.y * s];
     if (y < el.scrollTop + 60 || y + rect.h * s > el.scrollTop + el.clientHeight - 60) el.scrollTop = y - el.clientHeight / 3;
     if (x < el.scrollLeft + 20 || x + rect.w * s > el.scrollLeft + el.clientWidth - 20) el.scrollLeft = x - el.clientWidth / 3;
@@ -382,6 +417,7 @@ export class View {
     if (this.paged && [...this.mounted.values()].some((pv) => pv.live.childElementCount)) return false;
     const rows = this.#rows();
     const to = rows[rows.findIndex((r) => r.includes(this.current ?? 0)) + by];
+    this.el.dataset.way = by < 0 ? 'back' : 'on';
     if (to) this.goTo(to[0]);
     return !!to;
   }
