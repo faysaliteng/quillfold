@@ -268,7 +268,7 @@ fn shapes_with_corners() {
     for page in 0..2 {
         for (outline, name) in [(Outline::Polygon, ""), (Outline::Cloud, "cloud"), (Outline::Polyline, "polyline")] {
             let mut d = open(&before);
-            d.add_shape(page, &Shape { outline, points: points.clone(), color: RED, width: 2.0, fill: (outline != Outline::Polyline).then_some([250, 240, 160]) }).unwrap();
+            d.add_figure(page, &Figure { outline, points: points.clone(), color: RED, width: 2.0, fill: (outline != Outline::Polyline).then_some([250, 240, 160]) }).unwrap();
             let (b, mut e) = again(&mut d);
             let a = e.annots(page).unwrap()[0].clone();
             assert_eq!((a.kind.as_str(), a.variant.as_str()), ("polygon", name));
@@ -465,7 +465,7 @@ fn marked() -> (Vec<u8>, Vec<AnnotView>) {
         d.add_annot(page, &NewAnnot::Ink { strokes: vec![vec![(100.0, 300.0), (150.0, 330.0), (200.0, 300.0)]], color: c, width: 2.0 }).unwrap();
         d.add_annot(page, &NewAnnot::Square { rect: r(300.0, 300.0, 50.0, 30.0), color: c, width: 2.0 }).unwrap();
         d.add_annot(page, &NewAnnot::Squiggly { rects: vec![r(72.0, 182.0, 80.0, 12.0)], color: c }).unwrap();
-        d.add_shape(page, &Shape { outline: Outline::Cloud, points: vec![(300.0, 200.0), (400.0, 200.0), (350.0, 260.0)], color: c, width: 1.0, fill: None }).unwrap();
+        d.add_figure(page, &Figure { outline: Outline::Cloud, points: vec![(300.0, 200.0), (400.0, 200.0), (350.0, 260.0)], color: c, width: 1.0, fill: None }).unwrap();
         d.add_textbox(page, &TextBox { rect: r(200.0, 400.0, 100.0, 40.0), text: "In a box".into(), size: 11.0, color: c, family: None, bold: false, border: Some(c), width: 1.0, fill: None, tip: Some((150.0, 380.0)) }).unwrap();
         d.add_measurement(page, &Measurement { extent: Extent::Distance, points: vec![(100.0, 450.0), (172.0, 450.0)], color: c, width: 1.0, scale: scale(1.0, "in", 1.0, "in") }).unwrap();
         d.suggest_replace(page, &[r(72.0, 82.0, 30.0, 12.0)], "Other", c).unwrap();

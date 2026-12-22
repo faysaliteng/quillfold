@@ -12,7 +12,7 @@ const shape = (k, label, told, closed) => addKind(k, {
   press: corners({
     closed: () => closed, need: () => (closed ? 3 : 2),
     look: () => pen(colorOf(k), width, closed && fill ? { fill: css(fill), 'fill-opacity': 0.5 } : {}),
-    done: (pv, points) => put(pv, 'add_shape', { shape: { outline: k, points, color: colorOf(k), width, fill: closed ? fill : null } }),
+    done: (pv, points) => put(pv, 'add_figure', { shape: { outline: k, points, color: colorOf(k), width, fill: closed ? fill : null } }),
   }),
   bar: () => [
     row('Colour', swatch('Colour', colorOf(k), (c) => setColor(k, c))),

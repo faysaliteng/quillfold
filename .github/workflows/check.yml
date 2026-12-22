@@ -47,3 +47,21 @@ jobs:
         run: cargo test --workspace --locked
       - name: Build the test server too
         run: cargo build -p quillfold --features devserver --locked
+      # Every option of every tool, pressed and checked in the real window. See ui-test/README.md.
+      - name: Get what the click-through tests need
+        run: $([ "$RUNNER_OS" = Windows ] && echo python || echo python3) -m pip install --break-system-packages pypdf==6.16.2 pillow
+        shell: bash
+      - name: Click through the window
+        run: |
+          (cd app && cargo build --release --locked --features devserver --bin devserver)
+          node ui-test/run.mjs --parts=3 marks order files batch core view
+        shell: bash
+        env:
+          PYTHONUTF8: 1
+      - name: Keep the results if something failed
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ui-test-${{ matrix.os }}
+          path: ui-test/out/results-*.json
+          if-no-files-found: ignore

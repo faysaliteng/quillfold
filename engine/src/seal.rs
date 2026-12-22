@@ -85,7 +85,7 @@ impl Doc {
         let (pw, ph) = self.geo(page)?.size();
         let k = (width / pic.w).min(pw / pic.w).min(ph / pic.h);
         let (w, h) = (pic.w * k, pic.h * k);
-        let mut t = self.sheet(w, h)?;
+        let mut t = self.blank_sheet(w, h)?;
         let whole = Rect { x: 0.0, y: 0.0, w, h };
         t.place(0, &pic, whole)?;
         let drawn = Drawn::of(&mut t, whole)?;

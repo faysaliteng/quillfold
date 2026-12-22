@@ -177,7 +177,7 @@ pub(crate) fn annot_id(f: &mut Document, page: usize, id: usize) -> Result<Objec
 
 impl Doc {
     /// An empty page in a document of its own, to draw something apart from the one being edited.
-    pub(crate) fn sheet(&self, w: f32, h: f32) -> Result<Doc> {
+    pub(crate) fn blank_sheet(&self, w: f32, h: f32) -> Result<Doc> {
         if !(w.is_finite() && h.is_finite()) || w > 14400.0 || h > 14400.0 {
             bail!("This is too large for a page.");
         }
@@ -185,7 +185,7 @@ impl Doc {
     }
     /// Text set in one piece, as large as it needs to be. Lines wrap at `width`.
     pub(crate) fn words(&self, text: &str, width: f32, style: &Restyle) -> Result<Drawn> {
-        let mut t = self.sheet(width.min(5000.0), 1000.0)?;
+        let mut t = self.blank_sheet(width.min(5000.0), 1000.0)?;
         let (wide, tall) = t.typeset(&[Para { text: text.into(), width, style: style.clone(), ..Para::default() }], 0.0, f32::MAX, false)?;
         // Slanted letters lean out a little.
         Drawn::of(&mut t, Rect { x: 0.0, y: 0.0, w: wide.max(1.0) + 1.0, h: tall })

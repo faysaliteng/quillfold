@@ -19,6 +19,7 @@ export async function goTo(page, y = null) {
   if (!(await settle())) return;
   S.view.goTo(page);
   if (y == null) return;
+  if (S.view.turned) { S.view.goTo(page, { x: 0, y, w: 1, h: 1 }); return; }
   S.view.el.scrollTop = S.view.tops[page] + y * S.view.scale - 24;
   S.view.update();
 }
@@ -26,6 +27,7 @@ export async function goTo(page, y = null) {
 export function place() {
   const { view } = S;
   const page = view.current ?? 0;
+  if (view.turned) return { page, y: null };
   const y = (view.el.scrollTop - view.tops[page]) / view.scale;
   return { page, y: y > 4 ? Math.min(y, view.doc.pages[page].h) : null };
 }

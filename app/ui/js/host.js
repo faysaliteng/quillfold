@@ -18,6 +18,7 @@ const KINDS = {
   pdf: { name: 'PDF', extensions: ['pdf'] },
   picture: { name: 'Pictures', extensions: ['png', 'jpg', 'jpeg'] },
   png: { name: 'PNG picture', extensions: ['png'] },
+  jpeg: { name: 'JPEG picture', extensions: ['jpg', 'jpeg'] },
   text: { name: 'Text', extensions: ['txt'] },
   markdown: { name: 'Markdown', extensions: ['md'] },
   csv: { name: 'Table', extensions: ['csv'] },

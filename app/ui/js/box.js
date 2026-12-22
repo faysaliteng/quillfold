@@ -76,7 +76,7 @@ export function makeBox(pv, rect, o) {
     let moved = false;
     // The window hears the release even if this frame has been drawn again in the meantime.
     const drag = (m) => {
-      const [dx, dy] = [(m.clientX - e.clientX) / pv.view.scale, (m.clientY - e.clientY) / pv.view.scale];
+      const [dx, dy] = pv.way(e, m);
       if (!o.move || (o.border && !grip && !corner)) return;
       if (!moved && Math.hypot(m.clientX - e.clientX, m.clientY - e.clientY) < 4) return;
       moved = true;

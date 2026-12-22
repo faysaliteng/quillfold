@@ -1,7 +1,7 @@
 // Find and replace, with a list of what was found.
 import { call } from './host.js';
 import { S, addDecorator, redecorate, setTool, settle } from './tools.js';
-import { button, clamp, h, on, plural, safely, toast } from './ui.js';
+import { button, clamp, h, on, plural, prefs, safely, toast } from './ui.js';
 
 const LISTED = 500;
 let hits = [];
@@ -14,9 +14,33 @@ const withText = h('input', { type: 'text', placeholder: 'Replace with', 'aria-l
 const count = h('span', { class: 'count', role: 'status' });
 const list = h('div', { class: 'list', role: 'listbox', 'aria-label': 'Found text' });
 
+/** Options that change what counts as a match. */
+const OPTIONS = {
+  case: ['Aa', 'Capital and small letters are different'],
+  words: ['Words', 'Only whole words'],
+  wild: ['* ?', 'Wildcards: * stands for any letters of a word, ? for one letter'],
+  pattern: ['.*', 'Pattern: a regular expression. $1 in the new text stands for its first group'],
+  comments: ['Comments', 'Look in comments too'],
+};
+const opts = { case: false, words: false, wild: false, pattern: false, comments: false, ...prefs.get('find-options', {}) };
+const options = h('div', { class: 'tools', role: 'group', 'aria-label': 'Options' }, Object.entries(OPTIONS).map(([k, [text, title]]) => {
+  const b = button({ text, title, pressed: opts[k], onclick: () => {
+    opts[k] = !opts[k];
+    // A pattern has its own wildcards.
+    if (k === 'pattern' && opts.pattern) opts.wild = false;
+    if (k === 'wild' && opts.wild) opts.pattern = false;
+    [...options.children].forEach((x) => x.setAttribute('aria-pressed', String(opts[x.dataset.option])));
+    prefs.set('find-options', opts);
+    safely(search)(true);
+  } });
+  b.dataset.option = k;
+  return b;
+}));
+const query = () => ({ text: input.value, case: opts.case, words: opts.words, wild: opts.wild, pattern: opts.pattern });
+
 export const panel = h('div', { class: 'panel' },
   h('div', { class: 'find' },
-    input,
+    input, options,
     h('div', { class: 'row' }, count, button({ icon: 'up', label: 'Previous match', onclick: () => step(-1) }), button({ icon: 'down', label: 'Next match', onclick: () => step(1) })),
     withText,
     h('div', { class: 'row' }, button({ text: 'Replace', onclick: safely(replaceOne) }), button({ text: 'Replace all', onclick: safely(replaceAll) }))),
@@ -28,69 +52,68 @@ panel.addEventListener('keydown', async (e) => {
   if (e.key !== 'Enter' || e.isComposing || (e.target !== input && e.target !== withText)) return;
   e.preventDefault();
   clearTimeout(typing);
-  if (found.text !== input.value) await safely(search)(true);
+  if (found.key !== JSON.stringify(query())) await safely(search)(true);
   else if (e.target === input) step(e.shiftKey ? -1 : 1);
   else safely(replaceOne)();
 });
 
+let turn = 0;
 async function search(jump) {
   const { doc, view } = S;
   if (!doc) return;
-  const text = input.value;
+  const mine = ++turn;
+  const q = query();
   const { rev } = doc.info;
   const result = [];
-  // A long document is searched in steps, so that pages can be drawn in between.
-  for (let from = 0; text.trim() && from < doc.pages.length && result.length < 5000; from += 40) {
-    result.push(...await call('search', { doc: doc.id, text, from, to: from + 40 }));
-    if (doc !== S.doc || text !== input.value || rev !== doc.info.rev) return;
+  const stale = () => mine !== turn || doc !== S.doc || rev !== doc.info.rev;
+  try {
+    // A long document is searched in steps, so that pages can be drawn in between.
+    for (let from = 0; q.text.trim() && from < doc.pages.length && result.length < 5000; from += 40) {
+      result.push(...await call('find', { doc: doc.id, from, to: from + 40, query: q }));
+      if (opts.comments) result.push(...await comments(doc, from, Math.min(from + 40, doc.pages.length), q));
+      if (stale()) return;
+    }
+  } catch (e) {
+    // A pattern that is still being typed.
+    if (stale()) return;
+    hits = [];
+    at = -1;
+    found = {};
+    list.replaceChildren(h('p', { class: 'small' }, e.message));
+    count.textContent = '';
+    redecorate();
+    return;
   }
-  hits = result.filter((x) => x.rects.length);
-  found = { doc, text, rev };
+  hits = result.filter((x) => x.rects.length).sort((a, b) => a.page - b.page);
+  found = { doc, key: JSON.stringify(q), rev };
   // Start from the page in view, or stay at the same place after a replacement.
   at = jump ? Math.max(0, hits.findIndex((x) => x.page >= (view.current ?? 0))) : clamp(at, 0, hits.length - 1);
   if (!hits.length) at = -1;
   fill();
   show(jump);
 }
+/** Matches in the text of comments. */
+async function comments(doc, from, to, q) {
+  const plain = q.text.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
+  const body = q.pattern ? q.text : q.wild ? plain.replace(/\\\*/g, '\\S*').replace(/\\\?/g, '\\S') : plain;
+  const re = new RegExp(q.words ? `(?<![\\p{L}\\p{N}_])(?:${body})(?![\\p{L}\\p{N}_])` : body, q.case ? 'u' : 'iu');
+  const out = [];
+  for (let page = from; page < to; page++) {
+    for (const a of await doc.get('annots', page)) {
+      const m = a.text?.match(re);
+      if (m?.[0]) out.push({ page, note: true, rects: [a.rect], before: a.text.slice(Math.max(0, m.index - 32), m.index), hit: m[0], after: a.text.slice(m.index + m[0].length).slice(0, 48) });
+    }
+  }
+  return out;
+}
 function fill() {
   let page = -1;
   list.replaceChildren(...hits.slice(0, LISTED).flatMap((x, i) => {
-    const row = h('button', { type: 'button', class: 'item', role: 'option', onclick: () => { at = i; show(true); } }, '…');
-    row.hit = x;
+    const row = h('button', { type: 'button', class: 'item', role: 'option', onclick: () => { at = i; show(true); } }, x.note && h('small', { class: 'said' }, 'In a comment'), x.before, h('b', {}, x.hit), x.after);
     const head = x.page !== page && h('h3', {}, `Page ${x.page + 1}`);
     page = x.page;
-    lines.observe(row);
     return [head, row].filter(Boolean);
   }), ...(hits.length > LISTED ? [h('p', { class: 'small' }, `The first ${LISTED} of ${hits.length} are listed.`)] : []));
-}
-// The line around a match is read only once its row comes into view.
-const lines = new IntersectionObserver((entries) => {
-  for (const { isIntersecting, target } of entries) {
-    if (!isIntersecting) continue;
-    lines.unobserve(target);
-    lineOf(target.hit).then((w) => target.replaceChildren(...excerpt(w?.line.text ?? '')), () => {});
-  }
-}, { root: list });
-
-/** The words around the match, with the match itself in bold. */
-function excerpt(line) {
-  const n = found.text.length;
-  const pos = line.toLowerCase().indexOf(found.text.toLowerCase());
-  if (pos < 0) return [line || found.text];
-  const from = pos > 30 ? line.indexOf(' ', pos - 25) + 1 : 0;
-  return [(from ? '…' : '') + line.slice(from, pos), h('b', {}, line.slice(pos, pos + n)), line.slice(pos + n, pos + n + 40)];
-}
-
-/** The paragraph and line that contain the start of a match. */
-async function lineOf(x) {
-  const r = x.rects[0];
-  const [cx, cy] = [r.x + r.w / 2, r.y + r.h / 2];
-  const near = (b) => cx >= b.x - 1 && cx <= b.x + b.w + 1 && cy >= b.y - 1 && cy <= b.y + b.h + 1;
-  for (const block of await S.doc.get('blocks', x.page)) {
-    const i = block.lines.findIndex((l) => near(l.rect));
-    if (i >= 0) return { block, i, line: block.lines[i] };
-  }
-  return null;
 }
 
 function show(jump) {
@@ -127,31 +150,28 @@ addDecorator((pv) => {
     h('i', { class: i === at ? 'hit now' : 'hit', style: { left: `${r.x}px`, top: `${r.y}px`, width: `${r.w}px`, height: `${r.h}px` } })))));
 });
 
+const fresh = () => found.key === JSON.stringify(query()) && found.rev === S.doc.info.rev && found.doc === S.doc;
 async function replaceOne() {
   if (!(await settle())) return;
-  if (found.text !== input.value || found.rev !== S.doc.info.rev) await search(true);
+  if (!fresh()) await search(true);
   const x = hits[at];
   if (!x) return;
-  const place = await lineOf(x);
-  if (x.rects.length > 1 || !place) return toast('This match runs over more than one line. Change it with the Edit tool.');
-  if (!place.block.editable) return toast('This text cannot be edited.');
-  // Which of the matches on this line it is, counted from the left.
-  const mine = place.line.rect;
-  const nth = hits.filter((o) => o.page === x.page && Math.abs(o.rects[0].y - x.rects[0].y) < mine.h / 2 && o.rects[0].x >= mine.x - 1 && o.rects[0].x < x.rects[0].x - 0.1).length;
-  const [low, needle] = [place.line.text.toLowerCase(), found.text.toLowerCase()];
-  let pos = -1;
-  for (let k = 0; k <= nth; k++) pos = low.indexOf(needle, pos + 1);
-  if (pos < 0) return toast('This match could not be replaced on its own. Change it with the Edit tool.');
-  const text = place.block.lines.map((l, i) => (i === place.i ? l.text.slice(0, pos) + withText.value + l.text.slice(pos + needle.length) : l.text)).join('\n');
-  await S.doc.run('edit_block', { page: x.page, id: place.block.id, text, style: {} }, { pages: [x.page] });
+  if (x.note) return toast('Words in comments are changed in the comment itself.');
+  if (!x.editable) return toast('This text cannot be edited.');
+  await S.doc.run('replace_found', { query: query(), with: withText.value, only: [x.page, x.block, x.nth] }, { pages: [x.page] });
   await search(false);
+  // What was just put in may match again.
+  const same = (o) => o && o.page === x.page && o.block === x.block && o.nth === x.nth;
+  if (same(hits[at]) && hits[at].hit === withText.value && hits.length > 1) at = (at + 1) % hits.length;
   show(true);
 }
 async function replaceAll() {
-  if (!input.value || !(await settle())) return;
-  const { count: n } = await S.doc.run('replace_all', { text: input.value, with: withText.value });
+  if (!input.value.trim() || !(await settle())) return;
+  const q = query();
+  const { count: n } = await S.doc.run('replace_found', { query: q, with: withText.value, only: null });
   await search(false);
-  const left = hits.length && input.value.toLowerCase() !== withText.value.toLowerCase() ? ` ${plural(hits.length, 'match', 'matches')} left: that text runs over two lines or cannot be edited.` : '';
+  const locked = hits.filter((x) => !x.note && !x.editable).length;
+  const left = locked ? ` ${plural(locked, 'match', 'matches')} left, in text that cannot be edited.` : '';
   toast(n ? `${plural(n, 'match', 'matches')} replaced.${left}` : `Nothing was replaced.${left}`);
 }
 
