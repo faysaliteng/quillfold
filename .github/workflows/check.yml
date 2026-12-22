@@ -54,7 +54,8 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-15, windows-2025]
-        sets: [marks order files batch core view, annotate edit, objects, forms secure convert]
+        # About the same work in each. The slowest share decides how long everything takes.
+        sets: [forms marks order files batch core view, annotate edit, objects, secure convert]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:
@@ -93,6 +94,12 @@ jobs:
       # Not in bash: on Windows that puts another program called pdftotext first, which is not poppler.
       - name: Click through the window
         run: node ui-test/run.mjs --parts=3 ${{ matrix.sets }}
+        env:
+          PYTHONUTF8: 1
+      # Large files, with limits that only something many times slower goes over.
+      - name: See that nobody has to wait
+        if: contains(matrix.sets, 'core')
+        run: node ui-test/speed.mjs --check
         env:
           PYTHONUTF8: 1
       - name: Keep the results if something failed
