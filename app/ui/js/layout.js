@@ -143,7 +143,7 @@ export class Layout {
       if (!par) {
         const n = notes[i];
         const text = l.chars;
-        par = { align: n?.a ?? sheet.align, left: n?.l ?? 0, first: n?.f ?? 0, list: n?.m ?? null, num: n?.n, k: n?.k, before: n?.s ?? 0, lines: [], note: !!n, mark: text[0]?.s };
+        par = { align: n?.a ?? sheet.align, was: n?.a ?? sheet.align, left: n?.l ?? 0, first: n?.f ?? 0, list: n?.m ?? null, num: n?.n, k: n?.k, before: n?.s ?? 0, lines: [], note: !!n, mark: text[0]?.s };
         me.pars.push(par);
       }
       par.lines.push(l);
@@ -402,7 +402,8 @@ export class Layout {
         if (row >= 0) {
           const was = this.old[row];
           // As it is on the page, if it still belongs there.
-          const fits = at.fill == null ? Math.abs(was.x - at.x) < 1.5 : Math.abs(was.x - at.x) < 1.5 && Math.abs(was.w - at.fill) < 3;
+          const off = p.align === p.was ? 1.5 : 0.1;
+          const fits = Math.abs(was.x - at.x) < off && (at.fill == null || Math.abs(was.w - at.fill) < 2 * off);
           if (fits) Object.assign(at, { x: was.x, fill: null, spread: null, max: null });
         } else if (l.chars[0]?.at && Math.abs(this.old[l.chars[0].at[0]].x - at.x) < 0.6 && at.fill == null) at.x = this.old[l.chars[0].at[0]].x;
         if (p.list && !i) at.mark = { text: p.list === 'number' ? `${num}.` : '•', x: this.x + p.left - STEP, s: look({ ...p.mark, under: null, strike: null, rise: 0, d: { ...p.mark.d, ...(p.mark.under && { under: false }), ...(p.mark.strike && { strike: false }) } }), like: l.chars[0]?.at ?? l.chars[0]?.like };

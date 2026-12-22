@@ -21,10 +21,14 @@ const started = [];
 const profile = mkdtempSync(join(tmpdir(), 'quillfold-test-'));
 const stop = () => { for (const p of started.splice(0)) p.kill(); try { rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch { /* It lies in the folder for temporary files. */ } };
 process.on('exit', stop);
-process.on('SIGINT', () => process.exit(1));
+for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGALRM']) process.on(s, () => process.exit(1));
 
 for (const s of sets) if (spawnSync(python, [join(here, `${s}.py`)], { stdio: 'inherit' }).status) process.exit(1);
-for (let k = 0; k < parts; k++) started.push(spawn(server, [String(FIRST + k)], { stdio: 'ignore' }));
+for (let k = 0; k < parts; k++) {
+  const s = spawn(server, [String(FIRST + k)], { stdio: 'ignore' });
+  started.push(s);
+  s.on('exit', () => { console.log(`The server on port ${FIRST + k} has stopped. Is the port in use by an earlier run?`); process.exit(1); });
+}
 const browser = spawn(chrome, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-sync', '--disable-background-networking', '--disable-background-timer-throttling', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--window-size=1400,900', '--lang=en-GB', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
 started.push(browser);
 const address = await new Promise((done, fail) => {
@@ -56,6 +60,7 @@ async function act(session, { id, list }) {
   for (const [what, ...a] of list) {
     if (what === 'wait') await new Promise((r) => { setTimeout(r, a[0]); });
     else if (what === 'text') await send('Input.insertText', { text: a[0] }, session);
+    else if (what === 'compose') await send('Input.imeSetComposition', { text: a[0], selectionStart: a[0].length, selectionEnd: a[0].length }, session);
     else if (what === 'wheel') await send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: a[0], y: a[1], deltaX: 0, deltaY: a[2], modifiers: a[3] ?? 0 }, session);
     else if (what === 'down' || what === 'up') {
       const [key, held = []] = a;
