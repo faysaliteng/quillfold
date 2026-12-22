@@ -25,7 +25,7 @@ const TABS = [
     ['Mark', 'mark-highlight', 'mark-note mark-pen mark-arrow'],
     ['Pages', 'pages', 'insert-pdf rotate-right delete-pages'],
     ['Finish', 'sign redact', ''],
-    ['Look for', 'find', ''],
+    ['Look for', 'find find-files', ''],
   ]],
   ['convert', 'Convert', [
     ['Scans', 'ocr ocr-quick ocr-check', ''],
@@ -37,7 +37,7 @@ const TABS = [
   ['edit', 'Edit', [
     ['Use', 'hand select', ''],
     ['Change', 'edit-text edit-objects edit-join spelling find', ''],
-    ['Add', 'text picture shapes article-draw', ''],
+    ['Add', 'text picture shapes article-draw', 'barcode'],
     ['Links and bookmarks', 'web-links link-add bookmark-add link-cross bookmark-headings', ''],
     ['Insert', 'insert', ''],
     ['Chosen object', '', 'object-order object-align object-turn object-clip object-outside'],
@@ -63,35 +63,37 @@ const TABS = [
   ['view', 'View', [
     ['Layout', 'one-page scrolled two-pages cover split-view', ''],
     ['Turn', '', 'view-left view-right'],
-    ['Zoom', 'zoom', 'fit-width fit-page zoom-100'],
+    ['Zoom', 'zoom', 'fit-width fit-page fit-visible zoom-100'],
     ['Look closer', 'marquee loupe', ''],
-    ['Reading', 'speak autoscroll present', 'effect word-count article-read'],
-    ['Paper', 'shade', 'ruler gridlines'],
+    ['Places', '', 'view-back view-forward'],
+    ['Reading', 'speak autoscroll present', 'effect page-turns word-count article-read'],
+    ['Paper', 'shade', 'ruler gridlines snap-grid guides guides-clear'],
     ['Window', 'theme', 'sidebar format'],
+    ['Panels', 'layers', 'panel-places panel-signatures panel-security panel-tags'],
   ]],
   ['forms', 'Form', [
     ['Use', 'hand select', ''],
     ['Design', 'form-fields form-find', ''],
-    ['Add a field', 'field-text field-check field-radio field-combo', 'field-list field-date field-signature field-button field-picture'],
+    ['Add a field', 'field-text field-check field-radio field-combo', 'field-list field-date field-signature field-button field-picture field-barcode'],
     ['Arrange', 'form-order form-tips form-required', 'form-repeat'],
-    ['Data', 'form-import form-export', 'form-merge form-reset'],
+    ['Data', 'form-import form-export', 'form-merge form-reset form-filling form-scripts'],
   ], 'Forms'],
   ['protect', 'Protect', [
     ['Use', 'hand select', ''],
     ['Remove', 'redact find-private whiteout clean-up', 'redact-pages safety-check flatten'],
-    ['Lock', 'password permissions encrypt-people', ''],
-    ['Sign', 'sign sign-certificate certify', 'time-stamp digital-ids'],
-    ['Check', 'check-signatures', ''],
+    ['Lock', 'password permissions encrypt-people', 'saved-protection'],
+    ['Sign', 'sign sign-certificate certify', 'time-stamp digital-ids signature-looks'],
+    ['Check', 'check-signatures lasting', ''],
   ], 'Protect and sign'],
   ['share', 'Share', [
     ['Cloud', 'cloud cloud-save', ''],
   ], 'Share'],
   ['check', 'Accessibility', [
-    ['Check', 'access-check', ''],
-    ['Tags', 'access-tag access-order access-pictures', ''],
+    ['Check', 'access-setup access-check', ''],
+    ['Tags', 'access-tag access-order access-pictures access-tables', ''],
     ['Document', 'check-file properties word-count', ''],
   ], 'Check'],
-  ['help', 'Help', [['Help', 'tools shortcuts about', '']]],
+  ['help', 'Help', [['Help', 'tools shortcuts settings about', '']]],
 ];
 
 /**

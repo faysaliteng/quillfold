@@ -1,17 +1,18 @@
 //! Files in the cloud. Nothing here goes online by itself: each request belongs to something that the person has just asked for.
 //! The commands run on threads of their own, so that the editor can be used while a file is on its way.
+mod chest;
 mod drive;
 mod graph;
-mod keys;
 mod net;
 mod signin;
 #[cfg(test)]
 mod tests;
 
+use crate::keys::Secret;
 use crate::{arg, Reply, Worker};
 use anyhow::{anyhow, bail, Context, Result};
+use chest::Store;
 use drive::{Client, Drive, Item};
-use keys::{Keys, Secret};
 use net::{Job, Net, Res, Trouble};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -20,7 +21,6 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::Ordering::SeqCst;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use zeroize::Zeroizing;
 
 /// A service that people can connect.
 struct Service {
@@ -47,21 +47,19 @@ fn built_in(app: &str) -> Option<&'static str> {
     .filter(|s| !s.is_empty())
 }
 
-/// All that is remembered. It lies in the key store of the system as one entry, and nowhere else.
-#[derive(Clone, Default, Serialize, Deserialize)]
+/// All that is remembered. It lies in the key store of the system, with an entry for each account, and nowhere else.
+#[derive(Clone, Default)]
 struct Saved {
-    #[serde(default)]
     apps: BTreeMap<String, App>,
-    #[serde(default)]
     accounts: Vec<Account>,
 }
-#[derive(Clone, Default, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 struct App {
     client: String,
     #[serde(default)]
     secret: Option<String>,
 }
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 struct Account {
     id: String,
     service: String,
@@ -81,7 +79,8 @@ struct Link {
 
 pub struct Cloud {
     net: Net,
-    keys: Box<dyn Keys>,
+    programs: Store,
+    people: Store,
     saved: Mutex<Option<Saved>>,
     /// The short-lived permissions, with the time they end.
     passes: Mutex<HashMap<String, (Secret, Instant)>>,
@@ -93,11 +92,15 @@ pub struct Cloud {
     waiting: Mutex<HashMap<u32, (Vec<u8>, Link)>>,
     browser: Box<dyn Fn(&str) -> Res<()> + Send + Sync>,
 }
+static COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 impl Default for Cloud {
     fn default() -> Cloud {
+        // Tests run side by side in one program, so each has entries of its own.
+        let more = if cfg!(test) { format!(" {}", COUNT.fetch_add(1, SeqCst)) } else { String::new() };
         Cloud {
             net: Net::default(),
-            keys: keys::of_this_computer(),
+            programs: Store(format!("cloud programs{more}")),
+            people: Store(format!("cloud{more}")),
             saved: Mutex::default(),
             passes: Mutex::default(),
             renewing: Mutex::default(),
@@ -136,7 +139,7 @@ fn tidy(name: &str) -> String {
         Some(i) => (&s[..i], &s[i..]),
         None => (&s[..], ".pdf"),
     };
-    let mut stem = stem.trim_end().to_string();
+    let mut stem = stem.to_string();
     while stem.len() > 200 {
         stem.pop();
     }
@@ -155,31 +158,58 @@ fn numbered(name: &str, n: usize) -> String {
     }
 }
 
+/// An entry that cannot be understood counts as none. The person can then connect again.
+fn entry<T: serde::de::DeserializeOwned>(s: &Store, name: &str) -> Result<Option<T>> {
+    Ok(chest::read(s, name)?.and_then(|d| serde_json::from_str(d.show()).ok()))
+}
+fn packed(v: &impl Serialize) -> Result<Secret> {
+    Ok(Secret::new(serde_json::to_string(v)?))
+}
+
 impl Cloud {
-    /// Looks at what is remembered, and may change it. The key store is asked only the first time.
-    fn saved<T>(&self, f: impl FnOnce(&mut Saved) -> (T, bool)) -> Result<T> {
+    /// Looks at what is remembered, and may change it. The key store is read only the first time.
+    fn saved<T>(&self, f: impl FnOnce(&mut Saved) -> T) -> Result<T> {
         let mut s = self.saved.lock().unwrap();
         if s.is_none() {
-            let b = self.keys.read().map_err(|e| anyhow!(e))?;
-            *s = Some(b.and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default());
+            let mut all = Saved::default();
+            for n in chest::names(&self.programs)? {
+                all.apps.extend(entry(&self.programs, &n)?.map(|a| (n, a)));
+            }
+            for n in chest::names(&self.people)? {
+                all.accounts.extend(entry::<Account>(&self.people, &n)?);
+            }
+            *s = Some(all);
         }
         let now = s.as_mut().unwrap();
         let before = now.clone();
-        let (v, changed) = f(now);
-        if changed {
-            let r = if now.accounts.is_empty() && now.apps.is_empty() { self.keys.clear() } else { self.keys.write(&Zeroizing::new(serde_json::to_vec(now)?)) };
-            if let Err(e) = r {
-                *now = before;
-                bail!(e);
-            }
+        let v = f(now);
+        if let Err(e) = self.store(&before, now) {
+            *now = before;
+            return Err(e);
         }
         Ok(v)
     }
+    /// Brings the key store from one state to the other.
+    fn store(&self, before: &Saved, now: &Saved) -> Result<()> {
+        for (n, a) in now.apps.iter().filter(|(n, a)| before.apps.get(*n) != Some(a)) {
+            chest::write(&self.programs, n, &packed(a)?)?;
+        }
+        for a in now.accounts.iter().filter(|a| !before.accounts.contains(a)) {
+            chest::write(&self.people, &a.id, &packed(a)?)?;
+        }
+        for n in before.apps.keys().filter(|n| !now.apps.contains_key(*n)) {
+            chest::clear(&self.programs, n)?;
+        }
+        for a in before.accounts.iter().filter(|a| now.accounts.iter().all(|b| b.id != a.id)) {
+            chest::clear(&self.people, &a.id)?;
+        }
+        Ok(())
+    }
     fn account(&self, id: &str) -> Result<Account> {
-        self.saved(|s| (s.accounts.iter().find(|a| a.id == id).cloned(), false))?.context("This connection is no longer there. Connect the service again.")
+        self.saved(|s| s.accounts.iter().find(|a| a.id == id).cloned())?.context("This connection is no longer there. Connect the service again.")
     }
     fn program(&self, app: &str) -> Result<Option<Program>> {
-        let own = self.saved(|s| (s.apps.get(app).cloned(), false))?;
+        let own = self.saved(|s| s.apps.get(app).cloned())?;
         Ok(match own {
             Some(a) => Some(Program { client: a.client, secret: a.secret.map(Secret::new) }),
             None => built_in(app).map(|c| Program { client: c.into(), secret: None }),
@@ -190,7 +220,7 @@ impl Cloud {
     fn pass(&self, account: &str, job: &Arc<Job>, bad: Option<&Secret>) -> Res<Secret> {
         let _one = self.renewing.lock().unwrap();
         if let Some((s, end)) = self.passes.lock().unwrap().get(account) {
-            if bad.is_none_or(|b| b.open() != s.open()) && *end > Instant::now() {
+            if bad.is_none_or(|b| b.show() != s.show()) && *end > Instant::now() {
                 return Ok(s.clone());
             }
         }
@@ -206,14 +236,14 @@ impl Cloud {
                     // If the key store fails now, the new one still works until the app is closed.
                     let _ = self.saved(|s| {
                         let a = s.accounts.iter_mut().find(|a| a.id == account);
-                        (a.map(|a| a.refresh = Some(r.open().into())), true)
+                        a.into_iter().for_each(|a| a.refresh = Some(r.show().into()))
                     });
                 }
                 Ok(t.access)
             }
             Err(Trouble::SignIn) => {
                 self.passes.lock().unwrap().remove(account);
-                let _ = self.saved(|s| (s.accounts.iter_mut().filter(|a| a.id == account).for_each(|a| a.refresh = None), true));
+                let _ = self.saved(|s| s.accounts.iter_mut().filter(|a| a.id == account).for_each(|a| a.refresh = None));
                 Err(Trouble::SignIn)
             }
             Err(e) => Err(e),
@@ -240,11 +270,11 @@ impl Cloud {
                 return Err(say(e));
             }
         };
-        let refresh = t.refresh.as_ref().map(|r| r.open().to_string());
+        let refresh = t.refresh.as_ref().map(|r| r.show().to_string());
         let name = who.name.clone();
         // The same person again: the old entry stays, with its open documents.
         let used = self.saved(|s| {
-            let used = match s.accounts.iter_mut().find(|a| a.service == service.id && a.person == who.id) {
+            match s.accounts.iter_mut().find(|a| a.service == service.id && a.person == who.id) {
                 Some(a) => {
                     (a.refresh, a.name) = (refresh.clone(), who.name);
                     a.id.clone()
@@ -253,8 +283,7 @@ impl Cloud {
                     s.accounts.push(Account { id: id.clone(), service: service.id.into(), person: who.id, name: who.name, refresh: refresh.clone() });
                     id.clone()
                 }
-            };
-            (used, true)
+            }
         });
         let mut passes = self.passes.lock().unwrap();
         let pass = passes.remove(&id);
@@ -270,20 +299,19 @@ impl Cloud {
         let job = Arc::default();
         // The entry goes in any case, also if the service cannot be reached.
         let told = a.refresh.is_some() && s.drive.revoke(&Client { cloud: self, account: id, hosts: s.drive.hosts(), job: &job }).is_ok();
-        self.saved(|s| (s.accounts.retain(|a| a.id != id), true))?;
+        self.saved(|s| s.accounts.retain(|a| a.id != id))?;
         self.passes.lock().unwrap().remove(id);
         Ok(json!({ "told": told }))
     }
 
     fn state(&self) -> Result<Value> {
-        let saved = self.saved(|s| (s.clone(), false))?;
+        let saved = self.saved(|s| s.clone())?;
         Ok(json!({
             "services": SERVICES.iter().map(|s| {
                 let own = saved.apps.get(s.app);
                 json!({ "id": s.id, "name": s.name, "app": s.app, "ready": own.is_some() || built_in(s.app).is_some(), "client": own.map(|a| &a.client), "secret": own.is_some_and(|a| a.secret.is_some()), "built": built_in(s.app).is_some() })
             }).collect::<Vec<_>>(),
             "accounts": saved.accounts.iter().map(|a| json!({ "id": a.id, "service": a.service, "name": a.name, "asleep": a.refresh.is_none() && !self.passes.lock().unwrap().contains_key(&a.id) })).collect::<Vec<_>>(),
-            "lasting": self.keys.lasting() || cfg!(feature = "devserver"),
         }))
     }
     fn set_up(&self, app: &str, client: &str, secret: Option<&str>) -> Result<Value> {
@@ -301,7 +329,6 @@ impl Cloud {
                 let secret = secret.map(str::trim).filter(|s| !s.is_empty()).map(String::from).or(old);
                 s.apps.insert(app.into(), App { client: client.into(), secret });
             }
-            ((), true)
         })?;
         Ok(Value::Null)
     }

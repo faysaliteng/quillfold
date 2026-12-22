@@ -156,8 +156,7 @@ async function cloud() {
   const again = async () => { state = await call('cloud_state'); };
 
   function start() {
-    show(null, h('h3', {}, 'Your files in the cloud'), h('p', {}, 'Open PDFs from a service that you use, and save them back or put copies there. Choose a service on the left.'), h('p', {}, 'Nothing goes online before you press a button for it, and only what you send yourself leaves this computer.'),
-      !state.lasting && h('p', {}, 'This system has no key store that Quillfold can use, so connections end when you close the app.'));
+    show(null, h('h3', {}, 'Your files in the cloud'), h('p', {}, 'Open PDFs from a service that you use, and save them back or put copies there. Choose a service on the left.'), h('p', {}, 'Nothing goes online before you press a button for it, and only what you send yourself leaves this computer.'));
   }
 
   // -- Connecting

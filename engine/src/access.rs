@@ -1,7 +1,8 @@
 //! Checks how well a document works with screen readers, and mends what can be mended safely.
 use crate::file::{self, dict, get, name, own};
 use crate::lock::MODIFY;
-use crate::{design, fields, tags, Doc, Geo, Rect};
+use crate::tagtables::Faults;
+use crate::{actions, design, fields, tags, tagtables, Doc, Geo, Rect};
 use anyhow::{bail, Result};
 use lopdf::{text_string, Document, Object};
 use serde::Serialize;
@@ -30,6 +31,9 @@ pub struct Access {
     pub tab_pages: Vec<usize>,
     /// The author allows programs to read the text out.
     pub readable: bool,
+    pub faults: Faults,
+    /// Scripts that could change something behind the back of the reader. None of them runs here.
+    pub scripts: usize,
 }
 /// Text that is hard to see.
 #[derive(Serialize, Clone, Debug)]
@@ -137,6 +141,8 @@ impl Doc {
         }
         let geos = self.geos(pages)?;
         a.tab_pages = untidy(&d, a.tagged, &geos);
+        a.faults = tagtables::faults(&d);
+        a.scripts = actions::unrun(&d).len();
         Ok(a)
     }
 

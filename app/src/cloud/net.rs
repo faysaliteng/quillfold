@@ -1,5 +1,5 @@
 //! Requests to the services. Every one of them can be stopped, only https is used, and what is secret never reaches a message.
-use super::keys::Secret;
+use crate::keys::Secret;
 use serde_json::Value;
 use std::io::Read;
 use std::ops::Range;
@@ -282,7 +282,7 @@ impl Net {
             b = b.header(*k, v);
         }
         if let Some(s) = &ask.bearer {
-            let mut v = http::HeaderValue::from_str(&format!("Bearer {}", s.open())).map_err(|_| Trouble::SignIn)?;
+            let mut v = http::HeaderValue::from_str(&format!("Bearer {}", s.show())).map_err(|_| Trouble::SignIn)?;
             v.set_sensitive(true);
             b = b.header("Authorization", v);
         }

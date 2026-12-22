@@ -2,13 +2,14 @@
 use crate::surgery::{dict as inner, sub};
 use crate::walk::each_resources;
 use crate::{file::*, lock, Doc};
-use anyhow::Result;
-use lopdf::{decode_text_string, text_string, Dictionary, Document, Object, Stream};
+use anyhow::{bail, Result};
+use lopdf::{decode_text_string, text_string, Dictionary, Document, Object, ObjectId, Stream};
 use serde::{Deserialize, Serialize};
 use std::ops::AddAssign;
 
 /// What can be changed.
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
+#[serde(default)]
 pub struct Props {
     pub title: String,
     pub author: String,
@@ -26,6 +27,16 @@ pub struct Props {
     pub zoom: String,
     /// The window shows the title instead of the name of the file.
     pub show_title: bool,
+    /// It opens in full screen. `panel` counts afterwards.
+    pub full_screen: bool,
+    /// What the window of the viewer leaves out, and how it fits the page.
+    pub hide_tools: bool,
+    pub hide_menu: bool,
+    pub hide_window: bool,
+    pub fit_window: bool,
+    pub center_window: bool,
+    /// Facts under names that somebody chose.
+    pub custom: Vec<(String, String)>,
 }
 #[derive(Serialize, Debug, Clone, PartialEq)]
 pub struct FontUse {
@@ -51,6 +62,9 @@ pub struct Facts {
 }
 
 const PANELS: [(&str, &str); 5] = [("none", "UseNone"), ("bookmarks", "UseOutlines"), ("thumbnails", "UseThumbs"), ("layers", "UseOC"), ("files", "UseAttachments")];
+const WINDOW: [&str; 5] = ["HideToolbar", "HideMenubar", "HideWindowUI", "FitWindow", "CenterWindow"];
+/// Facts that every file has. The others are somebody's own.
+const USUAL: [&str; 9] = ["Title", "Author", "Subject", "Keywords", "Creator", "Producer", "CreationDate", "ModDate", "Trapped"];
 const LAYOUTS: [(&str, &str); 4] = [("single", "SinglePage"), ("column", "OneColumn"), ("facing", "TwoColumnLeft"), ("book", "TwoColumnRight")];
 
 /// `D:20261222140359+06'00'` as `2026-12-22 14:03`.
@@ -90,32 +104,15 @@ impl Doc {
         let info = dict(&f, &f.trailer, "Info").cloned().unwrap_or_default();
         let text = |x: &Dictionary, k: &str| get(&f, x, k).and_then(|v| decode_text_string(v).ok()).unwrap_or_default();
         let cat = f.catalog()?;
-        let short = |k: &str, table: &[(&str, &str)]| table.iter().find(|t| t.1 == name(&f, cat, k)).map(|t| t.0.to_owned());
-        let mut props = Props {
+        let props = Props {
             title: text(&info, "Title"),
             author: text(&info, "Author"),
             subject: text(&info, "Subject"),
             keywords: text(&info, "Keywords"),
             language: text(cat, "Lang"),
-            panel: short("PageMode", &PANELS).unwrap_or("none".into()),
-            layout: short("PageLayout", &LAYOUTS).unwrap_or_default(),
-            show_title: dict(&f, cat, "ViewerPreferences").and_then(|v| get(&f, v, "DisplayDocTitle")?.as_bool().ok()) == Some(true),
-            ..Props::default()
+            custom: own_facts(&f, &info),
+            ..opens(&f, &pages)?
         };
-        if let Some(to) = start(&f, cat) {
-            let page = match to.first() {
-                Some(Object::Reference(r)) => pages.iter().position(|p| p == r),
-                Some(o) => o.as_i64().ok().and_then(|n| usize::try_from(n).ok()).filter(|n| *n < pages.len()),
-                None => None,
-            };
-            props.page = page.unwrap_or(0);
-            props.zoom = match to.get(1).and_then(|n| n.as_name().ok()) {
-                Some(b"Fit" | b"FitB") => "page".into(),
-                Some(b"FitH" | b"FitBH") => "width".into(),
-                Some(b"XYZ") => to.get(4).and_then(|z| z.as_float().ok()).filter(|z| *z > 0.0).map(|z| format!("{:.0}", z * 100.0)).unwrap_or_default(),
-                _ => String::new(),
-            };
-        }
         let mut fonts: Vec<FontUse> = vec![];
         let mut seen = Ids::new();
         for &p in &pages {
@@ -153,6 +150,12 @@ impl Doc {
 
     pub fn set_props(&mut self, p: &Props) -> Result<()> {
         self.check(&[p.page])?;
+        let mut names = std::collections::HashSet::new();
+        for (k, _) in &p.custom {
+            if k.trim().is_empty() || USUAL.contains(&k.trim()) || !names.insert(k.trim()) {
+                bail!("“{k}” cannot be the name of a fact of your own. Each needs a name that is not used yet.");
+            }
+        }
         let old = self.facts()?.props;
         let n = self.page_count();
         self.change("Change properties", lock::MODIFY, |d| {
@@ -162,6 +165,12 @@ impl Doc {
                 for (k, v) in [("Title", &p.title), ("Author", &p.author), ("Subject", &p.subject), ("Keywords", &p.keywords)] {
                     if v.trim().is_empty() { drop(info.remove(k.as_bytes())) } else { info.set(k, text_string(v.trim())) }
                 }
+                for (k, _) in own_facts(f, &info) {
+                    info.remove(k.as_bytes());
+                }
+                for (k, v) in &p.custom {
+                    info.set(k.trim(), text_string(v.trim()));
+                }
                 let id = f.add_object(info);
                 f.trailer.set("Info", id);
                 if (&p.title, &p.author, &p.subject, &p.keywords) != (&old.title, &old.author, &old.subject, &old.keywords) {
@@ -170,16 +179,29 @@ impl Doc {
                 let mut look = dict(f, f.catalog()?, "ViewerPreferences").cloned().unwrap_or_default();
                 let cat = f.catalog_mut()?;
                 if p.language.trim().is_empty() { drop(cat.remove(b"Lang")) } else { cat.set("Lang", text_string(p.language.trim())) }
-                if p.show_title || look.has(b"DisplayDocTitle") {
-                    look.set("DisplayDocTitle", p.show_title);
-                    cat.set("ViewerPreferences", look);
-                }
-                for (key, value, table) in [("PageMode", &p.panel, &PANELS[..]), ("PageLayout", &p.layout, &LAYOUTS[..])] {
-                    match table.iter().find(|t| t.0 == value) {
-                        Some(t) => cat.set(key, t.1),
-                        None => drop(cat.remove(key.as_bytes())),
+                let flags = [p.hide_tools, p.hide_menu, p.hide_window, p.fit_window, p.center_window];
+                for (k, yes) in WINDOW.into_iter().zip(flags).chain([("DisplayDocTitle", p.show_title)]) {
+                    if yes || look.has(k.as_bytes()) {
+                        look.set(k, yes);
                     }
                 }
+                let panel = PANELS.iter().find(|t| t.0 == p.panel).map(|t| t.1);
+                match (p.full_screen, panel) {
+                    (true, panel) => {
+                        cat.set("PageMode", "FullScreen");
+                        look.set("NonFullScreenPageMode", panel.unwrap_or("UseNone"));
+                    }
+                    (_, Some(panel)) => {
+                        cat.set("PageMode", panel);
+                        look.remove(b"NonFullScreenPageMode");
+                    }
+                    _ => drop(cat.remove(b"PageMode")),
+                }
+                match LAYOUTS.iter().find(|t| t.0 == p.layout) {
+                    Some(t) => cat.set("PageLayout", t.1),
+                    None => drop(cat.remove(b"PageLayout")),
+                }
+                if !look.is_empty() { cat.set("ViewerPreferences", look) }
                 // Another way to open, such as a script or an exact place, stays unless the choice has changed.
                 if (p.page, &p.zoom) != (old.page, &old.zoom) {
                     let page: Object = pages[p.page].into();
@@ -199,6 +221,46 @@ impl Doc {
     pub fn count(&mut self, page: usize) -> Result<Count> {
         Ok(count_text(&self.text(page)?))
     }
+}
+fn own_facts(f: &Document, info: &Dictionary) -> Vec<(String, String)> {
+    let all = info.iter().filter(|(k, _)| !USUAL.iter().any(|u| u.as_bytes() == *k));
+    all.filter_map(|(k, _)| { let k = String::from_utf8_lossy(k).into_owned(); let v = decode_text_string(get(f, info, &k)?).ok()?; Some((k, v)) }).collect()
+}
+/// How the file wants to be shown: page, zoom, panel, layout and window.
+pub(crate) fn opens(f: &Document, pages: &[ObjectId]) -> Result<Props> {
+    let cat = f.catalog()?;
+    let look = dict(f, cat, "ViewerPreferences").cloned().unwrap_or_default();
+    let yes = |k: &str| get(f, &look, k).and_then(|v| v.as_bool().ok()) == Some(true);
+    let full_screen = name(f, cat, "PageMode") == "FullScreen";
+    let mode = if full_screen { name(f, &look, "NonFullScreenPageMode") } else { name(f, cat, "PageMode") };
+    let short = |v: &str, table: &[(&str, &str)]| table.iter().find(|t| t.1 == v).map(|t| t.0.to_owned());
+    let mut p = Props {
+        panel: short(&mode, &PANELS).unwrap_or("none".into()),
+        layout: short(&name(f, cat, "PageLayout"), &LAYOUTS).unwrap_or_default(),
+        show_title: yes("DisplayDocTitle"),
+        full_screen,
+        hide_tools: yes(WINDOW[0]),
+        hide_menu: yes(WINDOW[1]),
+        hide_window: yes(WINDOW[2]),
+        fit_window: yes(WINDOW[3]),
+        center_window: yes(WINDOW[4]),
+        ..Props::default()
+    };
+    if let Some(to) = start(f, cat) {
+        let page = match to.first() {
+            Some(Object::Reference(r)) => pages.iter().position(|p| p == r),
+            Some(o) => o.as_i64().ok().and_then(|n| usize::try_from(n).ok()).filter(|n| *n < pages.len()),
+            None => None,
+        };
+        p.page = page.unwrap_or(0);
+        p.zoom = match to.get(1).and_then(|n| n.as_name().ok()) {
+            Some(b"Fit" | b"FitB") => "page".into(),
+            Some(b"FitH" | b"FitBH") => "width".into(),
+            Some(b"XYZ") => to.get(4).and_then(|z| z.as_float().ok()).filter(|z| *z > 0.0).map(|z| format!("{:.0}", z * 100.0)).unwrap_or_default(),
+            _ => String::new(),
+        };
+    }
+    Ok(p)
 }
 /// Where the file opens.
 fn start(f: &Document, cat: &Dictionary) -> Option<Vec<Object>> {

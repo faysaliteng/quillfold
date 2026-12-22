@@ -1,5 +1,5 @@
 //! What all places for files have in common.
-use super::keys::Secret;
+use crate::keys::Secret;
 use super::net::{Answer, Ask, Job, Net, Res, Trouble};
 use super::signin::{Door, Tokens};
 use super::Cloud;
@@ -81,7 +81,7 @@ impl Client<'_> {
     }
     /// Fetches a file, in several goes if the connection breaks.
     pub fn file(&self, make: impl Fn() -> Ask) -> Res<Vec<u8>> {
-        let (mut last, mut renewed) = (Secret::default(), false);
+        let (mut last, mut renewed) = (Secret::new(""), false);
         loop {
             let r = self.net().file(self.job, || {
                 let ask = make();

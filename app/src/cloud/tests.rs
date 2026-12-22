@@ -602,7 +602,7 @@ fn onedrive_never_replaces_what_somebody_else_has_saved() {
 }
 #[test]
 fn onedrive_says_why_it_cannot_save() {
-    for (fault, want) in [("full", Trouble::Full), ("denied", Trouble::Denied), ("locked", Trouble::Locked(String::new())), ("break", Trouble::Offline)] {
+    for (fault, want) in [("full", Trouble::Full), ("denied", Trouble::Denied), ("locked", Trouble::Locked(String::new())), ("break", Trouble::Busy(0))] {
         let s = Store::new(fault, 99);
         let f = graph_fake(s.clone());
         let (c, j) = (f.cloud(), job());
@@ -705,4 +705,92 @@ fn a_document_from_the_cloud_stays_open_and_unsaved_until_it_has_arrived() {
     assert!(f.seen.lock().unwrap().iter().all(|r| !format!("{}{}", r.path, r.query).contains("ACCESS-") && !r.query.contains("REFRESH-")));
     told(&w, "close", json!({ "doc": doc })).unwrap();
     assert!(told(&w, "cloud_save", json!({ "doc": doc, "job": "f" })).unwrap_err().contains("does not come from the cloud"));
+}
+#[test]
+fn a_connection_outlives_the_app_however_long_its_token_is() {
+    // Microsoft's tokens can be longer than one entry of the key store.
+    let long = |n: u32| format!("REFRESH-{n}{}", "x".repeat(7000));
+    let f = Fake::new(move |r| match r.path.ends_with("/token") {
+        true => {
+            let first = r.field("grant_type") == "authorization_code";
+            assert!(first || r.field("refresh_token") == long(1), "the token was cut");
+            say(200, json!({ "access_token": if first { "ACCESS-1" } else { "ACCESS-2" }, "refresh_token": long(if first { 1 } else { 2 }), "expires_in": 3600, "id_token": card(json!({ "oid": "1", "tid": "2", "email": "omar@example.org" })) }))
+        }
+        false => login(r).unwrap_or_else(|| say(200, json!({ "id": "D" }))),
+    });
+    let c = f.cloud();
+    let id = connected(&c, "onedrive");
+    let again = |old: &Cloud| {
+        let mut c = f.cloud();
+        (c.people, c.programs) = (chest::Store(old.people.0.clone()), chest::Store(old.programs.0.clone()));
+        c
+    };
+    let c = again(&c);
+    let s = c.state().unwrap();
+    assert_eq!((s["accounts"][0]["name"].as_str(), s["accounts"][0]["asleep"].as_bool(), s["services"][0]["ready"].as_bool()), (Some("omar@example.org"), Some(false), Some(true)));
+    assert_eq!(c.pass(&id, &job(), None).unwrap().show(), "ACCESS-2");
+    assert!(again(&c).account(&id).unwrap().refresh.unwrap() == long(2));
+    c.disconnect(&id).unwrap();
+    assert!(again(&c).state().unwrap()["accounts"].as_array().unwrap().is_empty());
+    assert!(crate::keys::list(&c.people.0).unwrap().is_empty(), "nothing is left behind");
+}
+#[test]
+fn sharepoint_shows_sites_and_libraries_and_checks_files_out() {
+    let held = Arc::new(Mutex::new(false));
+    let h = held.clone();
+    let f = Fake::new(move |r| {
+        if r.path.ends_with("/token") {
+            return say(200, json!({ "access_token": "ACCESS-1", "refresh_token": "REFRESH-1", "expires_in": 3600, "scope": "Files.ReadWrite.All Sites.Read.All", "id_token": card(json!({ "oid": "1", "tid": "2", "email": "omar@example.org" })) }));
+        }
+        if let Some(a) = login(r) {
+            return a;
+        }
+        let mut held = h.lock().unwrap();
+        match (r.method.as_str(), r.path.trim_start_matches("graph.microsoft.com/v1.0/")) {
+            ("GET", "me/followedSites") => say(200, json!({ "value": [{ "id": "example.org,1,2", "displayName": "Office" }] })),
+            ("GET", "sites") if r.field("search") == "Sales & more" => say(200, json!({ "value": [{ "id": "example.org,3,4", "displayName": "Sales & more" }] })),
+            ("GET", "sites/example.org%2C1%2C2/drives") => say(200, json!({ "value": [{ "id": "D 1", "name": "Documents" }, { "id": "D 2", "name": "Contracts" }] })),
+            ("GET", "drives/D%201/root") => say(200, json!({ "id": "ROOT" })),
+            ("GET", "drives/D%201/items/ROOT/children") => say(200, json!({ "value": [{ "id": "F", "name": "Plan.pdf", "file": {}, "parentReference": { "driveId": "D 1", "id": "ROOT" } }] })),
+            ("GET", "drives/D%201/items/F") => {
+                let mut v = json!({ "id": "F", "name": "Plan.pdf", "file": {}, "cTag": "c1", "parentReference": { "driveId": "D 1", "id": "ROOT" } });
+                if *held {
+                    v["publication"] = json!({ "level": "checkout", "checkedOutBy": { "user": { "displayName": "Omar Sample" } } });
+                }
+                say(200, v)
+            }
+            ("POST", "drives/D%201/items/F/checkout") if *held => graph_error(423, "resourceLocked"),
+            ("POST", "drives/D%201/items/F/checkout") => {
+                *held = true;
+                say(204, json!(null))
+            }
+            ("POST", "drives/D%201/items/F/checkin") => {
+                assert_eq!(r.json()["comment"], "New prices");
+                *held = false;
+                say(204, json!(null))
+            }
+            ("POST", "drives/D%201/items/F/discardCheckout") => {
+                *held = false;
+                say(204, json!(null))
+            }
+            (m, p) => panic!("nobody asks for {m} {p}"),
+        }
+    });
+    let (c, j) = (f.cloud(), job());
+    let id = connected(&c, "sharepoint");
+    let (c, d) = (client(&c, &id, &j), service("sharepoint").unwrap().drive);
+    let names = |l: &drive::Listing| l.items.iter().map(|i| i.name.clone()).collect::<Vec<_>>();
+    let sites = d.list(&c, None, None).unwrap();
+    assert_eq!((names(&sites), sites.here.clone()), (vec!["Office".to_string()], None));
+    assert_eq!(names(&d.search(&c, None, "Sales & more", None).unwrap()), ["Sales & more"]);
+    let libraries = d.list(&c, Some(&sites.items[0].id), None).unwrap();
+    assert_eq!((names(&libraries), libraries.here.clone()), (vec!["Documents".to_string(), "Contracts".to_string()], None));
+    let files = d.list(&c, Some(&libraries.items[0].id), None).unwrap();
+    assert_eq!((names(&files), files.here.as_deref()), (vec!["Plan.pdf".to_string()], Some("D 1|ROOT")));
+    let file = &files.items[0].id;
+    assert_eq!(graph::check(&c, file, "out", "").unwrap().locked.as_deref(), Some("Omar Sample"));
+    assert!(matches!(graph::check(&c, file, "out", "").unwrap_err(), Trouble::Locked(_)));
+    assert_eq!(graph::check(&c, file, "in", "New prices").unwrap().locked, None);
+    graph::check(&c, file, "out", "").unwrap();
+    assert_eq!(graph::check(&c, file, "undo", "").unwrap().locked, None);
 }

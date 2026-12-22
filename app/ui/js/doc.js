@@ -95,8 +95,9 @@ export class Doc {
       this.touched.clear();
       this.warned = false;
       this.#apply(info, null);
+      this.#set(info);
       emit('saved-as', info.path);
-      return this.#set(info);
+      return info;
     });
     this.last = job.catch(() => {});
     return job;
@@ -109,6 +110,8 @@ export class Doc {
   }
   async save(path) {
     await this.last;
-    return this.#set(await call('save', { doc: this.id, path }));
+    this.#set(await call('save', { doc: this.id, path }));
+    if (path) emit('saved-as', this.info.path);
+    return this.info;
   }
 }

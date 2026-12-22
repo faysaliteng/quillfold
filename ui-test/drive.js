@@ -100,7 +100,7 @@ for (const t of ['pointerdown', 'click', 'change']) addEventListener(t, (e) => {
 /** The voice that is speaking, and all it has said. */
 let talk = null;
 const works = new Map();
-window.robotDone = (id) => { works.get(id)(); works.delete(id); };
+window.robotDone = (id, said) => { works.get(id)(said); works.delete(id); };
 const robot = (list) => Promise.race([new Promise((r) => { works.set(++ticket, r); window.robot(JSON.stringify({ id: ticket, list })); }), sleep(30000).then(() => { throw new Error('the mouse does not answer'); })]);
 const MOD = /Mac/.test(navigator.platform) ? 'Meta' : 'Control';
 const hold = (held) => (held ?? []).map((k) => (k === 'Mod' ? MOD : k));
@@ -142,6 +142,19 @@ const state = () => {
 };
 
 const STEPS = {
+  // For cloud.py.
+  /** Forgets all connections and names the world that the server is to play. */
+  clouds: async (o, client) => { for (const a of (await call('cloud_state')).accounts) await call('cloud_disconnect', { account: a.id }); await call('cloud_setup', { app: 'microsoft', client }); },
+  /** Waits until a list has been read. */
+  cloudlist: async () => { await until('the list', () => top()?.querySelector('.cloud-list') && !/Looking…/.test(top().innerText)); await rest(); },
+  cloudrow: async (o, name) => { const b = await until(name, () => [...document.querySelectorAll('.cloud-row > button:first-child')].find((x) => x.title === name)); await tap(middle(b)); await sleep(20); },
+  arrived: async (o, name) => { await until(name, () => S.doc?.cloud?.name === name && !dialogs().length); await rest(); },
+  /** Waits until the work in the corner is under way, and stops it. */
+  transfer: async (o, words, stop = true) => { const t = await until(words, () => [...document.querySelectorAll('.transfer')].find((x) => x.innerText.includes(words))); await sleep(400); if (stop) await tap(middle(t.querySelector('button'))); },
+  quick: async (o, cmd, args) => { const t = performance.now(); await S.doc.run(cmd, args); (o.quick ??= []).push(performance.now() - t); },
+  rowmark: async (o, name) => { const b = [...document.querySelectorAll('.cloud-row > button:first-child')].find((x) => x.title === name); (o.rowmarks ??= []).push(b.querySelector('.badge')?.title ?? null); },
+  hears: async (o, cmd) => { (o.hears ??= []).push(await call(cmd)); },
+  ribbon: async (o, id) => { for (const t of document.querySelectorAll('#ribbon-tabs [role=tab]')) { t.click(); const b = document.querySelector(`#ribbon [data-id="${id}"]`); if (b) { (o.ribbon ??= []).push(!b.disabled); return; } } },
   // With mouse and keyboard. Places are in points from the top left of a page, counted from 0.
   drag: async (o, i, a, b, held) => { const [p, q] = await pageOf(i, a, b); await pull(p, q, hold(held)); await rest(); },
   tap: async (o, i, at, more = {}) => { const [p] = await pageOf(i, at); await tap(p, { ...more, held: hold(more.held) }); await rest(); },
@@ -169,6 +182,24 @@ const STEPS = {
   effect: async (o) => { (o.effect ??= []).push(getComputedStyle(document.querySelector('.view .page')).animationName); },
   slide: async (o, v) => { const el = document.querySelector('.zoom-slider'); el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); await rest(); },
   rows: async (o) => { await rest(); (o.rows ??= []).push(S.view.rows); },
+  // For window.py.
+  /** The colour that is drawn at a place of a page. */
+  pixel: async (o, i, at) => { const [p] = await pageOf(i, at); const pv = S.view.mounted.get(S.doc.pages[i]); const c = pv.base; const r = pv.el.getBoundingClientRect(); const { data } = c.getContext('2d').getImageData(Math.round((p[0] - r.left) / r.width * c.width), Math.round((p[1] - r.top) / r.height * c.height), 1, 1); (o.pixel ??= []).push([...data].slice(0, 3)); },
+  /** What can be seen according to the page column: [[page, x, y, width, height]] in points. */
+  frame: async (o) => { await rest(); await sleep(60); (o.frame ??= []).push([...document.querySelectorAll('.seen-part')].map((f) => { const c = f.parentElement.querySelector('canvas'); const i = [...document.querySelectorAll('#side .thumb')].indexOf(f.closest('.thumb')); const [a, b] = [f, c].map((e) => e.getBoundingClientRect()); const k = S.doc.pages[i].w / b.width; return [i, (a.left - b.left) * k, (a.top - b.top) * k, a.width * k, a.height * k]; })); },
+  /** Pulls a guide out of a ruler to a place on a page. */
+  lead: async (o, ruler, i, at, held) => { const [p] = await pageOf(i, at); const r = document.querySelector(`.ruler.${ruler}`).getBoundingClientRect(); await pull([r.left + r.width / 2, r.top + r.height / 2], p, hold(held)); await rest(); },
+  leads: async (o) => { await rest(); (o.leads ??= []).push([...S.view.mounted.values()].flatMap((pv) => [...pv.el.querySelectorAll('.lead')].map((l) => [pv.i, l.classList.contains('x') ? 'x' : 'y', parseFloat(l.style.left || l.style.top)]))); },
+  /** Something on the screen: its text, or null, and its place in points of the page it lies on. */
+  spot: async (o, sel) => { await rest(); const e = document.querySelector(sel); const g = e?.closest('.page')?.getBoundingClientRect(); const r = e?.getBoundingClientRect(); (o.spot ??= []).push(e && { text: e.innerText, box: g && [(r.left - g.left) / S.view.scale, (r.top - g.top) / S.view.scale, r.width / S.view.scale, r.height / S.view.scale] }); },
+  texts: async (o, sel) => { await rest(); (o.texts ??= []).push([...document.querySelectorAll(sel)].map((e) => e.innerText.replace(/\s+/g, ' ').trim())); },
+  /** Opens the menu of a line in a list. Its button shows only while the mouse is on the line. */
+  dots: async (o, label) => { const b = await until(label, () => document.querySelector(`[aria-label="Change ${label}"]`)); const r = (b.closest('.leaf').scrollIntoView({ block: 'nearest' }), b.closest('.leaf').getBoundingClientRect()); await robot([['move', r.left + r.width / 2, r.top + r.height / 2 - 1], ['move', r.left + r.width / 2, r.top + r.height / 2]]); await sleep(50); await tap(middle(b)); await rest(); },
+  shot: async (o, name) => { await rest(); await sleep(250); await robot([['shot', name]]); },
+  arrive: async (o, page) => { await until(`page ${page + 1}`, () => S.view.current === page, 9000); },
+  linger: async (o, ms) => { const seen = []; for (let t = 0; t < ms; t += 50) { if (seen.at(-1) !== S.view.current) seen.push(S.view.current); await sleep(50); } (o.linger ??= []).push(seen); },
+  /** Presses keys where the settings wait for them. */
+  keysfor: async (o, name, key, held) => { await tap(middle(await until(name, () => top().querySelector(`[aria-label="Keys for ${name}"]`)))); await robot([['down', key, hold(held)], ['up', key, hold(held)]]); await rest(); },
   focusview: async () => { S.view.el.focus(); },
   paperpixel: async (o) => { const p = document.querySelector('.page'); const over = getComputedStyle(p, '::after'); o.filter = over.display === 'block' && over.content !== 'none' ? over.backgroundColor : getComputedStyle(p).filter; },
   // Full screen needs a real click.
@@ -262,6 +293,14 @@ const STEPS = {
     S.view.el.style.translate = '';
   },
   aside: async (o) => { await rest(); (o.aside ??= []).push(document.querySelector('.inspector')?.innerText ?? ''); },
+  /** What was typed before and is offered in the field that is in use. */
+  earlier: async (o) => { await rest(); (o.earlier ??= []).push([...(document.activeElement.list?.options ?? [])].map((x) => x.value)); },
+  /** The colour of the page at a field, and whether the field has a frame that says it is wanted. */
+  fieldlook: async (o, name) => { await rest(); await S.view.mounted.get(S.doc.pages[0]).painted(); const el = await until(`the field ${name}`, () => [...document.querySelectorAll('.form .field-input')].find((e) => e.field?.name === name)); const pv = S.view.mounted.get(S.doc.pages[0]); const k = pv.base.width / pv.page.w; const f = el.field.rect; (o.fieldlook ??= []).push({ back: [...pv.base.getContext('2d').getImageData(Math.round((f.x + f.w - 6) * k), Math.round((f.y + f.h / 2) * k), 1, 1).data].slice(0, 3), frame: getComputedStyle(el).outlineStyle, over: el.matches(':hover'), kind: el.className }); },
+  /** The picture of a part of a page, to see whether it changed. */
+  patch: async (o, i, [x, y, w, hh]) => { await rest(); const pv = S.view.mounted.get(S.doc.pages[i]); await pv.painted(); const k = pv.base.width / pv.page.w; let sum = 0; for (const v of pv.base.getContext('2d').getImageData(Math.round(x * k), Math.round(y * k), Math.round(w * k), Math.round(hh * k)).data) sum = (sum * 31 + v) >>> 0; (o.patch ??= []).push(sum); },
+  until_bar: async (o, text) => { await until(`the setup to say “${text}”`, () => document.querySelector('.setup-bar')?.innerText.includes(text)); await rest(); },
+  gone: async (o, sel) => { await rest(); if (document.querySelector(sel)) throw new Error(`${sel} is still there`); },
   units: async (o) => { await rest(); (o.units ??= []).push([...document.querySelectorAll('.units li')].map((l) => l.innerText.replace(/\s+/g, ' ').trim())); },
   /** The one thing that a small window asks for. */
   setone: async (o, value) => { put((await until('a window', top)).querySelector('input, select, textarea'), value); },
@@ -273,6 +312,10 @@ const STEPS = {
   within: async (o, who, text) => { await rest(); const d = top(); const r = [...d.querySelectorAll('article, .find-row')].find((x) => x.innerText.includes(who)); const b = r && named(r, text); if (!b) throw new Error(`no ${text} for ${who}`); await hit(d, b); await rest(); },
   ticks: async (o) => { await rest(); (o.ticks ??= []).push([...top().querySelectorAll('input[type=checkbox]')].map((t) => [t.id.slice(2) || t.closest('.find-row, h3').innerText, t.checked, t.disabled])); },
   choices: async (o, id) => { (o.choices ??= []).push([...(await until('the choices', () => top()?.querySelector(`#f-${id}`))).options].map((x) => x.text)); },
+  /** Chooses a kept look by what it is called. */
+  chooselook: async (o, title) => { const s = (await until('the looks', () => top()?.querySelector('#f-look'))); put(s, [...s.options].find((x) => x.text === title)?.value); },
+  /** Whether the first field of the form can not be filled in. */
+  cityoff: async (o) => { (o.off ??= []).push((await until('the field', () => document.querySelector('.field-input'))).disabled); },
   boxshift: async (o, cls, corner, by) => { const c = middle(document.querySelector(`.box.${cls} [data-corner=${corner}]`)); await pull(c, [c[0] + by[0] * S.view.scale, c[1] + by[1] * S.view.scale], ['Shift']); await rest(); },
   yes: async (o) => { const d = await until('the question', () => top()?.getAttribute('aria-label').startsWith('This PDF is digitally signed') && top()); await hit(d, main(d)); await rest(); },
   fields: async (o) => { await rest(); o.fields = Object.fromEntries([...top().querySelectorAll('[id^=f-]')].map((e) => [e.id.slice(2), e.type === 'checkbox' ? e.checked : e.value])); },
@@ -325,6 +368,11 @@ const STEPS = {
     const place = (word, end) => { const w = document.createTreeWalker(document.querySelector('.ed'), NodeFilter.SHOW_TEXT); let all = ''; const nodes = []; while (w.nextNode()) { nodes.push([w.currentNode, all.length]); all += w.currentNode.data; } const k = all.indexOf(word) + (end ? word.length - 1 : 0); if (!all.includes(word)) throw new Error(`the open text has no ${word}`); const [n, at] = nodes.findLast((x) => x[1] <= k); const r = document.createRange(); r.setStart(n, k - at); r.setEnd(n, k - at + 1); const b = r.getBoundingClientRect(); /* Hebrew and Arabic words begin at their right end. */ const last = !!end !== /[\u0590-\u08ff]/.test(word[0]); return [last ? b.right - b.width * 0.1 : b.left + b.width * 0.1, b.top + b.height / 2]; };
     await pull(place(from), place(to, true)); await sleep(200); await rest();
   },
+  /** Types, and at once presses a control for so long that the panel would follow in the meantime. */
+  writepress: async (o, text, sel) => {
+    const at = middle(await until(sel, () => document.querySelector(sel)));
+    await robot([['move', ...at], ['text', text], ['press', ...at], ['wait', 250], ['release', ...at]]); await sleep(60); await rest();
+  },
   /** Types into a field of the panel, whatever it may say to that. */
   edfield: async (o, label, text) => {
     const el = await until(label, () => document.querySelector(`#props :is(input, select, textarea)[aria-label="${label}"]`));
@@ -357,7 +405,48 @@ const STEPS = {
       await rest();
     }
   },
-  values: async (o) => { await rest(); (o.values ??= []).push(Object.fromEntries([...document.querySelectorAll('#props :is(input, button, select)[aria-label]')].map((e) => [e.ariaLabel, e.value !== undefined && e.tagName !== 'BUTTON' ? e.value : e.disabled ? 'off' : e.ariaPressed]))); },
+  /**
+   * Types letters one by one, as fast as a quick person, and keeps how long the window was busy for each picture.
+   * The first letters are not counted: fonts and code are still being made ready then.
+   */
+  speedtype: async (o, text) => {
+    await robot([...'warm up '].flatMap((c) => [['text', c], ['wait', 40]]));
+    await robot([['trace', true]]);
+    // Letters inside a word are the browser's work, new lines and what is taken away again are ours.
+    const tap = (key) => [['down', key], ['up', key], ['wait', 45]];
+    await robot([...text].flatMap((c) => [['text', c], ['wait', 45]]));
+    await robot([...tap('Enter'), ...Array.from({ length: 12 }, () => tap('Backspace')).flat()]);
+    (o.speed ??= []).push(await robot([['trace', false]])); await rest();
+  },
+  /** Drags from one place on the screen by some pixels in many small moves. Only the way there is measured, not what the engine does at the end. */
+  speeddrag: async (o, sel, by, held) => {
+    const a = middle(await until(sel, () => document.querySelector(sel)));
+    const n = 60;
+    const to = (k) => [a[0] + (by[0] * k) / n, a[1] + (by[1] * k) / n];
+    await robot([['move', ...a], ['press', ...a], ['move', ...to(4), { button: 'held' }], ['wait', 60], ['trace', true]]);
+    await robot(Array.from({ length: n - 4 }, (_, k) => ['move', ...to(k + 5), { button: 'held' }]).flatMap((m) => [m, ['wait', 12]]));
+    (o.speed ??= []).push(await robot([['trace', false]]));
+    await robot([['release', ...to(n)]]); await sleep(60); await rest();
+  },
+  /** Clicks into a paragraph and keeps the time from letting go of the button until the caret can be seen there. */
+  speedopen: async (o, i, at, times = 5) => {
+    const all = [];
+    for (let n = 0; n < times; n++) {
+      const [p] = await pageOf(i, at);
+      await robot([['move', p[0] - 2, p[1]], ['move', ...p]]); await rest();
+      const seen = new Promise((r) => addEventListener('pointerup', (e) => {
+        const look = () => (document.querySelector('.ed') === document.activeElement && getSelection().rangeCount ? requestAnimationFrame(() => r(performance.now() - e.timeStamp)) : setTimeout(look, 1));
+        look();
+      }, { capture: true, once: true }));
+      await robot([['press', ...p], ['release', ...p]]);
+      all.push(await Promise.race([seen, sleep(8000).then(() => { throw new Error('waited in vain for the caret'); })]));
+      await rest();
+      if (n < times - 1) { await robot([['down', 'Escape'], ['up', 'Escape']]); await rest(); }
+    }
+    (o.opened ??= []).push(all);
+  },
+  // The panel follows once the typing pauses.
+  values: async (o) => { await rest(); if (document.querySelector('.ed')) await sleep(120); (o.values ??= []).push(Object.fromEntries([...document.querySelectorAll('#props :is(input, button, select)[aria-label]')].map((e) => [e.ariaLabel, e.value !== undefined && e.tagName !== 'BUTTON' ? e.value : e.disabled ? 'off' : e.ariaPressed]))); },
   typed: async (o) => { (o.typed ??= []).push(document.querySelector('.ed')?.innerText ?? null); },
   cutclip: async () => { const e = new ClipboardEvent('cut', { clipboardData: new DataTransfer(), bubbles: true, cancelable: true }); document.activeElement.dispatchEvent(e); clip = new Blob([e.clipboardData.getData('text/plain')], { type: 'text/plain' }); await rest(); },
   pasteclip: async (o, text) => { const d = new DataTransfer(); d.setData('text/plain', text ?? (await clip.text())); (document.activeElement ?? document.body).dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); await sleep(50); await rest(); },
@@ -414,15 +503,19 @@ const STEPS = {
 };
 const fieldBoxes = (name) => [...document.querySelectorAll('.fbox')].filter((b) => (b.querySelector('.tag')?.textContent ?? b.title) === name);
 
-async function one(c, out) {
+/** Runs one case. `half` is a case that has restarted the server or the window: what it has seen, and the step to go on with. */
+async function one(c, out, half) {
   hits.length = 0;
-  const o = { name: c.name };
+  const o = half?.o ?? { name: c.name };
   clip = null;
+  if (half) return rest_of(c, out, o, half.step);
   const old = S.doc;
-  for (const k of Object.keys(localStorage)) if (/^(mark-|page-pictures|batch-|text-style|fonts-used|find-options)/.test(k)) localStorage.removeItem(k);
+  for (const k of Object.keys(localStorage)) if (/^(mark-|page-pictures|batch-|text-style|list-signs|fonts-used|find-options|places$|session$|guide-lines$|find-files$)/.test(k)) localStorage.removeItem(k);
   for (const k of Object.keys(localStorage)) if (/^(mark-|page-pictures|batch-|ocr$|paper$|blank$)/.test(k)) localStorage.removeItem(k);
   for (const k of Object.keys(localStorage)) if (/^(mark-|page-pictures|batch-|field-look)/.test(k)) localStorage.removeItem(k);
   for (const [k, v] of Object.entries(c.prefs ?? {})) prefs.set(k, v);
+  // Nor may one case find the unsaved work of another.
+  for (const x of await call('unsaved_left')) await call('unsaved_forget', { kept: x.kept });
   document.getElementById('toast').textContent = '';
   try {
     emit('open-files', [c.file]);
@@ -433,15 +526,26 @@ async function one(c, out) {
     document.getElementById('toast').textContent = '';
     for (const [k, ...a] of c.before ?? []) await STEPS[k](o, ...a);
     await rest();
-    const undo = S.doc.info.undo;
-    const { rev } = S.doc.info;
-    for (const [k, ...a] of c.steps) await STEPS[k](o, ...a);
+  } catch (e) { o.error = e.message; o.toast = document.getElementById('toast').textContent; }
+  return rest_of(c, out, o, 0);
+}
+async function rest_of(c, out, o, first) {
+  try {
+    if (o.error) throw new Error(o.error);
+    const undo = S.doc?.info.undo;
+    // After a restart, whatever is not saved counts as changed.
+    const rev = first ? null : S.doc.info.rev;
+    for (const [n, [k, ...a]] of c.steps.entries()) {
+      if (n < first) continue;
+      if (k === 'restart') { o.half = { step: n + 1, how: a[0] }; return o; }
+      await STEPS[k](o, ...a);
+    }
     await rest();
     if (!c.keepsOpen) await until('the windows to close', () => !dialogs().length);
     await rest();
     await S.doc?.last;
     o.toast = document.getElementById('toast').textContent;
-    o.changed = !!S.doc && S.doc.info.rev !== rev;
+    o.changed = !!S.doc && (first ? S.doc.info.dirty : S.doc.info.rev !== rev);
     o.undo = S.doc?.info.undo;
     o.pages = S.doc?.info.pages.length === S.doc?.pages.length;
     const copy = async (more) => call('save_copy', { doc: S.doc.id, folder: out, name: c.name + more });
@@ -462,7 +566,9 @@ async function one(c, out) {
   if (document.querySelector('.glass')) press('loupe');
   if (localStorage.getItem('props-folded') === 'true') document.getElementById('props-handle').click();
   if (document.body.classList.contains('present')) await robot([['down', 'Escape'], ['up', 'Escape']]);
-  for (const k of ['effect', 'layout', 'paper', 'theme', 'ruler', 'gridlines', 'signature', 'comment-colors', 'pen-width']) if (!(c.keep ?? []).includes(k)) prefs.set(k, undefined);
+  for (const k of ['effect', 'layout', 'paper', 'theme', 'ruler', 'gridlines', 'signature', 'comment-colors', 'pen-width', 'text-style', 'stamp-date', 'stamp-name', 'speech-rate', 'stamp-server', 'keep-every', 'reopen', 'remember-places', 'keys', 'open-fit', 'form-tint', 'form-hello', 'recent-count', 'snap-grid', 'grid-step', 'guides', 'guide-lines', 'heed-opening', 'heed-turns', 'advance', 'advance-loop', 'find-files', 'glide', 'author', 'keep-tool']) if (!(c.keep ?? []).includes(k)) prefs.set(k, undefined);
+  // Every part of the app reads them again.
+  emit('settings', '');
   if (S.doc) await STEPS.sidepages();
   while (S.doc) {
     const { doc } = S;
@@ -478,14 +584,18 @@ async function one(c, out) {
 }
 
 /** Runs all cases of `out/cases.json`, or those whose name fits. */
-export async function start(suite, part = 0, parts = 1, filter = '', kept = []) {
+export async function start(suite, part = 0, parts = 1, filter = '', kept = [], half = null) {
   const { cases, out, id } = await (await fetch(`/test/out/cases-${suite}.json`)).json();
   const list = cases.filter((c) => new RegExp(filter).test(c.name)).filter((c, i) => i % parts === part);
   const results = kept;
   const t = performance.now();
   window.testing = { done: results.length, of: list.length };
   for (const c of list.slice(results.length)) {
-    const o = await one(c, out);
+    const began = performance.now();
+    const o = await one(c, out, half);
+    half = null;
+    if (o.half) { const { step, how } = o.half; delete o.half; return { kept: results, half: { o, step }, how }; }
+    o.ms = Math.round(performance.now() - began);
     o.hits = hits.slice(-24);
     results.push(o);
     window.testing.done++;

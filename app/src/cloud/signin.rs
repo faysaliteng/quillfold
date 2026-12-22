@@ -1,6 +1,6 @@
 //! Signing in with the browser of the system (OAuth 2, authorization code with PKCE). The browser brings the answer to a
 //! small listener on this computer, which takes one answer and closes.
-use super::keys::Secret;
+use crate::keys::Secret;
 use super::net::{enc, fields, Ask, Job, Net, Res, Trouble};
 use base64::{prelude::BASE64_URL_SAFE_NO_PAD, Engine as _};
 use serde_json::Value;
@@ -88,7 +88,7 @@ pub fn sign_in(net: &Net, job: &Arc<Job>, door: &Door, program: &Program, extra:
     }
     let code = take("code").map(Secret::new).ok_or_else(|| Trouble::other("The service sent no permission, so nothing was connected."))?;
     job.tell("Connecting…");
-    let mut form = vec![("grant_type", "authorization_code"), ("code", code.open()), ("redirect_uri", &back)];
+    let mut form = vec![("grant_type", "authorization_code"), ("code", code.show()), ("redirect_uri", &back)];
     if door.pkce {
         form.push(("code_verifier", &verifier));
     }
@@ -99,13 +99,13 @@ pub fn sign_in(net: &Net, job: &Arc<Job>, door: &Door, program: &Program, extra:
 
 /// Gets a new token when the old one has run out.
 pub fn renew(net: &Net, job: &Arc<Job>, door: &Door, program: &Program, refresh: &Secret) -> Res<Tokens> {
-    tokens(net, job, door, program, vec![("grant_type", "refresh_token"), ("refresh_token", refresh.open())])
+    tokens(net, job, door, program, vec![("grant_type", "refresh_token"), ("refresh_token", refresh.show())])
 }
 
 fn tokens<'a>(net: &Net, job: &Arc<Job>, door: &Door, program: &'a Program, mut form: Vec<(&'a str, &'a str)>) -> Res<Tokens> {
     form.push(("client_id", &program.client));
     if let Some(s) = &program.secret {
-        form.push(("client_secret", s.open()));
+        form.push(("client_secret", s.show()));
     }
     // The old token may be good for one use only, so that getting a new one is neither stopped nor asked twice.
     let last = form[0].1 == "refresh_token";
