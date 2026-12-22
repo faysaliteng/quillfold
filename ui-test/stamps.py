@@ -1,4 +1,4 @@
-"""A time stamp server for the tests, which also tells whether certificates were withdrawn, on this computer only. Usage: stamps.py folder port openssl. Ends by itself after ten quiet minutes."""
+"""A time stamp server for the tests, which also tells whether certificates were withdrawn, on this computer only. Usage: stamps.py folder port openssl. Ends by itself after a quiet hour."""
 import datetime, http.server, subprocess, sys
 from cryptography import x509
 from cryptography.x509 import ocsp
@@ -34,7 +34,7 @@ class Answer(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
 
 class Server(http.server.HTTPServer):
-    timeout = 600
+    timeout = 3600
     def handle_timeout(self): sys.exit()
 try: server = Server(("127.0.0.1", port), Answer)
 except OSError: sys.exit()  # The one of the last run still answers.

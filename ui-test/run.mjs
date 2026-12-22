@@ -21,15 +21,13 @@ const FIRST = +option('port', 4840);
 const SLOW = +option('slow', 1);
 const LATE = +option('late', 0);
 
-// Servers of the cases themselves take a port that goes with ours.
-const env = { ...process.env, TEST_PORT: String(FIRST) };
 const started = [];
 const profile = mkdtempSync(join(tmpdir(), 'quillfold-test-'));
 const stop = () => { for (const p of started.splice(0)) p.kill(); try { rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch { /* It lies in the folder for temporary files. */ } };
 process.on('exit', stop);
 for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGALRM']) process.on(s, () => process.exit(1));
 
-for (const s of sets) if (spawnSync(python, [join(here, `${s}.py`)], { stdio: 'inherit', env }).status) process.exit(1);
+for (const s of sets) if (spawnSync(python, [join(here, `${s}.py`)], { stdio: 'inherit' }).status) process.exit(1);
 for (let k = 0; k < parts; k++) {
   const s = spawn(server, [String(FIRST + k)], { stdio: 'ignore' });
   started.push(s);
@@ -124,7 +122,7 @@ for (const s of sets) {
     }
     if (k === 0) console.log(`${s}: ${r.result.value.replace('TESTS DONE: ', '').replace(/in \d+ s/, `in ${Math.round((Date.now() - began) / 1000)} s`)} (one part of ${parts})`);
   }));
-  bad += spawnSync(python, [join(here, `${s}.py`), 'check'], { stdio: 'inherit', env }).status;
+  bad += spawnSync(python, [join(here, `${s}.py`), 'check'], { stdio: 'inherit' }).status;
 }
 for (const p of new Set(problems)) console.log(`In the console: ${p.slice(0, 300)}`);
 socket.close();
