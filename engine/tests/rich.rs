@@ -327,3 +327,20 @@ fn letters_as_tall_as_the_page_do_not_hide_the_others() {
     let count = |t: &str| t.chars().filter(|c| c.is_alphabetic()).count();
     assert_eq!(count(&d.text(0).unwrap()), count(&before));
 }
+
+#[test]
+fn letters_that_lean_over_the_next_one_keep_their_width() {
+    let mut d = sample("garden.pdf");
+    let s = sheet(&mut d, "northern beds");
+    let r = run(&s, "middle");
+    assert!(r.text == "the middle of May" && r.ls.abs() < 0.01 && r.ws.abs() < 0.05, "{:?} {} {}", r.text, r.ls, r.ws);
+    // New words are as wide as the font says: 3407.7 thousandths of the size for " of May".
+    let mut l = back(&s);
+    let p = l.lines.iter_mut().flat_map(|l| &mut l.pieces).find(|p| p.text.contains("middle")).unwrap();
+    p.text = "the middle of May of May".into();
+    let id = find(&mut d, 0, "northern beds").id;
+    d.set_lines(0, &[id], &l).unwrap();
+    let s = sheet(&mut d, "northern beds");
+    let r = run(&s, "middle");
+    assert!((r.w - (8114.4 + 3407.7) * 0.01125).abs() < 0.3, "{:?} {}", r.text, r.w);
+}

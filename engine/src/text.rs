@@ -294,6 +294,22 @@ fn glyph_width(p: P, font: FPDF_FONT, u: char) -> Option<f32> {
     (unsafe { p.FPDFFont_GetGlyphWidth(font, u as u32, 1.0, &mut w) } != 0 && w > 0.0).then_some(w)
 }
 
+/// How far a letter written from left to right moves the next one on. `x` is where it starts and `size` its width scale.
+/// PDFium's box also holds what the letter draws, and an italic f draws far beyond its own width.
+unsafe fn advance(p: P, tp: FPDF_TEXTPAGE, k: i32, font: FPDF_FONT, u: char, x: f32, size: f32, loose: &FS_RECTF) -> f32 {
+    let all = loose.right - x;
+    let (mut l, mut r, mut b, mut t) = (0.0, 0.0, 0.0, 0.0);
+    if p.FPDFText_GetCharBox(tp, k, &mut l, &mut r, &mut b, &mut t) == 0 || r <= l || loose.right > r as f32 + 0.0005 * size {
+        return all;
+    }
+    // A glyph that stands for several letters is as wide as its box.
+    let (mut nx, mut ny) = (0.0, 0.0);
+    if p.FPDFText_GetCharOrigin(tp, k + 1, &mut nx, &mut ny) != 0 && (nx as f32 - x).abs() < 0.001 {
+        return all;
+    }
+    glyph_width(p, font, u).map(|w| w * size).filter(|w| *w <= all).unwrap_or(all)
+}
+
 pub(crate) fn font_look(p: P, font: FPDF_FONT) -> Look {
     unsafe {
         let mut b = vec![0u8; 256];
@@ -396,7 +412,7 @@ impl Doc {
                 // All characters of one glyph can report the whole glyph as their box. Count it once.
                 let again = last == (o, r.left, r.bottom, x, y);
                 last = (o, r.left, r.bottom, x, y);
-                let adv = if again { 0.0 } else if dx.abs() > 0.99 { r.right - r.left } else if dy.abs() > 0.99 { r.top - r.bottom } else { glyph_width(p, ob.font, u).unwrap_or(0.5) * ob.size * ob.xscale() };
+                let adv = if again { 0.0 } else if dx > 0.99 { advance(p, tp, k, ob.font, u, x, ob.size * ob.xscale(), &r) } else if dx.abs() > 0.99 { r.right - r.left } else if dy.abs() > 0.99 { r.top - r.bottom } else { glyph_width(p, ob.font, u).unwrap_or(0.5) * ob.size * ob.xscale() };
                 ob.chars.push(Ch { u, s: x * dx + y * dy, t: -x * dy + y * dx, adv, obj: o, gap: false, seq: k, apart, ink: if dy == 0.0 && dx > 0.0 { ink(p, tp, k, x, y, ob.eff()) } else { None } });
                 apart = false;
                 ob.rect = (ob.rect.0.min(r.left), ob.rect.1.min(r.bottom), ob.rect.2.max(r.right), ob.rect.3.max(r.top));
@@ -1346,7 +1362,8 @@ impl Setter {
                 let mut r = FS_RECTF { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 };
                 self.p.FPDFText_GetLooseCharBox(tp, k, &mut r);
                 if i < codes.len() && r.right > r.left {
-                    out.push((codes[i], u, (r.right - r.left) / 100.0, ink(self.p, tp, k, x as f32, y as f32, 100.0)));
+                    let w = advance(self.p, tp, k, font, u, x as f32, 100.0, &r);
+                    out.push((codes[i], u, w / 100.0, ink(self.p, tp, k, x as f32, y as f32, 100.0)));
                 }
             }
             self.p.FPDFText_ClosePage(tp);
