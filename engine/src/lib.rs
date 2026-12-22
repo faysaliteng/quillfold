@@ -6,18 +6,25 @@ mod cut;
 mod file;
 mod fonts;
 mod forms;
+mod frames;
 mod graphics;
 mod lock;
 mod objects;
 mod pages;
 mod redact;
+mod split;
+mod stamps;
 mod surgery;
 mod text;
+mod typeset;
 
 pub use annots::*;
 pub use fonts::FontStore;
 pub use forms::*;
+pub use frames::*;
 pub use objects::*;
+pub use split::*;
+pub use stamps::*;
 pub use text::*;
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -163,6 +170,7 @@ impl Engine {
             plain_fonts: false,
             start: None,
             signed,
+            sample: None,
         })
     }
     pub fn blank(&self, w: f32, h: f32) -> Result<Doc> {
@@ -360,6 +368,8 @@ pub struct Doc {
     signed: bool,
     /// Rewrites text only with system fonts, for documents whose own fonts turn out to be unusable.
     plain_fonts: bool,
+    /// One page on its own, to try things on, with the revision and the page it was taken from.
+    sample: Option<(u64, usize, Box<Doc>)>,
 }
 
 #[derive(Serialize)]

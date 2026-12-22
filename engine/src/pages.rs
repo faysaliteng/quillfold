@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::ffi::c_int;
 
 impl Doc {
-    fn check(&self, pages: &[usize]) -> Result<()> {
+    pub(crate) fn check(&self, pages: &[usize]) -> Result<()> {
         if pages.is_empty() || pages.iter().any(|&p| p >= self.page_count()) {
             bail!("Those pages are not in this document.");
         }
