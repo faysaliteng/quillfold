@@ -9,7 +9,7 @@ You need Node 22 or newer, Google Chrome, poppler (`pdftoppm`, `pdftotext`, `pdf
 
 ```sh
 (cd app && cargo build --release --features devserver --bin devserver)
-node ui-test/run.mjs marks order files batch core view     # everything
+node ui-test/run.mjs marks order files batch core view annotate     # everything
 node ui-test/run.mjs --only='^redact' core                 # only cases whose name fits
 ```
 
@@ -20,6 +20,7 @@ node ui-test/run.mjs --only='^redact' core                 # only cases whose na
 | `files.py` | Pages and pictures as picture files, making a file smaller, hidden data, flattening, properties, word count |
 | `batch.py` | The same steps for many files |
 | `core.py` | Opening, saving, passwords, combining, finding, redacting, forms, comments, signatures |
+| `annotate.py` | Text boxes, shapes, marks on text, stamps, measuring, answers, links, bookmarks, attached files, reports, comparing |
 | `view.py` | Zoom, layouts, colours, magnifier, snapshot, full screen, the page grid, the keyboard, search and help |
 
 A case is a list of steps for `drive.js` and a check for the saved file. `run.mjs` starts the test servers and a Chrome

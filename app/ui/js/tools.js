@@ -36,7 +36,8 @@ async function decorate(pv) {
   const { tool } = S;
   const { ver } = pv.page;
   const ok = () => S.tool === tool && pv.page.ver === ver && pv.el.isConnected;
-  await Promise.all(decorators.map((d) => d(pv, ok)));
+  // A document can be closed while its pages are still being read.
+  await Promise.all(decorators.map(async (d) => { try { await d(pv, ok); } catch (e) { if (ok() && S.view === pv.view) throw e; } }));
 }
 on('decorate', decorate);
 /** Fills the layers of all pages on screen again. */
@@ -87,7 +88,11 @@ const fromHex = (s) => [1, 3, 5].map((i) => parseInt(s.slice(i, i + 2), 16));
 export const css = (c) => `rgb(${c.join(' ')})`;
 
 export function numberBox(label, value, { min, max, step = 1 }, change) {
-  return h('input', { type: 'number', class: 'number', 'aria-label': label, title: label, value: +value.toFixed(1), min, max, step, onchange: (e) => { if (e.target.value) change(clamp(+e.target.value, min, max)); } });
+  return h('input', { type: 'number', class: 'number', 'aria-label': label, title: label, value: +value.toFixed(1), min, max, step, onchange: (e) => {
+    // The field shows the number that is used, also after one that is too large or none at all.
+    if (e.target.value) change(value = clamp(+e.target.value, min, max));
+    e.target.value = +value.toFixed(1);
+  } });
 }
 
 // ---- Panels that float next to something on a page

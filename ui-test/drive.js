@@ -198,6 +198,13 @@ const STEPS = {
   goto: async (o, i) => { S.view.goTo(i); await until('the page', () => S.view.current === i); },
   done: async () => { await rest(); await until('the work to end', () => !dialogs().length, 60000); },
   sleep: async () => rest(),
+  // For annotate.py. Fields are found by their name, wherever they are on the screen.
+  field: async (o, label, value) => { put(await until(label, () => [...(top() ?? document).querySelectorAll('input, select, textarea')].find((e) => (e.ariaLabel === label || e.closest('label')?.innerText.trim() === label) && (e.closest('label') ?? e).getClientRects().length)), value); await sleep(30); await rest(); },
+  double: async (o, i, at) => { const [p] = await pageOf(i, at); await tap(p); await tap(p, { clicks: 2 }); await rest(); },
+  /** Pulls something on the screen by a distance in points of the page. */
+  shift: async (o, sel, by, held) => { const a = middle(await until(sel, () => document.querySelector(sel))); await pull(a, [a[0] + by[0] * S.view.scale, a[1] + by[1] * S.view.scale], hold(held)); await rest(); },
+  /** Pulls one thing onto another; `down` says how far from its top, from 0 to 1. */
+  onto: async (o, from, to, down = 0.5) => { const [a, b] = [from, to].map((s) => document.querySelector(s)); const p = middle(a); const r = b.getBoundingClientRect(); await pull(p, [p[0], r.top + r.height * down]); await rest(); },
 };
 
 async function one(c, out) {

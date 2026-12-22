@@ -13,8 +13,12 @@ const bar = h('div', { class: 'panel-bar' });
 const panel = h('div', { class: 'panel' }, bar, list);
 
 let all = [];
+/** The document that they belong to. */
+let owner = null;
 /** The path of the chosen bookmark, as text such as 0.2.1 */
 let chosen = null;
+/** Whether a name is being typed. The list is not drawn again until that has ended. */
+let typing = false;
 /** Bookmarks that were opened or folded by hand, by document. */
 const flipped = new WeakMap();
 const keyOf = (b) => `${b.title}|${b.page}`;
@@ -40,6 +44,7 @@ function shown(marks = all, up = '', depth = 0) {
 const find = (path) => numbers(path).reduce((b, i) => (b ? b.kids : all)[i], null);
 
 function draw() {
+  if (typing) return;
   const rows = shown();
   if (!rows.some((r) => r.path === chosen)) chosen = null;
   list.replaceChildren(...(rows.length ? rows.map(line) : [h('p', { class: 'small' }, 'No bookmarks yet. Add one for this page, or make them from the headings.')]));
@@ -94,6 +99,7 @@ function rename(path) {
   const end = safely(async (keep) => {
     if (done) return;
     done = true;
+    typing = false;
     const text = input.value.trim();
     if (keep && text && text !== old) await run('rename_bookmark', { path: numbers(path), text });
     else draw();
@@ -106,6 +112,7 @@ function rename(path) {
     e.preventDefault();
     e.stopPropagation();
   } });
+  typing = true;
   name.replaceWith(input);
   input.focus();
   input.select();
@@ -184,6 +191,7 @@ const add = safely(async (up, at) => {
   const to = parts.length ? { page: parts[0].pv.i, y: Math.max(0, parts[0].rect.y - 4) } : place();
   const text = parts.map((p) => p.text.trim()).join(' ').replace(/\s+/g, ' ').slice(0, 120).trim() || `Page ${to.page + 1}`;
   if (!up) {
+    await load();
     // After the chosen one, or at the end.
     const near = numbers(chosen);
     [up, at] = near.length ? [near.slice(0, -1), near.at(-1) + 1] : [[], all.length];
@@ -234,6 +242,9 @@ async function load() {
   const { doc } = S;
   const marks = await call('bookmarks', { doc: doc.id });
   if (doc !== S.doc) return;
+  // A place in the list of one document means nothing in another.
+  if (owner !== doc) chosen = null;
+  owner = doc;
   all = marks;
   draw();
 }

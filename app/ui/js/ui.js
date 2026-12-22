@@ -303,7 +303,12 @@ export function popupMenu(anchor, items) {
     ? h('button', { type: 'button', role: 'menuitem', disabled: i.disabled, onclick: () => { m.hidePopover(); i.run(); } }, i.text)
     : h('hr')));
   document.body.append(m);
-  m.addEventListener('toggle', (e) => { if (e.newState === 'closed') { m.remove(); anchor.focus(); } });
+  m.addEventListener('toggle', (e) => {
+    if (e.newState !== 'closed') return;
+    m.remove();
+    // What was chosen may have put the keyboard somewhere already, such as into a new field.
+    if (!document.activeElement || document.activeElement === document.body) anchor.focus();
+  });
   m.addEventListener('keydown', (e) => {
     const all = [...m.querySelectorAll('button:enabled')];
     const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
