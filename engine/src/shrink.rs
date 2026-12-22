@@ -64,6 +64,8 @@ impl Doc {
             bail!(RESTRICTED);
         }
         let mut f = self.parsed()?;
+        // First, so that a picture that is stored twice is made coarser once, for the larger of its places.
+        merge_doubles(&mut f);
         let pages = flat_pages(&mut f, self.page_count())?;
         let mut shown = HashMap::new();
         if level != Level::Lossless {
