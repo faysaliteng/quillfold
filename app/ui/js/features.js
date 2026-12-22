@@ -3,7 +3,8 @@ import { S, settle } from './tools.js';
 import { dialog, h, icon, safely } from './ui.js';
 
 export const GROUPS = ['Pages', 'Comment and mark', 'Forms', 'Convert', 'Protect and sign', 'Check'];
-const all = [];
+/** All tools, for the ribbon and the search. */
+export const all = [];
 
 /**
  * Adds a tool: {id, group, title, text, icon, run, always}.

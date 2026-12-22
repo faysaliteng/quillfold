@@ -9,7 +9,12 @@
 <script type="module" src="js/main.js"></script>
 </head>
 <body>
-<header id="tools" role="toolbar" aria-label="Tools"></header>
+<header id="top">
+  <div id="quick" role="toolbar" aria-label="Often used"></div>
+  <div id="ribbon-tabs" role="tablist" aria-label="Tools"></div>
+  <div id="seek"></div>
+</header>
+<div id="ribbon" role="tabpanel"></div>
 <div id="tabs" role="tablist" aria-label="Open documents"></div>
 <div id="bar" role="toolbar" aria-label="Tool options"></div>
 <div id="notice" role="note" hidden></div>
@@ -17,6 +22,7 @@
   <aside id="side" aria-label="Sidebar" hidden></aside>
   <section id="views" aria-label="Document"></section>
 </main>
+<footer id="status" role="toolbar" aria-label="Page and zoom"></footer>
 <div id="floats"></div>
 <div id="toast" role="status" aria-live="polite"></div>
 </body>
