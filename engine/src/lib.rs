@@ -2,23 +2,45 @@
 #[allow(warnings, clippy::all)]
 mod ffi;
 mod annots;
+mod attach;
+mod bookmarks;
+mod compare;
 mod cut;
+mod drawn;
+mod exchange;
 mod file;
 mod fonts;
 mod forms;
 mod graphics;
+mod links;
 mod lock;
 mod objects;
 mod pages;
+mod proof;
 mod redact;
+mod report;
+mod shapes;
+mod stamps;
 mod surgery;
+mod talk;
 mod text;
+mod textbox;
 
 pub use annots::*;
+pub use attach::*;
+pub use bookmarks::*;
+pub use compare::*;
+pub use exchange::*;
 pub use fonts::FontStore;
 pub use forms::*;
+pub use links::*;
 pub use objects::*;
+pub use proof::*;
+pub use report::*;
+pub use shapes::*;
+pub use stamps::*;
 pub use text::*;
+pub use textbox::*;
 
 use anyhow::{anyhow, bail, Context, Result};
 use ffi::*;
@@ -163,6 +185,7 @@ impl Engine {
             plain_fonts: false,
             start: None,
             signed,
+            author: String::new(),
         })
     }
     pub fn blank(&self, w: f32, h: f32) -> Result<Doc> {
@@ -360,6 +383,8 @@ pub struct Doc {
     signed: bool,
     /// Rewrites text only with system fonts, for documents whose own fonts turn out to be unusable.
     plain_fonts: bool,
+    /// The name that goes on new comments. None is written if it is empty.
+    pub author: String,
 }
 
 #[derive(Serialize)]

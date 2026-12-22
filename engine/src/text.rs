@@ -137,6 +137,19 @@ pub struct Hit {
     pub rects: Vec<Rect>,
 }
 
+/// A paragraph for a page that PDFium made itself.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Para {
+    pub text: String,
+    /// Its left edge, or its middle if it is centred.
+    pub x: f32,
+    pub width: f32,
+    pub centred: bool,
+    /// Room above it.
+    pub gap: f32,
+    pub style: Restyle,
+}
+
 /// How one character of the new text is drawn.
 #[derive(Clone, Debug, PartialEq)]
 struct Style {
@@ -492,6 +505,64 @@ impl Doc {
             let made = w.finish()?;
             d.operate(page, &HashMap::new(), made)
         })
+    }
+
+    /// Writes paragraphs below each other on the last page, which has to be one that PDFium made itself, from
+    /// `top` down. What does not fit above `bottom` goes on new pages of the same size. Characters that no font
+    /// has are an error, or a question mark if `loose`. Returns the widest line, and the place below the last one.
+    pub(crate) fn typeset(&mut self, paras: &[Para], top: f32, bottom: f32, loose: bool) -> Result<(f32, f32)> {
+        let page = self.page_count() - 1;
+        let (pw, ph) = self.geo(page)?.size();
+        let (mut widest, mut y) = (0f32, top);
+        let setter = |d: &Doc| Setter::new(d, vec![dummy_obj(Look::default(), 12.0, [0; 4], [1.0, 0.0, 0.0, 1.0])], (1.0, 0.0));
+        let mut pages = vec![setter(self)];
+        for para in paras {
+            let size = para.style.size.unwrap_or(12.0).clamp(1.0, 1000.0);
+            let c = para.style.color.unwrap_or([0, 0, 0]);
+            let bold = para.style.bold == Some(true);
+            let look = Look { family: para.style.family.clone().unwrap_or("Helvetica".into()), bold, italic: para.style.italic == Some(true), ..Look::default() };
+            let face = self.fonts.pick(&look)?;
+            let color = [c[0] as u32, c[1] as u32, c[2] as u32, 255];
+            y += para.gap;
+            for (n, line) in para.text.split('\n').enumerate() {
+                let chars = line.chars().map(|u| if u == '\t' || u == '\u{a0}' { ' ' } else { u }).filter(|u| !u.is_control());
+                let mut new = vec![];
+                for u in chars {
+                    let u = if loose && u != ' ' && self.fonts.for_char(face, u, &look).is_none() { '?' } else { u };
+                    new.push(NewCh { u, old: None, style: Style { obj: 0, size, color, look: look.clone(), rise: 0.0, face: Some(face) } });
+                }
+                let new = pages[0].resolve(self, new)?;
+                for r in pages[0].wrap_all(&new, para.width)? {
+                    // A heading does not stay behind at the end of a page.
+                    let need = if bold && n == 0 { 3.0 } else { 1.0 } * size * 1.2;
+                    if y + need > bottom && y > top {
+                        pages.push(setter(self));
+                        y = top;
+                    }
+                    let wide = pages[0].width(&new[r.clone()])?;
+                    widest = widest.max(wide);
+                    pages.last_mut().unwrap().place(&new[r], if para.centred { para.x - wide / 2.0 } else { para.x }, ph - y - size, None)?;
+                    y += size * 1.2;
+                }
+            }
+        }
+        self.raw.drop_pages();
+        for (i, w) in pages.into_iter().enumerate() {
+            let made = w.finish()?;
+            unsafe {
+                let h = if i == 0 { self.p.FPDF_LoadPage(self.raw.doc, page as _) } else { self.p.FPDFPage_New(self.raw.doc, (page + i) as _, pw as _, ph as _) };
+                for o in made {
+                    self.p.FPDFPage_InsertObject(h, o);
+                }
+                let ok = self.p.FPDFPage_GenerateContent(h);
+                self.p.FPDF_ClosePage(h);
+                if ok == 0 {
+                    bail!("The text could not be written.");
+                }
+            }
+        }
+        self.raw.clean = false;
+        Ok((widest, y))
     }
 
     /// The place of every text object in the page's data, and the way from each to the next one,
@@ -1240,6 +1311,26 @@ impl Setter {
             }
         }
         Ok(lines)
+    }
+
+    /// Like `wrap`, but also breaks words that are wider than a line on their own.
+    fn wrap_all(&mut self, chars: &[NewCh], width: f32) -> Result<Vec<Range<usize>>> {
+        let mut out = vec![];
+        for mut r in self.wrap(chars, width, width)? {
+            while r.len() > 1 && self.width(&chars[r.clone()])? > width + 0.3 {
+                let mut n = 1;
+                while n < r.len() && self.width(&chars[r.start..r.start + n + 1])? <= width {
+                    n += 1;
+                }
+                // A letter keeps the marks that belong to it.
+                let mark = |i: usize| matches!(chars[r.start + i].u, '\u{300}'..='\u{36f}' | '\u{200d}' | '\u{fe00}'..='\u{fe0f}') || !crate::fonts::joining(chars[r.start + i].u).is_empty();
+                n = (1..=n).rev().find(|&i| i < r.len() && !mark(i)).unwrap_or(n);
+                out.push(r.start..r.start + n);
+                r.start += n;
+            }
+            out.push(r);
+        }
+        Ok(out)
     }
 
     /// Lays out one line. `fill` stretches the blanks so that the line gets that width.

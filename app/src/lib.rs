@@ -147,6 +147,18 @@ impl Session {
             _ => {}
         }
 
+        // Comparing looks at a second open document.
+        if let (one, Some(two)) = (arg::<u32>(&a, "doc")?, arg::<Option<u32>>(&a, "other")?) {
+            if one == two {
+                bail!("Choose two different documents.");
+            }
+            if let [Some(x), Some(y)] = self.docs.get_disjoint_mut([&one, &two]) {
+                if let Some(v) = features::marks::run_pair(x, y, cmd, &a)? {
+                    return json(v);
+                }
+            }
+            bail!("This document is no longer open.");
+        }
         let d = self.docs.get_mut(&arg(&a, "doc")?).context("This document is no longer open.")?;
         let page = || arg::<usize>(&a, "page");
         let pages = || arg::<Vec<usize>>(&a, "pages");

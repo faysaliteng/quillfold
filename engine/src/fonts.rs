@@ -36,7 +36,7 @@ pub struct Glyph {
 }
 
 /// The font tables' names for scripts whose letters join or move. A font without rules for them draws them wrongly.
-fn joining(c: char) -> &'static [&'static [u8; 4]] {
+pub(crate) fn joining(c: char) -> &'static [&'static [u8; 4]] {
     match c as u32 {
         0x964 | 0x965 => &[],
         0x600..=0x6FF | 0x750..=0x77F | 0x8A0..=0x8FF => &[b"arab"],
