@@ -184,6 +184,9 @@ impl Doc {
                                 let apart = rect.y > before.y + before.h || before.y > rect.y + rect.h || rect.x - before.x - before.w > 0.28 * rect.h.max(before.h) || rect.x < before.x - rect.h;
                                 e.1 += if apart && !e.1.is_empty() && !e.1.ends_with(char::is_whitespace) && !t.starts_with(char::is_whitespace) { " " } else { "" };
                                 e.1 += t;
+                            }
+                            // Letters without a text of their own belong to the word before them.
+                            if kind == FPDF_PAGEOBJ_TEXT {
                                 before = rect;
                             }
                         }

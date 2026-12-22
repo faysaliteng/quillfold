@@ -115,6 +115,7 @@ fn tags_files_from_other_programs() {
             "report.pdf" => assert!(sum.tables == 1 && t.contains("H1") && t.find("Quarterly").unwrap() < t.find("$125.00").unwrap(), "{t}"),
             _ => {
                 assert!(sum.pictures == 3 && t.contains("Link"), "{t}");
+                assert!(d.reading_order(0).unwrap().iter().any(|u| u.text.replace('\u{9df}', "\u{9af}\u{9bc}") == "\u{9ac}\u{9be}\u{982}\u{9b2}\u{9be} \u{9ad}\u{9be}\u{9b7}\u{9be}\u{9af}\u{9bc} \u{9b2}\u{9c7}\u{996}\u{9be} \u{98f}\u{995}\u{99f}\u{9bf} \u{9ac}\u{9be}\u{995}\u{9cd}\u{9af}\u{964}"));
                 // The picture beside the others is read before the text that is further down.
                 assert!(t.rfind("Figure").unwrap() < t.find("A link to").unwrap(), "{t}");
             }
