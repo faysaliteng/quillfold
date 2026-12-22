@@ -172,7 +172,9 @@ mod cups {
 #[cfg(all(not(windows), not(feature = "devserver")))]
 pub use cups::{printers, send};
 
+// The tests type-check it too, but only the app prints with it.
 #[cfg(windows)]
+#[cfg_attr(any(feature = "devserver", test), allow(dead_code))]
 pub mod gdi {
     //! Windows has no way to hand over a PDF, so every sheet is drawn as a picture.
     use super::*;
