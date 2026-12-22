@@ -92,7 +92,7 @@ pub struct Designed {
 }
 
 /// A new field.
-#[derive(Deserialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct NewField {
     pub page: usize,
     pub rect: Rect,

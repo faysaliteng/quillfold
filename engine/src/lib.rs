@@ -10,6 +10,7 @@ mod fonts;
 mod formdata;
 mod forms;
 mod graphics;
+mod guess;
 mod lock;
 mod objects;
 mod pages;
