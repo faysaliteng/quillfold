@@ -461,15 +461,20 @@ fn missed(p: &Pixels, boxes: &[[f32; 4]]) -> Vec<[u32; 4]> {
 /// Vision reads text in every direction by itself, Windows only text that is almost level.
 fn best_way_up(p: &Pixels, languages: &[String]) -> Result<(usize, Vec<Row>)> {
     let letters = |q: &Piece| q.text.chars().filter(|c| c.is_alphanumeric()).count() as f32;
-    let worth = |rows: &[Row]| rows.iter().flatten().filter(|q| letters(q) > 1.0).map(|q| letters(q) * q.sure.unwrap_or(75) as f32 / 100.0).sum::<f32>();
+    let sureness = |q: &Piece| q.sure.map_or(if torn(&q.text) { -0.75 } else { 0.75 }, |s| s as f32 / 100.0);
+    let worth = |rows: &[Row]| rows.iter().flatten().filter(|q| letters(q) > 1.0).map(|q| letters(q) * sureness(q)).sum::<f32>();
     let rows = read_in(p, languages)?;
     let n = rows.iter().flatten().count().max(1) as f32;
     let sure = rows.iter().flatten().map(|q| q.sure.unwrap_or(75) as f32).sum::<f32>() / n;
-    let junk = rows.iter().flatten().all(|q| q.sure.is_none()) && rows.iter().flatten().map(letters).sum::<f32>() / n < 2.5;
+    let all = rows.iter().flatten().map(letters).sum::<f32>();
+    // Windows does not say how sure it is. It reads single letters in a page on its side, and torn words in one upside down.
+    let junk = rows.iter().flatten().all(|q| q.sure.is_none()) && (all / n < 2.5 || rows.iter().flatten().filter(|q| torn(&q.text)).map(letters).sum::<f32>() > TORN * all);
     if sure > 45.0 && !junk {
         return Ok((0, rows));
     }
-    let mut best = (worth(&rows) * 1.2 + 3.0, 0, rows);
+    // In doubt it stays as it is.
+    let edge = if rows.iter().flatten().any(|q| q.sure.is_some()) { 1.2 } else { 1.0 };
+    let mut best = (worth(&rows) * edge + 3.0, 0, rows);
     for turns in 1..4 {
         let rows = read_in(&p.turned(turns), languages)?;
         let v = worth(&rows);
@@ -526,6 +531,14 @@ fn odd_word(s: &str) -> bool {
     let inner = s.trim_matches(|c: char| !c.is_alphanumeric());
     inner.chars().any(char::is_alphabetic) && inner.chars().any(|c| c.is_ascii_digit()) || inner.is_empty()
 }
+
+/// Whether digits, marks or capitals stand in the middle of a word, as in "uO!6eJ", which is "region" upside down.
+fn torn(s: &str) -> bool {
+    let inner: Vec<char> = s.trim_matches(|c: char| !c.is_alphanumeric()).chars().collect();
+    odd_word(s) || s.contains('!') || inner.iter().any(|c| "|\\•()".contains(*c)) || inner.windows(2).any(|c| c[0].is_lowercase() && c[1].is_uppercase())
+}
+/// If more of the letters than this are in torn words, the page may be upside down, and it is read the other ways up too.
+const TORN: f32 = 0.06;
 
 /// The quarter turns that make most of the text in a picture level.
 fn standing(rows: &[Row]) -> usize {
@@ -867,6 +880,35 @@ fn blank_face() -> Vec<u8> {
 mod tests {
     use super::*;
 
+    /// How many of the letters are in torn words.
+    fn torn_share(t: &str) -> f32 {
+        let n = |w: &str| w.chars().filter(|c| c.is_alphanumeric()).count() as f32;
+        t.split_whitespace().filter(|w| torn(w)).map(n).sum::<f32>() / n(t)
+    }
+    #[test]
+    fn text_upside_down_is_told_from_text() {
+        // What the reader of Windows made of the same page, four times upside down.
+        for t in [
+            "•peuueld peq em ueql peuedo esnoqaem MOU 'quou ell) Inq uO!6eJ u! petxoudw! sunsel Kweueno •ueepun s! 6u!VIÅue J! eAlJ pue eu!u ueeM1eq sn Ileo 10 'qwow JO pue é10Jeq spunod Ked eseeld •speen u! OOIJJO ell) 01 qouen uo wes sem eo!0AL1!",
+            "•peuueld peq em ueql peuedo esnoqaem meu eueqm 'quou Inq uO!6eJ Kuerxe u! peA0Jdw! sunseu Kweueno •ueepun s! 6u!VIKue J! pue etou ueemqeq sn Ileo JO 'qwow JO pue eql aojeq spunod Ked eseeld •speen u! OOIJJO ell) 01 uo lues sem eo!0AL1!",
+            "•peuueld peq em Lieu) peuedo esnoqaem MOU eueqm 'quou Inq u! pet\\0Jdw! sunse] Kweueno •ueepun s! 6u!MIÅue J! pue eu!u ueemleq sn Ileo JO 'UIUOW JO pue é10Jeq spunod Ked eseeld •speen u! OO!JJO 01 uo wes sem eo!0ALl!",
+            "•peuueld peq em uel.l) peuedo esnoqeuem MOU eueqm 'quou Inq uO!6eJ u! pemudw! sunseJ Kpeueno ueepun s! 6uWIKue J! pue eu!u ueempq sn Ileo JO 'qwow JO pue euoJeq spunod Ked eseeld •speen u! OO!JJO 01 L10Jevy uo wes sem eo!0ALl!",
+        ] {
+            assert!(torn_share(t) > 2.0 * TORN, "{}", torn_share(t));
+        }
+        for t in [
+            "The invoice was sent on 14 March 2026 to the office in Leeds. Please pay 1284.50 pounds before the end of the month!",
+            "L'été dernier, nous avons visité un château près de Tours. ¿Dónde está la estación más cercana? (Mañana, a las 7:30.)",
+            "Die Straße über den Fluss ist seit gestern für alle Fahrzeuge gesperrt. Příliš žluťoučký kůň úpěl ďábelské ódy.",
+            "Сегодня хорошая погода, и мы идём гулять в парк. الطقس جميل اليوم وسوف نذهب إلى الحديقة. כל בני האדם נולדו בני חורין",
+            "वर्षा के बाद मौसम बहुत अच्छा है। วันนี้อากาศดีมาก 今日は天気がとても良いので、公園を散歩します。 오늘은 날씨가 아주 좋아서",
+        ] {
+            assert!(torn_share(t) < TORN, "{} {t}", torn_share(t));
+        }
+        // Names and numbers may look like it. Then the page is read the other ways up too, and this reading is still worth more.
+        let t = "JANE McDONALD, 12B High Street, PowerPoint and Excel for the 1st to 3rd of May: write to sales@example.com or see www.example.com/help";
+        assert!((TORN..0.3).contains(&torn_share(t)), "{}", torn_share(t));
+    }
     #[test]
     fn the_blank_font_is_sound() {
         let b = blank_face();
