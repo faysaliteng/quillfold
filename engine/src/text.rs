@@ -1125,7 +1125,13 @@ impl Line {
         if !self.chars.iter().any(|c| order::rtl(c.u)) && !right {
             return;
         }
-        let (signs, letters): (Vec<Ch>, Vec<Ch>) = self.chars.iter().partition(|c| order::sign(c.u));
+        let (signs, mut letters): (Vec<Ch>, Vec<Ch>) = self.chars.iter().partition(|c| order::sign(c.u));
+        // A letter that is one glyph with its signs starts where the glyph starts, not at its own even part of it.
+        let start = |l: &Ch| {
+            let mine = |s: &&Ch| s.obj == l.obj && s.seq < l.seq && order::rtl(l.u) && (l.adv - s.adv).abs() < 0.01 * self.size && ((l.s - s.s) / s.adv.max(1e-3) - (l.seq - s.seq) as f32).abs() < 0.05;
+            signs.iter().filter(mine).map(|s| s.s).fold(l.s, f32::min)
+        };
+        letters.sort_by(|a, b| start(a).total_cmp(&start(b)));
         let seen: Vec<char> = letters.iter().map(|c| c.u).collect();
         let Some(at) = order::read(&seen, right).filter(|_| !seen.is_empty()) else { return };
         // A sign follows the letter that it stands on.
@@ -2016,5 +2022,20 @@ impl Doc {
         let gone: Vec<_> = ids.iter().map(|&o| t.objs[o].h).collect();
         self.exchange(page, t, &gone, made)?;
         Ok(ids.iter().flat_map(|&o| t.objs[o].chars.iter().map(move |c| (o, c))).filter(|(o, c)| t.objs[*o].covered(c, r)).map(|(o, c)| t.objs[o].space(c, -0.4, 1.1)).collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Tahoma on Windows draws a letter and its two signs as one glyph, which starts left of the quotation mark's end.
+    #[test]
+    fn a_letter_starts_where_its_glyph_starts() {
+        let places = [('"', 100.0, 4.81, 17), ('\u{5df}', 104.82, 4.33, 16), ('\u{5b5}', 109.16, 3.88, 12), ('\u{5bc}', 113.03, 3.88, 13), ('"', 116.61, 4.81, 11), ('\u{5db}', 116.91, 3.88, 14)];
+        let chars = places.map(|(u, s, adv, seq)| Ch { u, s, t: 0.0, adv, obj: 0, gap: false, seq, apart: false, ink: None }).to_vec();
+        let mut l = Line { objs: vec![0], chars, left: 100.0, right: 121.42, base: 0.0, size: 12.0, note: None, marks: vec![], rtl: true, mixed: false, turned: false };
+        l.read(true);
+        assert_eq!(l.text(), "\"\u{5db}\u{5b5}\u{5bc}\u{5df}\"");
     }
 }

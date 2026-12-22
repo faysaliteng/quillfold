@@ -39,6 +39,8 @@ f = work("stay")
 case("close and stay", [["press", "rotate-right"], ["close"], ["dialog", "Save the changes"], ["click", "Cancel"], ["rest"], ["see"]], lambda o, p: must(see(o)["dirty"] and see(o)["name"] == "work-stay.pdf"), file=f)
 f = work("keep")
 case("close and save", [["press", "rotate-right"], ["close"], ["dialog", "Save the changes"], ["click", "Save"], ["rest"], ["see"]], lambda o, p: must(see(o)["tabs"] == ["Start*"] and pypdf.PdfReader(OUT / "work-keep.pdf").pages[0].rotation == 90), file=f)
+case("undo while the buttons are drawn anew", [["press", "rotate-right"], ["press", "rotate-right"], ["slowpress", "Undo"], ["see"], ["slowpress", "Undo"], ["see"], ["slowpress", "Redo"], ["see"], ["slowpress", "Redo"], ["see"]],
+     lambda o, p: must(all(o["anew"]) and [bool(s["undo"]) for s in o["see"]] == [True, False, True, True] and [bool(s["redo"]) for s in o["see"]] == [True, True, True, False], (o["anew"], [(s["undo"], s["redo"]) for s in o["see"]])), changes=2)
 case("undo and redo by button and key", [["press", "rotate-right"], ["press", "rotate-right"], ["hitit", "Undo"], ["see"], ["key", "z", ["Mod"]], ["see"], ["key", "z", ["Mod", "Shift"]], ["hitit", "Redo"], ["see"]], lambda o, p: must(see(o, 1)["undo"] is None and see(o, 0)["redo"] and see(o)["redo"] is None and reader(p).pages[0].rotation == 180, [(s["undo"], s["redo"]) for s in o["see"]]), changes=2)
 
 # ---- Passwords

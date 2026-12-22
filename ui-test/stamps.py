@@ -1,4 +1,4 @@
-"""A time stamp server for the tests, on this computer only. Usage: stamps.py folder port openssl. Ends by itself after ten quiet minutes."""
+"""A time stamp server for the tests, on this computer only. Usage: stamps.py folder port openssl. Ends by itself after a quiet hour."""
 import http.server, subprocess, sys
 folder, port, openssl = sys.argv[1], int(sys.argv[2]), sys.argv[3]
 
@@ -17,7 +17,7 @@ class Answer(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
 
 class Server(http.server.HTTPServer):
-    timeout = 600
+    timeout = 3600
     def handle_timeout(self): sys.exit()
 server = Server(("127.0.0.1", port), Answer)
 while True: server.handle_request()
