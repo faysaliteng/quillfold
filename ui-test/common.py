@@ -1,6 +1,6 @@
 """What all checks share: a sample document, and ways to look at a PDF that do not use Quillfold's own engine."""
 import functools, multiprocessing, io, json, os, re, shutil, subprocess, sys, time
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from pathlib import Path
 from PIL import Image, ImageChops, ImageDraw
 import logging, pypdf
@@ -165,7 +165,8 @@ def verify():
     assert parts and all(p["id"] == want for p in parts), "these results are of another run"
     assert len(parts) == parts[0]["parts"], f"{len(parts)} of {parts[0]['parts']} parts have ended"
     results = [o for p in parts for o in p["results"]]
-    with ProcessPoolExecutor(4, multiprocessing.get_context("fork")) as pool: said = list(pool.map(judge, results, chunksize=4))
+    # Windows cannot copy a running process, and the checks are functions that cannot be sent to another one.
+    with ThreadPoolExecutor(4) if sys.platform == "win32" else ProcessPoolExecutor(4, multiprocessing.get_context("fork")) as pool: said = list(pool.map(judge, results, chunksize=4))
     bad = [(o["name"], w) for o, w in zip(results, said) if w]
     print(f"{SUITE}: {len(results) - len(bad)} passed, {len(bad)} failed, {len(CASES) - len(results)} not run")
     for n, w in bad: print(f"  {n}: {w[:240]}")

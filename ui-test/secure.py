@@ -131,6 +131,8 @@ secure("sign cancelled on the page", [["press", "sign-certificate"], ["pick", "O
 secure("sign dropped by another tool", [["press", "sign-certificate"], ["pick", "Omar"], ["ok"], ["rest"], ["press", "hand"], ["see"]], lambda o, p: must(not last(o)["bar"] and last(o)["tool"] == "hand"))
 for i, n in [(1, "turned"), (2, "cropped")]:
     case_sign(f"sign on a {n} page", {"where": "page"}, lambda s, o, f, i=i: visible(s, o, f, i, "Omar Sample"), before=[["goto", i], ["rest"]])
+for k, by in [("view-right", [-60, 40]), ("view-left", [60, -40])]:
+    case_sign(f"sign in a view turned by {k}", {"where": "page"}, lambda s, o, f: must(visible(s, o, f) and at(s)[2] - at(s)[0] > at(s)[3] - at(s)[1], at(s)), before=[["press", k], ["rest"]], place=[["boxdrag", "signature", None, by]])
 case_sign("sign in a field", {"where": "field:0"}, lambda s, o, f: field(s[0], field="Buyer") or must(at(s) == [72, 400, 300, 460] and "Omar Sample" in texts(f)[0] and [x for x in (reader(f).get_fields())] == ["City", "Buyer", "Seller"], at(s)), file="form.pdf", shown=False)
 case_sign("sign in a field with no size", {"where": "field:1"}, lambda s, o, f: field(s[0], field="Seller") or must("Omar" not in texts(f)[0]), file="form.pdf", shown=False)
 case_sign("sign a form on the page", {"where": "page"}, lambda s, o, f: must("Omar Sample" in texts(f)[0]), file="form.pdf")

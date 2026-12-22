@@ -21,6 +21,7 @@ const KINDS = {
   newid: { name: 'Digital ID', extensions: ['p12'] },
   cer: { name: 'Certificate', extensions: ['cer'] },
   certificate: { name: 'Certificate', extensions: ['cer', 'crt', 'pem', 'der'] },
+  jpeg: { name: 'JPEG picture', extensions: ['jpg', 'jpeg'] },
   text: { name: 'Text', extensions: ['txt'] },
 };
 

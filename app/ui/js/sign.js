@@ -70,7 +70,13 @@ function placeSignature(s) {
   let at = { w, h: (w * s.h) / s.w };
   Object.assign(at, { x: clamp(x - at.w / 2, 0, Math.max(0, pv.page.w - at.w)), y: clamp(y - at.h / 2, 0, Math.max(0, pv.page.h - at.h)) });
   let closeBar;
-  const close = () => { box.remove(); closeBar(); setUnfinished(null); };
+  let mine = true;
+  const close = () => {
+    mine = false;
+    box.remove();
+    closeBar();
+    setUnfinished(null);
+  };
   const put = safely(async () => {
     box.classList.add('busy');
     const [kx, ky] = [at.w / s.w, at.h / s.h];
@@ -79,6 +85,7 @@ function placeSignature(s) {
       if (s.image) await S.doc.run('add_image', { page, data: s.image.split(',')[1], at }, { pages: [page] });
       else await S.doc.run('add_annot', { page, annot: { kind: 'ink', strokes: s.strokes.map((l) => l.map(([a, b]) => [at.x + a * kx, at.y + b * ky])), color: INK, width: Math.max(0.6, 2.5 * Math.min(kx, ky)) } }, { pages: [page] });
       await pv.painted();
+      if (!mine) return; // Someone went on to something else already.
       close();
       setTool('select');
     } catch (e) { box.classList.remove('busy'); report(e); }
@@ -93,7 +100,8 @@ function placeSignature(s) {
   box.focus({ preventScroll: true });
 }
 
-const start = safely(async (fresh) => {
+let fresh = false;
+const start = safely(async () => {
   const s = (!fresh && prefs.get('signature')) || (await create());
   if (s) placeSignature(s);
   refreshBar();
@@ -101,10 +109,11 @@ const start = safely(async (fresh) => {
 
 tools.sign = {
   label: 'Sign', icon: 'sign', title: 'Place your signature',
-  enter: () => start(false),
+  enter: () => start(),
+  again: () => start(),
   bar: () => [
-    prefs.get('signature') && button({ text: 'Place signature', onclick: async () => { if (await setTool('sign')) start(false); } }),
-    button({ text: 'New signature…', onclick: async () => { if (await setTool('sign')) start(true); } }),
+    prefs.get('signature') && button({ text: 'Place signature', onclick: () => setTool('sign') }),
+    button({ text: 'New signature…', onclick: async () => { fresh = true; await setTool('sign'); fresh = false; } }),
     prefs.get('signature') && button({ text: 'Forget signature', onclick: async () => { prefs.set('signature', null); setTool('select'); } }),
     hint('Drag the signature into place and pull a corner to resize it.'),
   ].filter(Boolean),
