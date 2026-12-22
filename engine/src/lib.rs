@@ -388,9 +388,25 @@ impl Raw {
             }
             self.pages.insert(i, h);
             self.recent.push(i);
+            // Fields without a look get one now, and what was written before does not have it.
+            if self.saved.borrow().is_some() && self.has_bare_fields(h) {
+                self.saved.take();
+            }
             self.p.FORM_OnAfterLoadPage(h, self.form);
             Ok(h)
         }
+    }
+    fn has_bare_fields(&self, h: FPDF_PAGE) -> bool {
+        let p = self.p;
+        (0..unsafe { p.FPDFPage_GetAnnotCount(h) }).any(|n| unsafe {
+            let a = p.FPDFPage_GetAnnot(h, n);
+            if a.is_null() {
+                return false;
+            }
+            let bare = p.FPDFAnnot_GetSubtype(a) as u32 == FPDF_ANNOT_WIDGET && p.FPDFAnnot_HasKey(a, c"AP".as_ptr()) == 0;
+            p.FPDFPage_CloseAnnot(a);
+            bare
+        })
     }
     fn close(&self, h: FPDF_PAGE) {
         unsafe {
