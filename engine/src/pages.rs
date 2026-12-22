@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::ffi::c_int;
 
 impl Doc {
-    fn check(&self, pages: &[usize]) -> Result<()> {
+    pub(crate) fn check(&self, pages: &[usize]) -> Result<()> {
         if pages.is_empty() || pages.iter().any(|&p| p >= self.page_count()) {
             bail!("Those pages are not in this document.");
         }
@@ -82,17 +82,10 @@ impl Doc {
     pub fn insert_doc(&mut self, other: &Doc, at: usize) -> Result<usize> {
         let (n, more) = (self.page_count(), other.page_count());
         let at = at.min(n);
-        let mut o = other.parsed()?;
+        let o = other.parsed()?;
         self.change("Insert PDF", crate::lock::ASSEMBLE, |d| {
             d.surgery(|f| {
-                let mut pages = flat_pages(f, n)?;
-                let new = flat_pages(&mut o, more)?;
-                let first = f.max_id + 1;
-                // The order of the pages survives the new numbers, but not the numbers themselves.
-                drop(new);
-                o.renumber_objects_with(first);
-                let new = flat_pages(&mut o, more)?;
-                merge(f, o)?;
+                let (mut pages, new) = take_in(f, n, o, more)?;
                 pages.splice(at..at, new);
                 set_pages(f, &pages)
             })?;
@@ -145,6 +138,17 @@ fn keep_pages(f: &mut Document, all: &[ObjectId], keep: &[ObjectId]) -> Result<(
     set_pages(f, keep)?;
     purge(f, &gone);
     Ok(())
+}
+
+/// Adds another document. Returns the pages that were there, and those that are new and not in the list of pages yet.
+pub(crate) fn take_in(f: &mut Document, n: usize, mut o: Document, more: usize) -> Result<(Vec<ObjectId>, Vec<ObjectId>)> {
+    let pages = flat_pages(f, n)?;
+    flat_pages(&mut o, more)?;
+    // The order of the pages survives the new numbers, but not the numbers themselves.
+    o.renumber_objects_with(f.max_id + 1);
+    let new = flat_pages(&mut o, more)?;
+    merge(f, o)?;
+    Ok((pages, new))
 }
 
 /// Adds everything in `o`, whose numbers must not collide, except for its page tree.

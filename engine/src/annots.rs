@@ -347,7 +347,7 @@ pub(crate) fn annot_dict(f: &mut lopdf::Document, page: usize, id: usize) -> Res
 }
 
 /// Changes the x and y numbers that take turns in nested lists.
-fn shift(o: &mut Object, n: &mut usize, x: &dyn Fn(f32) -> f32, y: &dyn Fn(f32) -> f32) {
+pub(crate) fn shift(o: &mut Object, n: &mut usize, x: &dyn Fn(f32) -> f32, y: &dyn Fn(f32) -> f32) {
     if let Object::Array(a) = o {
         a.iter_mut().for_each(|o| shift(o, n, x, y));
     } else if let Ok(v) = o.as_float() {
