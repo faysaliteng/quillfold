@@ -206,6 +206,11 @@ each("the next list has the last sign", [*LETTERS, *APPLY, ["edtap", 0, [300, 17
 # One undo takes back a word, not all that was typed.
 def by_word(o, p, *a): t = [x.split()[-3:] for x in o["typed"]]; must(t[0] == ["red", "green", "blue"] and t[1][-2:] == ["red", "green"] and t[2][-1] == "red" and t[3][-2:] == ["red", "green"], t)
 each("undo while typing goes word by word", [["key", "a", ["Mod"]], ["key", "ArrowRight"], *[["key", c] for c in " red green blue"], ["typed"], ["key", "z", ["Mod"]], ["typed"], ["key", "z", ["Mod"]], ["typed"], ["key", "z", ["Mod", "Shift"]], ["typed"]], by_word, files=["report.pdf"])
+def stays(o, p=None): must(o["panel"][0][0] > 40 and all(near(a[0], o["panel"][0][0], 1) for a in o["panel"]), o["panel"])
+case("the panel stays where it was scrolled to while one types", EDIT + [["edtap", 0, FILES_["report.pdf"][0]], ["panelwheel", 2000], ["panelat"], ["write", "abc"], ["panelat"], ["key", "ArrowLeft"], ["panelat"], ["key", "Escape"]], stays, file="report.pdf")
+case("the panel stays where it was scrolled to when a value changes", EDIT + [["edtap", 0, FILES_["report.pdf"][0]], ["panelwheel", 2000], ["panelat"], field("Letter width", 90), ["panelat"]] + APPLY, stays, file="report.pdf")
+case("another thing that is chosen begins at the top of the panel", EDIT + [["edtap", 0, FILES_["report.pdf"][0]], ["panelwheel", 2000], ["panelat"], ["key", "Escape"], ["key", "Escape"], ["panelat"]], lambda o, p=None: must(o["panel"][0][0] > 40 and o["panel"][1][0] == 0, o["panel"]), file="report.pdf")
+case("a button far down in the panel pressed right after the caret moved gets its click", EDIT + [["edtap", 0, FILES_["report.pdf"][0]], ["writepress", "x", '#props [title^="The text after the caret"]', "ArrowLeft"], ["pause", 200]], lambda o, p: must("x" in raw(p, 0)), file="report.pdf")
 case("a button pressed right after typing gets its click", EDIT + [["edtap", 0, FILES_["report.pdf"][0]], ["key", "a", ["Mod"]], ["key", "ArrowRight"], ["writepress", " Held.", "#props .primary"]], lambda o, p: must("Held." in raw(p, 0), raw(p, 0)[:300]), file="report.pdf")
 def left(by):
     def f(o, p, file, at, words, area, big):
