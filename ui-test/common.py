@@ -1,5 +1,5 @@
 """What all checks share: a sample document, and ways to look at a PDF that do not use Quillfold's own engine."""
-import functools, multiprocessing, io, json, os, re, shutil, subprocess, sys, time
+import collections, functools, hashlib, multiprocessing, io, json, os, re, shutil, subprocess, sys, time
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from pathlib import Path
 from PIL import Image, ImageChops, ImageDraw
@@ -48,7 +48,23 @@ def pictures():
 
 # ---- Looking at a file
 
-@functools.lru_cache(512)
+ID = re.compile(rb"/ID ?\[ ?<[0-9A-Fa-f]*> ?<[0-9A-Fa-f]*> ?\]")
+@functools.lru_cache(8192)
+def print_of(path, _when):
+    data = Path(path).read_bytes()
+    # Every file gets a number of its own when it is saved. Only encrypted files depend on it.
+    return hashlib.sha256(data if b"/Encrypt" in data else ID.sub(b"", data)).digest()
+def once_for_each(look):
+    """Files with the same content look the same, so other programs look at them only once. After undo most files are the same."""
+    kept = {}
+    @functools.wraps(look)
+    def ask(path, *more):
+        key = (print_of(str(path), os.stat(path).st_mtime_ns), *more)
+        if key not in kept: kept[key] = look(str(path), *more)
+        return kept[key]
+    return ask
+
+@once_for_each
 def shots(path, dpi=36, _t=0):
     raw = subprocess.run(["pdftoppm", "-cropbox", "-r", str(dpi), path], capture_output=True, timeout=60).stdout
     out, at = [], 0
@@ -57,10 +73,13 @@ def shots(path, dpi=36, _t=0):
         out.append(Image.frombytes("RGB", (w, h), raw[at:at + w * h * 3])); at += w * h * 3
     return out
 
-@functools.lru_cache(1024)
+@once_for_each
 def texts(path):
     t = run("pdftotext", "-cropbox", "-layout", path, "-").split("\f")
     return t[:-1]
+
+@once_for_each
+def facts(path): return run("pdfinfo", path)
 
 def sheets(path):
     """Which sheets of the sample are in the file, in order. 0 for a page without one."""
@@ -87,11 +106,19 @@ class Mark:
         box = d.getbbox() if d else (0, 0, *b.size)
         self.box = box and tuple(v * k for v in box)
         self.count = d.histogram()[255] if d else -1
-        self.color = None
-        if box and d:
-            px = [p for p, m in zip(b.getdata(), d.getdata()) if m]
-            self.color, self.pixels = max(set(px), key=px.count), px
-            self.strong = max(sum(abs(x - y) for x, y in zip(p, q)) for p, q in zip(b.getdata(), a.getdata()))
+        self.seen = (a, b, d) if box and d else None
+    # Most checks only ask where, so the colours are counted when somebody wants to know them.
+    @functools.cached_property
+    def pixels(self): return [p for p, m in zip(self.seen[1].getdata(), self.seen[2].getdata()) if m]
+    @functools.cached_property
+    def color(self):
+        if not self.seen: return None
+        n = collections.Counter(self.pixels)
+        return max(set(self.pixels), key=n.__getitem__)
+    @functools.cached_property
+    def strong(self):
+        a, b, _ = self.seen
+        return max(sum(c) for _, c in ImageChops.difference(a, b).getcolors(a.width * a.height))
     @property
     def third(self):
         x, y = (self.box[0] + self.box[2]) / 2 / self.w, (self.box[1] + self.box[3]) / 2 / self.h
@@ -141,6 +168,7 @@ def must(ok, say=""):
 def near(a, b, by): return abs(a - b) <= by
 
 def same(a, b, what):
+    if print_of(str(a), os.stat(a).st_mtime_ns) == print_of(str(b), os.stat(b).st_mtime_ns): return
     assert [i.size for i in shots(a)] == [i.size for i in shots(b)], f"{what}: other pages than before"
     for i, (p, q) in enumerate(zip(shots(a), shots(b))):
         assert ImageChops.difference(p, q).getbbox() is None, f"{what}: page {i+1} looks different"
@@ -163,7 +191,7 @@ def judge(o):
             assert not o.get("refused"), f"refused: {o.get('refused')}"
             assert not o.get("preview"), f"preview says: {o.get('preview')}"
             if o["changed"]:
-                if not (how.get("password") or how.get("free") or how.get("last")): assert "Error" not in run("pdfinfo", path) and len(reader(path).pages), "broken file"
+                if not (how.get("password") or how.get("free") or how.get("last")): assert "Error" not in facts(path) and len(reader(path).pages), "broken file"
                 if not how.get("before") and not (how.get("password") or how.get("free") or how.get("last")): same(c["file"], path[:-4] + ".undo.pdf", "undo")
                 if not (how.get("password") or how.get("free") or how.get("last")): same(path, path[:-4] + ".redo.pdf", "redo")
             if c["check"]: c["check"](o, path)
@@ -179,7 +207,8 @@ def verify():
     assert len(parts) == parts[0]["parts"], f"{len(parts)} of {parts[0]['parts']} parts have ended"
     results = [o for p in parts for o in p["results"]]
     # Windows cannot copy a running process, and the checks are functions that cannot be sent to another one.
-    with ThreadPoolExecutor(4) if sys.platform == "win32" else ProcessPoolExecutor(4, multiprocessing.get_context("fork")) as pool: said = list(pool.map(judge, results, chunksize=4))
+    n = max(2, min(8, os.cpu_count() or 4))
+    with ThreadPoolExecutor(n) if sys.platform == "win32" else ProcessPoolExecutor(n, multiprocessing.get_context("fork")) as pool: said = list(pool.map(judge, results, chunksize=4))
     bad = [(o["name"], w) for o, w in zip(results, said) if w]
     print(f"{SUITE}: {len(results) - len(bad)} passed, {len(bad)} failed, {len(CASES) - len(results)} not run")
     how = {o["name"]: o.get("hits") or [] for o in results}

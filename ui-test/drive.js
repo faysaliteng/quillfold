@@ -21,13 +21,42 @@ async function until(what, get, ms = 8000) {
     await sleep(15);
   }
 }
-// The window is at rest when nothing has been asked of the engine for a while.
-let [asked, last] = [0, 0];
+// The window is at rest when the engine has answered everything, no picture is still being read, no short timer runs, and
+// two frames later nothing new has begun. Long timers wait for the person, not for the window.
+let [asked, begun] = [0, 0];
 const ask = window.fetch.bind(window);
-window.fetch = async (...a) => { asked++; try { const r = await ask(...a); if (window.LATE) await sleep(Math.random() * window.LATE); return r; } finally { asked--; last = performance.now(); } };
+window.fetch = async (...a) => {
+  asked++;
+  begun++;
+  try {
+    const r = await ask(...a);
+    // The whole answer has to be here, not only its beginning.
+    const body = await r.arrayBuffer();
+    if (window.LATE) await sleep(Math.random() * window.LATE);
+    return new Response(body, { status: r.status, headers: r.headers });
+  } finally { asked--; }
+};
+const SHORT = 400;
+const timers = new Set();
+const [later, never] = [window.setTimeout.bind(window), window.clearTimeout.bind(window)];
+window.setTimeout = (fn, ms = 0, ...a) => {
+  const id = later(() => { timers.delete(id); begun++; fn(...a); }, ms);
+  if (ms <= SHORT) timers.add(id);
+  return id;
+};
+window.clearTimeout = (id) => { timers.delete(id); never(id); };
 /** Two pictures of the window: a panel that opens moves the page only in the second one. */
 const drawn = () => Promise.race([new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))), sleep(500)]);
-const rest = async () => { await drawn(); await sleep(20); await until('the window to come to rest', () => !asked && performance.now() - last > 45 && !document.querySelector('dialog:not([open])'), 60000); };
+const idle = () => !asked && !timers.size && document.fonts.status === 'loaded' && [...document.images].every((i) => i.complete) && !document.querySelector('dialog:not([open])');
+async function rest() {
+  const end = performance.now() + 60000;
+  for (let before = -1; before !== begun || !idle();) {
+    if (performance.now() > end) throw new Error('waited in vain for the window to come to rest');
+    before = begun;
+    await drawn();
+    if (!idle()) await sleep(4);
+  }
+}
 const dialogs = () => [...document.querySelectorAll('dialog[open]')];
 const top = () => dialogs().at(-1);
 const named = (root, text) => [...root.querySelectorAll('button, summary')].find((b) => (b.textContent.trim() || b.getAttribute('aria-label')) === text || b.getAttribute('aria-label') === text);
@@ -366,9 +395,13 @@ const STEPS = {
 };
 const fieldBoxes = (name) => [...document.querySelectorAll('.fbox')].filter((b) => (b.querySelector('.tag')?.textContent ?? b.title) === name);
 
-async function one(c, out) {
+/** Runs one case. `out` is the folder for what it saves. */
+export async function one(c, out) {
   hits.length = 0;
   const o = { name: c.name };
+  try { return await run(c, out, o); } finally { o.hits = hits.slice(-24); }
+}
+async function run(c, out, o) {
   clip = null;
   const old = S.doc;
   for (const k of Object.keys(localStorage)) if (/^(mark-|page-pictures|batch-|text-style|fonts-used|find-options)/.test(k)) localStorage.removeItem(k);
@@ -427,24 +460,4 @@ async function one(c, out) {
     if (doc.stuck) break;
   }
   return o;
-}
-
-/** Runs all cases of `out/cases.json`, or those whose name fits. */
-export async function start(suite, part = 0, parts = 1, filter = '', kept = []) {
-  const { cases, out, id } = await (await fetch(`/test/out/cases-${suite}.json`)).json();
-  const list = cases.filter((c) => new RegExp(filter).test(c.name)).filter((c, i) => i % parts === part);
-  const results = kept;
-  const t = performance.now();
-  window.testing = { done: results.length, of: list.length };
-  for (const c of list.slice(results.length)) {
-    const o = await one(c, out);
-    o.hits = hits.slice(-24);
-    results.push(o);
-    window.testing.done++;
-    if (o.fresh && results.length < list.length) return { kept: results };
-  }
-  await fetch(`/api/test-results-${suite}-${part}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id, parts, results }) });
-  window.testing.end = `TESTS DONE: ${results.length} in ${Math.round((performance.now() - t) / 1000)} s, ${results.filter((r) => r.error).length} with an error`;
-  document.title = window.testing.end;
-  return window.testing.end;
 }

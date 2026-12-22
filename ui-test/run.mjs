@@ -1,129 +1,81 @@
 // Runs sets of cases in a Chrome without a window, and judges the files that come out.
-// Usage: node ui-test/run.mjs [--parts=3] [--only=words] [--port=4840] [--slow=6] [--late=300] [set…]      Build the test server first, see README.md.
-import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync, statSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+// Usage: node ui-test/run.mjs [--parts=3] [--only=words] [--port=4840] [--slow=6] [--late=300] [--times] [set…]      Build the test server first, see README.md.
+import { spawn } from 'node:child_process';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { ask, here, load, newPage, option, problems, python, serve, startChrome, words as sets } from './chrome.mjs';
 
-const here = dirname(fileURLToPath(import.meta.url));
-const root = dirname(here);
-const option = (name, or) => process.argv.find((a) => a.startsWith(`--${name}=`))?.split('=').slice(1).join('=') ?? or;
-const parts = +option('parts', 3);
-const only = option('only', '');
-const sets = process.argv.slice(2).filter((a) => !a.startsWith('--'));
-const chrome = process.env.CHROME ?? ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/usr/bin/google-chrome', 'C:/Program Files/Google/Chrome/Application/chrome.exe'].find(existsSync);
-const python = process.platform === 'win32' ? 'python' : 'python3';
-// The newest of the two builds: `release` as it ships, or `checks`, which is built faster.
-const built = (p) => { try { return statSync(p).mtimeMs; } catch { return 0; } };
-const [server] = ['release', 'checks'].map((p) => join(process.env.CARGO_TARGET_DIR ?? join(root, 'target'), `${p}/devserver${process.platform === 'win32' ? '.exe' : ''}`)).sort((a, b) => built(b) - built(a));
-const FIRST = +option('port', 4840);
-const SLOW = +option('slow', 1);
-const LATE = +option('late', 0);
+const PARTS = +option('parts', 3);
+const PORT = +option('port', 4840);
+const only = new RegExp(option('only', ''));
+const TIMES = process.argv.includes('--times');
+const began = Date.now();
+const since = (t) => Math.round((Date.now() - t) / 1000);
 
-const started = [];
-const profile = mkdtempSync(join(tmpdir(), 'quillfold-test-'));
-const stop = () => { for (const p of started.splice(0)) p.kill(); try { rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch { /* It lies in the folder for temporary files. */ } };
-process.on('exit', stop);
-for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGALRM']) process.on(s, () => process.exit(1));
+/** Runs the Python side of a set. Returns whether it is content, and what it said. */
+const judge = (...args) => new Promise((done) => {
+  const p = spawn(python, [join(here, args[0]), ...args.slice(1)], { stdio: ['ignore', 'pipe', 'pipe'] });
+  const said = [];
+  for (const s of [p.stdout, p.stderr]) s.on('data', (d) => said.push(d));
+  p.on('close', (code) => done([code === 0, Buffer.concat(said).toString()]));
+});
 
-for (const s of sets) if (spawnSync(python, [join(here, `${s}.py`)], { stdio: 'inherit' }).status) process.exit(1);
-for (let k = 0; k < parts; k++) {
-  const s = spawn(server, [String(FIRST + k)], { stdio: 'ignore' });
-  started.push(s);
-  s.on('exit', () => { console.log(`The server on port ${FIRST + k} has stopped. Is the port in use by an earlier run?`); process.exit(1); });
+const browser = startChrome();
+const windows = Array.from({ length: PARTS }, async (_, k) => {
+  await Promise.all([browser, serve(PORT + k)]);
+  return (await newPage({ late: +option('late', 0), slow: +option('slow', 1) })).sessionId;
+});
+// Several sets make the same samples, so they do that one after the other. Everything else starts meanwhile.
+const plan = [];
+for (const s of sets) {
+  const [ok, said] = await judge(`${s}.py`);
+  process.stdout.write(`${s}: ${said}`);
+  if (!ok) process.exit(1);
+  const { cases, out, id } = JSON.parse(readFileSync(join(here, 'out', `cases-${s}.json`)));
+  const list = cases.filter((c) => only.test(c.name));
+  plan.push({ name: s, out, id, list, next: 0, left: list.length, results: [] });
 }
-const browser = spawn(chrome, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-sync', '--mute-audio', '--disable-background-networking', '--disable-background-timer-throttling', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--window-size=1400,900', '--lang=en-GB', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
-started.push(browser);
-const address = await new Promise((done, fail) => {
-  let said = '';
-  browser.stderr.on('data', (d) => { said += d; const m = /ws:\/\/\S+/.exec(said); if (m) done(m[0]); });
-  browser.on('exit', () => fail(new Error(`Chrome did not start: ${said.slice(0, 400)}`)));
-});
-const socket = new WebSocket(address);
-await new Promise((r) => { socket.onopen = r; });
-let ticket = 0;
-const waiting = new Map();
-const problems = [];
-socket.onmessage = ({ data }) => {
-  const m = JSON.parse(data);
-  if (m.id) { waiting.get(m.id)(m); waiting.delete(m.id); }
-  if (m.method === 'Runtime.bindingCalled') act(m.sessionId, JSON.parse(m.params.payload)).catch((e) => problems.push(e.message));
-  if (m.method === 'Runtime.exceptionThrown') problems.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text);
-  if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') problems.push(m.params.args.map((a) => a.description ?? a.value).join(' '));
-};
-const send = (method, params = {}, sessionId) => new Promise((done, fail) => {
-  waiting.set(++ticket, (m) => (m.error ? fail(new Error(`${method}: ${m.error.message}`)) : done(m.result)));
-  socket.send(JSON.stringify({ id: ticket, method, params, sessionId }));
-});
 
-// Mouse and keyboard as the browser gets them from a person: selecting, dragging, shortcuts all behave as usual.
-const HOLD = { Alt: 1, Control: 2, Meta: 4, Shift: 8 };
-const CODES = { Enter: 13, Escape: 27, Tab: 9, Backspace: 8, Delete: 46, ' ': 32, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, PageUp: 33, PageDown: 34, F5: 116, '=': 187, '+': 187, '-': 189 };
-async function act(session, { id, list }) {
-  for (const [what, ...a] of list) {
-    if (what === 'wait') await new Promise((r) => { setTimeout(r, a[0]); });
-    else if (what === 'text') await send('Input.insertText', { text: a[0] }, session);
-    else if (what === 'compose') await send('Input.imeSetComposition', { text: a[0], selectionStart: a[0].length, selectionEnd: a[0].length }, session);
-    else if (what === 'wheel') await send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: a[0], y: a[1], deltaX: 0, deltaY: a[2], modifiers: a[3] ?? 0 }, session);
-    else if (what === 'down' || what === 'up') {
-      const [key, held = []] = a;
-      const code = CODES[key] ?? key.toUpperCase().charCodeAt(0);
-      const text = what === 'down' && !held.some((k) => k !== 'Shift') ? { Enter: '\r', ' ': ' ' }[key] ?? (key.length === 1 ? key : undefined) : undefined;
-      // On a Mac the browser itself knows only the editing commands it is told. Copying is left out: this browser shares the
-      // clipboard of the computer, which belongs to the person who sits there. The driver keeps a clipboard of its own.
-      const commands = what === 'down' && held.includes('Meta') ? { a: ['selectAll'] }[key] : undefined;
-      await send('Input.dispatchKeyEvent', { type: what === 'down' ? (text ? 'keyDown' : 'rawKeyDown') : 'keyUp', key, text, commands, code: key === ' ' ? 'Space' : /^[a-z]$/i.test(key) ? `Key${key.toUpperCase()}` : key, windowsVirtualKeyCode: code, modifiers: held.reduce((n, k) => n | HOLD[k], 0) }, session);
-    } else {
-      const [x, y, { held = [], button = 'left', clicks = 1 } = {}] = a;
-      const pressed = what !== 'move' || button === 'held';
-      await send('Input.dispatchMouseEvent', { type: { move: 'mouseMoved', press: 'mousePressed', release: 'mouseReleased' }[what], x, y, button: button === 'held' ? 'left' : what === 'move' ? 'none' : button, buttons: pressed && what !== 'release' ? (button === 'right' ? 2 : 1) : 0, clickCount: clicks, modifiers: held.reduce((n, k) => n | HOLD[k], 0) }, session);
+/** Judges a set whose cases have all run, while the others go on. */
+const verdicts = plan.map((s) => new Promise((done) => {
+  s.end = async () => {
+    writeFileSync(join(here, 'out', `results-${s.name}-0.json`), JSON.stringify({ id: s.id, parts: 1, results: s.results }));
+    const spent = s.results.reduce((n, o) => n + o.ms, 0) / 1000;
+    const [ok, said] = await judge(`${s.name}.py`, 'check');
+    done([ok, `${s.name}: ${s.results.length} cases, ${s.results.filter((o) => o.error).length} with an error, ${Math.round(spent)} s in the window\n${said}`]);
+  };
+  if (!s.left) s.end();
+}));
+
+// Every window takes the next case that nobody has begun, so none stands idle while another has a long list.
+const worker = async (k) => {
+  const sessionId = await windows[k];
+  let fresh = true;
+  for (const s of plan) {
+    while (s.next < s.list.length) {
+      const n = s.next++;
+      if (fresh) await load(sessionId, PORT + k);
+      const t = Date.now();
+      const o = await ask(sessionId, `import('/test/drive.js').then((m) => m.one(${JSON.stringify(s.list[n])}, ${JSON.stringify(s.out)}))`);
+      o.ms = Date.now() - t;
+      // A case went wrong. The next one starts in a new window.
+      fresh = o.fresh;
+      s.results[n] = o;
+      if (!--s.left) s.end();
     }
   }
-  await send('Runtime.evaluate', { expression: `window.robotDone(${id})` }, session);
-}
+};
+const work = Promise.all(windows.map((_, k) => worker(k)));
+work.catch((e) => { console.log(e.message); process.exit(1); });
 
-/** Loads the page, without what it remembers. */
-async function open(sessionId, k) {
-  await send('Storage.clearDataForOrigin', { origin: `http://127.0.0.1:${FIRST + k}`, storageTypes: 'local_storage' }, sessionId);
-  await send('Page.navigate', { url: `http://127.0.0.1:${FIRST + k}/` }, sessionId);
-  await new Promise((r) => { setTimeout(r, 1200); });
-}
-const pages = await Promise.all(Array.from({ length: parts }, async (_, k) => {
-  // A context of its own, so that what one page remembers does not reach the others.
-  const { browserContextId } = await send('Target.createBrowserContext');
-  const { targetId } = await send('Target.createTarget', { url: 'about:blank', browserContextId });
-  const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
-  await send('Runtime.enable', {}, sessionId);
-  await send('Page.enable', {}, sessionId);
-  await send('Runtime.addBinding', { name: 'robot' }, sessionId);
-  await send('Emulation.setFocusEmulationEnabled', { enabled: true }, sessionId);
-  await send('Emulation.setTimezoneOverride', { timezoneId: 'Europe/Berlin' }, sessionId);
-  // Some machines ask for less motion, and the app then leaves out the page changes that are tested here.
-  await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] }, sessionId);
-  // On a slow computer, what comes too late or too early shows itself.
-  if (LATE) await send('Page.addScriptToEvaluateOnNewDocument', { source: `window.LATE = ${LATE}` }, sessionId);
-  if (SLOW > 1) await send('Emulation.setCPUThrottlingRate', { rate: SLOW }, sessionId);
-  for (let n = 0; ; n++) { try { await fetch(`http://127.0.0.1:${FIRST + k}/`); break; } catch (e) { if (n > 50) throw e; await new Promise((r) => { setTimeout(r, 100); }); } }
-  await open(sessionId, k);
-  return sessionId;
-}));
 let bad = 0;
-for (const s of sets) {
-  await Promise.all(pages.map(async (sessionId, k) => {
-    const began = Date.now();
-    let r;
-    for (let kept = []; ; ({ kept } = r.result.value)) {
-      r = await send('Runtime.evaluate', { expression: `import('/test/drive.js').then((m) => m.start(${JSON.stringify(s)}, ${k}, ${parts}, ${JSON.stringify(only)}, ${JSON.stringify(kept)}))`, awaitPromise: true, returnByValue: true }, sessionId);
-      if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text);
-      if (typeof r.result.value === 'string') break;
-      // A case went wrong. The next one starts in a new window.
-      await open(sessionId, k);
-    }
-    if (k === 0) console.log(`${s}: ${r.result.value.replace('TESTS DONE: ', '').replace(/in \d+ s/, `in ${Math.round((Date.now() - began) / 1000)} s`)} (one part of ${parts})`);
-  }));
-  bad += spawnSync(python, [join(here, `${s}.py`), 'check'], { stdio: 'inherit' }).status;
+for (const v of verdicts) {
+  const [ok, said] = await v;
+  process.stdout.write(said);
+  if (!ok) bad++;
 }
+await work;
+if (TIMES) for (const o of plan.flatMap((s) => s.results.map((r) => ({ ...r, set: s.name }))).sort((a, b) => b.ms - a.ms).slice(0, 25)) console.log(`${String(o.ms).padStart(7)} ms  ${o.set}: ${o.name}`);
 for (const p of new Set(problems)) console.log(`In the console: ${p.slice(0, 300)}`);
-socket.close();
+console.log(`Everything took ${since(began)} s with ${PARTS} windows.`);
 process.exit(bad ? 1 : 0);
