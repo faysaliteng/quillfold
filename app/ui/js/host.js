@@ -31,10 +31,31 @@ export async function pickFiles(kind, multiple = false) {
   return typed.split(',').map((s) => s.trim()).filter(Boolean);
 }
 
+/** Lets the person choose a folder. Returns its path, or null. */
+export function pickFolder() {
+  if (tauri) return tauri.dialog.open({ directory: true });
+  return ask({ title: 'Choose a folder', label: 'Path of the folder' });
+}
+
 /** Lets the person choose where to save. Returns a path, or null. */
 export function pickSave(kind, name) {
   if (tauri) return tauri.dialog.save({ defaultPath: name, filters: [KINDS[kind]] });
   return ask({ title: 'Save as', label: 'Path', value: name, ok: 'Save' });
+}
+
+/** The name in the title bar. The web view does not pass on `document.title` by itself. */
+export function setTitle(text) {
+  document.title = text;
+  tauri?.window.getCurrentWindow().setTitle(text);
+}
+
+// The Mac window has no title bar of its own: its buttons sit in the top row of the page.
+if (tauri && /Mac/.test(navigator.platform)) document.documentElement.classList.add('mac-app');
+
+export async function fullScreen(yes) {
+  if (tauri) return tauri.window.getCurrentWindow().setFullscreen(yes);
+  if (yes) return document.documentElement.requestFullscreen().catch(() => {});
+  if (document.fullscreenElement) await document.exitFullscreen();
 }
 
 export const quit = () => tauri?.core.invoke('quit');

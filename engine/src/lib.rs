@@ -3,37 +3,56 @@
 mod ffi;
 mod annots;
 mod append;
+mod arrange;
 mod check;
+mod clean;
 mod cms;
 mod cut;
 mod file;
+mod flatten;
 mod fonts;
 mod forms;
+mod frames;
 mod graphics;
 mod ids;
+mod layers;
 mod lock;
 mod objects;
 mod pages;
 mod people;
+mod pictures;
 mod private;
+mod props;
 mod redact;
 mod safety;
+mod shrink;
 mod sign;
+mod split;
+mod stamps;
 mod surgery;
 mod text;
 mod trust;
+mod typeset;
+mod walk;
 
 pub use annots::*;
 pub use check::*;
+pub use clean::{Hidden, HIDDEN_KINDS};
 pub use fonts::FontStore;
 pub use forms::*;
+pub use frames::*;
 pub use ids::{fingerprint, read_certificate, DigitalId, NewId, Person};
 pub use lock::{Protection, Rights};
 pub use objects::*;
 pub use people::NEED_ID;
+pub use pictures::PictureInfo;
 pub use private::*;
+pub use props::*;
 pub use safety::*;
+pub use shrink::{Level, Shrunk};
 pub use sign::*;
+pub use split::*;
+pub use stamps::*;
 pub use text::*;
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -188,6 +207,10 @@ impl Engine {
             signed,
             disk: signed.then_some(file),
             rewrite: false,
+            sample: None,
+            job: None,
+            found: None,
+            packed: false,
         })
     }
     pub fn blank(&self, w: f32, h: f32) -> Result<Doc> {
@@ -390,6 +413,14 @@ pub struct Doc {
     rewrite: bool,
     /// Rewrites text only with system fonts, for documents whose own fonts turn out to be unusable.
     plain_fonts: bool,
+    /// One page on its own, to try things on, with the revision and the page it was taken from.
+    sample: Option<(u64, usize, Box<Doc>)>,
+    /// Making the file smaller, while that is going on.
+    job: Option<shrink::Job>,
+    /// The pictures that are being saved as files, with the revision they were found in.
+    found: Option<(u64, lopdf::Document, Vec<lopdf::ObjectId>)>,
+    /// Objects are packed together when the file is written.
+    packed: bool,
 }
 
 #[derive(Serialize)]
@@ -625,6 +656,7 @@ impl Doc {
         let b = if self.scrub { redact::scrub(&b)? } else { b };
         match &self.lock {
             Some(l) => l.close(&b),
+            None if self.packed => Ok(split::pack(&b).unwrap_or(b)),
             None => Ok(b),
         }
     }

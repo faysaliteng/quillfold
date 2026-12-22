@@ -218,7 +218,7 @@ fn simple(c: char) -> bool {
     matches!(c, '\n' | '\r' | '\t' | ' '..='~' | '\u{a0}'..='ÿ') || "€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ".contains(c)
 }
 
-fn inherited(d: &lopdf::Document, a: &Dictionary, key: &[u8]) -> Option<Object> {
+pub(crate) fn inherited(d: &lopdf::Document, a: &Dictionary, key: &[u8]) -> Option<Object> {
     let mut at = a;
     for _ in 0..32 {
         if let Ok(v) = at.get(key) {
