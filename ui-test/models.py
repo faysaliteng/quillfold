@@ -16,8 +16,9 @@ def pieces(system, text):
     for n, t in re.findall(rf"<<{mark} (\d+)>>\n(.*?)\n(?=<<{mark} )", text, re.S):
         if "Correct the mistakes" in system: t = t.replace("Plain", "Clear")
         elif "Translate each piece" in system: t = t.upper()
+        elif "half as long again" in system: t = t + " " + t
         elif "half as long." in system: t = " ".join(t.split()[:3])
-        else: t = t.replace("Plain words", "Simple words").replace("stay", "remain")
+        else: t = t.replace("Plain words", "Simple words").replace("stay", "remain").replace("several sentences", "many sentences").replace("Justified text", "Straight text").replace("مرحبا", "أهلا").replace("שלום", "ברכה")
         out.append(f"<<{mark} {n}>>\n{t}\n")
     return "".join(out) + f"<<{mark} end>>"
 

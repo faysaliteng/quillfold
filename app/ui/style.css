@@ -982,9 +982,13 @@ dialog.settings-box { width: min(760px, 94vw); }
 .goes.bad, .ai-result.bad { color: var(--danger); }
 .ai-result { min-height: 1.4em; margin: 8px 0 0; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
 .field > .row > :is(input, select) { flex: 1; min-width: 0; }
+:is(.field > .row, .ai-test) > button { border-color: var(--line); background: var(--raised); }
 dialog.compare-words { width: min(860px, 94vw); }
 .words { display: grid; gap: 8px 14px; max-height: 56vh; overflow: auto; user-select: text; -webkit-user-select: text; }
 .words > div { padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); white-space: pre-wrap; overflow-wrap: anywhere; }
 .words del { background: light-dark(#f6d5d2, #5c2b28); text-decoration: line-through; }
 .words ins { background: light-dark(#cfe9d6, #234a31); text-decoration: none; }
-.ticks { flex-wrap: wrap; margin-top: 8px; }
+.ticks { flex-wrap: wrap; gap: 6px 16px; margin-top: 8px; }
+.ticks > * { flex: none; }
+.compare-words .small { margin: 10px 0 0; }
+dialog .facts + p { margin-top: 10px; }

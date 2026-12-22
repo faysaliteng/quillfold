@@ -144,11 +144,11 @@ async function settings() {
   const stopTest = () => call('ai_stop', { job: testing }).catch(report);
 
   const r = await dialog({
-    title: 'Settings of the assistant', wide: true,
+    title: 'Assistant settings', wide: true,
     body: [
       h('p', {}, 'The assistant is off until you set it up. It uses the model that you choose, and your own account there. Nothing is sent until you press a button, and you see before what it will be.'),
       h('label', { class: 'field' }, h('span', {}, 'Provider'), provider), addressRow, keyRow, row('Model', modelNote, model, list, getList), contextRow,
-      h('div', { class: 'row' }, test, h('small', {}, 'Sends one short question, and nothing of your document.')), result,
+      h('div', { class: 'row ai-test' }, test, h('small', {}, 'Sends one short question, and nothing of your document.')), result,
     ],
     actions: [s.on && { text: 'Turn Off', value: 'off', apart: true }, { text: 'Cancel', value: '' }, { text: 'Save', value: 'save', primary: true }].filter(Boolean),
     setup: (d) => {
@@ -278,7 +278,7 @@ const some = h('input', { type: 'text', 'aria-label': 'Which pages', placeholder
 const goes = h('p', { class: 'small goes', role: 'status' });
 const send = button({ text: 'Send', class: 'primary', onclick: () => (S.doc && talkOf(S.doc).job ? stop(talkOf(S.doc)) : ask('ask')) });
 const quick = h('div', { class: 'quick' });
-const asking = h('div', { class: 'asking' }, quick, h('div', { class: 'row' }, scopes, some), goes, question, h('div', { class: 'row' }, button({ icon: 'options', label: 'Settings of the assistant', onclick: safely(settings) }), button({ text: 'New talk', title: 'Forget the questions and answers about this document', onclick: () => clear() }), h('span', { class: 'space' }), send));
+const asking = h('div', { class: 'asking' }, quick, h('div', { class: 'row' }, scopes, some), goes, question, h('div', { class: 'row' }, button({ icon: 'options', label: 'Assistant settings', onclick: safely(settings) }), button({ text: 'New talk', title: 'Forget the questions and answers about this document', onclick: () => clear() }), h('span', { class: 'space' }), send));
 const intro = h('div', { class: 'list' });
 const panel = h('div', { class: 'panel assistant' }, intro, entries, asking);
 
@@ -298,11 +298,12 @@ async function fill() {
   intro.hidden = ready;
   entries.hidden = asking.hidden = !ready;
   if (!ready) {
-    intro.replaceChildren(
+    intro.replaceChildren(...[
       h('p', {}, 'The assistant answers questions about a document, sums it up, explains and translates it, and suggests other words for text that you choose.'),
       h('p', {}, 'It is off. To use it, choose a provider and enter your own key, or a model that runs on this computer. Then the text that you ask about goes there. Everything else in Quillfold works without it.'),
       place?.error && h('p', { class: 'complaint' }, place.error),
-      button({ text: 'Set up…', class: 'primary', onclick: safely(settings) }));
+      button({ text: 'Set up…', class: 'primary', onclick: safely(settings) }),
+    ].filter(Boolean));
     return;
   }
   const t = talkOf(doc);
@@ -313,8 +314,8 @@ async function fill() {
   scopes.replaceChildren(...[there && ['picked', 'The chosen text'], ['page', 'This page'], ['some', 'Some pages'], ['all', 'The whole document']].filter(Boolean).map(([v, text]) => h('option', { value: v, selected: v === scope }, text)));
   some.hidden = scope !== 'some';
   const busy = !!t.job;
-  quick.replaceChildren(...TASKS.map(([id, text]) => button({ text, disabled: busy, onclick: () => ask(id) })),
-    there && button({ text: 'Change this text', class: 'more', disabled: busy, onclick: (e) => popupMenu(e.currentTarget, [...CHANGES.map(([id, text]) => ({ text, run: () => change(id) })), null, ...TONES.map(([id, text]) => ({ text, run: () => change('tone', id) }))]) }));
+  quick.replaceChildren(...[...TASKS.map(([id, text]) => button({ text, disabled: busy, onclick: () => ask(id) })),
+    there && button({ text: 'Change this text', class: 'more', disabled: busy, onclick: (e) => popupMenu(e.currentTarget, [...CHANGES.map(([id, text]) => ({ text, run: () => change(id) })), null, ...TONES.map(([id, text]) => ({ text, run: () => change('tone', id) }))]) })].filter(Boolean));
   send.lastChild.textContent = busy ? 'Stop' : 'Send';
   entries.replaceChildren(...t.entries.map((e) => e.el));
   redecorate();
@@ -331,7 +332,7 @@ async function tellWhatGoes(run) {
     if (!g || run !== filling) return;
     const earlier = before(talkOf(m.doc)).length / 2;
     const to = goesTo();
-    text = g.pieces ? `Next: ${m.name}, ${plural(g.words, 'word')}${earlier ? `, with ${earlier === 1 ? 'the last question and its answer' : `the last ${earlier} questions and answers`}` : ''}. ${to ? `Goes to ${to}` : 'Stays on this computer'}, to ${who().model}.` : `There is no text in ${m.name}. If it is a scan, use Recognise text first.`;
+    text = g.pieces ? `Next: ${m.name}, ${plural(g.words, 'word')}${earlier ? `, with ${earlier === 1 ? 'the last question and its answer' : `the last ${earlier} questions and answers`}` : ''}. ${to ? `Goes to ${to}` : 'Stays on this computer'} (${who().model}).` : `There is no text in ${m.name}. If it is a scan, use Recognise text first.`;
     if (g.pieces && g.empty.length) text += ` No text was found on ${range(g.empty)}.`;
     bad = !g.pieces;
   } catch (e) { [text, bad] = [e.message, true]; }
@@ -369,7 +370,7 @@ async function agree(m, g, args) {
     ['What', `${m.name}, ${plural(g.words, 'word')}, and what you ask`],
     ['Where', to ? `${who().away ? 'Ollama, which passes it on' : place.name} (${to})` : `${place.name}, on this computer`],
     ['Model', who().model],
-    ...(plan > 1 ? [['How', `In ${plan} parts, one after the other, because it is long. Each part counts as a request.`]] : []),
+    ...(plan > 1 ? [['How', `Because it is long, in ${plan} parts, one after the other${args.change || args.task === 'translate' ? '' : ', and then at least once more for the answer from all parts'}. Each time counts as a request.`]] : []),
   ];
   const r = await dialog({
     title: to ? 'Send this text?' : 'Give this text to the model?', wide: true,
@@ -448,6 +449,8 @@ function entry(t, said, more) {
   if (t.doc === S.doc) { entries.append(e.el); entries.scrollTop = entries.scrollHeight; }
   return e;
 }
+/** Whether there are words that differ from the old ones. */
+const fresh = (e) => e.made?.some((m) => m.new && m.new !== m.old);
 function drawn(t, e) {
   const [k, n] = e.step;
   const busy = e.thinking ? 'The model is thinking…' : n > 1 ? (e.pieces ? `${k} of ${n} parts of the text are done…` : k === n && !e.text ? 'Putting it together…' : `Reading part ${k} of ${n}…`) : 'Waiting for the answer…';
@@ -455,12 +458,12 @@ function drawn(t, e) {
   const done = !e.job && e.text;
   return [
     h('h3', {}, e.said),
-    e.text && h('div', { class: 'answer' }, format(e.text, (i) => cite(t.doc, e, i))),
-    e.made && h('p', {}, e.made.some((m) => m.new) ? 'The new words are ready. Nothing is changed yet.' : 'No new words came back.'),
+    e.text && h('div', { class: 'told' }, format(e.text, (i) => cite(t.doc, e, i))),
+    e.made && h('p', {}, e.put ? 'The new words were put in.' : fresh(e) ? 'The new words are ready. Nothing is changed yet.' : e.made.some((m) => m.new) ? 'The model would change nothing in this text.' : 'No new words came back.'),
     e.job && (!e.text || n > 1 || e.thinking) && h('p', { class: 'small waiting' }, busy),
     e.error && h('p', { class: e.error.kind === 'stopped' ? 'small' : 'complaint', role: 'alert' }, e.error.text, e.text && e.error.kind !== 'stopped' ? ' The answer above is not complete.' : ''),
     ...(e.job ? [] : e.notes.map((x) => h('p', { class: 'small' }, x))),
-    e.made?.some((m) => m.new) && h('div', { class: 'row' }, button({ text: 'Compare old and new…', class: 'primary', onclick: safely(() => compare(t.doc, e)) })),
+    fresh(e) && h('div', { class: 'row' }, button({ text: 'Compare old and new…', class: 'primary', onclick: safely(() => compare(t.doc, e)) })),
     done && h('div', { class: 'row' },
       button({ icon: 'copy', label: 'Copy the answer', onclick: safely(async () => { await navigator.clipboard.writeText(e.text); toast('Answer copied.'); }) }),
       button({ icon: 'note', label: 'Save the answer as a note', onclick: safely(() => asNote(t.doc, e)) })),
@@ -534,6 +537,17 @@ async function asNote(doc, e) {
 // ---- New words for chosen text
 
 const quiet = (doc, i) => ({ i, page: doc.pages[i], painted: async () => {} });
+/** A mouse easily misses the first or last letter of a word, and half a word cannot be put into other words. */
+function wholeWords(text, a, z) {
+  let at = 0;
+  for (const { segment, isWordLike } of new Intl.Segmenter(undefined, { granularity: 'word' }).segment(text.join(''))) {
+    const end = at + [...segment].length;
+    if (isWordLike && at < a && a < end) a = at;
+    if (isWordLike && at < z && z < end) z = end;
+    at = end;
+  }
+  return [a, z];
+}
 /** Finds the chosen letters again in the paragraphs that hold them: [{page, rect, a, b, old}]. */
 async function piecesOf(doc, parts) {
   const page = parts[0].page;
@@ -552,6 +566,7 @@ async function piecesOf(doc, parts) {
     const text = [...e.layout.text()];
     while (a < z && !text[a].trim()) a++;
     while (z > a && !text[z - 1].trim()) z--;
+    [a, z] = wholeWords(text, a, z);
     if (a < z) out.push({ page, rect: b.rect, a, b: z, old: text.slice(a, z).join('') });
   }
   if (!out.length) throw new Error('There are no words in the chosen text.');
@@ -594,8 +609,14 @@ function differences(old, now) {
   }
   return out;
 }
+/** How many paragraphs stand on one another. */
+const overlaps = (blocks) => {
+  const list = blocks.map((b) => b.rect);
+  const over = (a, b) => Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x) > 1 && Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y) > 2;
+  return list.reduce((n, a, i) => n + list.slice(i + 1).filter((b) => over(a, b)).length, 0);
+};
 async function compare(doc, e) {
-  const rows = e.made.map((m, i) => ({ ...m, ...e.pieces[i], tick: h('input', { type: 'checkbox', checked: !!m.new && m.new !== m.old, disabled: !m.new, 'aria-label': `Put in part ${i + 1}` }) }));
+  const rows = e.made.map((m, i) => ({ ...m, ...e.pieces[i], tick: h('input', { type: 'checkbox', id: `f-part${i + 1}`, checked: !!m.new && m.new !== m.old, disabled: !m.new, 'aria-label': `Put in part ${i + 1}` }) }));
   const both = rows.flatMap((r) => {
     const [olds, news] = [[], []];
     let at = 0;
@@ -620,6 +641,8 @@ async function compare(doc, e) {
   if (r === 'copy') { await navigator.clipboard.writeText(rows.map((x) => x.new ?? x.old).join('\n\n')); return toast('Text copied.'); }
   if (r !== 'ok') return;
   if (doc !== S.doc || !(await settle())) return;
+  const page = rows[0].page;
+  const was = await doc.get('blocks', page);
   let done = 0;
   for (const x of rows.filter((q) => q.tick.checked && q.new !== q.old)) {
     const b = nearest(await doc.get('blocks', x.page), x.rect);
@@ -633,8 +656,11 @@ async function compare(doc, e) {
   }
   if (!done) return toast('Nothing was changed.');
   picked = null;
-  S.view.goTo(rows[0].page, rows[0].rect);
-  toast('The new words are in the document.');
+  e.put = true;
+  e.draw();
+  S.view.goTo(page, rows[0].rect);
+  const covers = overlaps(await doc.get('blocks', page)) > overlaps(was);
+  toast(covers ? 'The new words are in the document, but they need more room and now cover other text. Undo this, or make that text smaller.' : 'The new words are in the document.', covers ? 'error' : '');
 }
 
 // ---- Ways to it
@@ -651,5 +677,5 @@ tool('ai-change', 'Change chosen text', 'Write chosen text anew, correct it, or 
   await change(...v.how.split(' '));
 }));
 tool('ai-translate', 'Translate', 'Translates a text into another language.', 'translate', open(() => ask('translate')));
-feature({ id: 'ai-settings', group: 'Assistant', title: 'Settings of the assistant', text: 'Choose who answers, and enter your key.', icon: 'options', always: true, run: settings });
+feature({ id: 'ai-settings', group: 'Assistant', title: 'Assistant settings', text: 'Choose who answers, and enter your key.', icon: 'options', always: true, run: settings });
 selectionActions.push({ icon: 'assistant', label: 'Ask the assistant', more: true, run: safely(open(() => question.focus())) });
