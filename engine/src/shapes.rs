@@ -1,11 +1,14 @@
 //! Shapes that are drawn into the page. Each is a form that carries its own description, so that it can be changed later.
+use crate::gradient::{self, Paint, Place};
 use crate::graphics::{self, Area, Change, Clipping, Loose};
 use crate::surgery::{invert, mul, num, Mat};
+use crate::text::Sample;
 use crate::{Doc, Geo, ObjView, Rect};
 use anyhow::{bail, Context, Result};
 use lopdf::{dictionary, Dictionary, Object, Stream};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::rc::Rc;
 
 /// A shape, with its points as they are displayed on the page.
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
@@ -19,6 +22,9 @@ pub struct Shape {
     /// With a second colour, the fill runs from one to the other in this direction, clockwise from left to right.
     pub fill2: Option<[u8; 3]>,
     pub angle: f32,
+    /// It runs from the middle to the edge instead, and more colours lie on the way.
+    pub radial: bool,
+    pub more: Vec<(f32, [u8; 3])>,
     pub border: Option<[u8; 3]>,
     pub width: f32,
     /// solid, dashed or dotted
@@ -33,7 +39,7 @@ pub struct Shape {
 }
 
 type P2 = (f32, f32);
-fn apply(m: Mat, p: P2) -> P2 {
+pub(crate) fn apply(m: Mat, p: P2) -> P2 {
     (p.0 * m[0] + p.1 * m[2] + m[4], p.0 * m[1] + p.1 * m[3] + m[5])
 }
 /// From places on the page as displayed to the coordinates of the page.
@@ -47,7 +53,7 @@ pub(crate) fn on_page(geo: &Geo, m: Mat) -> Result<Mat> {
     Ok(mul(mul(invert(v).context("This page has no size.")?, m), v))
 }
 
-fn colour(c: [u8; 3]) -> String {
+pub(crate) fn colour(c: [u8; 3]) -> String {
     c.map(|v| num(v as f32 / 255.0)).join(" ")
 }
 fn at(p: P2) -> String {
@@ -150,16 +156,15 @@ impl Shape {
         let fill = self.fill.filter(|_| self.closed());
         match (fill, self.fill2) {
             (Some(a), Some(b)) => {
-                let mid = ends.iter().fold((0.0, 0.0), |m, q| (m.0 + q.0 / ends.len() as f32, m.1 + q.1 / ends.len() as f32));
-                let (sin, cos) = self.angle.to_radians().sin_cos();
-                let (x, y) = (cos * v[0] + sin * v[2], cos * v[1] + sin * v[3]);
-                let far = ends.iter().map(|q| ((q.0 - mid.0) * x + (q.1 - mid.1) * y).abs()).fold(0.0, f32::max) / (x * x + y * y);
-                let c = |c: [u8; 3]| c.map(|v| Object::from(v as f32 / 255.0)).to_vec();
-                let line = [mid.0 - x * far, mid.1 - y * far, mid.0 + x * far, mid.1 + y * far].map(Object::from).to_vec();
-                let f = dictionary! { "FunctionType" => 2, "Domain" => vec![0.into(), 1.into()], "C0" => c(a), "C1" => c(b), "N" => 1 };
-                let sh = dictionary! { "ShadingType" => 2, "ColorSpace" => "DeviceRGB", "Coords" => line, "Function" => f, "Extend" => vec![true.into(), true.into()] };
+                let g = Paint { fill: a, fill2: Some(b), angle: self.angle, radial: self.radial, more: self.more.clone() };
+                let half = |a: P2, b: P2| ((b.0 - a.0) / 2.0, (b.1 - a.1) / 2.0);
+                let area = if self.kind == "polygon" { Place::new(ends.clone(), v) } else {
+                    let round = if self.kind == "ellipse" { 1.0 } else { std::f32::consts::SQRT_2 };
+                    Place { mid: ((p[1].0 + p[2].0) / 2.0, (p[1].1 + p[2].1) / 2.0), sides: [half(p[0], p[1]), half(p[0], p[2])], reach: round, points: ends.clone() }
+                };
+                let (sh, m) = gradient::shading(&g, &area, v);
                 res.set("Shading", dictionary! { "Fill" => sh });
-                s += &format!("q {path} W n /Fill sh Q\n");
+                s += &format!("q {path} W n {} cm /Fill sh Q\n", m.map(num).join(" "));
             }
             (Some(a), None) => s += &format!("{} rg {path} f\n", colour(a)),
             _ => {}
@@ -209,6 +214,14 @@ impl Shape {
         s.points.iter_mut().for_each(|p| *p = apply(back, *p));
         let was = to_page(geo);
         let k = (ctm[0] * ctm[3] - ctm[1] * ctm[2]).abs().sqrt() / (was[0] * was[3] - was[1] * was[2]).abs().sqrt();
+        // Turned, its colours run another way.
+        let (sin, cos) = s.angle.to_radians().sin_cos();
+        let way = |x: f32, y: f32, m: Mat| (x * m[0] + y * m[2], x * m[1] + y * m[3]);
+        let page = way(cos, sin, was);
+        let (x, y) = way(page.0, page.1, back);
+        if (x * sin - y * cos).abs() > 1e-3 * x.hypot(y) || x * cos + y * sin < 0.0 {
+            s.angle = (y.atan2(x).to_degrees() * 100.0).round() / 100.0;
+        }
         // Resized, its border has become wider too.
         s.width *= k;
         s.radius *= k;
@@ -221,7 +234,7 @@ fn images_of(l: &Loose) -> Vec<&Stream> {
 }
 
 /// Now, as PDF writes it.
-fn date() -> String {
+pub(crate) fn date() -> String {
     let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()) as i64;
     let (days, rest) = (t / 86400, t % 86400);
     // Days since 1 March of the year 0, in cycles of 400 years.
@@ -289,11 +302,7 @@ pub struct Copied {
     list: Vec<Loose>,
     /// How the page was seen, so that things stay upright on a page that is turned.
     from: Option<Mat>,
-}
-impl Copied {
-    pub fn is_empty(&self) -> bool {
-        self.list.is_empty()
-    }
+    texts: Option<Rc<Sample>>,
 }
 
 /// One object of a page and what happens to it, as a matrix of displayed places.
@@ -361,7 +370,7 @@ impl Doc {
         }
     }
 
-    fn areas(&mut self, page: usize, ids: &[usize]) -> Result<Rect> {
+    pub(crate) fn areas(&mut self, page: usize, ids: &[usize]) -> Result<Rect> {
         let all = self.objects(page)?;
         let hit: Option<Vec<Rect>> = ids.iter().map(|i| all.iter().find(|o| o.id == *i).map(|o| o.rect)).collect();
         hit.context("That object is no longer there.")?.into_iter().reduce(Rect::union).context("Nothing was chosen.")
@@ -407,6 +416,28 @@ impl Doc {
                 bail!("The shape does not touch everything that is chosen, so nothing would be left of it.");
             }
             Ok(((), area.grow(1.0)))
+        })
+    }
+    /// Moves and sizes the clipping of an object, so that the box around it is `to`. The object stays where it is.
+    pub fn move_clip(&mut self, page: usize, id: usize, to: Rect) -> Result<()> {
+        if !(to.w >= 1.0 && to.h >= 1.0) {
+            bail!("Nothing would be left of it.");
+        }
+        self.guarded("Change clipping", page, |d| {
+            let geo = d.geo(page)?;
+            let part = |d: &mut Doc| Ok::<_, anyhow::Error>(d.objects(page)?.into_iter().find(|o| o.id == id));
+            let was = part(d)?.context("That object is no longer there.")?;
+            let from = was.part.context("This clipping cannot be changed. It can only be removed.")?;
+            let (sx, sy) = (to.w / from.w.max(0.01), to.h / from.h.max(0.01));
+            let m = on_page(&geo, [sx, 0.0, 0.0, sy, to.x - from.x * sx, to.y - from.y * sy])?;
+            d.alter(page, id, Some(Change::Reclip(m)))?;
+            let now = part(d)?.context("Nothing would be left of it.")?;
+            // Without a part that it hides, it is no clipping any more.
+            let fits = |a: Rect| (a.x - to.x).abs() + (a.y - to.y).abs() + (a.w - to.w).abs() + (a.h - to.h).abs() < 1.0;
+            if !now.part.map_or(now.clip != "fixed", fits) {
+                bail!("This clipping cannot be changed. It can only be removed.");
+            }
+            Ok(((), was.rect.union(now.rect).grow(2.0)))
         })
     }
     /// Shows all of the objects again that have a clipping around them. Returns how many still have one that has to stay,
@@ -519,7 +550,9 @@ impl Doc {
         self.guarded("Delete", page, |d| {
             let mut area: Option<Rect> = None;
             if !texts.is_empty() {
-                area = Some(d.write_lines(page, texts, &crate::Lines::default())?);
+                let flows = d.flow_ids(page, texts)?;
+                area = Some(d.write_lines(page, texts, &crate::Lines::default(), &[])?);
+                d.leave_flows(page, &flows)?;
             }
             if !ids.is_empty() {
                 let r = d.areas(page, ids)?;
@@ -531,22 +564,40 @@ impl Doc {
         })
     }
 
-    pub fn copy_objects(&mut self, page: usize, ids: &[usize]) -> Result<Copied> {
-        let list = graphics::lift(&*self.bytes()?, page, ids, true)?;
-        Ok(Copied { list, from: Some(to_page(&self.geo(page)?)) })
+    pub fn copy_objects(&mut self, page: usize, ids: &[usize], texts: &[usize]) -> Result<Copied> {
+        let list = if ids.is_empty() { vec![] } else { graphics::lift(&*self.bytes()?, page, ids, true)? };
+        let texts = if texts.is_empty() { None } else { Some(Rc::new(self.sample(page, texts)?)) };
+        Ok(Copied { list, from: Some(to_page(&self.geo(page)?)), texts })
     }
-    /// Draws copied objects on a page, moved by `dx` and `dy`. Returns where the group of them is.
+    /// Puts copied objects and paragraphs on a page, moved by `dx` and `dy`. Returns where the group of them is.
     pub fn paste(&mut self, page: usize, c: &Copied, dx: f32, dy: f32) -> Result<Rect> {
         let geo = self.geo(page)?;
         let v = to_page(&geo);
         // From the page that they come from to what was displayed, and from there to this page.
         let m = mul(mul(c.from.and_then(invert).context("There is nothing to paste.")?, [1.0, 0.0, 0.0, 1.0, dx, dy]), v);
-        let area = c.list.iter().map(|l| hull(m, l.full)).map(|a| geo.view_rect(a.0, a.1, a.2, a.3)).reduce(Rect::union).context("There is nothing to paste.")?;
-        self.guarded("Paste", page, |d| {
-            d.draw_over(page, &c.list.iter().map(|l| (l.clone(), m)).collect::<Vec<_>>(), 1.0)?;
-            Ok(((), area.grow(3.0)))
-        })?;
-        Ok(area)
+        let area = c.list.iter().map(|l| hull(m, l.full)).map(|a| geo.view_rect(a.0, a.1, a.2, a.3)).reduce(Rect::union);
+        let Some(texts) = &c.texts else {
+            let area = area.context("There is nothing to paste.")?;
+            self.guarded("Paste", page, |d| {
+                d.draw_over(page, &c.list.iter().map(|l| (l.clone(), m)).collect::<Vec<_>>(), 1.0)?;
+                Ok(((), area.grow(3.0)))
+            })?;
+            return Ok(area);
+        };
+        self.change("Paste", crate::lock::MODIFY, |d| {
+            d.borrow(texts)?;
+            d.start = None;
+            let all = d.careful(page, &|d| {
+                if !c.list.is_empty() {
+                    d.draw_over(page, &c.list.iter().map(|l| (l.clone(), m)).collect::<Vec<_>>(), 1.0)?;
+                }
+                let t = d.write_sample(page, texts, dx, dy)?;
+                let all = area.map_or(t, |a| a.union(t));
+                Ok((all, all.grow(3.0)))
+            })?;
+            d.give_back()?;
+            Ok(all)
+        })
     }
 
     /// A picture as it is in the file, without the turns, the clipping and the opacity that the page gives it, to be
@@ -641,7 +692,7 @@ impl Doc {
         let seen = geo.view_rect(item.seen.0, item.seen.1, item.seen.2, item.seen.3).meet(r);
         let most = images.iter().filter_map(|i| i.dict.get(b"Width").ok()?.as_i64().ok()).max().unwrap_or(0) as f32;
         let scale = if item.image { most / r.w.max(1.0) } else { 4.0 }.clamp(1.0, 5000.0 / seen.w.max(seen.h).max(1.0));
-        let c = Copied { list: vec![l], from: Some(to_page(&geo)) };
+        let c = Copied { list: vec![l], from: Some(to_page(&geo)), texts: None };
         let mut d = crate::Engine { p: self.p, fonts: self.fonts.clone() }.blank(seen.w.max(1.0), seen.h.max(1.0))?;
         d.paste(0, &c, -seen.x, -seen.y)?;
         Ok((d.page_png(0, scale * 72.0)?, "png"))

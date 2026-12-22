@@ -1,14 +1,17 @@
 //! Checks the signatures in a document, and says in plain words what was found and what was not checked.
 use crate::append::{each_field, limit, load, sig_fields, SigField};
+use crate::chain::{chain, sound, Link, Own};
 use crate::cms::{self, Fault, Kind};
 use crate::file::{dict, get, list, name};
 use crate::ids::{person, Person};
 use crate::trust::trusted;
+use crate::withdrawn::{Evidence, Said};
 use crate::{Doc, Rect};
 use anyhow::{Context, Result};
 use lopdf::{Dictionary, Document, Object, ObjectId};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::rc::Rc;
 
 #[derive(Serialize, Clone, Copy, Debug, PartialEq)]
 #[serde(rename_all = "lowercase")]
@@ -29,11 +32,24 @@ pub enum State {
 #[derive(Serialize, Clone, Copy, Debug, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub enum Trust {
-    /// The person at this computer put the certificate on their own list.
+    /// The person at this computer put the certificate on their own list, or that of whoever issued it.
     Own,
     System,
     No,
     Unknown,
+}
+
+/// What is known about whether the certificate was withdrawn.
+#[derive(Serialize, Clone, Copy, Debug, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Standing {
+    /// Its owner made it, so nobody else can withdraw it.
+    Alone,
+    /// Its issuer, and everybody above, said that it was not.
+    Good,
+    /// Not everybody has said so.
+    Unasked,
+    Withdrawn,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -49,35 +65,84 @@ pub struct SignatureView {
     /// The certificate of the signer, as a file for the list of trusted ones.
     #[serde(skip)]
     pub certificate: Option<Vec<u8>>,
+    /// That certificate, then those of whoever issued it, as far as they are known.
+    #[serde(skip)]
+    pub chain: Vec<Vec<u8>>,
     pub state: State,
     pub trust: Trust,
+    pub standing: Standing,
+    /// The file holds what is needed to check this once the certificates have expired.
+    pub lasting: bool,
     pub headline: String,
     pub facts: Vec<String>,
     /// How much of the file belongs to the version that was signed.
     pub covers: Option<usize>,
 }
 
+/// What a check can rely on.
+struct Ground<'a> {
+    own: &'a [Own],
+    /// Certificates that lie in the file.
+    pool: Vec<Vec<u8>>,
+    /// Lists and answers about withdrawn certificates, and whether they lie in the file.
+    proof: Vec<(Rc<Evidence>, bool)>,
+    /// A time stamp around everything before it shows that it existed at this time.
+    since: Option<i64>,
+}
+/// A certificate whose issuer should say whether it was withdrawn.
+pub(crate) struct Open {
+    pub cert: Link,
+    /// Missing if nobody knows the certificate of the issuer.
+    pub issuer: Option<Link>,
+    /// Somebody that this computer trusts stands behind it.
+    pub trusted: bool,
+}
+/// What one signature was judged by.
+#[derive(Default)]
+pub(crate) struct Basis {
+    pub contents: Vec<u8>,
+    pub name: String,
+    /// Something shows when it was made.
+    pub timed: bool,
+    pub certs: Vec<Vec<u8>>,
+    pub proof: Vec<Rc<Evidence>>,
+    pub open: Vec<Open>,
+}
+
 impl Doc {
     /// Checks all signatures in the document as it would be saved now. `own` are the certificates that the person trusts.
-    pub fn check_signatures(&mut self, own: &[Vec<u8>]) -> Result<Vec<SignatureView>> {
+    /// Nobody is asked for anything over the network.
+    pub fn check_signatures(&mut self, own: &[Own]) -> Result<Vec<SignatureView>> {
+        Ok(self.examine(own)?.into_iter().map(|v| v.0).collect())
+    }
+    pub(crate) fn examine(&mut self, own: &[Own]) -> Result<Vec<(SignatureView, Basis)>> {
         if self.signed && self.lock.as_ref().is_some_and(|l| l.for_chosen()) {
             anyhow::bail!("This document is encrypted for chosen people. Signatures in such files cannot be checked here.");
         }
         let bytes = self.to_bytes()?;
         let password = self.lock.as_ref().map(|l| l.password().to_owned()).unwrap_or_default();
         let now = load(&bytes, &password)?;
+        let (pool, kept) = crate::lasting::kept(&now);
+        let proof = kept.into_iter().map(|e| (Rc::new(e), true)).chain(self.answers.iter().map(|e| (e.clone(), false))).collect();
+        let mut ground = Ground { own, pool, proof, since: None };
+        let mut all: Vec<(usize, SigField, Dictionary)> = sig_fields(&now).into_iter().filter_map(|f| {
+            let sig = f.value.clone()?;
+            Some((range(&bytes, &now, &sig).map_or(usize::MAX, |r| r.2), f, sig))
+        }).collect();
+        // The last ones first, because a time stamp tells about what came before it.
+        all.sort_by_key(|a| std::cmp::Reverse(a.0));
         let mut out = vec![];
-        for f in sig_fields(&now) {
-            let Some(sig) = &f.value else { continue };
-            let mut v = one(&bytes, &password, &now, &f, sig, own);
+        for (_, f, sig) in &all {
+            let (mut v, basis) = one(&bytes, &password, &now, f, sig, &mut ground);
             v.at = crate::sign::spot(&now, f.widgets.first()).and_then(|s| {
                 let r = self.geo(s.page).ok()?.view_rect(s.rect[0], s.rect[1], s.rect[2], s.rect[3]);
                 (r.w >= 1.0 && r.h >= 1.0).then_some((s.page, r))
             });
-            out.push(v);
+            out.push((v, basis));
         }
         // In the order in which they were made.
-        out.sort_by_key(|v| v.covers.unwrap_or(usize::MAX));
+        out.reverse();
+        out.sort_by_key(|v| v.0.covers.unwrap_or(usize::MAX));
         Ok(out)
     }
     /// The file as it was when the signature in this field was made.
@@ -94,7 +159,7 @@ pub(crate) fn time(t: i64) -> String {
     chrono::DateTime::from_timestamp(t, 0).map_or("an unknown time".into(), |t| t.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M %:z").to_string())
 }
 
-fn one(bytes: &[u8], password: &str, now: &Document, f: &SigField, sig: &Dictionary, own: &[Vec<u8>]) -> SignatureView {
+fn one(bytes: &[u8], password: &str, now: &Document, f: &SigField, sig: &Dictionary, g: &mut Ground) -> (SignatureView, Basis) {
     let sub = name(now, sig, "SubFilter");
     let mut v = SignatureView {
         field: f.name.clone(),
@@ -103,8 +168,11 @@ fn one(bytes: &[u8], password: &str, now: &Document, f: &SigField, sig: &Diction
         certifies: limit(now, sig),
         person: None,
         certificate: None,
+        chain: vec![],
         state: State::Bad,
         trust: Trust::Unknown,
+        standing: Standing::Unasked,
+        lasting: false,
         headline: String::new(),
         facts: vec![],
         covers: None,
@@ -116,7 +184,7 @@ fn one(bytes: &[u8], password: &str, now: &Document, f: &SigField, sig: &Diction
         };
         (v.state, v.headline) = (state, head.into());
         v.facts.insert(0, why);
-        v
+        (v, Basis::default())
     };
     let (start, end, stop) = match range(bytes, now, sig) {
         Ok(r) => r,
@@ -136,11 +204,16 @@ fn one(bytes: &[u8], password: &str, now: &Document, f: &SigField, sig: &Diction
     };
     // From here on, the bytes are right. The rest is about what they mean, and who signed.
     let who = person(&c.cert);
-    let mut proven = None;
+    let mut basis = Basis { contents: raw.to_vec(), name: who.name.clone(), ..Basis::default() };
+    g.pool.extend(c.certs.iter().cloned());
+    g.proof.extend(c.proof.into_iter().map(|e| (Rc::new(e), true)));
+    let mut proven = g.since;
+    let mut clock = None;
+    let mut held = true;
     if kind == Kind::Stamp {
         match cms::check_stamp(raw, &parts) {
             Ok(s) => {
-                proven = Some(s.when);
+                clock = Some(s.when);
                 v.facts.push(format!("The time stamp says that this version existed on {}.", time(s.when)));
             }
             Err(why) => return fail(v, why),
@@ -150,16 +223,27 @@ fn one(bytes: &[u8], password: &str, now: &Document, f: &SigField, sig: &Diction
         if let Some(t) = told {
             v.facts.push(format!("Signed on {}, going by the clock of the signer's computer.", time(t)));
         }
-        match &c.stamp {
+        match c.stamp {
             Some(Ok(s)) => {
-                let sure = trusted(&s.certs) == Some(true);
+                g.pool.extend(s.certs.iter().cloned());
+                g.proof.extend(s.proof.into_iter().map(|e| (Rc::new(e), true)));
+                let i = identity(&s.certs[0], g, g.since);
+                let sure = i.relied_on(g.since);
                 if sure {
-                    proven = Some(s.when);
+                    proven = Some(g.since.map_or(s.when, |t| t.min(s.when)));
                 }
-                v.facts.push(format!("A time stamp from {} says that the signature existed on {}.{}", s.by, time(s.when), if sure { "" } else { " Your system does not vouch for that time stamp server." }));
+                held = i.held;
+                v.facts.push(format!("A time stamp from {} says that the signature existed on {}.{}", s.by, time(s.when), if sure { "" } else { " Your system does not vouch for that time stamp server, and it is not on your own list, so this is not certain." }));
+                if i.standing == Standing::Withdrawn {
+                    v.facts.push("The certificate of that server was withdrawn, so its time stamp proves nothing.".into());
+                }
+                i.into_basis(&mut basis);
             }
             Some(Err(_)) => v.facts.push("The time stamp in this signature is not valid, so it proves nothing about the time.".into()),
             None => {}
+        }
+        if let (Some(t), true) = (g.since, proven == g.since) {
+            v.facts.push(format!("A later time stamp in this document shows that the signature existed on {}.", time(t)));
         }
         for (k, what) in [("Reason", "Reason"), ("Location", "Place"), ("ContactInfo", "Contact")] {
             let t = get(now, sig, k).map(crate::append::words).unwrap_or_default();
@@ -173,9 +257,20 @@ fn one(bytes: &[u8], password: &str, now: &Document, f: &SigField, sig: &Diction
             v.facts.push(format!("The signature carries the name \"{}\", but the certificate is for \"{}\".", shown.trim(), who.name));
         }
     }
-    v.facts.extend(c.weak.clone());
-    v.trust = identity(&c, &who, own, proven, &mut v.facts);
+    v.facts.extend(c.weak);
+    let i = identity(&c.certs[0], g, proven);
+    v.facts.extend(i.facts.iter().cloned());
+    (v.trust, v.standing) = (i.trust, i.standing);
+    v.chain = i.chain.iter().map(|l| l.der.clone()).collect();
     v.certificate = c.certs.first().cloned();
+    // Only a time stamp that can be relied on tells about what came before it.
+    let since = clock.filter(|_| i.relied_on(proven)).map(|t| g.since.map_or(t, |s| s.min(t)));
+    basis.timed = proven.is_some();
+    v.lasting = held && i.held && (proven.is_some() || clock.is_some());
+    if v.lasting && !v.stamp {
+        v.facts.push("The file holds the proof that is needed to check this signature later, once the certificates have expired.".into());
+    }
+    i.into_basis(&mut basis);
     v.person = Some(who);
     v.covers = Some(stop);
 
@@ -221,30 +316,74 @@ fn one(bytes: &[u8], password: &str, now: &Document, f: &SigField, sig: &Diction
             _ => "The signer certified the document and allows filling in forms, signing and comments.",
         }.into());
     }
-    v
+    g.since = since.or(g.since);
+    (v, basis)
+}
+
+/// What was found out about the owner of a certificate.
+struct Identity {
+    trust: Trust,
+    standing: Standing,
+    /// All proof about withdrawn certificates lies in the file.
+    held: bool,
+    life: (i64, i64),
+    facts: Vec<String>,
+    chain: Vec<Link>,
+    proof: Vec<Rc<Evidence>>,
+    open: Vec<Open>,
+}
+impl Identity {
+    /// Whether this can be the ground for something else. `at` is the time that counts, or none for now.
+    fn relied_on(&self, at: Option<i64>) -> bool {
+        let at = at.unwrap_or_else(|| chrono::Utc::now().timestamp());
+        matches!(self.trust, Trust::Own | Trust::System) && (self.life.0..=self.life.1).contains(&at)
+    }
+    fn into_basis(self, b: &mut Basis) {
+        b.certs.extend(self.chain.into_iter().map(|l| l.der));
+        b.proof.extend(self.proof);
+        b.open.extend(self.open);
+    }
 }
 
 /// Says what is known about the owner of a certificate. Never more than what was checked.
-fn identity(c: &cms::Checked, who: &Person, own: &[Vec<u8>], proven: Option<i64>, facts: &mut Vec<String>) -> Trust {
+/// `proven` is a time at which the signature existed for certain.
+fn identity(cert: &[u8], g: &Ground, proven: Option<i64>) -> Identity {
     let now = chrono::Utc::now().timestamp();
-    let t = c.cert.tbs_certificate();
-    let usage = t.get_extension::<x509_cert::ext::pkix::KeyUsage>().ok().flatten();
+    let at = proven.unwrap_or(now);
+    let chain = chain(cert, &g.pool, g.own);
+    let mut i = Identity { trust: Trust::No, standing: Standing::Unasked, held: false, life: (0, 0), facts: vec![], chain, proof: vec![], open: vec![] };
+    let Some(first) = i.chain.first().cloned() else { return i };
+    let who = person(&first.cert);
+    i.life = first.life();
+    // An issuer on the person's own list, somewhere above.
+    let anchor = i.chain.iter().skip(1).position(|l| g.own.iter().any(|o| o.issues && o.cert == l.der)).map(|p| p + 1);
+    standing(&mut i, g, anchor, proven);
+    let about = std::mem::take(&mut i.facts);
+    i.trust = trust(&mut i, &first, &who, g, anchor, proven, at);
+    i.facts.extend(about);
+    if i.standing == Standing::Withdrawn {
+        i.trust = Trust::No;
+    }
+    let sure = matches!(i.trust, Trust::Own | Trust::System);
+    i.open.iter_mut().for_each(|o| o.trusted = sure);
+    i
+}
+fn trust(i: &mut Identity, first: &Link, who: &Person, g: &Ground, anchor: Option<usize>, proven: Option<i64>, at: i64) -> Trust {
+    let facts = &mut i.facts;
+    let usage = first.cert.tbs_certificate().get_extension::<x509_cert::ext::pkix::KeyUsage>().ok().flatten();
     if usage.is_some_and(|(_, u)| !u.digital_signature() && !u.non_repudiation()) {
         facts.push("The certificate is not meant for signing.".into());
         return Trust::No;
     }
-    if now < who.from {
+    if at < who.from {
         facts.push(format!("The certificate is only valid from {} on.", time(who.from)));
         return Trust::No;
     }
-    let expired = now > who.to;
-    if expired {
-        facts.push(match proven {
-            Some(p) if p >= who.from && p <= who.to => format!("The certificate expired on {}. The time stamp shows that the signature is older than that.", time(who.to)),
-            _ => format!("The certificate expired on {}. Nothing proves that the signature is older than that.", time(who.to)),
-        });
+    let expired = at > who.to;
+    if chrono::Utc::now().timestamp() > who.to {
+        facts.push(if expired { format!("The certificate expired on {}. Nothing proves that the signature is older than that.", time(who.to)) } else { format!("The certificate expired on {}. The time stamp shows that the signature is older than that.", time(who.to)) });
     }
-    if c.certs.first().is_some_and(|c| own.contains(c)) {
+    if g.own.iter().any(|o| o.cert == first.der) {
         facts.push("This certificate is on your own list of trusted certificates.".into());
         return Trust::Own;
     }
@@ -252,13 +391,27 @@ fn identity(c: &cms::Checked, who: &Person, own: &[Vec<u8>], proven: Option<i64>
         facts.push(format!("The certificate is self-signed: only \"{}\" vouches for the name. Anybody can make such a certificate with any name.", who.name));
         return Trust::No;
     }
+    let way = |n: usize| i.chain[1..n].iter().map(|l| l.name()).collect::<Vec<_>>().join(", then by ");
+    if let Some(n) = anchor.filter(|_| !expired) {
+        match sound(&i.chain, n, at) {
+            Ok(()) => {
+                let top = i.chain[n].name();
+                facts.push(if n == 1 { format!("Issued by {top}, which is on your own list of trusted issuers.") } else { format!("Issued by {}. Above that stands {top}, which is on your own list of trusted issuers.", way(n)) });
+                return Trust::Own;
+            }
+            Err(why) => facts.push(why),
+        }
+    }
     if expired {
         facts.push(format!("Issued by {}. The system does not vouch for expired certificates.", who.issuer));
         return Trust::No;
     }
-    match trusted(&c.certs) {
+    let mut certs: Vec<Vec<u8>> = i.chain.iter().map(|l| l.der.clone()).collect();
+    // There can be other ways up than the one that was followed here.
+    certs.extend(g.pool.iter().filter(|c| !i.chain.iter().any(|l| l.der == **c)).take(100).cloned());
+    match trusted(&certs, proven) {
         Some(true) => {
-            facts.push(format!("Issued by {}, which your system trusts. Whether the certificate was withdrawn since was not checked.", who.issuer));
+            facts.push(format!("Issued by {}, which your system trusts.", who.issuer));
             Trust::System
         }
         Some(false) => {
@@ -269,6 +422,42 @@ fn identity(c: &cms::Checked, who: &Person, own: &[Vec<u8>], proven: Option<i64>
             facts.push(format!("Issued by {}. Whether that issuer can be trusted could not be checked on this system.", who.issuer));
             Trust::Unknown
         }
+    }
+}
+/// Looks for what the issuers said about whether the certificates were withdrawn.
+fn standing(i: &mut Identity, g: &Ground, anchor: Option<usize>, proven: Option<i64>) {
+    let at = proven.unwrap_or_else(|| chrono::Utc::now().timestamp());
+    (i.standing, i.held) = (if i.chain.len() == 1 && i.chain[0].top { Standing::Alone } else { Standing::Good }, true);
+    for (n, l) in i.chain.iter().enumerate() {
+        // Whoever stands at the top answers for itself.
+        if l.top || anchor == Some(n) {
+            break;
+        }
+        let whose = if n == 0 { "the certificate".to_owned() } else { format!("the certificate of {}", l.name()) };
+        let issuer = i.chain.get(n + 1);
+        let mut said: Vec<(Said, &Rc<Evidence>, bool)> = issuer.map(|by| g.proof.iter().filter_map(|(e, held)| Some((e.says(l, by, at)?, e, *held))).collect()).unwrap_or_default();
+        // The first withdrawal counts, and else what lies in the file, and of that the newest.
+        said.sort_by_key(|(s, _, held)| match s { Said::Gone(t) => (0, *t), Said::Fine(t) => (if *held { 1 } else { 2 }, -*t) });
+        let Some((what, e, held)) = said.first() else {
+            i.held = false;
+            if i.standing != Standing::Withdrawn {
+                i.standing = Standing::Unasked;
+            }
+            i.open.push(Open { cert: l.clone(), issuer: issuer.cloned(), trusted: false });
+            i.facts.push(format!("Whether {whose} was withdrawn is not known."));
+            continue;
+        };
+        let by = issuer.map(Link::name).unwrap_or_default();
+        i.proof.push((*e).clone());
+        i.held &= held;
+        i.facts.push(match what {
+            Said::Fine(t) => format!("On {}, {by} said that {whose} was not withdrawn{}.", time(*t), if *held { ". The file holds the proof of that" } else { "" }),
+            Said::Gone(t) if proven.is_some() && *t > at => format!("{by} withdrew {whose} on {}. The time stamp shows that the signature is older than that.", time(*t)),
+            Said::Gone(t) => {
+                i.standing = Standing::Withdrawn;
+                format!("{by} withdrew {whose} on {}. Nothing proves that the signature is older than that.", time(*t))
+            }
+        });
     }
 }
 
@@ -307,14 +496,25 @@ fn locks(d: &Document, sig: &Dictionary, field: &str) -> bool {
     list(d, sig, "Reference").iter().any(|r| {
         let Some(r) = d.dereference(r).ok().and_then(|r| r.1.as_dict().ok()) else { return false };
         let Some(p) = dict(d, r, "TransformParams").filter(|_| name(d, r, "TransformMethod") == "FieldMDP") else { return false };
-        let named = list(d, p, "Fields").iter().map(crate::append::words).any(|n| field == n || field.strip_prefix(&n[..]).is_some_and(|r| r.starts_with('.')));
-        match &name(d, p, "Action")[..] {
-            "All" => true,
-            "Include" => named,
-            "Exclude" => !named,
-            _ => false,
-        }
+        covers(d, p, field)
     })
+}
+/// Whether a rule about locking fields is about the one with this name.
+pub(crate) fn covers(d: &Document, rule: &Dictionary, field: &str) -> bool {
+    let named = list(d, rule, "Fields").iter().map(crate::append::words).any(|n| field == n || field.strip_prefix(&n[..]).is_some_and(|r| r.starts_with('.')));
+    match &name(d, rule, "Action")[..] {
+        "All" => true,
+        "Include" => named,
+        "Exclude" => !named,
+        _ => false,
+    }
+}
+/// The form fields that signatures in this file lock.
+pub(crate) fn locked(d: &Document) -> BTreeSet<String> {
+    let signed: Vec<Dictionary> = sig_fields(d).into_iter().filter_map(|f| f.value).collect();
+    let mut out = BTreeSet::new();
+    each_field(d, &mut |f| if f.kind != b"Sig" && signed.iter().any(|s| locks(d, s, &f.name)) { out.insert(f.name.clone()); });
+    out
 }
 
 /// What came after a signature.
@@ -328,8 +528,10 @@ struct Later {
     comments: BTreeSet<usize>,
     /// Sentences about changes that no signature allows.
     other: BTreeSet<String>,
-    /// Data that helps to check signatures later, or that does not show.
+    /// Data that does not show.
     side: bool,
+    /// Proof for checking the signatures. It changes nothing in the document.
+    proof: bool,
 }
 
 /// Kinds that are not comments, but do something.
@@ -355,6 +557,9 @@ impl Later {
         if !self.comments.is_empty() {
             let pages: Vec<String> = self.comments.iter().take(12).map(usize::to_string).collect();
             facts.push(format!("Comments or drawings added, changed or removed later on page {}{}. They can cover parts of the page.", pages.join(", "), if self.comments.len() > 12 { " and others" } else { "" }));
+        }
+        if self.proof {
+            facts.push("Proof for checking the signatures was added later. It changes nothing in the document.".into());
         }
         if self.side {
             facts.push("Data that does not show on the pages was added later.".into());
@@ -467,7 +672,8 @@ impl Later {
             match k {
                 // Looked at on their own.
                 b"Pages" | b"AcroForm" => {}
-                b"DSS" | b"Extensions" | b"Version" | b"Metadata" | b"StructTreeRoot" | b"MarkInfo" => self.side |= !part(old, a, b, new, k),
+                b"DSS" => self.proof = !part(old, a, b, new, k),
+                b"Extensions" | b"Version" | b"Metadata" | b"StructTreeRoot" | b"MarkInfo" => self.side |= !part(old, a, b, new, k),
                 b"Perms" if !a.has(k) => {}
                 _ if part(old, a, b, new, k) => {}
                 b"OCProperties" => drop(self.other.insert("The layers that show were changed later.".into())),

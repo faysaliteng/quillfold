@@ -45,7 +45,7 @@ export function fieldsOf(doc) {
 /** The pages that have fields. A calculation can change any of them. */
 export const formPages = async (doc, more = []) => ({ pages: [...new Set([...(await fieldsOf(doc)).map((f) => f.page), ...more])] });
 
-export const KIND_LABELS = { text: 'Text field', check: 'Tick box', radio: 'Radio button', combo: 'Drop-down', list: 'List', button: 'Button', picture: 'Picture', signature: 'Signature' };
+export const KIND_LABELS = { text: 'Text field', check: 'Tick box', radio: 'Radio button', combo: 'Drop-down', list: 'List', button: 'Button', picture: 'Picture', barcode: 'Barcode', signature: 'Signature' };
 
 // ---- Small things
 
