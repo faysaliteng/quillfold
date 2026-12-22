@@ -115,7 +115,7 @@ def plain(a, p):
     must(a["/Contents"] == "Seen by Kim" and close(a["/Rect"][:1], [80]) and float(a["/BS"]["/W"]) == 1, (a["/Contents"], a["/Rect"]))
     must(has(p, 1, (75, 255, 200, 290), (210, 45, 45), least=60), "no red frame")
 tb("usual look", {}, plain)
-for v, want in [("Times New Roman", "Times"), ("Courier New", "Courier"), ("Arial", "Arial"), ("Georgia", "Georgia"), ("Verdana", "Verdana"), ("", "Arial" if os.name == "nt" else "Helvetica")]: tb(f"font {want}", {"Font": v}, lambda a, p, want=want: must(all(want in f for f in inside(a)[1]), inside(a)[1]))
+for v, want in [("Times New Roman", "Times"), ("Courier New", "Courier"), ("Arial", "Arial"), ("Georgia", "Georgia"), ("Verdana", "Verdana"), ("", "Arial" if os.name == "nt" else "Helvetica")]: tb(f"font {v or 'as it comes'}", {"Font": v}, lambda a, p, want=want: must(all(want in f for f in inside(a)[1]), inside(a)[1]))
 for v, want in [(4, 4), (200, 200), (1, 4), (999, 200), (-5, 4)]: tb(f"letters of {v}", {"Size of the letters": v}, lambda a, p, want=want: must({float(x) for x in re.findall(r"([\d.]+) Tf", inside(a)[0])} == {want}, inside(a)[0][:200]), "Ab")
 case("textbox letters of no size", TB(**{"Size of the letters": 20}) + [["field", "Size of the letters", ""]] + BOX(), lambda o, p: must(" 20 Tf" in inside(one(o, p, "/FreeText"))[0]))
 tb("colour of the letters", {"Colour of the letters": "#0000ff"}, lambda a, p: must(re.search(r"\b0 0 1 rg", inside(a)[0].replace(".00", "")) and has(p, 1, (80, 260, 200, 290), (0, 0, 255), 60), inside(a)[0][:200]))

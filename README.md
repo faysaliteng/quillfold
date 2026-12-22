@@ -23,6 +23,9 @@ Get the newest version from the [Releases](https://github.com/faysaliteng/quillf
 | Mac, Apple silicon and Intel | `Quillfold_…_universal.dmg` | macOS 13 or newer |
 | Windows | `Quillfold_…_x64-setup.exe` | Windows 10 or 11, 64 bit |
 
+It was tried out on macOS 15 and 27 and on Windows Server 2025, which has the same base as Windows 11. Older systems should work,
+but nobody has tried them yet.
+
 The installers are not signed with a paid developer certificate, so your system warns you the first time.
 
 **Mac:** open the `.dmg` and drag Quillfold to Applications. Open it once. When macOS says it cannot check the app, go to
@@ -84,7 +87,8 @@ Check a document for accessibility, tag it, set its reading order and describe i
 Better to know this before you rely on it:
 
 - It is a new program. Keep a copy of important documents.
-- **Text recognition** uses the system's own reader. Which languages work depends on your system; on a Mac, Bengali does not.
+- **Text recognition** uses the system's own reader. Which languages work depends on your system and its
+  version: macOS 15, for example, does not offer Dutch, Polish or Hindi yet, and no Mac offers Bengali. Badly blurred pages are not read.
 - A **longer paragraph** can reach into the one below. Quillfold then offers to move the rest of the page down, but text does not
   flow on to the next page.
 - **Accessibility:** the check finds common problems, but it is no certificate. There is no PDF/A or PDF/UA export.
@@ -127,9 +131,10 @@ Edits are surgical: Quillfold changes only the parts of a page that you change, 
 cargo test --workspace               # needs poppler
 ```
 
-On top of these, more than three thousand cases press the buttons of the real window, choose the options of the tools, save, and let
-*other* programs judge the file: poppler, pypdf, OpenSSL and LibreOffice. After each change, undo and redo are checked as well.
-See [ui-test/README.md](ui-test/README.md). Both run on macOS and Windows for every change.
+On top of these, more than three thousand cases show the app's window in Chrome, press its buttons with a mouse and keyboard, choose the
+options of the tools, save, and let *other* programs judge the file: poppler, pypdf, OpenSSL and LibreOffice. After each change, undo
+and redo are checked as well. See [ui-test/README.md](ui-test/README.md). Both run on macOS and Windows. Each installer is also
+installed and opened on both systems before it is offered.
 
 ## Licence and thanks
 

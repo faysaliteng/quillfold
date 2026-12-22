@@ -140,7 +140,9 @@ def signatures(path):
 def poppler(path):
     """What pdfsig says of each: (valid, covers the whole file)."""
     # Poppler for Windows comes without pdfsig. There only openssl judges.
-    if os.name == "nt" and not shutil.which("pdfsig"): return [(s["ok"], s["all"]) for s in signatures(path)]
+    if os.name == "nt" and not shutil.which("pdfsig"): 
+        try: return [(s["ok"], s["all"]) for s in signatures(path)]
+        except ValueError: return []  # The place of the signature does not fit the file any more.
     t = subprocess.run(["pdfsig", path], capture_output=True, timeout=60).stdout.decode("utf-8", "replace")
     return list(zip(["is Valid" in x for x in re.findall(r"Signature Validation: (.*)", t)], [x == "Total" for x in re.findall(r"(Not total|Total) document signed", t)]))
 

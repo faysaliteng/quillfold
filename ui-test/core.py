@@ -80,6 +80,9 @@ case("page as picture", [["goto", 2], ["press", "export-png"], ["type", made("x2
 FIND = lambda t: [["press", "find"], ["write", t], ["pause", 300]]
 def counted(o, k): m = re.search(r"(\d+) of (\d+)|Nothing found", see(o, k)["side"]); return m and m[0]
 case("find", FIND("sheet") + [["see"], ["key", "Enter"], ["see"], ["key", "Enter", ["Shift"]], ["key", "Enter", ["Shift"]], ["see"], ["hitit", "#side >> Next match"], ["see"]], lambda o, p: must([counted(o, k) for k in range(4)] == ["1 of 16", "2 of 16", "16 of 16", "1 of 16"] and see(o, 2)["page"] == 7, [counted(o, k) for k in range(4)]))
+# Opening the search again shows the last words, but the page stays until something is asked for.
+case("find again stays on the page", FIND("Sheet 4") + [["see"], ["hitit", "First page"], ["see"], ["hitit", "#strip >> Pages"], ["press", "find"], ["pause", 300], ["see"], ["write", "sheet"], ["pause", 300], ["see"]],
+     lambda o, p: must([see(o, k)["page"] for k in range(4)] == [3, 0, 0, 0] and counted(o, 3) == "1 of 16", [(see(o, k)["page"], counted(o, k)) for k in range(4)]))
 case("find nothing", FIND("zebra") + [["see"]], lambda o, p: must(counted(o, 0) == "Nothing found", see(o)["side"]))
 case("find other capitals", FIND("PLAIN WORDS") + [["see"]], lambda o, p: must(counted(o, 0) == "1 of 8", see(o)["side"]))
 case("find by key next and back", FIND("Plain") + [["key", "g", ["Mod"]], ["see"], ["key", "g", ["Mod", "Shift"]], ["see"]], lambda o, p: must([counted(o, 0), counted(o, 1)] == ["2 of 8", "1 of 8"]))

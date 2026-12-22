@@ -58,7 +58,8 @@ panel.addEventListener('keydown', async (e) => {
 });
 
 let turn = 0;
-async function search(jump) {
+/** `near` chooses the match nearest to the page in view, `jump` also goes there. */
+async function search(jump, near = jump) {
   const { doc, view } = S;
   if (!doc) return;
   const mine = ++turn;
@@ -87,7 +88,7 @@ async function search(jump) {
   hits = result.filter((x) => x.rects.length).sort((a, b) => a.page - b.page);
   found = { doc, key: JSON.stringify(q), rev };
   // Start from the page in view, or stay at the same place after a replacement.
-  at = jump ? Math.max(0, hits.findIndex((x) => x.page >= (view.current ?? 0))) : clamp(at, 0, hits.length - 1);
+  at = near ? Math.max(0, hits.findIndex((x) => x.page >= (view.current ?? 0))) : clamp(at, 0, hits.length - 1);
   if (!hits.length) at = -1;
   fill();
   show(jump);
@@ -138,10 +139,12 @@ export function findText(text) {
 }
 export function focusFind() {
   const chosen = getSelection().toString().trim();
-  if (chosen && !chosen.includes('\n') && !panel.contains(document.activeElement)) input.value = chosen;
+  const words = chosen && !chosen.includes('\n') && !panel.contains(document.activeElement);
+  if (words) input.value = chosen;
   input.focus();
   input.select();
-  safely(search)(true);
+  // The words of the last time are only shown again. The page stays where it is.
+  safely(search)(!!words, true);
 }
 
 addDecorator((pv) => {

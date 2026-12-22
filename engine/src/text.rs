@@ -1099,8 +1099,9 @@ impl Line {
                 let p = chars[n];
                 let g = c.s - chars[n..].iter().map(|p| p.s + p.adv).fold(f32::MIN, f32::max);
                 // Joined letters reach into the space beside them. PDFium has seen it there if it counts one between them.
-                let seen = crate::order::rtl(c.u) && crate::order::rtl(p.u) && c.seq == p.seq - 2 && p.apart;
-                let wide = if seen { 0.05 } else { 0.17 } * objs[c.obj].eff().min(objs[p.obj].eff());
+                let back = crate::order::rtl(c.u) && crate::order::rtl(p.u);
+                let seen = back && c.seq == p.seq - 2 && p.apart;
+                let wide = if seen { 0.05 } else if back { 0.13 } else { 0.17 } * objs[c.obj].eff().min(objs[p.obj].eff());
                 // Letters that run from right to left are counted the other way.
                 let turn = crate::order::rtl(c.u) != crate::order::rtl(p.u);
                 let apart = turn || if c.seq == p.seq - 1 { p.apart } else { c.apart || c.seq != p.seq + 1 };

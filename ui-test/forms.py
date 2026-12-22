@@ -316,6 +316,7 @@ def filled(p, secret="hidden"):
 case("fill in every kind", FULL, lambda o, p: filled(p), file=PAPER, before=form(), changes=20)
 for n, v, t in (("when", "30/02/2026", "takes a date"), ("amount", "x", "takes a number")): case(f"fill in a wrong {n}", [["fill", n, v]], lambda o, p: must(not o["changed"], "taken"), file=PAPER, before=form(), toast=t)
 case("fill in a list with nothing", [["fill", "many", ["Two"]], ["fill", "many", []]], lambda o, p: must(not value(p, "many"), value(p, "many")), file=PAPER, before=form(), changes=2)
+case("field under a message", [["undertoast", "agree"]], lambda o, p: eq(value(p, "agree"), "/Agreed"), file=PAPER, before=form())
 case("required fields", [["press", "form-required"], ["aside"], ["fill", "name", "x"], ["aside"], ["fill", "agree", True], ["fill", "colour", "Red"], ["aside"]], lambda o, p: must("3 of 3 required fields are still empty" in o["aside"][0] and "2 of 3" in o["aside"][1] and "name" not in o["aside"][1].split("\n") and "empty" not in o["aside"][2].replace("still empty. ", ""), o["aside"]), file=PAPER, before=form(), changes=9)
 case("required fields where none are", [["press", "form-required"]], lambda o, p: must(not o["changed"], "changed"), file=PAPER, before=ORDER)
 def handed(kind, path):
@@ -404,7 +405,8 @@ for v in ("", "nonsense language"): case(f"tag with the language {v or 'nothing'
 case("tag cancelled", TAG + [["click", "Cancel"]], lambda o, p: must(not o["changed"], "changed"), file=FLAT)
 case("tag again", [["press", "access-tag"]], lambda o, p: must(not o["changed"], "changed"), file="report.pdf", toast="already has tags")
 case("tag and look at the order", TAG + [["set", dict(lang="en")], ["ok"], ["dialog", "The document has tags"], ["click", "Look at the Order"], ["units"]], lambda o, p: must(o["units"][0][0].startswith("1 Heading 1 Membership"), o["units"]), file=FLAT)
-def alts(p): return re.findall(r'Figure \["(.*?)"\]', tags(p))
+# Poppler for Windows writes a zero after each of them.
+def alts(p): return re.findall(r'Figure \["(.*?)"\]', tags(p).replace("\0", ""))
 case("tag and describe pictures", TAG + [["set", dict(lang="en")], ["ok"], ["dialog", "The document has tags"], ["click", "Describe Pictures"], ["dialog", "Picture 1 of 3"], ["setone", "One"], ["click", "Next"], ["dialog", "Picture 2 of 3"], ["setone", "Two"], ["click", "Next"], ["dialog", "Picture 3 of 3"], ["setone", "Three"], ["click", "Done"]], lambda o, p: eq(alts(p), ["One", "Two", "Three"]), file="untagged.pdf", changes=9)
 D = [["press", "access-pictures"], ["dialog", "Picture 1 of"]]
 TAGGED = [*TAG, ["set", dict(lang="en")], ["ok"], ["dialog", "The document has tags"], ["shut"]]

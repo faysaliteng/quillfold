@@ -87,7 +87,8 @@ fn fills_the_w9() {
     assert_eq!(dark(&old, r(60., 143., 100., 11.)), 0);
     assert!(dark(&new, r(60., 143., 60., 11.)) > 25 && dark(&new, r(110., 143., 70., 11.)) > 15);
     let tick = field(&v, "c1_1[2]").rect;
-    assert!(new.count(tick, [255; 3]) + 5 < old.count(tick, [255; 3]));
+    // Poppler for Windows has no font for the tick.
+    assert!(cfg!(windows) || new.count(tick, [255; 3]) + 5 < old.count(tick, [255; 3]));
     // Adobe programs prefer the XFA copy of the form, and refuse files whose usage rights are broken.
     let f = load(&out);
     let form = f.dereference(f.catalog().unwrap().get(b"AcroForm").unwrap()).unwrap().1.as_dict().unwrap();

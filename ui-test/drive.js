@@ -1,6 +1,6 @@
 // Clicks through the window like a person would, one case after the other. The cases and the checks of the files that
 // come out are in Python, so that nothing of our own engine is asked whether the engine was right.
-import { emit, prefs } from '/js/ui.js';
+import { emit, prefs, toast } from '/js/ui.js';
 import { call } from '/js/host.js';
 import { S, setTool } from '/js/tools.js';
 import { grid } from '/js/pages.js';
@@ -230,6 +230,17 @@ const STEPS = {
     for (const x of el.options) x.selected = value.includes(x.value);
     el.dispatchEvent(new Event('change', { bubbles: true }));
     await rest();
+  },
+  /** Clicks a field of a form that lies under a message. */
+  undertoast: async (o, name) => {
+    const el = await until(`the field ${name}`, () => [...document.querySelectorAll('.field-input')].find((x) => x.field?.name === name));
+    toast('A message that stands over this field.');
+    await sleep(300);
+    const [t, r] = [document.querySelector('#toast span'), el].map((x) => x.getBoundingClientRect());
+    S.view.el.style.translate = `${t.left + t.width / 2 - r.left - r.width / 2}px ${t.top + t.height / 2 - r.top - r.height / 2}px`;
+    const at = middle(document.querySelector('#toast span'));
+    await tap(at); await rest();
+    S.view.el.style.translate = '';
   },
   aside: async (o) => { await rest(); (o.aside ??= []).push(document.querySelector('.inspector')?.innerText ?? ''); },
   units: async (o) => { await rest(); (o.units ??= []).push([...document.querySelectorAll('.units li')].map((l) => l.innerText.replace(/\s+/g, ' ').trim())); },

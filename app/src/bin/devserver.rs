@@ -16,7 +16,11 @@ fn main() -> std::io::Result<()> {
     for stream in listener.incoming().flatten() {
         let worker = worker.clone();
         std::thread::spawn(move || {
-            let _ = serve(stream, &worker, port);
+            // One connection serves many requests. Thousands of short ones are more than Windows likes.
+            let Ok(copy) = stream.try_clone() else { return };
+            let _ = stream.set_nodelay(true);
+            let mut r = BufReader::new(copy);
+            while matches!(serve(&stream, &mut r, &worker, port), Ok(true)) {}
         });
     }
     Ok(())
@@ -27,10 +31,12 @@ fn tests() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../ui-test")
 }
 
-fn serve(stream: TcpStream, worker: &Worker, port: u16) -> std::io::Result<()> {
-    let mut r = BufReader::new(stream.try_clone()?);
+/// Whether there may be another request.
+fn serve(stream: &TcpStream, r: &mut BufReader<TcpStream>, worker: &Worker, port: u16) -> std::io::Result<bool> {
     let mut first = String::new();
-    r.read_line(&mut first)?;
+    if r.read_line(&mut first)? == 0 {
+        return Ok(false);
+    }
     let (mut host, mut json, mut len) = (String::new(), false, 0usize);
     loop {
         let mut line = String::new();
@@ -47,7 +53,8 @@ fn serve(stream: TcpStream, worker: &Worker, port: u16) -> std::io::Result<()> {
     }
     // Another web page must not be able to reach files through this server.
     if host != format!("127.0.0.1:{port}") && host != format!("localhost:{port}") {
-        return answer(stream, "403 Forbidden", "text/plain", b"wrong host");
+        answer(stream, "403 Forbidden", "text/plain", b"wrong host")?;
+        return Ok(false);
     }
     let mut words = first.split_whitespace();
     let (method, url) = (words.next().unwrap_or(""), words.next().unwrap_or("/"));
@@ -87,7 +94,9 @@ fn serve(stream: TcpStream, worker: &Worker, port: u16) -> std::io::Result<()> {
     }
 }
 
-fn answer(mut s: TcpStream, status: &str, kind: &str, body: &[u8]) -> std::io::Result<()> {
-    write!(s, "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nContent-Security-Policy: {CSP}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n", body.len())?;
-    s.write_all(body)
+fn answer(mut s: &TcpStream, status: &str, kind: &str, body: &[u8]) -> std::io::Result<bool> {
+    let mut all = format!("HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nContent-Security-Policy: {CSP}\r\nCache-Control: no-store\r\n\r\n", body.len()).into_bytes();
+    all.extend_from_slice(body);
+    s.write_all(&all)?;
+    Ok(true)
 }
