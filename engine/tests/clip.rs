@@ -151,7 +151,7 @@ fn a_clipped_shape_stays_clipped_when_its_look_changes() {
     assert!(p.at(103.0, 303.0) == WHITE && like(p.at(150.0, 350.0), BLUE));
     // The clipping goes along when it moves, and a copy has it too.
     d.arrange(0, &[Moved { id, m: [1.0, 0.0, 0.0, 1.0, 200.0, 0.0] }], &[]).unwrap();
-    let c = d.copy_objects(0, &[id]).unwrap();
+    let c = d.copy_objects(0, &[id], &[]).unwrap();
     d.paste(0, &c, 0.0, 200.0).unwrap();
     let p = saved(&mut d);
     for y in [300.0, 500.0] {
@@ -213,4 +213,59 @@ fn what_lies_beside_the_page_can_be_brought_back() {
     let back = shift(&mut d, 3150.0);
     assert!((back.rect.x - 100.0).abs() < 0.1 && !back.away, "{back:?}");
     assert_eq!(same(&before, &saved(&mut d)), 0);
+}
+
+#[test]
+fn a_clipping_is_moved_and_sized_and_the_picture_stays() {
+    for turn in [0, 90, 180, 270] {
+        // Clipped to a circle of the size of the picture, by another program.
+        let file = picture(&format!("q {CIRCLE}"), "Q", dictionary! { "Rotate" => turn });
+        let mut d = open(&file);
+        let o = only(&mut d, "image");
+        let part = o.part.expect("its clipping is known");
+        assert!((part.x - o.rect.x).abs() < 1.0 && (part.w - 100.0).abs() < 1.0, "{turn} {part:?} {:?}", o.rect);
+        let was = saved(&mut d);
+        let to = Rect { x: part.x + 40.0, y: part.y + 20.0, w: 50.0, h: 60.0 };
+        d.move_clip(0, o.id, to).unwrap();
+        let now = saved(&mut d);
+        // Only what is inside the smaller oval is left, and its corners are empty: it is still round.
+        for (u, v, c) in [(0.5, 0.5, RED), (0.05, 0.5, RED), (0.95, 0.5, RED), (0.5, 0.05, RED), (0.04, 0.04, WHITE), (0.96, 0.96, WHITE), (-0.1, 0.5, WHITE), (0.5, 1.1, WHITE)] {
+            assert!(like(now.at(to.x + u * to.w, to.y + v * to.h), c), "{turn} {u} {v} {:?}", now.at(to.x + u * to.w, to.y + v * to.h));
+        }
+        assert!(poppler_text(&d.to_bytes().unwrap()).contains("Some text"));
+        // Saved and read again it can still be changed, back to what it was.
+        let mut e = open(&d.to_bytes().unwrap());
+        let again = only(&mut e, "image");
+        let p = again.part.unwrap();
+        assert!((p.x - to.x).abs() < 1.0 && (p.y - to.y).abs() < 1.0 && (p.w - to.w).abs() < 1.0 && (p.h - to.h).abs() < 1.0, "{turn} {p:?} {to:?}");
+        e.move_clip(0, again.id, part).unwrap();
+        assert!(same(&saved(&mut e), &was) < 60, "{turn} {}", same(&saved(&mut e), &was));
+        d.undo().unwrap();
+        assert_eq!(same(&saved(&mut d), &was), 0);
+    }
+}
+
+#[test]
+fn a_clipping_that_cannot_be_changed_is_left_alone() {
+    // Nothing would be left, or there is no clipping at all.
+    let mut d = open(&picture(&format!("q {CIRCLE}"), "Q", dictionary! {}));
+    let before = saved(&mut d);
+    let id = only(&mut d, "image").id;
+    for to in [Rect { x: 300.0, y: 300.0, w: 40.0, h: 40.0 }, Rect { x: 110.0, y: 600.0, w: 0.0, h: 40.0 }, Rect { x: f32::NAN, y: 600.0, w: 40.0, h: 40.0 }] {
+        assert!(d.move_clip(0, id, to).is_err(), "{to:?}");
+    }
+    assert_eq!(same(&saved(&mut d), &before), 0);
+    assert!(d.move_clip(0, 999, Rect { x: 110.0, y: 600.0, w: 40.0, h: 40.0 }).is_err());
+    let mut d = open(&picture("", "", dictionary! {}));
+    let id = only(&mut d, "image").id;
+    assert!(d.move_clip(0, id, Rect { x: 110.0, y: 600.0, w: 40.0, h: 40.0 }).is_err());
+    // Text that the same clipping hides comes with the page, and keeps its own.
+    let mut d = open(&picture(CIRCLE, "", dictionary! {}));
+    let was = saved(&mut d);
+    let o = only(&mut d, "image");
+    if d.move_clip(0, o.id, Rect { x: 120.0, y: 612.0, w: 60.0, h: 60.0 }).is_ok() {
+        let now = saved(&mut d);
+        assert!(like(now.at(150.0, 642.0), RED) && now.at(105.0, 642.0) == WHITE);
+        assert!((60..300).step_by(3).all(|x| now.at(x as f32, 90.0) == was.at(x as f32, 90.0)));
+    }
 }

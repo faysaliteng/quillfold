@@ -24,7 +24,7 @@ const SHAPES = {
 let kind = 'rect';
 /** Chosen objects that wait for a shape to be clipped to: {page, items, before}. */
 let waiting = null;
-const BASE = { fill: [207, 230, 228], fill2: null, angle: 90, border: [20, 102, 107], width: 1.5, dash: 'solid', radius: 10, start: false, end: false };
+const BASE = { fill: [207, 230, 228], fill2: null, angle: 90, radial: false, more: [], border: [20, 102, 107], width: 1.5, dash: 'solid', radius: 10, start: false, end: false };
 const looks = prefs.get('shape-looks', {});
 const closed = () => ['rect', 'rounded', 'ellipse', 'polygon'].includes(kind);
 const lookNow = () => (waiting ? { ...BASE, alpha: 1, fill: null, border: [217, 99, 42], width: 1, dash: 'dashed' } : { ...BASE, alpha: 1, ...(kind === 'arrow' && { end: true }), ...looks[kind] });
@@ -37,7 +37,7 @@ function setLook(c) {
 /** The shape as the engine takes it. */
 function shapeOf(points) {
   const { alpha, ...s } = lookNow();
-  return { ...s, kind: real(), points, cover: false, ...(!closed() && { fill: null, fill2: null, border: s.border ?? BASE.border }) };
+  return { ...s, kind: real(), points, cover: false, ...(!closed() && { fill: null, fill2: null, more: [], border: s.border ?? BASE.border }) };
 }
 async function add(pv, shape, alpha = 1) {
   if (waiting) return clipTo(pv, shape);

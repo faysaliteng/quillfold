@@ -6,7 +6,8 @@ Change the text, pictures and drawings of a PDF on the page itself. No account, 
 ![Editing a paragraph on the page, with fonts, colours, lists and spacing on the right](docs/edit.png)
 
 Quillfold works on your own computer. Your documents are not uploaded, there are no ads, and nothing is counted or reported.
-It goes online only if you ask for it: when you open a web link, or have a signature time-stamped by a server you name.
+It goes online only if you ask for it: when you open a web link, send a form, have a signature time-stamped by a server you name,
+or ask whether a certificate was withdrawn. It names the address first.
 
 - [Install](#install)
 - [What it does](#what-it-does)
@@ -47,9 +48,11 @@ gh attestation verify <file> -R faysaliteng/quillfold
 
 - **Text:** click a paragraph and type; lines wrap again by themselves. Font, size, colour, bold, italic, underline, strike
   through, raised and lowered letters, alignment, bullets, numbering, indents, text direction (also right to left), and the spacing of lines, paragraphs, letters
-  and words. Join or split text boxes, turn them, check spelling, find and replace.
+  and words. Other signs for lists and numbers. Text can run on over pages. Join or split text boxes, turn them, copy them to
+  another page, check spelling, find and replace.
 - **Objects:** choose all things or only text, pictures, drawings or shadings. Move, size, turn, mirror, lean, align,
-  distribute, change the order, cut to a frame, make see-through, swap a picture, or open it in another app and take the
+  distribute, change the order, cut to a frame and change that frame, make see-through, fill with
+  colours that run into each other, swap a picture, or open it in another app and take the
   result back.
 - **Add:** text, pictures, eight shapes, article boxes, sound and video, attached files.
 - **Links and bookmarks:** links, web addresses found by themselves, cross references, and bookmarks made from headings.
@@ -72,15 +75,21 @@ and areas. Answer comments, give them a state, print a summary, and exchange the
 ![Designing a form](docs/form.png)
 
 Fill in forms, or design them: text, tick boxes, radio buttons, lists, dates, pictures, buttons and signatures. Find fields
-by themselves, set the order, calculate, repeat pages, and bring data in or out as FDF, XFDF, CSV or JSON.
+by themselves, set the order, calculate with formulas, repeat pages, and bring data in or out as FDF, XFDF, CSV or JSON. Barcode
+fields (QR code, Data Matrix, PDF417) that hold what was filled in, and buttons that open pages, show or hide fields, or send the form.
 
 ### Protect
 Redaction that really removes what is underneath. Find private data, remove hidden information. Passwords and permissions
-with AES-256, encryption for certain people. Sign by hand or with a certificate, add a time stamp, check signatures.
+with AES-256, encryption for certain people. Sign by hand or with a certificate, choose how the signature looks, lock fields when
+signing, and add a time stamp. Check signatures against the certificates that you or your system trust, ask whether one was withdrawn,
+and keep the proof in the file so that it can be checked later. Files that hold programs or scripts are pointed out; files and
+folders that you trust open their links without a question.
 
 ### Read
-Bookmarks, search, read aloud, magnifier, page grid, side by side, full screen, page colours, light and dark.
-Check a document for accessibility, tag it, set its reading order and describe its pictures.
+Bookmarks, layers, named places, search (also in attached files and in a whole folder), read aloud, magnifier, page grid, side by side,
+full screen, page colours, light and dark. Guides that things snap to, and your own keyboard shortcuts. After a crash, unsaved work is
+offered again, and the last documents can be opened by themselves.
+Check a document for accessibility, put it right step by step, tag it, set its reading order and describe its pictures.
 
 ## What it does not do
 
@@ -89,14 +98,16 @@ Better to know this before you rely on it:
 - It is a new program. Keep a copy of important documents.
 - **Text recognition** uses the system's own reader. Which languages work depends on your system and its
   version: macOS 15, for example, does not offer Dutch, Polish or Hindi yet, and no Mac offers Bengali. Badly blurred pages are not read.
-- A **longer paragraph** can reach into the one below. Quillfold then offers to move the rest of the page down, but text does not
-  flow on to the next page.
+- A **longer paragraph** can reach into the one below. Quillfold then offers to move the rest of the page down, or to go on on the
+  next page. It does not do so without being asked.
 - **Accessibility:** the check finds common problems, but it is no certificate. There is no PDF/A or PDF/UA export.
-- **Signatures:** it does not look up whether a certificate was withdrawn, and does not use smart cards or the system's keychain.
+- **Signatures:** it does not use smart cards or the system's keychain.
+- **Scripts** in documents never run. Common sums and formats in forms work without them.
+- **Recovery** does not hold words that are still open in a text box, and the steps to undo are gone.
 - **Permissions**, such as "no printing", are a request that other programs can ignore. Quillfold shows them but does not stop
   you from copying or printing.
 - **Printing** goes through Preview on a Mac and Edge on Windows.
-- No 3D models, gradient fills for new shapes, barcode fields, scanning, PDF portfolios, sending by email, or making a PDF from a
+- No 3D models, scanning, PDF portfolios, sending by email, or making a PDF from a
   web address (a saved web page works). No shared online reviews and no cloud signing.
 - Form fields, links and media follow the PDF standard and were checked with other open source programs, but not with Adobe Acrobat.
 
@@ -128,7 +139,7 @@ Edits are surgical: Quillfold changes only the parts of a page that you change, 
 ## How it is tested
 
 ```sh
-cargo test --workspace               # needs poppler
+cargo test --workspace               # needs poppler, and OpenSSL 3 (on a Mac: brew install poppler openssl@3)
 ```
 
 On top of these, more than three thousand cases show the app's window in Chrome, press its buttons with a mouse and keyboard, choose the

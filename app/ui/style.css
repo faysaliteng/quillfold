@@ -110,8 +110,8 @@ button.primary .second, .welcome .second { stroke: currentColor; }
 .tab button:last-child:hover { color: var(--danger); }
 .dirty { display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: var(--accent); vertical-align: 1px; }
 .locked-file .icon { width: 13px; height: 13px; margin-right: 4px; vertical-align: -2px; }
-#notice { display: flex; align-items: center; gap: 8px; padding: 3px 12px; border-bottom: 1px solid var(--line); background: light-dark(#fbf3dc, #40392a); flex: none; }
-#notice button { border-color: var(--line); background: var(--raised); }
+:is(#notice, #active) { display: flex; align-items: center; gap: 8px; padding: 3px 12px; border-bottom: 1px solid var(--line); background: light-dark(#fbf3dc, #40392a); flex: none; }
+:is(#notice, #active) button { border-color: var(--line); background: var(--raised); }
 .hint { color: var(--soft); padding: 0 4px; }
 .group { display: flex; gap: 1px; }
 .group button { padding: 3px 6px; }
@@ -418,7 +418,7 @@ progress { width: 100%; accent-color: var(--accent); }
 .ruler { position: absolute; z-index: 3; background-color: var(--raised); color: var(--soft); touch-action: none; }
 .ruler.across { cursor: row-resize; left: 0; top: 0; width: 100%; height: 18px; }
 .ruler.down { cursor: col-resize; left: 0; top: 0; width: 18px; height: 100%; }
-.present :is(#top, #ribbon-tabs, #ribbon, #tabs, #notice, #strip, #side, #props, .handle, #status, .ruler) { display: none !important; }
+.present :is(#top, #ribbon-tabs, #ribbon, #tabs, #notice, #active, #strip, #side, #props, .handle, #status, .ruler) { display: none !important; }
 .present #stage, .present .page { background-color: #000; }
 .present .page { box-shadow: none; }
 .present .page, .present .page * { cursor: none !important; }
@@ -981,3 +981,12 @@ dialog.settings-box { width: min(760px, 94vw); }
 .find + .list details > summary { display: flex; gap: 8px; padding: 6px 8px; font-weight: 600; cursor: default; }
 .find + .list details > summary .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .item .said { display: block; }
+
+/* Where a text box ends whose words go on in another one */
+.ed-foot { position: absolute; left: 0; right: 0; border-top: var(--edge) dashed #14666b; }
+
+/* A colour on the way from the first to the last one */
+.between { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: end; }
+
+/* What stands in front of the entries of a list */
+.sign { min-width: 30px; padding-inline: 6px; justify-content: center; }

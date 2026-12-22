@@ -9,6 +9,7 @@ pub mod forms;
 pub mod marks;
 pub mod output;
 pub mod pages;
+pub mod places;
 pub mod secure;
 pub mod window;
 

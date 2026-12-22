@@ -1,6 +1,7 @@
 //! Runs editor commands on the one thread that owns the PDF engine.
 //! Both front doors use it: the Tauri window (main.rs) and the test server (bin/devserver.rs).
 mod features;
+pub mod keys;
 pub mod mail;
 pub mod outside;
 mod printer;
@@ -202,7 +203,7 @@ impl Session {
                 return json(self.shelf.as_mut().unwrap().keep(id, d)?);
             }
             _ => {
-                for alone in [features::secure::alone, features::window::alone] {
+                for alone in [features::secure::alone, features::window::alone, features::places::alone] {
                     if let Some(v) = alone(cmd, &a)? {
                         return json(v);
                     }

@@ -5,7 +5,7 @@ import { call } from '../host.js';
 import { mark } from '../redact.js';
 import { asPicture } from '../sign.js';
 import { S, floatAt, setTool, setUnfinished } from '../tools.js';
-import { CANCELLED, ask, askForm, button, clamp, dialog, fileName, h, icon, plural, prefs, progress, report, safely, toast } from '../ui.js';
+import { CANCELLED, ask, askForm, button, clamp, dialog, emit, fileName, h, icon, plural, prefs, progress, report, safely, toast } from '../ui.js';
 import { lookOptions, looks, manageLooks } from './looks.js';
 import { addProof, badServer, base, certificates, checkSignatures, confirmTrust, day, distrust, makeLasting, pickOne, saveAs, serverField, trusted } from './trust.js';
 
@@ -515,6 +515,7 @@ async function safetyCheck() {
   const picked = chosen().map((x) => x.id);
   if (!picked.length) { toast('Nothing was ticked, so nothing was removed.'); return; }
   await doc.run('remove_risks', { ids: picked });
+  emit('active-content', doc);
   toast(`${plural(picked.length, 'item')} removed. Save the document to update the file.`);
 }
 
