@@ -1,16 +1,18 @@
 // Accessibility: the check with its fixes, descriptions of pictures, tags and the reading order.
-import { call } from '../host.js';
+import { call, pickSave } from '../host.js';
 import { S, addDecorator, hint, redecorate, refreshBar, setTool, tools } from '../tools.js';
-import { ask, askForm, button, dialog, h, on, plural, popupMenu, progress, report, safely, toast } from '../ui.js';
+import { ask, askForm, button, dialog, fileName, h, on, plural, popupMenu, progress, report, safely, toast } from '../ui.js';
 import { paint, picture } from '../view.js';
 import { asideIs, closeAside, openAside, setRect } from './forms-kit.js';
 import { allTips } from './forms-data.js';
 import { startOrder } from './forms-design.js';
+import { showScripts } from './forms-actions.js';
+import { startSetup } from './forms-setup.js';
 
 const NOTHING = { pages: [] };
 const query = (cmd, args = {}) => call(cmd, { doc: S.doc.id, ...args });
 /** Runs one command for every page. Returns null if the person stopped it. */
-async function everyPage(title, cmd) {
+export async function everyPage(title, cmd) {
   const { doc } = S;
   const out = [];
   let stop = false;
@@ -65,8 +67,8 @@ async function findings() {
     const jump = a.headings.findIndex((l, i) => l > (a.headings[i - 1] ?? 0) + 1);
     if (!a.headings.length) { if (a.pages > 1) say('look', 'No headings', 'Headings help people find their way in longer documents. You can turn paragraphs into headings in the reading order.', { text: 'Look at it', run: readingOrder }); } else if (jump >= 0) say('bad', 'Headings skip a level', `Heading ${jump + 1} in the document is of level ${a.headings[jump]}, but the one before it is of level ${a.headings[jump - 1] ?? 0}. Change the kind of the heading in the reading order.`, { text: 'Look at it', run: readingOrder });
     else say('good', 'The headings follow each other');
-    if (a.tables_without_head) say('bad', 'Tables without headings', `${a.tables_without_head} of ${plural(a.tables, 'table')} do not say which cells are headings. The program that made the document should set them.`);
-    else if (a.tables) say('good', 'The tables have headings');
+    if (a.tables_without_head) say('bad', 'Tables without headings', `${a.tables_without_head} of ${plural(a.tables, 'table')} do not say which cells are headings.`, { text: 'Table headings…', run: checkTables });
+    else if (a.tables) say('good', 'The tables have headings', '', { text: 'Look at them…', run: checkTables });
   }
   const dark = at((p) => p.pictures > 0);
   if (dark.length) say('bad', 'Pictures without a description', `${plural(sum('pictures'), 'picture')} on ${pagesText(dark)}. ${a.tagged ? 'Say what each one shows, or mark it as decoration.' : 'Tag the document first, then describe them.'}`, a.tagged ? { text: 'Describe…', run: describePictures } : go(dark));
@@ -77,6 +79,18 @@ async function findings() {
     if (a.tagged && a.fields_untagged) say('bad', 'Form fields outside of the tags', `${plural(a.fields_untagged, 'field')} are not part of the structure. They can be filled in, but are not read out at their place in the text.`);
   }
   if (a.tab_pages.length) say('bad', 'Tab order not set', `On ${pagesText(a.tab_pages)} the Tab key may jump around.`, { text: 'Fix', run: () => doc.run('mend_tabs', {}, NOTHING) }, a.fields ? { text: 'Look at it', run: startOrder } : null);
+  const f = a.faults;
+  if (a.tagged) {
+    if (f.misplaced) say('bad', 'Tables or lists that are put together wrongly', `${plural(f.misplaced, 'part')} of tables or lists are not inside of one, such as a cell outside of a row. The program that made the document should mend this.`);
+    else say('good', 'Tables and lists are put together well');
+    if (f.uneven) say('bad', 'Tables with uneven rows', `In ${plural(f.uneven, 'table')} the rows do not have the same number of cells, so screen readers may name the wrong heading for a cell.`, { text: 'Look at them…', run: checkTables });
+    if (f.alt_inside) say('bad', 'Descriptions that are never read', `${plural(f.alt_inside, 'description')} are inside of something that has a description itself. Only the outer one is read out.`);
+    if (f.alt_empty) say('bad', 'Descriptions of nothing', `${plural(f.alt_empty, 'description')} belong to a part of the structure without any content on a page.`);
+    if (f.notes) say('bad', 'Links or comments outside of the tags', `${plural(f.notes, 'link or comment', 'links or comments')} on the pages are not part of the structure, so they are not read out at their place in the text.`);
+    else say('good', 'Links and comments are part of the structure');
+  }
+  if (f.media.length) say('look', 'Sound, video or 3D', `On ${pagesText(f.media)}. Does the sound have a written version, and does nothing flash or start by itself?`, go(f.media));
+  if (a.scripts) say('look', 'Scripts', `The document has ${plural(a.scripts, 'script')} that may change it in other programs without a word to people who cannot see it.`, { text: 'Show them', run: showScripts });
   if (a.pages > 20 && !a.bookmarks) say('bad', 'No bookmarks', `With ${a.pages} pages, bookmarks help everybody to find their way.`);
   else if (a.bookmarks) say('good', 'There are bookmarks');
 
@@ -87,12 +101,12 @@ async function findings() {
   say('look', 'For you to judge', 'No program can tell whether the descriptions of pictures fit, whether colour alone carries a meaning, or whether links say where they lead.');
   return out;
 }
-const langName = (code) => { try { const n = new Intl.DisplayNames(['en'], { type: 'language' }).of(code); return n === code ? code : `${n} (${code})`; } catch { return code; } };
-async function giveTitle(a) {
+export const langName = (code) => { try { const n = new Intl.DisplayNames(['en'], { type: 'language' }).of(code); return n === code ? code : `${n} (${code})`; } catch { return code; } };
+export async function giveTitle(a) {
   const title = await ask({ title: 'Title of the document', label: 'Title', value: a.title || S.doc.info.name.replace(/\.pdf$/i, ''), ok: 'Set', note: 'It is shown at the top of the window instead of the file name.' });
   await S.doc.run('set_access', { title, show: true }, NOTHING);
 }
-async function giveLang(a) {
+export async function giveLang(a) {
   // The way the title is shown stays as it is.
   await S.doc.run('set_access', { lang: await askLang(a.lang), show: a.shows_title }, NOTHING);
 }
@@ -110,7 +124,20 @@ function drawFindings() {
     old && h('div', { class: 'stale' }, h('span', {}, 'The document has changed since this check.'), button({ text: 'Check again', onclick: safely(checkAccess) })),
     ['bad', 'look', 'good'].map((s) => count(s) > 0 && h('section', {}, h('h3', {}, HEADS[s]), h('ul', { class: 'findings' }, seen.list.filter((f) => f.state === s).map(item)))),
     h('p', { class: 'small' }, 'This check covers the basics. It is not a certificate for PDF/UA or any law: for that, a person has to test the document with a screen reader and a full checker.'));
-  openAside('access', 'Accessibility check', body);
+  openAside('access', 'Accessibility check', body, undefined, [button({ text: 'Save report…', onclick: safely(saveReport) }), button({ text: 'Set up step by step', onclick: safely(startSetup) })]);
+}
+/** Saves what the check found, for others or to keep. */
+async function saveReport() {
+  const { doc, list } = seen;
+  if (seen.rev !== doc.info.rev) return toast('The document has changed since this check. Check again first.', 'error');
+  const { format } = await askForm({ title: 'Save the report', ok: 'Continue…', fields: [{ id: 'format', label: 'Save as', type: 'select', value: 'pdf', options: [['pdf', 'PDF'], ['text', 'Text'], ['markdown', 'Markdown'], ['csv', 'Table for spreadsheets (CSV)']] }] });
+  const path = await pickSave(format, doc.info.name.replace(/\.pdf$/i, '') + { pdf: ' accessibility.pdf', text: ' accessibility.txt', markdown: ' accessibility.md', csv: ' accessibility.csv' }[format]);
+  if (!path) return;
+  const n = (s) => list.filter((f) => f.state === s).length;
+  const words = (f) => [f.text, ...(f.pale ?? []).slice(0, 200).map((x) => `Page ${x.page + 1}: “${x.text.trim()}”, ${x.ratio.toFixed(1)} of ${x.need}`)].filter(Boolean).join('\n');
+  await call('save_access', { doc: doc.id, path, format, sum: `Checked on ${new Date().toLocaleDateString()} with Quillfold: ${n('bad')} to fix, ${n('look')} for a person to look at, ${n('good')} in order. This is not a certificate for PDF/UA or any law.`,
+    groups: ['bad', 'look', 'good'].map((s) => [HEADS[s], list.filter((f) => f.state === s).map((f) => [f.title, words(f)])]) });
+  toast(`Saved as ${fileName(path)}.`);
 }
 export async function checkAccess() {
   const { doc } = S;
@@ -189,6 +216,40 @@ export async function describePictures() {
       if (what === 'skip') { if (!list.length) return toast('All pictures are marked as decoration.'); i = Math.min(i, list.length - 1); continue; }
     }
     if (!what) return;
+    i += what === 'back' ? -1 : 1;
+  }
+}
+
+// ---- Headings of tables
+
+export async function checkTables() {
+  if (!(await needTags('Tables'))) return;
+  const { doc } = S;
+  const list = (await everyPage('Looking for tables', 'tables'))?.flat();
+  if (!list) return;
+  if (!list.length) return toast('The tags of this document know of no tables.');
+  let i = Math.max(0, list.findIndex((t) => !t.top && !t.side));
+  while (i < list.length) {
+    const t = list[i];
+    const [top, side] = [t.top, t.side].map((v, k) => h('input', { type: 'checkbox', id: k ? 'f-side' : 'f-top', checked: v }));
+    const table = h('table', {}, h('tbody', {}, t.rows.slice(0, 12).map((r) => h('tr', {}, r.map((c) => h(c.head ? 'th' : 'td', { colSpan: c.wide }, c.text))))));
+    // Shows what the choice means before it is saved.
+    const show = () => { for (const [y, r] of [...table.rows].entries()) for (const [x, c] of [...r.cells].entries()) c.classList.toggle('head', (top.checked && !y) || (side.checked && !x)); };
+    show();
+    doc.view.goTo(t.page, t.rect ?? undefined);
+    const what = await dialog({
+      title: `Table ${i + 1} of ${list.length}, page ${t.page + 1}`, wide: 'table-box',
+      body: [h('p', { class: 'small' }, 'Screen readers say the heading of a column or row together with each cell.'), h('div', { class: 'headbox' }, table), t.rows.length > 12 && h('p', { class: 'small' }, `and ${t.rows.length - 12} more rows`),
+        h('div', { onchange: show }, h('label', { class: 'field tick' }, top, h('span', {}, 'The first row holds headings')), h('label', { class: 'field tick' }, side, h('span', {}, 'The first column holds headings')))].filter(Boolean),
+      actions: [{ text: 'Close', value: 'close' }, ...(i ? [{ text: 'Back', value: 'back' }] : []), { text: i + 1 < list.length ? 'Next' : 'Done', value: 'next', primary: true }],
+    });
+    if (!what) return;
+    if (top.checked !== t.top || side.checked !== t.side) {
+      await doc.run('set_table_heads', { id: t.id, top: top.checked, side: side.checked }, NOTHING);
+      const fresh = await call('tables', { doc: doc.id, page: t.page });
+      list.splice(list.findIndex((x) => x.page === t.page), list.filter((x) => x.page === t.page).length, ...fresh);
+    }
+    if (what === 'close') return;
     i += what === 'back' ? -1 : 1;
   }
 }

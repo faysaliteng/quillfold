@@ -29,6 +29,9 @@ pub enum Made {
 
 /// Runs a command that needs no open document. None if it is not one of those.
 pub fn make(engine: &Engine, cmd: &str, a: &Value) -> Result<Option<Made>> {
+    if let Some(made) = forms::make(cmd, a)? {
+        return Ok(Some(made));
+    }
     convert::make(engine, cmd, a)
 }
 /// Runs a command on an open document. None if no area knows it.

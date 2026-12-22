@@ -36,7 +36,7 @@ const TABS = [
   ['edit', 'Edit', [
     ['Use', 'hand select', ''],
     ['Change', 'edit-text edit-objects edit-join spelling find', ''],
-    ['Add', 'text picture shapes article-draw', ''],
+    ['Add', 'text picture shapes article-draw', 'barcode'],
     ['Links and bookmarks', 'web-links link-add bookmark-add link-cross bookmark-headings', ''],
     ['Insert', 'insert', ''],
     ['Chosen object', '', 'object-order object-align object-turn object-clip object-outside'],
@@ -71,9 +71,9 @@ const TABS = [
   ['forms', 'Form', [
     ['Use', 'hand select', ''],
     ['Design', 'form-fields form-find', ''],
-    ['Add a field', 'field-text field-check field-radio field-combo', 'field-list field-date field-signature field-button field-picture'],
+    ['Add a field', 'field-text field-check field-radio field-combo', 'field-list field-date field-signature field-button field-picture field-barcode'],
     ['Arrange', 'form-order form-tips form-required', 'form-repeat'],
-    ['Data', 'form-import form-export', 'form-merge form-reset'],
+    ['Data', 'form-import form-export', 'form-merge form-reset form-filling form-scripts'],
   ], 'Forms'],
   ['protect', 'Protect', [
     ['Use', 'hand select', ''],
@@ -83,8 +83,8 @@ const TABS = [
     ['Check', 'check-signatures', ''],
   ], 'Protect and sign'],
   ['check', 'Accessibility', [
-    ['Check', 'access-check', ''],
-    ['Tags', 'access-tag access-order access-pictures', ''],
+    ['Check', 'access-setup access-check', ''],
+    ['Tags', 'access-tag access-order access-pictures access-tables', ''],
     ['Document', 'check-file properties word-count', ''],
   ], 'Check'],
   ['help', 'Help', [['Help', 'tools shortcuts about', '']]],

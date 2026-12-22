@@ -21,8 +21,18 @@ addDecorator(async (pv, ok) => {
     if (!el.isConnected) pv.form.append(el);
   }
   for (const el of old.values()) el.remove();
+  wanted(pv);
 });
 
+/** Marks what still has to be filled in. Of a group of radio buttons one is enough. */
+function wanted(pv) {
+  const all = [...pv.form.children].filter((el) => el.field);
+  const done = new Set(all.filter((el) => el.field.checked).map((el) => el.field.name));
+  for (const el of all) {
+    const f = el.field;
+    el.classList.toggle('wanted', f.required && !f.readonly && f.kind !== 'button' && !(f.kind === 'checkbox' || f.kind === 'radio' ? done.has(f.name) : f.value));
+  }
+}
 function show(el, f) {
   el.field = f;
   if (f.kind === 'button') return;
@@ -43,7 +53,7 @@ function control(pv, f) {
     el = h('select', { ...props, multiple: f.several, title: f.hint || (f.several ? 'Hold Command or Ctrl to choose more than one' : null), size: f.kind === 'list' ? Math.max(2, f.options.length) : 0, style: { fontSize: `${size}px` } }, options.map((o) => h('option', { value: o }, o)));
   } else {
     if (f.max_len) props.maxLength = f.max_len;
-    el = h(f.multiline ? 'textarea' : 'input', { ...props, spellcheck: false, autocomplete: 'off', style: { fontSize: `${f.multiline ? Math.min(12, f.rect.h * 0.7) : size}px` } });
+    el = h(f.multiline ? 'textarea' : 'input', { ...props, type: f.multiline ? null : f.password ? 'password' : 'text', spellcheck: false, autocomplete: 'off', style: { fontSize: `${f.multiline ? Math.min(12, f.rect.h * 0.7) : size}px` } });
   }
   if (f.kind === 'combo' && f.custom) {
     // Any text is allowed here; the options are only suggestions.
@@ -52,15 +62,20 @@ function control(pv, f) {
     el.addEventListener('focus', () => document.body.append(list));
     el.addEventListener('blur', () => list.remove());
   }
+  if (f.kind === 'text') el.addEventListener('focus', () => emit('typing', { el, field: el.field }));
   const value = () => (el.type === 'checkbox' || el.type === 'radio' ? String(el.checked) : el.multiple ? [...el.selectedOptions].map((o) => o.value).join('\n') : el.value);
   const before = () => (el.type === 'checkbox' || el.type === 'radio' ? String(el.field.checked) : el.field.value.replace(/\r\n?/g, '\n'));
   el.addEventListener('change', async () => {
     if (value() === before()) return;
+    emit('filling', S.doc);
+    const typed = { field: el.field, value: value() };
     el.classList.add('busy');
     try {
       // The same field can appear on several pages, so all of them are drawn again.
       await S.doc.run('set_field', { page: pv.i, id: el.field.id, value: value() });
+      emit('filled', typed);
       await pv.painted();
+      if (el.field.acts) emit('ticked', { page: pv.i, id: el.field.id });
     } catch (e) {
       show(el, el.field);
       report(e);
