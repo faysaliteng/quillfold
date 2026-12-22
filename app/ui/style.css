@@ -348,7 +348,7 @@ progress { width: 100%; accent-color: var(--accent); }
 .find-row > div { min-width: 0; overflow-wrap: anywhere; }
 .find-row mark { padding: 0 2px; border-radius: 2px; color: inherit; background: light-dark(#ffe08a, #6b5314); }
 .find-row pre { max-height: 180px; overflow: auto; margin: 4px 0 2px; padding: 7px 9px; border-radius: 6px; background: var(--chrome-2); font: 12px/1.45 ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
-.find-row small { white-space: nowrap; }
+.find-row > small { white-space: nowrap; }
 .choices { display: grid; gap: 4px; max-height: 40vh; overflow: auto; margin-bottom: 10px; }
 .choices > button { justify-content: flex-start; padding: 8px 10px; border-color: var(--line); background: var(--raised); text-align: left; white-space: normal; }
 .id-text { display: grid; min-width: 0; overflow-wrap: anywhere; }

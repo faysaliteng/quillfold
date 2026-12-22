@@ -427,6 +427,22 @@ fn files_with_compressed_lists_can_be_signed_twice() {
     }
 }
 
+/// Some programs leave the list of contents itself out of that list. Its number must not be given away again.
+#[test]
+fn numbers_that_the_file_does_not_list_stay_free() {
+    let mut b = sign(&mut open(&plain()), &rsa(), &Signing::default());
+    let old = Document::load_mem(&b).unwrap();
+    let (start, own, root) = (b.len(), old.max_id + 1, old.trailer.get(b"Root").unwrap().as_reference().unwrap().0);
+    b.extend(format!("{own} 0 obj\n<</Type/XRef/Size {}/Root {root} 0 R/Index[0 1]/W[1 4 2]/Prev {}/Length 7>>\nstream\n", own + 1, old.xref_start).bytes());
+    b.extend([0, 0, 0, 0, 0, 255, 255]);
+    b.extend(format!("\nendstream\nendobj\nstartxref\n{start}\n%%EOF\n").bytes());
+    let s = sign(&mut open(&b), &new_id("Ben Sample", true), &Signing::default());
+    assert!(s.starts_with(&b));
+    let d = Document::load_mem(&s).unwrap();
+    assert!(d.max_id > own && !d.objects.contains_key(&(own, 0)));
+    assert_eq!(openssl(&s), 2);
+}
+
 // ---- Known tricks
 
 #[test]

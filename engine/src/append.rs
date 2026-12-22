@@ -6,9 +6,13 @@ use lopdf::{Dictionary, Document, IncrementalDocument, LoadOptions, Object, Obje
 /// Reads a file that is signed or about to be, also if it is protected.
 pub(crate) fn load(bytes: &[u8], password: &str) -> Result<Document> {
     const WHY: &str = "This file is built in a way that cannot be read here.";
-    let d = Document::load_mem_with_options(bytes, LoadOptions::with_password(password)).context(WHY)?;
+    let mut d = Document::load_mem_with_options(bytes, LoadOptions::with_password(password)).context(WHY)?;
     if d.is_encrypted() {
         bail!(WHY);
+    }
+    // A list of contents does not always name itself, but the number it has is taken all the same.
+    if let Ok(n @ 1..=8_388_608) = d.trailer.get(b"Size").and_then(|n| n.as_i64()) {
+        d.max_id = d.max_id.max(n as u32 - 1);
     }
     Ok(d)
 }
