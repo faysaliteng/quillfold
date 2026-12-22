@@ -43,7 +43,7 @@ gh attestation verify <file> -R faysaliteng/quillfold
 ![A drawing chosen on the page, with arrange, align and effects on the right](docs/objects.png)
 
 - **Text:** click a paragraph and type; lines wrap again by themselves. Font, size, colour, bold, italic, underline, strike
-  through, raised and lowered letters, alignment, bullets, numbering, indents, and the spacing of lines, paragraphs, letters
+  through, raised and lowered letters, alignment, bullets, numbering, indents, text direction (also right to left), and the spacing of lines, paragraphs, letters
   and words. Join or split text boxes, turn them, check spelling, find and replace.
 - **Objects:** choose all things or only text, pictures, drawings or shadings. Move, size, turn, mirror, lean, align,
   distribute, change the order, cut to a frame, make see-through, swap a picture, or open it in another app and take the
