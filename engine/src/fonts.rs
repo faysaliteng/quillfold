@@ -92,6 +92,10 @@ impl Look {
     }
 }
 
+/// Only TrueType outlines can be embedded the way we do it, and a variable font would lose its weight.
+pub(crate) fn embeddable(d: &[u8], i: u32) -> bool {
+    ttf_parser::Face::parse(d, i).is_ok_and(|f| f.tables().glyf.is_some() && !f.is_variable() && f.permissions() != Some(ttf_parser::Permissions::Restricted))
+}
 impl FontStore {
     pub fn new() -> Self {
         Self::default()
@@ -103,16 +107,13 @@ impl FontStore {
             db
         })
     }
-    /// Only TrueType outlines can be embedded the way we do it, and a variable font would lose its weight.
     fn usable(&self, id: ID) -> bool {
         if let Some(&u) = self.usable.borrow().get(&id) {
             return u;
         }
         let u = self
             .db()
-            .with_face_data(id, |d, i| {
-                ttf_parser::Face::parse(d, i).is_ok_and(|f| f.tables().glyf.is_some() && !f.is_variable() && f.permissions() != Some(ttf_parser::Permissions::Restricted))
-            })
+            .with_face_data(id, embeddable)
             .unwrap_or(false);
         self.usable.borrow_mut().insert(id, u);
         u

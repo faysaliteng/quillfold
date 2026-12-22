@@ -8,7 +8,7 @@ use crate::stamps::page_geo;
 use crate::surgery::{num, page_bytes, resources, scan, sub};
 use crate::usage::{lift_fonts, word, Follow, Seer};
 use crate::walk::is_image;
-use crate::{replace_file, typefaces, xmp, Doc, Engine, Word};
+use crate::{replace_file, typefaces, xmp, Doc, Engine, Rect, Word};
 use anyhow::{bail, Context, Result};
 use lopdf::{dictionary, Dictionary, Document, Object, ObjectId, Stream, Writer};
 use serde::Serialize;
@@ -37,6 +37,8 @@ pub(crate) struct Work {
     bytes: Vec<u8>,
     pair: Option<(Box<Doc>, Box<Doc>)>,
     sound: bool,
+    /// Places where something was taken out, so that the pages differ there.
+    bare: HashMap<usize, Vec<Rect>>,
     looked: BTreeSet<usize>,
     differ: BTreeSet<usize>,
 }
@@ -57,7 +59,7 @@ impl Doc {
         if !pictures.is_empty() {
             self.check(pictures)?;
         }
-        self.work = Some(Work { rev: self.rev, level, pictures: HashMap::new(), bytes: vec![], pair: None, sound: false, looked: BTreeSet::new(), differ: BTreeSet::new() });
+        self.work = Some(Work { rev: self.rev, level, pictures: HashMap::new(), bytes: vec![], pair: None, sound: false, bare: HashMap::new(), looked: BTreeSet::new(), differ: BTreeSet::new() });
         Ok(())
     }
     pub fn archive_stop(&mut self) {
@@ -113,16 +115,18 @@ impl Doc {
             f = before.parsed()?;
         }
         let w = self.work.as_mut().context(CHANGED)?;
-        let mut c = Convert { e: &engine, f, level, pages: vec![], notes: vec![], inks: HashMap::new(), print: None, screen: None, swaps: HashMap::new(), done: HashMap::new() };
+        let mut c = Convert { e: &engine, f, level, pages: vec![], notes: vec![], inks: HashMap::new(), print: None, screen: None, swaps: HashMap::new(), done: HashMap::new(), bare: HashMap::new() };
         c.pages = flat_pages(&mut c.f, n)?;
         c.all(&mut w.pictures)?;
         let bytes = write(&c.f, if level.first() { "1.4" } else { "1.7" })?;
+        if let Some(p) = std::env::var_os("ARCH_DEBUG") { std::fs::write(p, &bytes)?; }
         let after = engine.open_bytes(bytes.clone(), None).context("The copy did not open again, so it was not made.")?;
         if after.page_count() != n {
             bail!("The copy did not open again with all of its pages, so it was not made.");
         }
         let faults = judge(&bytes, level)?;
         w.sound = faults.is_empty();
+        w.bare = c.bare;
         w.bytes = bytes;
         w.pair = Some((Box::new(before), Box::new(after)));
         Ok(Copy { notes: c.notes, faults })
@@ -133,7 +137,7 @@ impl Doc {
         let w = self.at_work()?;
         let (before, after) = w.pair.as_mut().context(CHANGED)?;
         // A page that became a picture has its colours mixed at the edges, and was drawn by the same program.
-        let same = w.pictures.contains_key(&page) || after.looks_like(before, page, &[])?;
+        let same = w.pictures.contains_key(&page) || after.looks_like(before, page, w.bare.get(&page).map_or(&[], Vec::as_slice))?;
         w.looked.insert(page);
         if !same {
             w.differ.insert(page);
@@ -226,6 +230,7 @@ struct Convert<'a> {
     swaps: HashMap<ObjectId, Object>,
     /// Streams whose content was tidied already, with the names that they use from outside.
     done: HashMap<ObjectId, ()>,
+    bare: HashMap<usize, Vec<Rect>>,
 }
 
 impl Convert<'_> {
@@ -406,6 +411,12 @@ impl Convert<'_> {
                 }
             }
             if out.contains(&true) {
+                let g = page_geo(&self.f, id);
+                for (_, &a) in out.iter().zip(&ids).filter(|o| *o.0) {
+                    if let [l, b, r, t] = crate::drawn::floats(&self.f, self.f.get_dictionary(a)?, "Rect")[..] {
+                        self.bare.entry(i).or_default().push(g.view_rect(l, b, r, t));
+                    }
+                }
                 drop_annots(&mut self.f, id, &|k| out[k], &mut gone)?;
             }
         }
@@ -422,6 +433,7 @@ impl Convert<'_> {
             x.remove(b"CA");
         }
         x.remove(b"AA");
+        x.remove(b"PDFIUM_HasGeneratedAP");
         if kind == "Widget" && x.remove(b"A").is_some() {
             self.note("Buttons in the form no longer do anything when they are pressed.", None);
         }
@@ -1103,6 +1115,11 @@ impl Convert<'_> {
             each(o, &mut |x| {
                 if Some(*id) != whole && !x.has_type(b"Metadata") {
                     x.remove(b"Metadata");
+                }
+            });
+            crate::standard::said(o, &mut |n| {
+                if std::str::from_utf8(n).is_err() {
+                    *n = n.iter().map(|c| *c as char).collect::<String>().into_bytes();
                 }
             });
             if let Object::Stream(s) = o {

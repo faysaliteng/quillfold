@@ -400,7 +400,8 @@ fn type1(d: &[u8]) -> Option<Named> {
     };
     let scale = find(open, b"/FontMatrix", 0).and_then(|p| Words(open, p + 11).find_map(|w| std::str::from_utf8(w).ok()?.parse::<f64>().ok())).filter(|s| *s > 0.0).unwrap_or(0.001);
     let lead = find(&inner, b"/lenIV", 0).and_then(|p| int(Words(&inner, p + 6).next()?)).and_then(|n| usize::try_from(n).ok()).unwrap_or(4);
-    let mut n = Named::default();
+    // Number 0 always stands for letters that are missing, wherever its shape is in the file.
+    let mut n = Named { widths: vec![None], ..Named::default() };
     let mut w = Words(&inner, find(&inner, b"/CharStrings", 0)? + 12);
     // Each shape: its name, how long it is, one word, one blank, and the data.
     loop {
@@ -414,10 +415,16 @@ fn type1(d: &[u8]) -> Option<Named> {
         let from = w.1 + 1;
         let s = inner.get(from..from.checked_add(len)?)?;
         w.1 = from + len;
-        n.names.insert(String::from_utf8_lossy(name).into(), n.widths.len() as u16);
-        n.widths.push(type1_width(&unlock(s, 4330, lead)).map(|v| (v * scale * 1000.0) as f32));
+        let width = type1_width(&unlock(s, 4330, lead)).map(|v| (v * scale * 1000.0) as f32);
+        if name == b".notdef" {
+            n.names.insert(".notdef".into(), 0);
+            n.widths[0] = width;
+        } else {
+            n.names.insert(String::from_utf8_lossy(name).into(), n.widths.len() as u16);
+            n.widths.push(width);
+        }
     }
-    if n.widths.is_empty() {
+    if n.names.is_empty() {
         return None;
     }
     let table = find(open, b"/Encoding", 0)? + 9;

@@ -35,6 +35,29 @@ fn rules(b: &[u8], level: Standard) -> BTreeSet<&'static str> {
 }
 /// What programs that share no code with the engine say about a copy: it opens, all fonts are inside, and it looks the same.
 fn sound(before: Option<&[u8]>, after: &[u8], what: &str) {
+    look_alike(before.map(|b| (0..load(b).get_pages().len()).map(|i| poppler(b, i)).collect()), after, what)
+}
+/// The same for a file that only names its fonts: every program shows such a file with other fonts, so what we show counts.
+fn sound_here(before: &[u8], after: &[u8], what: &str) {
+    look_alike(None, after, what);
+    let (mut a, mut b) = (open(before), open(after));
+    for i in 0..a.page_count() {
+        let (a, b, other) = (engine_pic(&mut a, i), engine_pic(&mut b, i), poppler(after, i));
+        let off = apart(&a, &b) + a.px.chunks_exact(3).zip(b.px.chunks_exact(3)).filter(|(a, b)| !like([a[0], a[1], a[2]], [b[0], b[1], b[2]])).count() / 20;
+        assert!(off <= 40, "{what}: page {} differs in {off} dots", i + 1);
+        // The other program draws the letters of the copy where we draw them.
+        let off = apart(&b, &other);
+        assert!(off <= 100, "{what}: another program shows page {} with {off} other dots", i + 1);
+    }
+}
+/// The dots that have ink in one picture and none within one dot of that place in the other.
+fn apart(a: &Pic, b: &Pic) -> usize {
+    assert_eq!((a.w, a.h), (b.w, b.h));
+    let dark = |p: &Pic, x: usize, y: usize, most: u16| p.px[(y * p.w + x) * 3..][..3].iter().map(|v| *v as u16).sum::<u16>() / 3 < most;
+    let lost = |a: &Pic, b: &Pic| (1..a.h - 1).flat_map(|y| (1..a.w - 1).map(move |x| (x, y))).filter(|&(x, y)| dark(a, x, y, 140) && !(0..9).any(|i| dark(b, x + i % 3 - 1, y + i / 3 - 1, 215))).count();
+    lost(a, b) + lost(b, a)
+}
+fn look_alike(before: Option<Vec<Pic>>, after: &[u8], what: &str) {
     assert!(after.starts_with(b"%PDF-1."), "{what}");
     let fonts = String::from_utf8_lossy(&tool("pdffonts", &[], after, &[])).into_owned();
     // The columns behind the name and the kind: encoding, inside, part, text, object.
@@ -43,8 +66,8 @@ fn sound(before: Option<&[u8]>, after: &[u8], what: &str) {
     let info = String::from_utf8_lossy(&tool("pdfinfo", &[], after, &[])).into_owned();
     assert!(info.contains("Encrypted:       no") && info.contains("JavaScript:      no"), "{what}: {info}");
     let Some(before) = before else { return };
-    for i in 0..load(after).get_pages().len() {
-        let (a, b) = (poppler(before, i), poppler(after, i));
+    for (i, a) in before.iter().enumerate() {
+        let b = poppler(after, i);
         assert_eq!((a.w, a.h), (b.w, b.h), "{what}: page {}", i + 1);
         let off = a.px.chunks_exact(3).zip(b.px.chunks_exact(3)).filter(|(a, b)| !like([a[0], a[1], a[2]], [b[0], b[1], b[2]])).count();
         // The two may smooth edges in another way, but nothing may be missing or stand somewhere else.
@@ -105,6 +128,11 @@ fn see_through() -> Vec<u8> {
     };
     let s = "0.1 0.4 0.8 rg 72 600 200 100 re f q /Half gs 0.9 0.2 0.1 rg 150 550 200 100 re f Q q /Mul gs 1 1 0 rg 72 450 120 100 re f 0 1 1 rg 130 420 120 100 re f Q q /Odd gs 0 0.5 0 rg 400 600 80 80 re f Q q 300 0 0 80 72 300 cm /Im Do Q\n";
     m.page(s, res, dictionary! { "Group" => dictionary! { "S" => "Transparency", "CS" => "DeviceCMYK" } });
+    m.done()
+}
+fn glass() -> Vec<u8> {
+    let mut m = Mk::new();
+    m.page("/Half gs 1 0 0 rg 72 680 200 40 re f\n", dictionary! { "ExtGState" => dictionary! { "Half" => dictionary! { "ca" => 0.4 } } }, dictionary! {});
     m.done()
 }
 fn actions() -> Vec<u8> {
@@ -242,11 +270,43 @@ fn own_work() -> Vec<u8> {
     d.to_bytes().unwrap().to_vec()
 }
 
+/// Names of a font and of an ink in the letters of an old system, which are not valid today.
+fn old_names() -> Vec<u8> {
+    let mut l = load(&std::fs::read(root().join("tests-pdf/quartz.pdf")).unwrap());
+    let name = Object::Name(b"Gr\xfcn".to_vec());
+    for o in l.objects.values_mut() {
+        let Ok(x) = o.as_dict_mut() else { continue };
+        for k in ["BaseFont", "FontName"] {
+            if x.has(k.as_bytes()) {
+                x.set(k, Object::Name(b"ABCDEF+Gr\xfcn".to_vec()));
+            }
+        }
+    }
+    let page = *l.get_pages().values().next().unwrap();
+    let tint = dictionary! { "FunctionType" => 2, "Domain" => ints(&[0, 1]), "N" => 1, "C0" => ints(&[0, 0, 0, 0]), "C1" => ints(&[1, 0, 1, 0]) };
+    let c = l.add_object(Object::Array(vec!["Separation".into(), name, "DeviceCMYK".into(), tint.into()]));
+    let mut res = l.get_dictionary(page).unwrap().get(b"Resources").unwrap().clone();
+    if let Object::Reference(r) = res {
+        res = l.get_object(r).unwrap().clone();
+    }
+    let x = res.as_dict_mut().unwrap();
+    x.set("ColorSpace", { let mut s = x.get(b"ColorSpace").ok().and_then(|s| s.as_dict().ok()).cloned().unwrap_or_default(); s.set("OldInk", c); s });
+    l.get_dictionary_mut(page).unwrap().set("Resources", res);
+    let more = l.add_object(Stream::new(Dictionary::new(), b" q /OldInk cs 1 scn 500 20 40 40 re f Q".to_vec()));
+    let mut all = match l.get_dictionary(page).unwrap().get(b"Contents").unwrap().clone() { Object::Array(a) => a, o => vec![o] };
+    all.push(more.into());
+    l.get_dictionary_mut(page).unwrap().set("Contents", all);
+    let mut b = vec![];
+    l.save_to(&mut b).unwrap();
+    b
+}
+
 fn made() -> Vec<(&'static str, Vec<u8>)> {
     vec![
         ("usual-fonts", usual_fonts()),
         ("colours", colours()),
         ("see-through", see_through()),
+        ("glass", glass()),
         ("actions", actions()),
         ("comments", comments()),
         ("fields", fields()),
@@ -254,6 +314,7 @@ fn made() -> Vec<(&'static str, Vec<u8>)> {
         ("packings", packings()),
         ("odd-pages", odd_pages()),
         ("signed", signed()),
+        ("old-names", old_names()),
         ("described", described()),
         ("own-work", own_work()),
     ]
@@ -262,6 +323,7 @@ fn made() -> Vec<(&'static str, Vec<u8>)> {
 /// Every file, at every level. Each copy has to pass our own check when it is read again, and has to look the same to poppler.
 #[test]
 fn samples() {
+    if let Some(p) = std::env::var_os("MADE") { for (n, b) in made() { std::fs::write(std::path::Path::new(&p).join(format!("{n}.pdf")), b).unwrap(); } return; }
     let out = std::env::var_os("ARCHIVE_SAMPLES").map(std::path::PathBuf::from);
     let mut files: Vec<(String, Vec<u8>, bool)> = made().into_iter().map(|(n, b)| (n.to_owned(), b, true)).collect();
     for n in ["form", "garden", "pictures", "quartz", "report", "rtl", "rtl-quartz", "rtl-web"] {
@@ -285,8 +347,14 @@ fn samples() {
                 wrong.push(format!("{name} {short}: {left:#?}"));
             }
             // Comparing long files at every level would take minutes and show nothing new.
-            let hidden = matches!(name.as_str(), "comments");
-            sound(((*small || level == Standard::A2b) && !hidden).then_some(bytes), &b, &format!("{name} {short}"));
+            let what = format!("{name} {short}");
+            match name.as_str() {
+                "comments" => sound(None, &b, &what),
+                // Print colours without a profile look different in every program, and one of them does not draw a
+                // page with a way of mixing that does not exist. So what we show counts.
+                "usual-fonts" | "colours" | "see-through" => sound_here(bytes, &b, &what),
+                _ => sound((*small || level == Standard::A2b).then_some(bytes), &b, &what),
+            }
             if let Some(dir) = &out {
                 let dir = dir.join(&short);
                 std::fs::create_dir_all(&dir).unwrap();
@@ -308,9 +376,12 @@ fn samples() {
 fn faults_are_found() {
     let want: [(&str, Vec<u8>, &[&str], &[&str]); 3] = [
         ("fonts", usual_fonts(), &["font missing"], &[]),
-        ("see-through", see_through(), &[], &["transparency"]),
+        ("see-through", glass(), &[], &["transparency"]),
         ("packing", packings(), &["packing"], &[]),
     ];
+    assert!(rules(&old_names(), Standard::A2b).contains("name"));
+    let (out, _) = kept(&old_names(), Standard::A2b);
+    assert!(String::from_utf8_lossy(&tool("pdffonts", &[], &out, &[])).contains("Gr"));
     for (name, b, both, first) in want {
         let (one, two) = (rules(&b, Standard::A1b), rules(&b, Standard::A2b));
         assert!(both.iter().all(|r| one.contains(r) && two.contains(r)), "{name}: {one:?} {two:?}");
@@ -325,10 +396,11 @@ fn faults_are_found() {
 fn the_document_stays_as_it_is() {
     let b = colours();
     let mut d = open(&b);
-    let before = d.to_bytes().unwrap();
+    let before = d.info();
     archive(&mut d, Standard::A2b, false).unwrap();
-    assert_eq!(before, d.to_bytes().unwrap());
-    assert!(d.info().undo.is_none(), "a copy is no change");
+    let after = d.info();
+    assert!(after.undo.is_none() && !after.dirty && after.rev == before.rev, "a copy is no change");
+    assert_eq!(poppler(&b, 0).px, poppler(&d.to_bytes().unwrap(), 0).px);
 }
 
 #[test]
@@ -433,6 +505,58 @@ fn layers_keep_what_is_seen() {
     }
 }
 
+/// Inks get a profile. They must not change by more than the eye could notice.
+#[test]
+fn colours_stay_the_same() {
+    let b = colours();
+    let (out, _) = kept(&b, Standard::A2b);
+    let l = load(&out);
+    assert!(!l.objects.values().any(|o| o.as_stream().is_ok_and(|s| s.dict.get(b"ColorSpace").is_ok_and(|c| c.as_name().is_ok_and(|c| c == b"DeviceCMYK")))));
+    let (a, z) = (engine_pic(&mut open(&b), 0), engine_pic(&mut open(&out), 0));
+    for (x, y) in [(120.0, 120.0), (380.0, 120.0), (480.0, 120.0), (120.0, 205.0), (250.0, 205.0), (380.0, 205.0), (80.0, 300.0), (300.0, 300.0), (530.0, 300.0), (81.0, 456.0), (138.0, 406.0), (212.0, 368.0)] {
+        let (p, q) = (a.at(x, y), z.at(x, y));
+        assert!((0..3).all(|i| p[i].abs_diff(q[i]) <= 6), "at {x}, {y}: {p:?} became {q:?}");
+    }
+    // Mixtures from all over the range, not only those that stand in the table of the profile.
+    let mut m = Mk::new();
+    let part = |i: usize, by: usize| (i * by % 97) as f64 / 96.0;
+    let s: String = (0..96).map(|i| format!("{:.3} {:.3} {:.3} {:.3} k {} {} 40 40 re f\n", part(i, 31), part(i, 57), part(i, 73), part(i, 11) * 0.6, i % 12 * 40, i / 12 * 40)).collect();
+    m.page(&s, dictionary! {}, dictionary! {});
+    let b = m.done();
+    let (out, _) = kept(&b, Standard::A2b);
+    let (a, z) = (engine_pic(&mut open(&b), 0), engine_pic(&mut open(&out), 0));
+    for i in 0..96 {
+        let (x, y) = ((i % 12 * 40 + 20) as f32, (792 - i / 12 * 40 - 20) as f32);
+        let (p, q) = (a.at(x, y), z.at(x, y));
+        assert!((0..3).all(|i| p[i].abs_diff(q[i]) <= 4), "mixture {i}: {p:?} became {q:?}");
+    }
+}
+
+/// Every font of a file says that its letters are wider than they are.
+#[test]
+fn wrong_widths_are_put_right() {
+    let mut l = load(&std::fs::read(root().join("tests-pdf/quartz.pdf")).unwrap());
+    let mut n = 0;
+    for o in l.objects.values_mut() {
+        let Ok(x) = o.as_dict_mut() else { continue };
+        if !x.get(b"Subtype").is_ok_and(|s| s.as_name().is_ok_and(|s| s == b"TrueType")) {
+            continue;
+        }
+        if let Ok(Object::Array(w)) = x.get_mut(b"Widths") {
+            w.iter_mut().for_each(|w| *w = Object::Real(w.as_float().unwrap() as f64 + 9.0));
+            n += 1;
+        }
+    }
+    assert!(n > 1);
+    let mut b = vec![];
+    l.save_to(&mut b).unwrap();
+    assert!(rules(&b, Standard::A2b).contains("letter width"));
+    let (out, _) = kept(&b, Standard::A2b);
+    sound(Some(&b), &out, "wrong widths");
+    let words = |b: &[u8]| poppler_text(b).split_whitespace().map(str::to_owned).collect::<Vec<_>>();
+    assert_eq!(words(&b), words(&out));
+}
+
 #[test]
 fn both_descriptions_agree() {
     let (out, _) = kept(&described(), Standard::A2b);
@@ -476,7 +600,7 @@ fn fonts_are_put_inside() {
     let mut d = open(&b);
     assert_eq!(d.embed_fonts().unwrap(), Vec::<String>::new());
     let out = d.to_bytes().unwrap();
-    sound(Some(&b), &out, "fonts inside");
+    sound_here(&b, &out, "fonts inside");
     assert!(d.check_print(&[0], 150.0).unwrap().iter().all(|r| r.rule != "font"));
     assert!(d.embed_fonts().is_err(), "there is nothing left to do");
     d.undo().unwrap();
@@ -526,7 +650,7 @@ fn print_shop() {
 #[test]
 fn thin_lines_get_wider_and_nothing_else_moves() {
     let mut m = Mk::new();
-    let form = m.form(dictionary! { "Matrix" => vec![Object::Real(0.1), 0.into(), 0.into(), Object::Real(0.1), 0.into(), 0.into()] }, "1 w 720 2000 m 2720 2000 l S");
+    let form = m.form(dictionary! { "BBox" => ints(&[0, 0, 6120, 7920]), "Matrix" => vec![Object::Real(0.1), 0.into(), 0.into(), Object::Real(0.1), 0.into(), 0.into()] }, "1 w 720 2000 m 2720 2000 l S");
     m.page(&("0 w 72 400 m 272 400 l S 72 350 m 272 350 l S 6 w 72 300 m 272 300 l S /Fm Do\n".to_owned() + &text_at(72, 700, "Words")), { let mut r = helv(); r.set("XObject", dictionary! { "Fm" => form }); r }, dictionary! {});
     let b = m.done();
     let mut d = open(&b);

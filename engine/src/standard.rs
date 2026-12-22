@@ -131,6 +131,36 @@ pub(crate) fn inline_dict(s: &[u8], op: &Op) -> Dictionary {
     out
 }
 
+/// Changes the names that people read: of fonts, of inks and of the parts of a tagged text. All else that has a name is
+/// looked up by programs only.
+pub(crate) fn said(o: &mut Object, change: &mut dyn FnMut(&mut Vec<u8>)) {
+    let mut one = |o: &mut Object| if let Object::Name(n) = o { change(n) };
+    match o {
+        Object::Array(a) => {
+            match a.first().and_then(|k| k.as_name().ok()) {
+                Some(b"Separation") => a.iter_mut().skip(1).take(1).for_each(one),
+                Some(b"DeviceN") => if let Some(Object::Array(inks)) = a.get_mut(1) { inks.iter_mut().for_each(one) },
+                _ => {}
+            }
+            a.iter_mut().for_each(|o| said(o, change));
+        }
+        Object::Dictionary(x) | Object::Stream(Stream { dict: x, .. }) => {
+            for k in ["BaseFont", "FontName"] {
+                x.get_mut(k.as_bytes()).into_iter().for_each(&mut one);
+            }
+            if x.has_type(b"StructElem") || x.has(b"P") && x.has(b"K") {
+                x.get_mut(b"S").into_iter().for_each(&mut one);
+            }
+            for k in ["Colorants", "RoleMap"] {
+                if let Ok(Object::Dictionary(list)) = x.get_mut(k.as_bytes()) {
+                    *list = std::mem::take(list).into_iter().map(|(mut k, mut v)| { change(&mut k); if let Object::Name(n) = &mut v { change(n) } (k, v) }).collect();
+                }
+            }
+            x.iter_mut().for_each(|(_, o)| said(o, change));
+        }
+        _ => {}
+    }
+}
 /// The class, the colours and the number of values of a profile, if it is one that may be used.
 pub(crate) fn good_profile(data: &[u8], n: i64, first: bool, output: bool) -> bool {
     let Some(h) = data.get(..128) else { return false };
@@ -452,18 +482,18 @@ fn full_list(d: &Document, about: &Dictionary, f: &Font) -> bool {
 }
 pub(crate) fn code_faults(f: &Font, c: u32, drawn: bool, level: Standard) -> Vec<(Help, &'static str, String)> {
     let mut out = vec![];
-    let n = &f.name;
+    let n = if f.name.is_empty() { "without a name".into() } else { format!("“{}”", f.name) };
     if f.kind != Kind::Type3 && f.program.is_some() && !f.sealed() {
         match f.shape(c) {
-            None if drawn => out.push((Picture, "letter missing", format!("The font “{n}” in the file has no shape for some of the text."))),
-            None if !level.first() && !f.wide() && f.names.get(c as usize).is_some_and(|n| n.as_deref().is_none_or(|n| n == ".notdef")) && f.kind == Kind::Type1 => out.push((Picture, "letter missing", format!("The font “{n}” in the file has no shape for some of the text."))),
-            None if !level.first() && f.wide() && f.cid(c) == 0 => out.push((Picture, "letter missing", format!("The font “{n}” in the file has no shape for some of the text."))),
-            Some(g) if drawn && !f.own_width(g).is_some_and(|w| (w - f.width(c)).abs() <= 1.0) => out.push((Picture, "letter width", format!("The font “{n}” says other widths for its letters than the file."))),
+            None if drawn => out.push((Picture, "letter missing", format!("The font {n} in the file has no shape for some of the text."))),
+            None if !level.first() && !f.wide() && f.names.get(c as usize).is_some_and(|n| n.as_deref().is_none_or(|n| n == ".notdef")) && f.kind == Kind::Type1 => out.push((Picture, "letter missing", format!("The font {n} in the file has no shape for some of the text."))),
+            None if !level.first() && f.wide() && f.cid(c) == 0 => out.push((Picture, "letter missing", format!("The font {n} in the file has no shape for some of the text."))),
+            Some(g) if drawn && !f.own_width(g).is_some_and(|w| (w - f.width(c)).abs() <= 1.0) => out.push((Picture, "letter width", format!("The font {n} says other widths for its letters than the file."))),
             _ => {}
         }
     }
     if level == Standard::A2u && f.text(c).is_none_or(|t| t.chars().any(|c| matches!(c, '\0' | '\u{FEFF}' | '\u{FFFE}'))) {
-        out.push((Picture, "text", format!("For some of the text in the font “{n}”, the file does not say which letters it stands for. PDF/A-2b allows that.")));
+        out.push((Picture, "text", format!("For some of the text in the font {n}, the file does not say which letters it stands for. PDF/A-2b allows that.")));
     }
     out
 }
@@ -885,6 +915,13 @@ pub(crate) fn judge(bytes: &[u8], level: Standard) -> Result<Vec<Fault>> {
     crate::walk::reach(&had, &Object::Dictionary(had.trailer.clone()), &mut held);
     for (_, o) in had.objects.iter().filter(|(id, o)| held.contains(id) && !o.as_stream().is_ok_and(|s| s.dict.has_type(b"XRef") || s.dict.has_type(b"ObjStm"))) {
         j.plain(&had, o, 0);
+    }
+    if !level.first() {
+        let (mut had, mut odd) = (had, false);
+        had.objects.iter_mut().filter(|o| held.contains(o.0)).for_each(|o| said(o.1, &mut |n| odd |= std::str::from_utf8(n).is_err()));
+        if odd {
+            j.out.add(ByCopy, "name", "The name of a font or of a colour is written in a way that only some programs can read.", None);
+        }
     }
     let info = dict(&d, &d.trailer, "Info").cloned().unwrap_or_default();
     let about = get(&d, &cat, "Metadata").and_then(|m| m.as_stream().ok());

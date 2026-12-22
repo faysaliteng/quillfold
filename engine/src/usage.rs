@@ -489,6 +489,26 @@ impl<'a, S: Seer> Follow<'a, S> {
 
 /// Fonts that stand inside a list of resources become objects of their own, so that they can be told apart.
 pub(crate) fn lift_fonts(d: &mut Document) {
+    fn lift(fonts: &mut Dictionary, next: &mut u32, out: &mut Vec<(ObjectId, Object)>) {
+        for (_, f) in fonts.iter_mut() {
+            if matches!(f, Object::Dictionary(x) if x.has(b"Subtype")) {
+                *next += 1;
+                out.push(((*next, 0), std::mem::replace(f, Object::Reference((*next, 0)))));
+            }
+        }
+    }
+    fn lists_of(o: &Object, out: &mut HashSet<ObjectId>) {
+        let x = match o {
+            Object::Dictionary(x) => x,
+            Object::Stream(s) => &s.dict,
+            Object::Array(a) => return a.iter().for_each(|o| lists_of(o, out)),
+            _ => return,
+        };
+        if let Ok(Object::Reference(r)) = x.get(b"Font") {
+            out.insert(*r);
+        }
+        x.iter().for_each(|(_, o)| lists_of(o, out));
+    }
     fn visit(o: &mut Object, next: &mut u32, out: &mut Vec<(ObjectId, Object)>) {
         let x = match o {
             Object::Dictionary(x) => x,
@@ -498,17 +518,20 @@ pub(crate) fn lift_fonts(d: &mut Document) {
         };
         for (k, v) in x.iter_mut() {
             if let (b"Font", Object::Dictionary(fonts)) = (k.as_slice(), &mut *v) {
-                for (_, f) in fonts.iter_mut() {
-                    if matches!(f, Object::Dictionary(x) if x.has(b"Subtype")) {
-                        *next += 1;
-                        out.push(((*next, 0), std::mem::replace(f, Object::Reference((*next, 0)))));
-                    }
-                }
+                lift(fonts, next, out);
             }
             visit(v, next, out);
         }
     }
     let (mut next, mut out) = (d.max_id, vec![]);
+    // The list itself may be an object of its own too.
+    let mut lists = HashSet::new();
+    d.objects.values().for_each(|o| lists_of(o, &mut lists));
+    for l in lists {
+        if let Ok(fonts) = d.get_dictionary_mut(l) {
+            lift(fonts, &mut next, &mut out);
+        }
+    }
     d.objects.values_mut().for_each(|o| visit(o, &mut next, &mut out));
     d.max_id = next;
     d.objects.extend(out);

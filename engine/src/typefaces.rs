@@ -1,7 +1,7 @@
 //! Puts fonts into a file that it only names, and puts right how the fonts in it are described.
 use crate::archive::uses;
 use crate::file::*;
-use crate::fonts::Look;
+use crate::fonts::{embeddable, Look};
 use crate::glyphs::{text_of, Named, Program};
 use crate::retune::{retune, Want};
 use crate::standard::{code_faults, font_faults, Standard};
@@ -108,15 +108,25 @@ fn embed(e: &Engine, f: &mut Document, id: ObjectId, t: &Font, codes: &Codes) ->
     let look = Look::parse(&t.name, flags as i32);
     let drawn: Vec<u32> = codes.iter().filter(|c| c.1.drawn).map(|c| *c.0).collect();
     let known = usual(&t.name, &look);
+    // The letters of these two are signs with an order of their own.
+    let signs = !t.wide() && !t.encoded && known.is_some_and(|k| matches!(k.0, "Symbol" | "ZapfDingbats"));
     let own = |f: &mut Document| -> Result<bool> {
         let Some((name, _)) = known.filter(|_| !t.wide()) else { return Ok(false) };
         let Some(data) = e.usual_font(name) else { return Ok(false) };
-        let Some(Program::Named(p)) = Program::read(&data) else { return Ok(false) };
-        built_in(f, id, &x, t, name, data, &p, &drawn, &about)
+        match Program::read(&data) {
+            Some(Program::Named(p)) => built_in(f, id, &x, t, name, data, &p, &drawn, &about),
+            // Where the system has a font of this kind, that one is taken instead of the one inside PDFium.
+            Some(Program::TrueType(_)) if embeddable(&data, 0) => {
+                let part = cut(t, signs, x.has(b"Widths"), codes, &data, 0);
+                part.map_or(Ok(false), |p| put(f, id, &x, t, p, &about))
+            }
+            _ => Ok(false),
+        }
     };
     let system = |f: &mut Document| -> Result<bool> {
         for face in e.fonts.same(&t.name, &look) {
-            if from_system(e, f, id, &x, t, face, codes, &about)? {
+            let part = e.fonts.with(face, |d, i| cut(t, signs, t.wide() || x.has(b"Widths"), codes, d, i)).flatten();
+            if part.map_or(Ok(false), |p| put(f, id, &x, t, p, &about))? {
                 return Ok(true);
             }
         }
@@ -182,36 +192,50 @@ fn built_in(f: &mut Document, id: ObjectId, x: &Dictionary, t: &Font, name: &str
     Ok(true)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn from_system(e: &Engine, f: &mut Document, id: ObjectId, x: &Dictionary, t: &Font, face: fontdb::ID, codes: &Codes, about: &Dictionary) -> Result<bool> {
-    let given = t.wide() || x.has(b"Widths");
-    // Every code with its shape in the font of this computer, and the text that it stands for.
-    let find = |d: &[u8], i: u32| {
-        let p = ttf_parser::Face::parse(d, i).ok()?;
-        let em = p.units_per_em() as f32;
-        let mut wants: Vec<(Want, String)> = vec![];
-        let all: Vec<u32> = if t.wide() { codes.keys().copied().collect() } else { (0..256).collect() };
-        for c in all {
-            let text = t.text(c).unwrap_or_default();
-            let mut chars = text.chars();
-            let one = chars.next().filter(|_| chars.next().is_none());
-            let sign = || p.tables().cmap?.subtables.into_iter().find(|s| s.platform_id == ttf_parser::PlatformId::Windows && s.encoding_id == 0)?.glyph_index(0xF000 + c);
-            let g = if t.symbolic && !t.wide() { sign() } else { None }.or_else(|| p.glyph_index(one?)).filter(|g| g.0 != 0);
-            let own = g.and_then(|g| p.glyph_hor_advance(g)).map(|w| w as f32 * 1000.0 / em);
-            let used = codes.get(&c).is_some_and(|u| u.drawn);
-            match (g, own) {
-                (Some(g), Some(w)) if !given || (w - t.width(c)).abs() <= 1.0 => wants.push((Want { code: if t.wide() { t.cid(c) } else { c }, shape: Some(g.0), width: if given { t.width(c) } else { w } }, text)),
-                _ if used => return None,
-                _ => {}
+/// The part of a font of this computer that the codes need: each code with its shape, its width and its text.
+/// None if a letter is missing there or has another width.
+fn cut(t: &Font, signs: bool, given: bool, codes: &Codes, d: &[u8], i: u32) -> Option<(Vec<u8>, Vec<(Want, String)>)> {
+    let p = ttf_parser::Face::parse(d, i).ok()?;
+    let em = p.units_per_em() as f32;
+    let tables: Vec<ttf_parser::cmap::Subtable> = p.tables().cmap?.subtables.into_iter().collect();
+    let table = |id, kind| tables.iter().find(|s| s.platform_id == id && s.encoding_id == kind);
+    let sign = |c: u32| table(ttf_parser::PlatformId::Windows, 0).and_then(|s| s.glyph_index(0xF000 + c)).or_else(|| if signs { table(ttf_parser::PlatformId::Macintosh, 0)?.glyph_index(c) } else { None });
+    let mut by: BTreeMap<u16, String> = BTreeMap::new();
+    if signs {
+        tables.iter().filter(|s| s.is_unicode()).for_each(|s| s.codepoints(|c| {
+            if let (Some(g), Some(c)) = (s.glyph_index(c), char::from_u32(c).filter(|c| *c >= ' ' && !('\u{E000}'..='\u{F8FF}').contains(c))) {
+                by.entry(g.0).or_insert(c.to_string());
             }
+        }));
+    }
+    let mut wants: Vec<(Want, String)> = vec![];
+    let all: Vec<u32> = if t.wide() { codes.keys().copied().collect() } else { (0..256).collect() };
+    for c in all {
+        let mut text = t.text(c).unwrap_or_default();
+        let mut chars = text.chars();
+        let one = chars.next().filter(|_| chars.next().is_none());
+        let g = if (t.symbolic || signs) && !t.wide() { sign(c) } else { None }.or_else(|| p.glyph_index(one?)).filter(|g| g.0 != 0);
+        let own = g.and_then(|g| p.glyph_hor_advance(g)).map(|w| w as f32 * 1000.0 / em);
+        let used = codes.get(&c).is_some_and(|u| u.drawn);
+        match (g, own) {
+            (Some(g), Some(w)) if !given || (w - t.width(c)).abs() <= 1.0 => {
+                // The names that these codes have in other fonts say nothing about signs.
+                if signs || text.is_empty() {
+                    text = by.get(&g.0).cloned().unwrap_or_default();
+                }
+                wants.push((Want { code: if t.wide() { t.cid(c) } else { c }, shape: Some(g.0), width: if given { t.width(c) } else { w } }, text))
+            }
+            _ if used => return None,
+            _ => {}
         }
-        let mut map = subsetter::GlyphRemapper::new();
-        for (w, _) in &mut wants {
-            w.shape = w.shape.map(|g| map.remap(g));
-        }
-        Some((subsetter::subset(d, i, &map).ok()?, wants))
-    };
-    let Some((data, wants)) = e.fonts.with(face, find).flatten() else { return Ok(false) };
+    }
+    let mut map = subsetter::GlyphRemapper::new();
+    for (w, _) in &mut wants {
+        w.shape = w.shape.map(|g| map.remap(g));
+    }
+    Some((subsetter::subset(d, i, &map).ok()?, wants))
+}
+fn put(f: &mut Document, id: ObjectId, x: &Dictionary, t: &Font, (data, wants): (Vec<u8>, Vec<(Want, String)>), about: &Dictionary) -> Result<bool> {
     if wants.is_empty() || t.sealed() {
         return Ok(false);
     }
@@ -489,5 +513,27 @@ mod tests {
         assert_eq!(of("Times-Roman"), Some(("Times-Roman", true)));
         assert_eq!(of("ArialNarrow"), None);
         assert_eq!(of("HelveticaNeue-Light"), None);
+    }
+    #[test]
+    fn the_usual_fonts_can_be_read() {
+        let e = Engine::new(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../vendor").join(crate::LIBRARY)).unwrap();
+        for (n, code, shape, width) in [("Helvetica", b'A', "A", 667.0), ("Times-BoldItalic", b'a', "a", 500.0), ("Courier", b'i', "i", 600.0), ("Symbol", b'a', "alpha", 631.0), ("ZapfDingbats", b'4', "a20", 755.0)] {
+            let data = e.usual_font(n).unwrap();
+            let p = match Program::read(&data) {
+                Some(Program::Named(p)) => p,
+                // Where the system has such a font, that one comes.
+                Some(Program::TrueType(d)) => {
+                    let f = ttf_parser::Face::parse(&d, 0).unwrap();
+                    assert!(n == "Symbol" || n == "ZapfDingbats" || (f.glyph_hor_advance(f.glyph_index(code as char).unwrap()).unwrap() as f32 * 1000.0 / f.units_per_em() as f32 - width).abs() < 1.5, "{n}");
+                    continue;
+                }
+                None => panic!("{n} cannot be read: {:?}", &data[..8]),
+            };
+            let g = p.names.get(shape).unwrap_or_else(|| panic!("{n} has no {shape}: {:?}", p.names));
+            assert!((p.widths[*g as usize].unwrap() - width).abs() < 1.5, "{n}: {:?}", p.widths[*g as usize]);
+            if n.starts_with(['S', 'Z']) {
+                assert_eq!(p.own.get(&code), Some(g), "{n}: {:?}", p.own);
+            }
+        }
     }
 }

@@ -100,24 +100,21 @@ const STEPS: usize = 9;
 impl Engine {
     /// A profile for the four print colours that gives exactly the colours in which they are shown here.
     pub(crate) fn print_colours(&self) -> Result<Vec<u8>> {
-        let level = |i: usize| i as f32 / (STEPS - 1) as f32;
         let n = STEPS * STEPS;
-        // Every mixture as a square of four dots, so that its middle is only that colour.
-        let mut ops = String::new();
-        for i in 0..n * n {
-            let ink = [i / (n * STEPS), i / n % STEPS, i / STEPS % STEPS, i % STEPS].map(|v| format!("{:.4}", level(v)));
-            ops += &format!("{} k {} {} 4 4 re f\n", ink.join(" "), i % n * 4, i / n * 4);
-        }
-        let side = (n * 4) as i64;
+        // A picture that has one dot for every mixture, drawn on a page of just that many dots.
+        let level = |i: usize| ((i * 255 + STEPS / 2) / (STEPS - 1)) as u8;
+        let inks: Vec<u8> = (0..n * n).flat_map(|i| [i / (n * STEPS), i / n % STEPS, i / STEPS % STEPS, i % STEPS].map(level)).collect();
+        let side = n as i64;
         let mut d = lopdf::Document::with_version("1.7");
-        let c = d.add_object(lopdf::Stream::new(lopdf::Dictionary::new(), ops.into_bytes()));
+        let c = d.add_object(lopdf::Stream::new(lopdf::Dictionary::new(), format!("{n} 0 0 {n} 0 0 cm /I Do").into_bytes()));
+        let i = d.add_object(lopdf::Stream::new(lopdf::dictionary! { "Type" => "XObject", "Subtype" => "Image", "Width" => side, "Height" => side, "BitsPerComponent" => 8, "ColorSpace" => "DeviceCMYK" }, inks));
         let root = d.new_object_id();
-        let p = d.add_object(lopdf::dictionary! { "Type" => "Page", "Parent" => root, "MediaBox" => vec![0.into(), 0.into(), side.into(), side.into()], "Contents" => c, "Resources" => lopdf::Dictionary::new() });
+        let p = d.add_object(lopdf::dictionary! { "Type" => "Page", "Parent" => root, "MediaBox" => vec![0.into(), 0.into(), side.into(), side.into()], "Contents" => c, "Resources" => lopdf::dictionary! { "XObject" => lopdf::dictionary! { "I" => i } } });
         d.set_object(root, lopdf::dictionary! { "Type" => "Pages", "Count" => 1, "Kids" => vec![p.into()] });
         let cat = d.add_object(lopdf::dictionary! { "Type" => "Catalog", "Pages" => root });
         d.trailer.set("Root", cat);
-        let (w, _, px) = self.open_bytes(crate::file::save(&mut d)?, None)?.render(0, 1.0, None)?;
-        if w as i64 != side {
+        let (w, h, px) = self.open_bytes(crate::file::save(&mut d)?, None)?.render(0, 1.0, None)?;
+        if (w as i64, h as i64) != (side, side) {
             bail!("The table of print colours could not be made.");
         }
         let mut lut = b"mft2\0\0\0\0".to_vec();
@@ -126,11 +123,8 @@ impl Engine {
         lut.extend([2u16, 2].iter().flat_map(|v| v.to_be_bytes()));
         // Straight lines before and after the table.
         lut.extend([0u16, 65535].repeat(4).iter().flat_map(|v| v.to_be_bytes()));
-        for i in 0..n * n {
-            // The page begins at the bottom, the picture at the top.
-            let (x, y) = (i % n * 4 + 2, side as usize - 1 - (i / n * 4 + 2));
-            let at = (y * w as usize + x) * 4;
-            let [l, a, b] = lab([px[at], px[at + 1], px[at + 2]]);
+        for p in px.chunks_exact(4) {
+            let [l, a, b] = lab([p[0], p[1], p[2]]);
             for v in [l * 652.8, (a + 128.0) * 256.0, (b + 128.0) * 256.0] {
                 lut.extend((v.round().clamp(0.0, 65535.0) as u16).to_be_bytes());
             }
