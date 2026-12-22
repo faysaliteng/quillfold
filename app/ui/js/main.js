@@ -15,6 +15,7 @@ import './features/portfolio.js';
 import './features/secure.js';
 import './features/places.js';
 import { saveBack } from './features/cloud.js';
+import './features/signing.js';
 import './features/layers.js';
 import './features/panels.js';
 import './features/findfiles.js';

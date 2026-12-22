@@ -148,7 +148,7 @@ const state = () => {
 const STEPS = {
   // For cloud.py.
   /** Forgets all connections and names the world that the server is to play. */
-  clouds: async (o, client) => { for (const a of (await call('cloud_state')).accounts) await call('cloud_disconnect', { account: a.id }); for (const app of ['microsoft', 'google', 'dropbox', 'box']) await call('cloud_setup', { app, client, secret: client && (app === 'google' || app === 'box') ? 'made-up' : null }); },
+  clouds: async (o, client) => { for (const a of (await call('cloud_state')).accounts) await call('cloud_disconnect', { account: a.id }); for (const app of ['microsoft', 'google', 'dropbox', 'box', 'docusign', 'esign']) await call('cloud_setup', { app, client, secret: client && ['google', 'box', 'esign'].includes(app) ? 'made-up' : null, place: { docusign: 'account-d.docusign.com', esign: 'eu1.foxitesign.foxit.com' }[app] ?? null }); },
   /** Waits until a list has been read. */
   cloudlist: async () => { await until('the list', () => top()?.querySelector('.cloud-list') && !/Looking…/.test(top().innerText)); await rest(); },
   cloudrow: async (o, name) => { const b = await until(name, () => [...document.querySelectorAll('.cloud-row > button:first-child')].find((x) => x.title === name)); await tap(middle(b)); await sleep(20); },
