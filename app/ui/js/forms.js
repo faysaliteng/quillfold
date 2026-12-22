@@ -15,7 +15,9 @@ addDecorator(async (pv, ok) => {
     old.delete(key);
     el.dataset.key = key;
     Object.assign(el.style, { left: `${f.rect.x}px`, top: `${f.rect.y}px`, width: `${f.rect.w}px`, height: `${f.rect.h}px` });
-    if (el !== document.activeElement || f.kind === 'radio') show(el, f);
+    // What is being typed stays, but it is compared with what the document says now.
+    if (el !== document.activeElement || !/^(text|combo)$/.test(f.kind)) show(el, f);
+    else el.field = f;
     if (!el.isConnected) pv.form.append(el);
   }
   for (const el of old.values()) el.remove();

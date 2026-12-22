@@ -495,7 +495,8 @@ impl Doc {
         let (pw, ph) = self.geo(i)?.size();
         let (fw, fh) = (((pw * scale).round() as i32).max(1), ((ph * scale).round() as i32).max(1));
         let (x, y, w, h) = clip.unwrap_or((0, 0, fw, fh));
-        if w <= 0 || h <= 0 || w as i64 * h as i64 > 120_000_000 {
+        if w <= 0 || h <= 0 || w as i64 * h as i64 > 300_000_000 {
+            // Enough for a sheet of A3 at 1200 dots per inch.
             bail!("The picture size {w} x {h} is out of range.");
         }
         let page = self.raw.page(i)?;
