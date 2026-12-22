@@ -7,7 +7,7 @@ programs (poppler, pypdf and Pillow), never by our own engine, and after each ca
 You need Node 22 or newer, Google Chrome, poppler (`pdftoppm`, `pdftotext`, `pdfinfo`), and Python 3 with `pypdf` and
 `pillow`. The set `convert` also needs `openpyxl`, and LibreOffice to open what was written. The set `secure` also needs
 `cryptography` and OpenSSL 3, and starts a small time stamp server on this computer only,
-which ends by itself after ten quiet minutes. All its certificates and passwords are made up and stay in files.
+which ends by itself after a quiet hour. All its certificates and passwords are made up and stay in files.
 
 ```sh
 (cd app && cargo build --profile checks --features devserver --bin devserver)

@@ -5,14 +5,13 @@ use crate::P;
 use anyhow::{anyhow, bail, Result};
 use fontdb::{Database, Style, Weight, ID};
 use lopdf::{dictionary, Dictionary, Document, Object, ObjectId, Stream};
-use std::cell::{OnceCell, RefCell};
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::ffi::CString;
+use std::sync::OnceLock;
 
 #[derive(Default)]
 pub struct FontStore {
-    db: OnceCell<Database>,
-    usable: RefCell<HashMap<ID, bool>>,
     fallback: RefCell<HashMap<(char, bool, bool), Option<ID>>>,
 }
 
@@ -92,30 +91,37 @@ impl Look {
     }
 }
 
+/// The fonts of this computer, read once.
+fn db() -> &'static Database {
+    static DB: OnceLock<Database> = OnceLock::new();
+    DB.get_or_init(|| {
+        let mut db = Database::new();
+        db.load_system_fonts();
+        db
+    })
+}
+/// Only TrueType outlines can be embedded the way we do it, and a variable font would lose its weight.
+fn usable() -> &'static HashSet<ID> {
+    static USABLE: OnceLock<HashSet<ID>> = OnceLock::new();
+    USABLE.get_or_init(|| {
+        let ok = |d: &[u8], i: u32| ttf_parser::Face::parse(d, i).is_ok_and(|f| f.tables().glyf.is_some() && !f.is_variable() && f.permissions() != Some(ttf_parser::Permissions::Restricted));
+        db().faces().filter(|f| db().with_face_data(f.id, ok) == Some(true)).map(|f| f.id).collect()
+    })
+}
+
 impl FontStore {
     pub fn new() -> Self {
         Self::default()
     }
-    fn db(&self) -> &Database {
-        self.db.get_or_init(|| {
-            let mut db = Database::new();
-            db.load_system_fonts();
-            db
-        })
+    /// Reads the fonts of this computer in the background, so that nobody waits for them later.
+    pub fn warm() {
+        std::thread::spawn(usable);
     }
-    /// Only TrueType outlines can be embedded the way we do it, and a variable font would lose its weight.
+    fn db(&self) -> &'static Database {
+        db()
+    }
     fn usable(&self, id: ID) -> bool {
-        if let Some(&u) = self.usable.borrow().get(&id) {
-            return u;
-        }
-        let u = self
-            .db()
-            .with_face_data(id, |d, i| {
-                ttf_parser::Face::parse(d, i).is_ok_and(|f| f.tables().glyf.is_some() && !f.is_variable() && f.permissions() != Some(ttf_parser::Permissions::Restricted))
-            })
-            .unwrap_or(false);
-        self.usable.borrow_mut().insert(id, u);
-        u
+        usable().contains(&id)
     }
     pub fn families(&self) -> Vec<String> {
         let mut v: Vec<(String, ID)> = self.db().faces().filter(|f| f.style == Style::Normal && f.weight == Weight::NORMAL).filter_map(|f| f.families.first().map(|n| (n.0.clone(), f.id))).filter(|(n, _)| !n.starts_with('.')).collect();
