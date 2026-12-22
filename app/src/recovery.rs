@@ -26,7 +26,7 @@ pub struct About {
     pub when: u64,
     freed: bool,
     /// The person knows the password of the author, so without it the work could not go on.
-    author: bool,
+    owned: bool,
 }
 /// A copy that an earlier run has left behind.
 #[derive(Serialize, Debug)]
@@ -122,7 +122,7 @@ impl Shelf {
             return Ok(false);
         }
         let copy = d.copy()?;
-        let about = About { name: info.name, stamp: d.path.as_deref().and_then(stamp), path: d.path.clone(), when: ms(SystemTime::now()), freed: copy.freed, author: !info.restricted };
+        let about = About { name: info.name, stamp: d.path.as_deref().and_then(stamp), path: d.path.clone(), when: ms(SystemTime::now()), freed: copy.freed, owned: !info.restricted };
         self.turn += 1;
         self.shared.lock().unwrap().wanted.insert(id, self.turn);
         self.kept.insert(id, info.rev);
@@ -182,7 +182,7 @@ impl Shelf {
     pub fn take_up(&mut self, kept: &str, id: u32, open: impl FnOnce(&Path) -> Result<Doc>) -> Result<Doc> {
         let (from, about) = self.find(kept)?;
         let mut d = open(&from.with_extension("pdf"))?;
-        if about.author && d.info().restricted {
+        if about.owned && d.info().restricted {
             bail!(engine::NEED_PASSWORD);
         }
         // Work on a file that has changed since then must not be saved over it by accident.
