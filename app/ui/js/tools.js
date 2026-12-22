@@ -36,7 +36,9 @@ async function decorate(pv) {
   const { tool } = S;
   const { ver } = pv.page;
   const ok = () => S.tool === tool && pv.page.ver === ver && pv.el.isConnected;
-  await Promise.all(decorators.map((d) => d(pv, ok)));
+  try { await Promise.all(decorators.map((d) => d(pv, ok))); } catch (e) {
+    if (S.docs.includes(pv.view.doc)) throw e; // Closed in the meantime: nothing is missing.
+  }
 }
 on('decorate', decorate);
 /** Fills the layers of all pages on screen again. */
