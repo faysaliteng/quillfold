@@ -42,11 +42,11 @@ pub fn is_program(name: &str) -> bool {
     name.contains('.') && PROGRAMS.contains(&end.as_str())
 }
 /// Whether the contents are those of a program, whatever the name says.
-fn runs(data: &[u8]) -> bool {
+pub(crate) fn runs(data: &[u8]) -> bool {
     [&b"MZ"[..], b"\x7fELF", b"#!", b"\xfe\xed\xfa\xce", b"\xfe\xed\xfa\xcf", b"\xce\xfa\xed\xfe", b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"L\0\0\0\x01\x14\x02"].iter().any(|m| data.starts_with(m))
 }
 /// A name that is safe to show and to save under.
-fn plain_name(name: &str) -> String {
+pub(crate) fn plain_name(name: &str) -> String {
     let last = name.rsplit(['/', '\\']).next().unwrap_or("");
     // Signs that turn the direction of writing can make "exe.pdf" out of "fdp.exe".
     let hidden = |c: char| c.is_control() || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}');
@@ -100,11 +100,11 @@ fn set_listed(f: &mut Document, all: Vec<(Object, Object)>) -> Result<()> {
     if names.is_empty() { drop(c.remove(b"Names")) } else { c.set("Names", names) }
     Ok(())
 }
-fn stream<'a>(f: &'a Document, spec: &Dictionary) -> Option<&'a Stream> {
+pub(crate) fn stream<'a>(f: &'a Document, spec: &Dictionary) -> Option<&'a Stream> {
     let ef = dict(f, spec, "EF")?.clone();
     ["UF", "F", "Unix", "Mac", "DOS"].iter().find_map(|k| f.get_object(ef.get(k.as_bytes()).ok()?.as_reference().ok()?).ok()?.as_stream().ok())
 }
-fn called(f: &Document, spec: &Dictionary) -> String {
+pub(crate) fn called(f: &Document, spec: &Dictionary) -> String {
     let n = ["UF", "F", "Unix", "Mac", "DOS"].iter().map(|k| string(f, spec, k)).find(|n| !n.is_empty());
     plain_name(&n.unwrap_or_default())
 }
@@ -206,7 +206,7 @@ impl Doc {
 }
 
 /// Puts a file into the document, and returns its description.
-fn embed(f: &mut Document, name: &str, data: &[u8], note: &str) -> ObjectId {
+pub(crate) fn embed(f: &mut Document, name: &str, data: &[u8], note: &str) -> ObjectId {
     let day = Object::string_literal(now());
     let mut s = Stream::new(dictionary! { "Type" => "EmbeddedFile", "Params" => dictionary! { "Size" => data.len() as i64, "ModDate" => day } }, data.to_vec());
     let _ = s.compress();

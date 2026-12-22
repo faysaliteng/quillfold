@@ -16,6 +16,8 @@ pub enum Done {
     Changed(Value),
     /// It only looked, or wrote another file.
     Told(Value),
+    /// The contents of a file that is inside the document or goes into it.
+    File(Vec<u8>),
 }
 
 /// Runs a command on an open document. None if no area knows it.

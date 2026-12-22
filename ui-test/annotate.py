@@ -499,4 +499,147 @@ AGAIN("bookmarks", MAKE, "Bookmarks", ["Garden plan"])
 AGAIN("files", ATTACH("note.txt", "oval.png"), "Attached files", ["note.txt", "oval.png"])
 AGAIN("pinned file", PIN("oval.png"), "Attached files", ["oval.png", "page 2"])
 case("link opened again", MADE_LINK + [["press", "save-as"], ["type", made("s-link", "l.pdf")], ["rest"], ["close"], ["rest"], ["open", made("s-link", "l.pdf")], SELECT] + FOLLOW, lambda o, p: must(see(o)["page"] == 1, see(o)["page"]), last=True)
+# ---- Articles
+def threads(p):
+    """The articles as another program follows them: (words, [(page, [left, top, right, bottom as shown])])."""
+    r = reader(p); pages = [g.indirect_reference for g in r.pages]; out = []
+    for t in r.trailer["/Root"].get("/Threads", []):
+        first = t.get_object().raw_get("/F"); b, boxes = first, []
+        while True:
+            x = b.get_object(); must(x.raw_get("/T") == t and x["/N"].raw_get("/V") == b, "boxes are not tied together"); i = pages.index(x.raw_get("/P"))
+            must(list(r.pages[i]["/B"]).count(b) == 1, "the page does not know its box"); l, d, q, u = floats(x["/R"])
+            boxes.append((i, [d, l, u, q] if i == 2 else [l, H - u, q, H - d])); b = x.raw_get("/N")
+            if b == first: break
+        out.append((dict(t.get_object().get("/I", {})), boxes))
+    must(sum(len(g.get("/B", [])) for g in r.pages) == sum(len(b) for _, b in out), "a page knows a box that is in no article")
+    return out
+def same_boxes(a, b, by=1.5): return len(a) == len(b) and all(i == j and close(x, y, by) for (i, x), (j, y) in zip(a, b))
+def art(want, words=None, before=()):
+    """Articles with these boxes and words. Undo brings back `before`, redo the same again: the pictures of the pages do not show it."""
+    def check(o, p):
+        t = threads(p); must(len(t) == len(want) and all(same_boxes(b, w) for (_, b), w in zip(t, want)), t); must(words is None or [i for i, _ in t] == words, [i for i, _ in t]); others_same(p)
+        u, r = [threads(p[:-4] + f".{k}.pdf") for k in ("undo", "redo")]; must([b for _, b in u] == list(before) or len(u) == len(before) and all(same_boxes(b, w) for (_, b), w in zip(u, before)), ("undo", u)); must(r == t, ("redo", r))
+    return check
+A1, A2, A3, A4 = (0, [50, 50, 290, 200]), (0, [310, 60, 540, 210]), (1, [60, 80, 400, 300]), (2, [100, 60, 500, 260])
+def DRAW(*l): return [["drag", i, r[:2], r[2:]] for i, r in l]
+ART = [["press", "article-draw"], ["rest"]]
+FOUR = ART + DRAW(A1, A2, A3, A4)
+TWOART = ART + DRAW(A1, A2) + [["panelclick", "New article"], ["rest"]] + DRAW(A3)
+case("article of one box", ART + DRAW(A1), art([[A1]], [{}]))
+case("article over three pages", FOUR, art([[A1, A2, A3, A4]]), changes=4)
+case("article, a second one", TWOART, art([[A1, A2], [A3]]), changes=3)
+case("article gets a box in between", [["tap", 0, [170, 120]]] + DRAW(A4), art([[A1, A4, A2, A3]], before=[[A1, A2, A3]]), before=ART + DRAW(A1, A2, A3))
+case("article gone on with after another tool", ART + [["tap", 0, [420, 120]]] + DRAW(A3), art([[A1, A2, A3]], before=[[A1, A2]]), before=ART + DRAW(A1, A2) + [SELECT])
+case("article box drawn from below", ART + [["drag", 0, [290, 200], [50, 50]]], art([[A1]]))
+case("article box over the edge", ART + [["drag", 0, [450, 60], [640, 210]]], art([[(0, [450, 60, 595, 210])]]))
+case("article box too small", ART + [["drag", 0, [50, 50], [53, 52]]], nothing)
+case("article, only a click", ART + [["tap", 0, [300, 500]]], nothing)
+for k, v in [("Title", "Über Gärten 花"), ("Subject", "Beds (and paths)"), ("Author", "Kim Reader"), ("Keywords", "soil, water")]:
+    case(f"article {k.lower()}", [["field", k, v]], art([[A1]], [{f"/{k}": v}], [[A1]]), before=ART + DRAW(A1))
+case("article title taken away", [["field", "Title", ""]], art([[A1]], [{"/Author": "Kim"}], [[A1]]), before=ART + DRAW(A1) + [["field", "Title", "Old"], ["field", "Author", "Kim"]])
+case("article title shown", ART + DRAW(A1) + [["field", "Title", "My beds"], ["see"], ["hitit", "[aria-label^='My beds, box 1']"]], lambda o, p: must("My beds" in see(o)["side"] and "1 box" in see(o)["side"], see(o)["side"]), changes=2)
+M = lambda r, x, y: (r[0], [r[1][0] + x, r[1][1] + y, r[1][2] + x, r[1][3] + y])
+case("article box moved", [["drag", 0, [170, 150], [200, 200]]], art([[M(A1, 30, 50), A2]], before=[[A1, A2]]), before=ART + DRAW(A1, A2))
+case("article box moved by key", [["tap", 0, [170, 150]], ["key", "ArrowRight"], ["key", "ArrowDown", ["Shift"]], ["pause", 700]], art([[M(A1, 1, 10)]], before=[[A1]]), before=ART + DRAW(A1))
+case("article box resized", [["hover", 0, [170, 150]], ["shift", ".bead .corner.se", [40, 60]]], art([[(0, [50, 50, 330, 260])]], before=[[A1]]), before=ART + DRAW(A1))
+case("article box resized in shape", [["hover", 0, [170, 150]], ["shift", ".bead .corner.se", [48, 0], ["Shift"]]], art([[(0, [50, 50, 338, 230])]], before=[[A1]]), before=ART + DRAW(A1))
+case("article box on a turned page moved", [["drag", 2, [200, 100], [240, 180]]], art([[M(A4, 40, 80)]], before=[[A4]]), before=ART + DRAW(A4))
+case("article box deleted by key", [["tap", 0, [420, 120]], ["key", "Delete"]], art([[A1, A3]], before=[[A1, A2, A3]]), before=ART + DRAW(A1, A2, A3))
+case("article box deleted by button", [["tap", 0, [170, 120]], ["panelclick", "Remove box"]], art([[A2, A3]], before=[[A1, A2, A3]]), before=ART + DRAW(A1, A2, A3))
+case("article gone with its last box", [["panelclick", "Remove box"]], art([], before=[[A1]]), before=ART + DRAW(A1))
+case("article removed", [["tap", 0, [170, 120]], ["panelclick", "Remove article"]], art([[A3]], before=[[A1, A2], [A3]]), before=TWOART)
+ROW = lambda what, n: ["hitit", f"#side [aria-label='{what} {n}']"]
+case("article panel, box later", [["hitit", "#side [aria-label='Read box 1 later']"]], art([[A2, A1, A3]], before=[[A1, A2, A3]]), before=ART + DRAW(A1, A2, A3))
+case("article panel, box earlier", [["hitit", "#side [aria-label='Read box 3 earlier']"]], art([[A1, A3, A2]], before=[[A1, A2, A3]]), before=ART + DRAW(A1, A2, A3))
+case("article panel, box removed", [ROW("Remove box", 2)], art([[A1, A3]], before=[[A1, A2, A3]]), before=ART + DRAW(A1, A2, A3))
+case("article panel, article removed", [ROW("Remove Article", 1)], art([[A3]], before=[[A1, A2], [A3]]), before=TWOART)
+case("article panel, going to a box", [SELECT, ["hitit", "#side >> Box 3, page 2"], ["see"]], lambda o, p: must(see(o)["page"] == 1 and not o["changed"], see(o)["page"]), before=ART + DRAW(A1, A2, A3))
+case("article panel, no article", ART + [["see"]], lambda o, p: must("No articles yet" in see(o)["side"] and not o["changed"], see(o)["side"]))
+case("article in a turned view", [["press", "view-right"], ["rest"]] + ART + DRAW(A1, A4) + [["drag", 0, [170, 150], [200, 200]], ["press", "view-left"]], art([[M(A1, 30, 50), A4]]), changes=3)
+case("article stays with its pages", [["goto", 0], ["press", "delete-pages"], ["rest"]], lambda o, p: must(len(threads(p)) == 1 and [b[0] for b in threads(p)[0][1]] == [0], threads(p)), before=ART + DRAW(A1, A2, A3))
+# Reading along
+def reads(o, k=-1): return o["reading"][k]
+def fits(r):
+    """The box is as wide as the window, and its top or bottom is in it."""
+    x, y, w, h = r["box"]; must(w <= r["room"][0] and (w > 0.9 * r["room"][0] - 60 or near(r["zoom"], 3, .1)) and x >= 0 and x + w <= r["room"][0] + 1, r); return r
+READ = [["press", "article-read"], ["reading"]]
+case("article read, on and back", READ + [["hitit", "[aria-label='Read on']"], ["reading"], ["hitit", "[aria-label='Read on']"], ["reading"], ["hitit", ".speaker [aria-label='Back']"], ["reading"], ["hitit", "[aria-label='Stop reading']"], ["reading"]],
+    lambda o, p: must([(fits(r)["page"], re.search(r"box (\d) of 3", r["text"])[1]) for r in o["reading"][:4]] == [(0, "1"), (0, "2"), (1, "3"), (0, "2")] and reads(o)["text"] is None and near(reads(o)["zoom"], o["see"][0]["zoom"] / 75, .01) and not o["changed"], o["reading"]), before=ART + DRAW(A1, A2, A3) + [SELECT, ["see"]])
+case("article read with keys", READ + [["key", " "], ["reading"], ["key", "ArrowRight"], ["reading"], ["key", "ArrowLeft"], ["reading"], ["key", "PageDown"], ["reading"], ["key", " ", ["Shift"]], ["reading"], ["key", "Escape"], ["reading"]],
+    lambda o, p: must([r["text"] and re.search(r"box (\d)", r["text"])[1] for r in o["reading"]] == ["1", "2", "3", "2", "3", "2", None], [r["text"] for r in o["reading"]]), before=ART + DRAW(A1, A2, A3) + [SELECT])
+case("article read to the end", READ + [["key", "Enter"], ["key", "Enter"], ["reading"]], lambda o, p: must(reads(o)["text"] is None and "end of" in o["toast"], o["toast"]), before=ART + DRAW(A1, A2) + [SELECT])
+TALL = (0, [50, 40, 200, 800])
+case("article box taller than the window", READ + [["key", " "], ["reading"], ["key", " "], ["reading"], ["key", "ArrowLeft"], ["reading"]], lambda o, p: (lambda t: must(t[0] > t[1] > t[2] and t[3] == t[1], t))([x["box"][1] for x in o["reading"]]), before=ART + DRAW(TALL, A3) + [SELECT])
+case("article read from its panel", TWOART + [["hitit", "#side [aria-label='Read Article 2']"], ["reading"]], lambda o, p: must(reads(o)["page"] == 1 and "box 1 of 1" in reads(o)["text"], reads(o)), changes=3)
+case("article read from the Format panel", [["panelclick", "Read it"], ["reading"]], lambda o, p: must(reads(o)["page"] == 0 and reads(o)["tool"] == "hand" and not o["changed"], reads(o)), before=ART + DRAW(A1))
+case("article chosen from several", [["menu", "article-read", "Article 2"], ["reading"]], lambda o, p: must(reads(o)["page"] == 1 and "Article 2" in reads(o)["text"], reads(o)), before=TWOART + [SELECT])
+case("article read in a turned view", [["press", "view-right"], ["rest"]] + READ + [["key", " "], ["reading"], ["key", " "], ["reading"], ["press", "view-left"]], lambda o, p: must([fits(r)["page"] for r in o["reading"]] == [0, 0, 1], o["reading"]), before=ART + DRAW(A1, A3) + [SELECT])
+case("article read, none there", [["press", "article-read"], ["see"]], says("no articles"))
+AGAIN("article", FOUR + [["field", "Title", "My beds"]], "Articles", ["My beds", "4 boxes"])
+
+# ---- Sound and video
+import wave, struct, math
+CLIP, TONE, FAKE = HERE / "clip.mp4", OUT / "tone.wav", OUT / "fake.mp4"
+if FRESH:
+    with wave.open(str(TONE), "wb") as w: w.setnchannels(1); w.setsampwidth(2); w.setframerate(8000); w.writeframes(b"".join(struct.pack("<h", int(900 * math.sin(k / 3))) for k in range(16000)))
+    FAKE.write_text("no video at all"); (OUT / "empty.mp3").write_bytes(b""); shutil.copy(FAKE, OUT / "old.avi")
+SPOT = [100, 260, 340, 395]
+def MEDIA(f=CLIP, i=1, r=SPOT, more=(), after=(), **v): return [["press", "media-add"], ["rest"], ["drag", i, r[:2], r[2:]] if r else ["tap", i, [300, 400]], ["type", str(f)], ["until", "Add this"], ["set", {"controls": True, "repeat": False, "volume": 100, "about": "", **v}], *more, ["ok"], *after, ["rest"]]
+def screen(p, i=1):
+    l = [a for a in annots(p, i) if a["/Subtype"] == "/Screen"]; must(len(l) == 1 and len(annots(p, i)) == 1, l); a = l[0]; x = a["/A"]
+    must(x["/S"] == "/Rendition" and x["/OP"] == 0 and x["/AN"] == a and x["/R"]["/S"] == "/MR" and x["/R"]["/C"]["/S"] == "/MCD" and x["/R"]["/C"]["/P"]["/TF"] == "TEMPACCESS", x); return a
+def how(a): return a["/A"]["/R"]["/P"]["/BE"]
+def media(f=CLIP, i=1, r=SPOT, look=None, mime="video/mp4", **want):
+    def check(o, p):
+        a = screen(p, i); c = a["/A"]["/R"]["/C"]; must(c["/CT"] == mime and c["/D"]["/UF"] == Path(f).name and hashlib.sha1(c["/D"]["/EF"]["/F"].get_object().get_data()).hexdigest() == sha(f), c); others_same(p, i)
+        b = drawn(p, i); must(close(b, r, 2), b); mid = [(r[0] + r[2]) / 2, (r[1] + r[3]) / 2]; must(has(p, i, (mid[0] - 6, mid[1] - 6, mid[0] + 6, mid[1] + 6), (255, 255, 255), 2, 10), "no sign to play")
+        if look: must(has(p, i, (r[0] + 4, r[1] + 4, r[0] + 20, r[1] + 20), look, 24, 150), seen(p, i, (r[0] + 4, r[1] + 4, r[0] + 20, r[1] + 20)).most_common(2))
+        got = {"C": how(a)["/C"].value, "V": int(how(a)["/V"]), "RC": int(how(a)["/RC"]), "about": a["/Contents"]}; must(got == {"C": True, "V": 100, "RC": 1, "about": "", **want}, got)
+    return check
+RED, BLUE, DARK = (217, 26, 26), (26, 51, 217), (33, 41, 48)
+case("video, first moment", MEDIA(cover="frame", second=0), media(look=RED))
+case("video, later moment", MEDIA(cover="frame", second=1.5), media(look=BLUE))
+case("video, own picture", MEDIA(cover="picture", after=[["type", str(OUT / "green.jpg")]]), lambda o, p: (media()(o, p), must(has(p, 1, (195, 270, 245, 285), (0, 160, 0), 8, 300) and has(p, 1, (102, 262, 130, 390), DARK, 6, 1000))))
+case("video, own picture not chosen", [["press", "media-add"], ["drag", 1, SPOT[:2], SPOT[2:]], ["type", str(CLIP)], ["until", "Add this"], ["set", {"cover": "picture"}], ["ok"], ["click", "Cancel"]], nothing)
+case("video, only its name", MEDIA(cover="plain"), lambda o, p: (media(look=DARK)(o, p), must("clip.mp4" in reader(p).pages[1].extract_text() or b"Words" in form(screen(p)).get_data())))
+for v in (True, False): case(f"video, buttons {'on' if v else 'off'}", MEDIA(controls=v), media(C=v))
+for v in (True, False): case(f"video, again and again {'on' if v else 'off'}", MEDIA(repeat=v), media(RC=0 if v else 1))
+for v in (0, 35, 100): case(f"video, loudness {v}", MEDIA(volume=v), media(V=v))
+for v in (-1, 101, ""): case(f"video, loudness {v or 'left empty'}", MEDIA(volume=v), refused="oudness" if v != "" else "loud")
+case("video, moment after its end", MEDIA(cover="frame", second=9), refused="Moment")
+case("video, what it is about", MEDIA(about="A Grüße film"), media(about="A Grüße film"))
+case("video by a click", MEDIA(r=None), media(r=[140, 310, 460, 490], look=RED))
+case("video on a turned page", MEDIA(i=2, cover="frame", second=0), media(i=2, look=RED))
+case("video near the edge", [["press", "media-add"], ["tap", 1, [590, 838]], ["type", str(CLIP)], ["until", "Add this"], ["ok"], ["rest"]], media(r=[275, 662, 595, 842]))
+case("video in a turned view", [["press", "view-right"], ["rest"]] + MEDIA() + [["press", "view-left"]], media(look=RED))
+TINY = [100, 260, 320, 320]
+case("sound", MEDIA(TONE, r=TINY), media(TONE, r=TINY, look=DARK, mime="audio/wav"))
+case("sound by a click", MEDIA(TONE, r=None), media(TONE, r=[190, 370, 410, 430], mime="audio/wav"))
+case("sound with a picture", MEDIA(TONE, r=SPOT, cover="picture", after=[["type", str(OUT / "green.jpg")]]), media(TONE, mime="audio/wav"))
+case("video that cannot play here", [["press", "media-add"], ["drag", 1, SPOT[:2], SPOT[2:]], ["type", str(OUT / "old.avi")], ["until", "cannot play this kind"], ["ok"], ["rest"]], media(OUT / "old.avi", mime="video/x-msvideo", look=DARK))
+case("video, a file of another kind", [["press", "media-add"], ["drag", 1, SPOT[:2], SPOT[2:]], ["type", str(NOTE_FILE)], ["see"]], says("not a kind of sound or video"))
+case("video, an empty file", [["press", "media-add"], ["drag", 1, SPOT[:2], SPOT[2:]], ["type", str(OUT / "empty.mp3")], ["until", "cannot play this kind"], ["ok"], ["see"]], says("empty"))
+case("video, a missing file", [["press", "media-add"], ["drag", 1, SPOT[:2], SPOT[2:]], ["type", str(OUT / "gone.mp4")], ["see"]], says("Could not read"))
+case("video given up", [["press", "media-add"], ["drag", 1, SPOT[:2], SPOT[2:]], ["type", str(CLIP)], ["until", "Add this"], ["click", "Cancel"]], nothing)
+HAVE = MEDIA(cover="frame", second=0)
+CHANGE = lambda **v: [["tap", 1, [220, 280]], ["until", "Change video"], ["set", v], ["ok"], ["rest"]]
+def again(look=RED, **want): return lambda o, p: media(look=look, **want)(o, p)
+case("video changed, picture kept", CHANGE(controls=False, repeat=True, volume=20, about="New words"), again(C=False, RC=0, V=20, about="New words"), before=HAVE)
+case("video changed, other moment", CHANGE(cover="frame", second=1.5), again(BLUE), before=HAVE)
+case("video changed, only its name", CHANGE(cover="plain"), again(DARK), before=HAVE)
+case("video changed, own picture", CHANGE(cover="picture") + [["type", str(OUT / "green.jpg")], ["rest"]], again(None), before=HAVE)
+case("video moved", [["drag", 1, [220, 280], [260, 330]]], media(look=RED, r=[140, 310, 380, 445]), before=HAVE)
+case("video resized", [["hover", 1, [220, 280]], ["shift", ".media .corner.se", [100, 60], ["Shift"]]], media(r=[100, 260, 440, 455]), before=HAVE)
+case("video deleted", [["drag", 1, [220, 280], [260, 330]], ["key", "Delete"]], lambda o, p: must(not annots(p, 1) and b"clip.mp4" not in open(p, "rb").read()), before=HAVE, changes=2)
+case("video saved from the page", [["tap", 1, [220, 280]], ["until", "Change video"], ["click", "Save the file…"], ["type", made("v1", "v.mp4")], ["rest"], ["click", "Cancel"]], lambda o, p: must(sha(made("v1", "v.mp4")) == sha(CLIP)), before=HAVE)
+def plays(o, k=0): return o["player"][k]
+START = ["hitit", ".media-spot"]
+for t in ("select", "hand"): case(f"video played with {t}", [["press", t], ["rest"], START, ["player"]], lambda o, p: (lambda v: must(v["kind"] == "video" and v["size"] == [160, 90] and not v["paused"] and v["time"] > 0 and not v["error"] and close([b / v["scale"] for b in v["box"]], [240, 135], 1.5) and v["controls"] and not v["loop"] and v["volume"] == 1 and not o["changed"], v))(plays(o)), before=HAVE)
+case("video played as chosen", [SELECT, ["rest"], START, ["player"], ["pause", 2300], ["player"], ["tap", 1, [220, 280]], ["player"], ["tap", 1, [220, 280]], ["player"]], lambda o, p: must([v["paused"] for v in o["player"]] == [False, False, True, False] and plays(o)["loop"] and not plays(o)["controls"] and near(plays(o)["volume"], .2, .01), o["player"]), before=MEDIA(controls=False, repeat=True, volume=20))
+case("video closed", [SELECT, START, ["player"], ["hitit", ".player [aria-label='Stop and close']"], ["player"], START, ["player"], ["key", "Escape"], ["player"], START, ["player"], ["press", "hand"], ["player"]], lambda o, p: must([bool(v) for v in o["player"]] == [True, False] * 3, o["player"]), before=HAVE)
+case("video saved while it plays", [SELECT, START, ["hitit", ".player [aria-label^='Save']"], ["type", made("v2", "v.mp4")], ["rest"]], lambda o, p: must(sha(made("v2", "v.mp4")) == sha(CLIP)), before=HAVE)
+case("sound played", [SELECT, START, ["player"]], lambda o, p: must(plays(o)["kind"] == "audio" and not plays(o)["paused"] and plays(o)["time"] > 0, plays(o)), before=MEDIA(TONE, r=TINY))
+case("video played in a turned view", [SELECT, ["press", "view-right"], ["rest"], START, ["player"], ["press", "view-left"]], lambda o, p: must(plays(o) and not plays(o)["paused"], plays(o)), before=HAVE)
+case("video that cannot play says so", [SELECT, START, ["pause", 300], ["player"]], lambda o, p: must(not plays(o) and "cannot play old.avi" in o["toast"], o["toast"]), before=[["press", "media-add"], ["drag", 1, SPOT[:2], SPOT[2:]], ["type", str(OUT / "old.avi")], ["until", "cannot play this kind"], ["ok"], ["rest"]])
+case("video opened again", HAVE + [["press", "save-as"], ["type", made("s-video", "v.pdf")], ["rest"], ["close"], ["rest"], ["open", made("s-video", "v.pdf")], SELECT, ["goto", 1], ["rest"], START, ["player"]], lambda o, p: must(plays(o) and not plays(o)["paused"], plays(o)), last=True)
 main()

@@ -6,7 +6,7 @@ use base64::{prelude::BASE64_STANDARD, Engine as _};
 use engine::*;
 use serde::Serialize;
 use serde_json::{json, Value};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 fn told(v: impl Serialize) -> Result<Option<Done>> {
     Ok(Some(Told(serde_json::to_value(v)?)))
@@ -26,6 +26,7 @@ pub fn run(engine: &Engine, d: &mut Doc, cmd: &str, a: &Value) -> Result<Option<
         let p = path()?;
         std::fs::write(&p, data).with_context(|| format!("Could not write {}", p.display()))
     };
+    let cover = || Ok::<_, anyhow::Error>(arg::<Option<String>>(a, "cover")?.map(|c| BASE64_STANDARD.decode(c)).transpose()?);
     let mut extra = Value::Null;
     match cmd {
         "set_author" => {
@@ -70,6 +71,38 @@ pub fn run(engine: &Engine, d: &mut Doc, cmd: &str, a: &Value) -> Result<Option<
         }
         "delete_attachment" => d.delete_attachment(id()?)?,
 
+        "articles" => return told(d.articles()?),
+        "add_article" => extra = json!({ "id": d.add_article(arg(a, "first")?, &arg(a, "words")?)? }),
+        "set_article" => d.set_article(id()?, &arg(a, "words")?)?,
+        "delete_article" => d.delete_article(id()?)?,
+        "add_article_box" => d.add_article_box(id()?, arg(a, "at")?, arg(a, "box")?)?,
+        "move_article_box" => d.move_article_box(id()?, arg(a, "n")?, arg(a, "to")?)?,
+        "order_article_box" => d.order_article_box(id()?, arg(a, "n")?, arg(a, "to")?)?,
+        "delete_article_box" => d.delete_article_box(id()?, arg(a, "n")?)?,
+
+        "media" => return told(d.media(page()?)?),
+        "media_file" => return Ok(Some(Done::File(d.media_file(page()?, id()?)?))),
+        "save_media" => {
+            write(&d.media_file(page()?, id()?)?)?;
+            return told(());
+        }
+        // A sound or video that is not in the document yet, to show it before it is added.
+        "media_look" => return told(playable(&arg::<PathBuf>(a, "file")?)?),
+        "media_bytes" => {
+            let file = arg::<PathBuf>(a, "file")?;
+            playable(&file)?;
+            return Ok(Some(Done::File(read(file)?)));
+        }
+        "add_media" => {
+            let file = arg::<PathBuf>(a, "file")?;
+            playable(&file)?;
+            let name = file.file_name().context("Choose a file.")?.to_string_lossy().into_owned();
+            d.add_media(page()?, arg(a, "at")?, &name, &read(file)?, cover()?.as_deref(), &arg(a, "play")?)?
+        }
+        "set_media" => d.set_media(page()?, id()?, arg(a, "how")?, cover()?.as_deref(), &arg(a, "play")?)?,
+        "move_media" => d.move_media(page()?, id()?, arg(a, "to")?)?,
+        "delete_media" => d.delete_media(page()?, id()?)?,
+
         "stamp_picture" => {
             let (png, w, h) = stamp_picture(&read(path()?)?)?;
             return told(json!({ "image": BASE64_STANDARD.encode(png), "w": w, "h": h }));
@@ -113,6 +146,16 @@ pub fn run(engine: &Engine, d: &mut Doc, cmd: &str, a: &Value) -> Result<Option<
         _ => return Ok(None),
     }
     Ok(Some(Changed(extra)))
+}
+
+/// The kind of a sound or video file. An error if it is another one, or too large.
+fn playable(file: &Path) -> Result<&'static str> {
+    let kind = media_type(&file.to_string_lossy()).context(UNKNOWN_MEDIA)?;
+    let size = std::fs::metadata(file).with_context(|| format!("Could not read {}", file.display()))?.len();
+    if size > LARGEST_MEDIA as u64 {
+        bail!(TOO_LARGE_MEDIA);
+    }
+    Ok(kind)
 }
 
 /// Commands that look at two open documents at once. None if it is another command.

@@ -24,6 +24,7 @@ const KINDS = {
   csv: { name: 'Table', extensions: ['csv'] },
   fdf: { name: 'Comments (FDF)', extensions: ['fdf'] },
   xfdf: { name: 'Comments (XFDF)', extensions: ['xfdf'] },
+  media: { name: 'Sound and video', extensions: ['mp4', 'm4v', 'mov', 'webm', 'mpg', 'mpeg', 'avi', 'wmv', 'mkv', 'mp3', 'm4a', 'aac', 'wav', 'aif', 'aiff', 'ogg', 'oga', 'opus', 'flac', 'wma'] },
   remarks: { name: 'Comments', extensions: ['fdf', 'xfdf'] },
 };
 

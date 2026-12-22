@@ -34,12 +34,13 @@ const TABS = [
   ['edit', 'Edit', [
     ['Use', 'hand select', ''],
     ['Change', 'edit', ''],
-    ['Add', 'text picture attach', ''],
+    ['Add', 'text picture media-add attach', ''],
     ['Shapes', 'shape-rect shape-ellipse shape-line', 'shape-arrow shape-rounded shape-polygon shape-polyline shape-curve'],
     ['Cover', 'whiteout', ''],
     ['Words', 'find spelling', ''],
     ['Links', 'link-add link-cross', 'link-find link-list link-remove'],
     ['Bookmarks', 'bookmark-add bookmark-headings', ''],
+    ['Articles', 'article-draw', ''],
   ], 'Edit'],
   ['pages', 'Organise', [
     ['Use', 'hand select', ''],
@@ -64,7 +65,7 @@ const TABS = [
     ['Turn', '', 'view-left view-right'],
     ['Zoom', 'zoom', 'fit-width fit-page zoom-100'],
     ['Look closer', 'marquee loupe', ''],
-    ['Reading', 'speak autoscroll present', 'effect word-count'],
+    ['Reading', 'speak autoscroll present', 'effect word-count article-read'],
     ['Paper', 'shade', 'ruler gridlines'],
     ['Window', 'theme', 'sidebar format'],
   ]],
