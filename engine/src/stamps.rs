@@ -155,7 +155,7 @@ pub(crate) fn page_geo(d: &Document, page: ObjectId) -> Geo {
     Geo { l: a.0, t: a.3, w: a.2 - a.0, h: a.3 - a.1, rot: (turn / 90).rem_euclid(4) }
 }
 /// From the page as it is seen, with the origin at the bottom left, to the file's coordinates.
-fn upright(g: &Geo) -> Mat {
+pub(crate) fn upright(g: &Geo) -> Mat {
     let h = g.size().1;
     let (o, x, y) = (g.page(0.0, h), g.page(1.0, h), g.page(0.0, h - 1.0));
     [x.0 - o.0, x.1 - o.1, y.0 - o.0, y.1 - o.1, o.0, o.1]

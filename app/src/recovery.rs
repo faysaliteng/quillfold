@@ -345,7 +345,9 @@ mod tests {
             let raw = fs::read(&own).unwrap();
             assert!(raw.windows(8).any(|w| w == b"/Encrypt"), "{n}");
             assert_eq!(e.open(&own, None).err().unwrap().to_string(), engine::NEED_PASSWORD);
-            for f in fs::read_dir(&s.own).unwrap().flatten() {
+            // Windows lets nobody read the file that is locked, and it is empty.
+            assert_eq!(fs::metadata(s.own.join("alive")).unwrap().len(), 0);
+            for f in fs::read_dir(&s.own).unwrap().flatten().filter(|f| f.file_name() != "alive") {
                 let b = fs::read(f.path()).unwrap();
                 assert!(!b.windows(6).any(|w| w == b"author"), "the password lies in {:?}", f.path());
             }
