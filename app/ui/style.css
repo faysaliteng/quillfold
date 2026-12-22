@@ -400,7 +400,7 @@ progress { width: 100%; accent-color: var(--accent); }
 .facts dd { min-width: 0; margin: 0; overflow-wrap: anywhere; }
 .asked { margin: 0 0 12px; padding-left: 17px; }
 .problem { color: var(--danger) !important; white-space: pre-line; }
-.look { width: 210px; height: 64px; object-fit: contain; border: 1px solid var(--line); border-radius: 4px; background: #fff; }
+img.look { width: 210px; height: 64px; object-fit: contain; border: 1px solid var(--line); border-radius: 4px; background: #fff; }
 .look-row { grid-template-columns: auto 1fr auto; align-items: center; }
 
 /* Ways of looking */
