@@ -3,6 +3,8 @@
 mod ffi;
 mod annots;
 mod cut;
+mod design;
+mod fields;
 mod file;
 mod fonts;
 mod forms;
@@ -10,14 +12,18 @@ mod graphics;
 mod lock;
 mod objects;
 mod pages;
+mod paint;
 mod redact;
+mod sums;
 mod surgery;
 mod text;
 
 pub use annots::*;
+pub use design::*;
 pub use fonts::FontStore;
 pub use forms::*;
 pub use objects::*;
+pub use sums::{Calc, Format};
 pub use text::*;
 
 use anyhow::{anyhow, bail, Context, Result};
