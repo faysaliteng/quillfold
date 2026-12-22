@@ -8,8 +8,11 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
+#[path = "find.rs"]
+mod find;
 #[path = "rich.rs"]
 mod rich;
+pub use find::*;
 pub use rich::*;
 
 #[derive(Clone, Copy, Debug)]
@@ -487,27 +490,11 @@ impl Doc {
     }
 
     pub fn delete_block(&mut self, page: usize, id: usize) -> Result<()> {
-        self.edit_block(page, id, "", &Restyle::default())
+        self.guarded("Delete text", page, |d| Ok(((), d.write_lines(page, &[id], &Lines::default())?)))
     }
 
     pub fn move_block(&mut self, page: usize, id: usize, dx: f32, dy: f32) -> Result<()> {
-        self.guarded("Move text", page, |d| {
-            let geo = d.geo(page)?;
-            let t = d.page_text(page)?;
-            let Some(b) = t.blocks.get(id) else { bail!("That text is no longer there.") };
-            let v = b.view(id, &t.objs, &geo).rect;
-            let (a, z) = (geo.page(0.0, 0.0), geo.page(dx, dy));
-            let (x, y) = (z.0 - a.0, z.1 - a.1);
-            let (along, across) = (x * b.dir.0 + y * b.dir.1, -x * b.dir.1 + y * b.dir.0);
-            let hs: Vec<_> = b.lines.iter().flat_map(|l| &l.objs).map(|&o| t.objs[o].h).collect();
-            let also = d.silent(page, &t, &hs)?;
-            let (addr, _) = d.addresses(page)?;
-            let acts = t.objs.iter().filter(|o| hs.contains(&o.h)).map(|o| (o.h, o)).chain(also.iter().map(|&(h, g)| (h, &t.objs[g])));
-            let acts = acts.map(|(h, o)| Some((addr.get(&(h as usize))?.clone(), Act::Shift(along / (o.xscale() * o.size) * 1000.0, across / o.m[2].hypot(o.m[3]))))).collect::<Option<HashMap<_, _>>>();
-            let Some(acts) = acts else { bail!("That text cannot be moved.") };
-            d.operate(page, &acts, vec![])?;
-            Ok(((), v.union(Rect { x: v.x + dx, y: v.y + dy, ..v })))
-        })
+        self.guarded("Move text", page, |d| Ok(((), d.shift_blocks(page, &[(id, dx, dy)])?)))
     }
 
     /// Adds new text with its first baseline one line below the point. `width` wraps it.

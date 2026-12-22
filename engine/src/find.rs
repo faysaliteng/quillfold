@@ -1,0 +1,231 @@
+//! Finding and replacing text, also where a match runs over the end of a line.
+use super::*;
+use regex::{Regex, RegexBuilder};
+
+#[derive(Deserialize, Debug, Clone, Default)]
+#[serde(default)]
+pub struct Query {
+    pub text: String,
+    /// Capital and small letters are different.
+    pub case: bool,
+    /// Only whole words.
+    pub words: bool,
+    /// `*` stands for any letters of a word, `?` for a single one.
+    pub wild: bool,
+    /// A regular expression.
+    pub pattern: bool,
+}
+#[derive(Serialize, Debug, Clone)]
+pub struct Found {
+    pub page: usize,
+    /// The paragraph, and which of its matches this is.
+    pub block: usize,
+    pub nth: usize,
+    /// One for each line that it touches.
+    pub rects: Vec<Rect>,
+    /// The words around it: before, match, after.
+    pub before: String,
+    pub hit: String,
+    pub after: String,
+    pub editable: bool,
+}
+
+impl Query {
+    fn regex(&self) -> Result<Regex> {
+        let mut p = String::new();
+        if self.pattern {
+            p += &self.text;
+        } else {
+            let mut blank = false;
+            for c in self.text.trim().chars() {
+                // Any blank in the search fits any number of them in the text, and a line end.
+                if c.is_whitespace() {
+                    p += if blank { "" } else { r"\s+" };
+                    blank = true;
+                    continue;
+                }
+                blank = false;
+                match c {
+                    '*' if self.wild => p += r"[^\s]*?",
+                    '?' if self.wild => p += r"[^\s]",
+                    '\'' | '‘' | '’' => p += "['‘’]",
+                    '"' | '“' | '”' => p += "[\"“”]",
+                    _ => p += &regex::escape(&c.to_string()),
+                }
+            }
+        }
+        if self.words {
+            p = format!(r"\b(?:{p})\b");
+        } else if self.wild && !self.pattern && self.text.trim_end().ends_with('*') {
+            // Nothing after it asks for more, so it takes the rest of the word.
+            p += r"(?:\b|$)";
+        }
+        match RegexBuilder::new(&p).case_insensitive(!self.case).size_limit(4 << 20).build() {
+            Ok(r) => Ok(r),
+            Err(_) => bail!("This pattern is not complete. Check its brackets, or switch patterns off."),
+        }
+    }
+    /// The matches in a text, without empty ones.
+    fn all(&self, r: &Regex, text: &str) -> Vec<Range<usize>> {
+        if self.text.trim().is_empty() {
+            return vec![];
+        }
+        r.find_iter(text).map(|m| m.range()).filter(|m| !m.is_empty()).collect()
+    }
+}
+
+/// The text of a paragraph with one character for each line end, and the place of every character.
+fn flat(b: &Block) -> (String, Vec<(usize, usize, usize)>) {
+    let (mut s, mut at) = (String::new(), vec![]);
+    for (i, l) in b.lines.iter().enumerate() {
+        if i > 0 {
+            at.push((s.len(), i - 1, usize::MAX));
+            s.push('\n');
+        }
+        for (k, c) in l.chars.iter().enumerate() {
+            at.push((s.len(), i, k));
+            s.push(c.u);
+        }
+    }
+    (s, at)
+}
+/// Some words before or after a place.
+fn around(s: &str, back: bool) -> String {
+    let s = s.replace('\n', " ");
+    let n = s.chars().count();
+    if n <= 32 {
+        return s;
+    }
+    if back {
+        let t: String = s.chars().skip(n - 32).collect();
+        format!("…{}", t.split_once(' ').map_or(t.as_str(), |x| x.1))
+    } else {
+        s.chars().take(48).collect()
+    }
+}
+
+impl Doc {
+    /// Looks for text on some pages.
+    pub fn find(&mut self, pages: Range<usize>, q: &Query) -> Result<Vec<Found>> {
+        let r = q.regex()?;
+        let mut out = vec![];
+        for page in pages.start..pages.end.min(self.page_count()) {
+            let geo = self.geo(page)?;
+            let t = self.page_text(page)?;
+            for (block, b) in t.blocks.iter().enumerate() {
+                let (text, at) = flat(b);
+                for (nth, m) in q.all(&r, &text).into_iter().enumerate() {
+                    let chars: Vec<_> = at.iter().filter(|a| m.contains(&a.0) && a.2 != usize::MAX).collect();
+                    let mut rects = vec![];
+                    for (i, l) in b.lines.iter().enumerate() {
+                        let mut on = chars.iter().filter(|a| a.1 == i).map(|a| &l.chars[a.2]);
+                        let Some(first) = on.next() else { continue };
+                        let last = on.last().unwrap_or(first);
+                        let (s0, s1, t0, t1) = (first.s, last.s + last.adv, l.base - 0.25 * l.size, l.base + 0.85 * l.size);
+                        let p = |s: f32, t: f32| geo.view(s * b.dir.0 - t * b.dir.1, s * b.dir.1 + t * b.dir.0);
+                        rects.push(Rect::from_corners(p(s0, t0), p(s1, t1)).union(Rect::from_corners(p(s1, t0), p(s0, t1))));
+                    }
+                    out.push(Found { page, block, nth, rects, before: around(&text[..m.start], true), hit: text[m.clone()].replace('\n', " "), after: around(&text[m.end..], false), editable: b.editable(&t.objs) });
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Replaces matches: all of them, or only one, given as page, paragraph and number. Returns how many.
+    /// With a pattern, `$1` stands for what the first pair of brackets found.
+    pub fn replace(&mut self, q: &Query, with: &str, only: Option<(usize, usize, usize)>) -> Result<usize> {
+        let r = q.regex()?;
+        let pages: Vec<usize> = only.map_or((0..self.page_count()).collect(), |o| vec![o.0]);
+        let mut todo = vec![];
+        for page in pages {
+            for (id, b) in self.page_text(page)?.blocks.iter().enumerate().rev() {
+                if only.is_none_or(|o| o.1 == id) && !q.all(&r, &flat(b).0).is_empty() {
+                    todo.push((page, id));
+                }
+            }
+        }
+        if todo.is_empty() {
+            return Ok(0);
+        }
+        self.change(if only.is_some() { "Replace" } else { "Replace all" }, crate::lock::MODIFY, |d| {
+            let mut n = 0;
+            // Going from the last paragraph to the first keeps the numbers of the rest valid.
+            for (page, id) in todo {
+                let t = d.page_text(page)?;
+                let Some(b) = t.blocks.get(id) else { continue };
+                if !b.editable(&t.objs) {
+                    if only.is_some() {
+                        bail!("This text cannot be edited.");
+                    }
+                    continue;
+                }
+                let (text, at) = flat(b);
+                let hits: Vec<(Range<usize>, String)> = q
+                    .all(&r, &text)
+                    .into_iter()
+                    .enumerate()
+                    .filter(|(k, _)| only.is_none_or(|o| o.2 == *k))
+                    .map(|(_, m)| {
+                        let mut new = String::new();
+                        match (q.pattern, r.captures_at(&text, m.start)) {
+                            (true, Some(c)) => c.expand(with, &mut new),
+                            _ => new += with,
+                        }
+                        (m, new)
+                    })
+                    .collect();
+                if hits.is_empty() {
+                    continue;
+                }
+                n += hits.len();
+                d.start = None;
+                d.careful(page, &|d: &mut Doc| {
+                    let t = d.page_text(page)?;
+                    let area = match d.by_line(page, &t, id, &at, &text, &hits)? {
+                        // Lines that were laid out by the window keep their places.
+                        Some(l) => d.write_lines(page, &[id], &l)?,
+                        None => {
+                            let mut new = text.clone();
+                            hits.iter().rev().for_each(|(m, w)| new.replace_range(m.clone(), w));
+                            d.rewrite(page, t, id, &new, &Restyle::default())?
+                        }
+                    };
+                    Ok(((), area))
+                })?;
+            }
+            Ok(n)
+        })
+    }
+
+    /// The lines of a paragraph after a replacement, if it has notes or lines under its words that must not get lost.
+    fn by_line(&mut self, page: usize, t: &PageText, id: usize, at: &[(usize, usize, usize)], text: &str, hits: &[(Range<usize>, String)]) -> Result<Option<Lines>> {
+        let b = &t.blocks[id];
+        if b.lines.iter().all(|l| l.note.is_none()) && !self.has_rules(page, t, b)? {
+            return Ok(None);
+        }
+        let s = self.sheet(page, &[id], &[])?;
+        let mut lines: Vec<NewLine> = s
+            .lines
+            .iter()
+            .map(|l| {
+                let mark = l.mark.iter().map(|m| Piece { text: m.text.clone(), like: Some(m.at), ..Piece::default() }).collect();
+                NewLine { x: l.x, y: l.y, note: l.note.clone(), mark, mark_x: l.mark.first().map_or(0.0, |m| m.x), ..NewLine::default() }
+            })
+            .collect();
+        for &(i, line, k) in at {
+            if let Some((m, new)) = hits.iter().find(|h| h.0.contains(&i)) {
+                if m.start == i && k != usize::MAX {
+                    lines[line].pieces.push(Piece { text: new.clone(), like: Some((line, k)), ..Piece::default() });
+                }
+            } else if k != usize::MAX {
+                let c = text[i..].chars().next().unwrap();
+                match lines[line].pieces.last_mut() {
+                    Some(p) if p.at.is_some_and(|a| a.1 + p.text.chars().count() == k) => p.text.push(c),
+                    _ => lines[line].pieces.push(Piece { text: c.into(), at: Some((line, k)), ..Piece::default() }),
+                }
+            }
+        }
+        Ok(Some(Lines { lines, ..Lines::default() }))
+    }
+}

@@ -6,7 +6,7 @@ fn main() -> anyhow::Result<()> {
     let page = a[1].parse()?;
     let b = d.blocks(page)?.into_iter().find(|b| b.lines.iter().any(|l| l.text.contains(&a[2]))).unwrap();
     let t = std::time::Instant::now();
-    let s = d.sheet(page, b.id, &[])?;
+    let s = d.sheet(page, &[b.id], &[])?;
     println!("{:?}, {} right {} room {}, fonts {:?}", t.elapsed(), s.align, s.right, s.room, s.fonts.iter().map(|f| f.1.len()).collect::<Vec<_>>());
     for l in &s.lines {
         println!("x {:.2} y {:.2} w {:.2} soft {}", l.x, l.y, l.w, l.soft);

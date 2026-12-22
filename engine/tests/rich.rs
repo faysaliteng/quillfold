@@ -10,7 +10,7 @@ fn back(s: &Sheet) -> Lines {
 }
 fn sheet(d: &mut Doc, word: &str) -> Sheet {
     let id = find(d, 0, word).id;
-    d.sheet(0, id, &[]).unwrap()
+    d.sheet(0, &[id], &[]).unwrap()
 }
 /// Splits the piece that holds `word`, and gives the word a new look.
 fn restyle(l: &mut Lines, word: &str, style: Dress) {
@@ -61,7 +61,7 @@ fn every_run_keeps_its_look() {
     assert!((wide - r.w).abs() < 0.3, "{wide} {}", r.w);
     // Fonts are sent once.
     let have: Vec<String> = s.fonts.iter().map(|f| f.0.clone()).collect();
-    assert!(d.sheet(0, b.id, &have).unwrap().fonts.is_empty());
+    assert!(d.sheet(0, &[b.id], &have).unwrap().fonts.is_empty());
 }
 
 #[test]
@@ -70,7 +70,7 @@ fn sent_back_unchanged_nothing_changes() {
         let mut d = sample(file);
         let before = d.render(0, 2.0, None).unwrap();
         let s = sheet(&mut d, word);
-        d.set_lines(0, Some(s.id), &back(&s)).unwrap();
+        d.set_lines(0, &[s.id], &back(&s)).unwrap();
         assert!(before == d.render(0, 2.0, None).unwrap(), "{file} {word}");
     }
 }
@@ -84,7 +84,7 @@ fn one_word_becomes_bold_and_blue() {
         d.basic.bold = Some(true);
         d.basic.color = Some([0, 0, 255]);
     }));
-    d.set_lines(0, Some(s.id), &l).unwrap();
+    d.set_lines(0, &[s.id], &l).unwrap();
     let mut d = round(&mut d);
     let n = sheet(&mut d, "important");
     assert_eq!(text(&n), text(&s));
@@ -106,7 +106,7 @@ fn typed_letters_take_the_look_of_their_neighbours() {
     let i = l.lines[r.at.0].pieces.iter().position(|p| p.at == Some(r.at)).unwrap();
     l.lines[r.at.0].pieces.insert(i, Piece { text: "worse ".into(), like: Some(r.at), ..Piece::default() });
     l.lines[r.at.0].x = 5.0;
-    d.set_lines(0, Some(s.id), &l).unwrap();
+    d.set_lines(0, &[s.id], &l).unwrap();
     let n = sheet(&mut round(&mut d), "worse");
     assert_eq!(run(&n, "worse").color, r.color);
     assert!((n.lines[r.at.0].x - 5.0).abs() < 0.1);
@@ -122,7 +122,7 @@ fn lines_under_and_through_words() {
         d.strike = Some(true);
         d.basic.color = Some([200, 0, 0]);
     }));
-    d.set_lines(0, Some(s.id), &l).unwrap();
+    d.set_lines(0, &[s.id], &l).unwrap();
     let mut d = round(&mut d);
     let n = sheet(&mut d, "important");
     let (a, b) = (run(&n, "several"), run(&n, "sentences"));
@@ -134,7 +134,7 @@ fn lines_under_and_through_words() {
     l.lines[at.0].pieces.insert(0, Piece { text: "Now ".into(), like: Some((at.0, 0)), ..Piece::default() });
     let count = |d: &mut Doc| d.objects(0).unwrap().iter().filter(|o| o.kind == "path").count();
     let had = count(&mut d);
-    d.set_lines(0, Some(n.id), &l).unwrap();
+    d.set_lines(0, &[n.id], &l).unwrap();
     assert_eq!(count(&mut d), had);
     let m = sheet(&mut d, "important");
     let c = run(&m, "several");
@@ -144,7 +144,7 @@ fn lines_under_and_through_words() {
     for p in l.lines.iter_mut().flat_map(|l| &mut l.pieces).filter(|p| p.text.contains("several")) {
         p.style.under = Some(false);
     }
-    d.set_lines(0, Some(m.id), &l).unwrap();
+    d.set_lines(0, &[m.id], &l).unwrap();
     assert!(run(&sheet(&mut d, "important"), "several").under.is_none());
     assert_eq!(count(&mut d), had - 1);
 }
@@ -160,7 +160,7 @@ fn raised_wide_and_spaced_letters() {
     }));
     restyle(&mut l, "important", dress(|d| d.wide = Some(1.5)));
     restyle(&mut l, "paragraph", dress(|d| d.track = Some(2.0)));
-    d.set_lines(0, Some(s.id), &l).unwrap();
+    d.set_lines(0, &[s.id], &l).unwrap();
     let n = sheet(&mut round(&mut d), "important");
     let r = run(&n, "several");
     assert!((r.rise - 0.33).abs() < 0.02 && (r.size - 6.0).abs() < 0.05, "{r:?}");
@@ -181,7 +181,7 @@ fn a_box_with_notes_stays_together() {
     let mut lines = vec![line(20.0, 0.0, 0, "First thing"), line(35.0, 60.0, 1, "Second one"), line(20.0, 74.0, 1, "goes on")];
     lines[0].mark = vec![word("•")];
     lines[0].mark_x = 2.0;
-    d.set_lines(0, None, &Lines { origin: Some((100.0, 500.0)), lines, ..Lines::default() }).unwrap();
+    d.set_lines(0, &[], &Lines { origin: Some((100.0, 500.0)), lines, ..Lines::default() }).unwrap();
     let mut d = round(&mut d);
     let s = sheet(&mut d, "First thing");
     assert_eq!(text(&s), "First thing\nSecond one\ngoes on");
@@ -190,7 +190,7 @@ fn a_box_with_notes_stays_together() {
     assert_eq!(s.lines[2].note, note(1));
     assert!((s.origin.0 - 120.0).abs() < 0.1 && (s.origin.1 - 500.0).abs() < 0.1, "{:?}", s.origin);
     // Gone with its bullet.
-    d.set_lines(0, Some(s.id), &Lines::default()).unwrap();
+    d.set_lines(0, &[s.id], &Lines::default()).unwrap();
     let t = d.text(0).unwrap();
     assert!(!t.contains("First") && !poppler_text(&d.to_bytes().unwrap()).contains('•'));
 }
@@ -200,7 +200,7 @@ fn a_paragraph_can_be_turned_and_turned_back() {
     let mut d = sample("report.pdf");
     let s = sheet(&mut d, "important");
     let mid = (s.rect.x + s.rect.w / 2.0, s.rect.y + s.rect.h / 2.0);
-    let turn = |d: &mut Doc, s: &Sheet, a: f32| d.set_lines(0, Some(s.id), &Lines { turn: a, about: Some(mid), ..back(s) }).unwrap();
+    let turn = |d: &mut Doc, s: &Sheet, a: f32| d.set_lines(0, &[s.id], &Lines { turn: a, about: Some(mid), ..back(s) }).unwrap();
     turn(&mut d, &s, 30.0);
     let mut d = round(&mut d);
     let n = sheet(&mut d, "important");

@@ -201,6 +201,8 @@ pub(crate) fn copy_form(d: &mut Document, form: &Stream, data: Vec<u8>, res: Dic
     let mut f = Stream::new(form.dict.clone(), data);
     f.dict.remove(b"Filter");
     f.dict.remove(b"DecodeParms");
+    // What a program noted about the old content does not fit any more.
+    f.dict.remove(b"PieceInfo");
     f.dict.set("Resources", res);
     let _ = f.compress();
     d.add_object(f)

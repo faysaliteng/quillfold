@@ -202,11 +202,11 @@ fn alone(c: char) -> bool {
 }
 
 impl Doc {
-    /// Everything about one paragraph. Fonts that the window already has are only named.
-    pub fn sheet(&mut self, page: usize, id: usize, have: &[String]) -> Result<Sheet> {
+    /// Everything about one paragraph, or about several as if they were one. Fonts that the window already has are only named.
+    pub fn sheet(&mut self, page: usize, ids: &[usize], have: &[String]) -> Result<Sheet> {
         let geo = self.geo(page)?;
         let t = self.page_text(page)?;
-        let Some(b) = t.blocks.get(id).cloned() else { bail!("That text is no longer there.") };
+        let b = t.merged(ids)?;
         let rules = by_char(&self.rules(page, &t, &b)?);
         let (mut w, mut fonts) = (Setter::new(self, t.objs.clone(), b.dir), vec![]);
         w.blanks(&b);
@@ -256,9 +256,9 @@ impl Doc {
                 mark: l.marks.iter().filter_map(|&o| Line::new(&t.objs, vec![o])).flat_map(|m| w.runs_of(i, &m, &Rules::new(), &names, left)).collect(),
             })
             .collect();
-        let v = b.view(id, &t.objs, &geo);
+        let v = b.view(ids[0], &t.objs, &geo);
         Ok(Sheet {
-            id,
+            id: ids[0],
             rect: v.rect,
             angle: v.angle,
             origin: geo.view(left * b.dir.0 - base * b.dir.1, left * b.dir.1 + base * b.dir.0),
@@ -298,22 +298,19 @@ impl Doc {
         r
     }
 
-    /// Replaces a paragraph by these lines, or adds new text. Lines that are as they were keep their bytes.
-    pub fn set_lines(&mut self, page: usize, id: Option<usize>, new: &Lines) -> Result<()> {
+    /// Replaces paragraphs by these lines, or adds new text. Lines that are as they were keep their bytes.
+    pub fn set_lines(&mut self, page: usize, ids: &[usize], new: &Lines) -> Result<()> {
         let empty = new.lines.iter().all(|l| l.pieces.iter().all(|p| p.text.trim().is_empty()));
-        if id.is_none() && empty {
+        if ids.is_empty() && empty {
             bail!("There is no text to add.");
         }
-        self.guarded(if id.is_some() { "Edit text" } else { "Add text" }, page, |d| Ok(((), d.write_lines(page, id, new)?)))
+        self.guarded(if ids.is_empty() { "Add text" } else { "Edit text" }, page, |d| Ok(((), d.write_lines(page, ids, new)?)))
     }
 
-    fn write_lines(&mut self, page: usize, id: Option<usize>, new: &Lines) -> Result<Rect> {
+    pub(crate) fn write_lines(&mut self, page: usize, ids: &[usize], new: &Lines) -> Result<Rect> {
         let geo = self.geo(page)?;
         let mut t = self.page_text(page)?;
-        let mut b = match id {
-            Some(id) => Some(t.blocks.get(id).cloned().ok_or_else(|| anyhow::anyhow!("That text is no longer there."))?),
-            None => None,
-        };
+        let mut b = if ids.is_empty() { None } else { Some(t.merged(ids)?) };
         if b.as_ref().is_some_and(|b| !b.editable(&t.objs)) {
             bail!("This text is drawn in a way that cannot be edited.");
         }
@@ -349,7 +346,7 @@ impl Doc {
             if !gone.is_empty() {
                 self.drop_drawings(page, &gone)?;
                 t = self.page_text(page)?;
-                b = t.blocks.get(id.unwrap()).cloned();
+                b = Some(t.merged(ids)?);
             }
         }
         let (dir, left, base) = match &b {
@@ -482,6 +479,42 @@ impl Doc {
         Ok(area)
     }
 
+    pub(crate) fn has_rules(&mut self, page: usize, t: &PageText, b: &Block) -> Result<bool> {
+        Ok(!self.rules(page, t, b)?.is_empty())
+    }
+
+    /// Moves paragraphs, each by its own way on the page as displayed. Returns the area that may look different.
+    pub(crate) fn shift_blocks(&mut self, page: usize, moves: &[(usize, f32, f32)]) -> Result<Rect> {
+        let geo = self.geo(page)?;
+        let t = self.page_text(page)?;
+        let zero = geo.page(0.0, 0.0);
+        let (mut acts, mut area, mut drawn) = (HashMap::new(), None::<Rect>, vec![]);
+        let (addr, _) = self.addresses(page)?;
+        for &(id, dx, dy) in moves {
+            let b = t.merged(&[id])?;
+            let v = b.view(id, &t.objs, &geo).rect.grow(b.lines[0].size * 0.4);
+            let v = v.union(Rect { x: v.x + dx, y: v.y + dy, ..v });
+            area = Some(area.map_or(v, |a| a.union(v)));
+            let z = geo.page(dx, dy);
+            let (x, y) = (z.0 - zero.0, z.1 - zero.1);
+            drawn.extend(self.rules(page, &t, &b)?.into_iter().map(|r| (r.area, [1.0, 0.0, 0.0, 1.0, x, y])));
+            let own: Vec<usize> = b.objs().collect();
+            let hs: Vec<_> = own.iter().map(|&o| t.objs[o].h).collect();
+            for (h, o) in self.silent(page, &t, &hs)?.into_iter().chain(own.iter().map(|&o| (t.objs[o].h, o))) {
+                let Some(a) = addr.get(&(h as usize)) else { bail!("That text cannot be moved.") };
+                let o = &t.objs[o];
+                let dir = o.dir();
+                let (along, across) = (x * dir.0 + y * dir.1, -x * dir.1 + y * dir.0);
+                acts.insert(a.clone(), Act::Shift(along / (o.xscale() * o.size) * 1000.0, across / o.m[2].hypot(o.m[3])));
+            }
+        }
+        self.operate(page, &acts, vec![])?;
+        if !drawn.is_empty() {
+            self.change_drawings(page, drawn)?;
+        }
+        area.ok_or_else(|| anyhow::anyhow!("Nothing was chosen."))
+    }
+
     /// Applies chosen changes to a look.
     fn dress(&self, s: &mut Style, d: &Dress) -> Result<()> {
         let re = &d.basic;
@@ -606,16 +639,17 @@ impl Doc {
 
     /// Takes thin drawings with these boxes out of the page.
     fn drop_drawings(&mut self, page: usize, areas: &[crate::graphics::Area]) -> Result<()> {
+        self.change_drawings(page, areas.iter().map(|a| (*a, [0.0; 6])).collect())
+    }
+    /// Moves the drawings with these boxes. A matrix of zeros removes them.
+    fn change_drawings(&mut self, page: usize, mut left: Vec<(crate::graphics::Area, Mat)>) -> Result<()> {
         use crate::graphics::{self, Change};
-        let mut left = areas.to_vec();
         let near = |a: f32, b: f32| (a - b).abs() < 0.6;
         let mut decide = |i: &graphics::Item| {
-            let hit = left.iter().position(|a| !i.image && near(a.0, i.full.0) && near(a.1, i.full.1) && near(a.2, i.full.2) && near(a.3, i.full.3));
-            Ok(match hit {
-                Some(k) => {
-                    left.remove(k);
-                    Change::Drop
-                }
+            let hit = left.iter().position(|(a, _)| !i.image && near(a.0, i.full.0) && near(a.1, i.full.1) && near(a.2, i.full.2) && near(a.3, i.full.3));
+            Ok(match hit.map(|k| left.remove(k).1) {
+                Some(m) if m == [0.0; 6] => Change::Drop,
+                Some(m) => Change::Move(m),
                 None => Change::Keep,
             })
         };
@@ -626,6 +660,22 @@ impl Doc {
         self.reload(new)?;
         self.raw.clean = true;
         Ok(())
+    }
+}
+
+impl PageText {
+    /// Several blocks as if they were one, in this order.
+    pub(crate) fn merged(&self, ids: &[usize]) -> Result<Block> {
+        let mut all = ids.iter().map(|&i| self.blocks.get(i).cloned());
+        let Some(Some(mut b)) = all.next() else { bail!("That text is no longer there.") };
+        for x in all {
+            let Some(x) = x else { bail!("That text is no longer there.") };
+            if (x.dir.0 - b.dir.0).hypot(x.dir.1 - b.dir.1) > 0.02 {
+                bail!("Text that runs in different directions cannot be joined.");
+            }
+            b.lines.extend(x.lines);
+        }
+        Ok(b)
     }
 }
 

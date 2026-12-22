@@ -9,14 +9,14 @@ fn main() -> anyhow::Result<()> {
     for page in from..to {
         for b in d.blocks(page)?.into_iter().filter(|b| b.editable) {
             let t = std::time::Instant::now();
-            let s = d.sheet(page, b.id, &[])?;
+            let s = d.sheet(page, &[b.id], &[])?;
             read = read.max(t.elapsed().as_millis());
             let mut lines: Vec<NewLine> = s.lines.iter().map(|l| NewLine { x: l.x, y: l.y, pieces: l.runs.iter().map(|r| Piece { text: r.text.clone(), at: Some(r.at), ..Piece::default() }).collect(), ..NewLine::default() }).collect();
             lines[0].pieces[0].style.under = Some(true);
             lines[0].pieces[0].style.basic.color = Some([200, 0, 0]);
             lines.last_mut().unwrap().pieces.push(Piece { text: "Q".into(), like: Some(s.lines.last().unwrap().runs[0].at), ..Piece::default() });
             let t = std::time::Instant::now();
-            match d.set_lines(page, Some(b.id), &Lines { lines, ..Lines::default() }) {
+            match d.set_lines(page, &[b.id], &Lines { lines, ..Lines::default() }) {
                 Ok(()) => {
                     slow = slow.max(t.elapsed().as_millis());
                     ok += 1;

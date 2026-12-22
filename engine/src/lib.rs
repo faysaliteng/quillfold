@@ -11,6 +11,7 @@ mod lock;
 mod objects;
 mod pages;
 mod redact;
+mod shapes;
 mod surgery;
 mod text;
 mod webfont;
@@ -19,6 +20,7 @@ pub use annots::*;
 pub use fonts::FontStore;
 pub use forms::*;
 pub use objects::*;
+pub use shapes::{Copied, Moved, Shape};
 pub use text::*;
 
 use anyhow::{anyhow, bail, Context, Result};
