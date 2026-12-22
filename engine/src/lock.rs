@@ -89,6 +89,16 @@ impl Lock {
         Lock::with_key(open, owner, rights, &key)
     }
     fn with_key(open: &str, owner: &str, rights: Permissions, key: &[u8]) -> Result<Lock> {
+        for word in [open, owner] {
+            let tidy = stringprep::saslprep(word).ok().context("This password has a character that cannot be used, such as a control character. Choose another one.")?;
+            // Readers look only at the first 127 bytes, so a longer one would lock everybody out.
+            if tidy.len() > 127 {
+                bail!("This password is too long. It can have at most 127 letters, or about 40 to 60 in scripts such as Greek, Arabic or Bengali.");
+            }
+            if tidy.is_empty() && !word.is_empty() {
+                bail!("This password has only invisible characters. Choose another one.");
+            }
+        }
         let filter: Arc<dyn CryptFilter> = Arc::new(Aes256CryptFilter);
         let state = EncryptionState::try_from(EncryptionVersion::V5 {
             encrypt_metadata: true,

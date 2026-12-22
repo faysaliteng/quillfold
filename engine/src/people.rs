@@ -79,6 +79,10 @@ pub(crate) fn seal(certs: &[Vec<u8>]) -> Result<(FileKey, Dictionary)> {
     };
     Ok((key, about))
 }
+/// Why a file cannot be encrypted for the owner of this certificate, if so.
+pub fn cannot_receive(cert: &[u8]) -> Option<String> {
+    recipient(cert, &[0; 32]).err().map(|e| e.to_string())
+}
 /// The key sealed for one person.
 fn recipient(cert: &[u8], key: &[u8]) -> Result<RecipientInfo> {
     let c = x509_cert::Certificate::from_der(cert).context("A certificate could not be read.")?;

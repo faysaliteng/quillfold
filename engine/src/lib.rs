@@ -44,7 +44,7 @@ pub use frames::*;
 pub use ids::{fingerprint, read_certificate, DigitalId, NewId, Person};
 pub use lock::{Protection, Rights};
 pub use objects::*;
-pub use people::NEED_ID;
+pub use people::{cannot_receive, NEED_ID};
 pub use pictures::PictureInfo;
 pub use private::*;
 pub use props::*;
@@ -255,8 +255,17 @@ struct Raw {
 impl Raw {
     fn load(p: P, data: Rc<Vec<u8>>, password: Option<&str>) -> Result<Raw> {
         unsafe {
-            let pw = password.map(|s| CString::new(s).unwrap_or_default());
-            let doc = p.FPDF_LoadMemDocument64(data.as_ptr() as _, data.len() as _, pw.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()));
+            let open = |pw: Option<&[u8]>| {
+                let pw = pw.map(|s| CString::new(s).unwrap_or_default());
+                p.FPDF_LoadMemDocument64(data.as_ptr() as _, data.len() as _, pw.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()))
+            };
+            let mut doc = open(password.map(str::as_bytes));
+            if doc.is_null() {
+                // Files with AES-256 are locked with a tidied form of the password, which PDFium does not make itself.
+                if let Some(tidy) = password.and_then(|s| stringprep::saslprep(s).ok()) {
+                    doc = open(Some(&tidy.as_bytes()[..tidy.len().min(127)]));
+                }
+            }
             if doc.is_null() {
                 match p.FPDF_GetLastError() as u32 {
                     4 => bail!(NEED_PASSWORD),

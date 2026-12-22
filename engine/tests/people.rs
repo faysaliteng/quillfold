@@ -83,6 +83,8 @@ fn it_can_be_taken_off_undone_and_refused() {
     assert!(error(d.encrypt_for(&[])).contains("at least one"));
     assert!(error(d.encrypt_for(&[cert(3)])).contains("elliptic curve"));
     assert!(d.encrypt_for(&[b"nonsense".to_vec()]).is_err() && !d.info().dirty);
+    // That can also be asked before.
+    assert!(cannot_receive(&cert(0)).is_none() && cannot_receive(&cert(3)).unwrap().contains("elliptic curve") && cannot_receive(b"nonsense").is_some());
     d.encrypt_for(&[cert(0)]).unwrap();
     d.undo().unwrap();
     assert!(poppler_text(&d.to_bytes().unwrap()).contains("100 euros"));

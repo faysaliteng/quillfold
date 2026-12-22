@@ -183,7 +183,7 @@ pub fn read_certificate(data: &[u8]) -> Result<(Vec<u8>, Person)> {
         }
         None => data.to_vec(),
     };
-    let c = Cert::from_der(&der).context(WHY)?;
+    let c = Cert::from_der(&der).ok().context(WHY)?;
     Ok((der, person(&c)))
 }
 /// The digest that tells certificates apart, as other programs show it.

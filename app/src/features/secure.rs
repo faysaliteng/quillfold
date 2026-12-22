@@ -3,13 +3,21 @@ use super::Done;
 use crate::arg;
 use anyhow::{Context, Result};
 use base64::{prelude::BASE64_STANDARD, Engine as _};
-use engine::{fingerprint, read_certificate, DigitalId, Doc, Engine, NewId, Person, Rights, Signing, Wanted};
+use engine::{cannot_receive, fingerprint, read_certificate, DigitalId, Doc, Engine, NewId, Person, Rights, Signing, Wanted};
 use serde_json::{json, Value};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use zeroize::Zeroizing;
 
 fn read(path: PathBuf) -> Result<Zeroizing<Vec<u8>>> {
     Ok(Zeroizing::new(std::fs::read(&path).with_context(|| format!("Could not read {}", path.display()))?))
+}
+/// Writes a file that other users of the computer cannot read.
+fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+    std::io::Write::write_all(&mut o.open(path)?, bytes)
 }
 /// Opens a digital ID. Its password is wiped from memory right after.
 fn digital_id(a: &Value) -> Result<DigitalId> {
@@ -32,7 +40,7 @@ pub fn alone(cmd: &str, a: &Value) -> Result<Option<Value>> {
             let id = DigitalId::create(&arg::<NewId>(a, "about")?)?;
             let password = Zeroizing::new(arg::<String>(a, "secret")?);
             let path = arg::<PathBuf>(a, "to")?;
-            std::fs::write(&path, id.to_p12(&password)?).with_context(|| format!("Could not write {}", path.display()))?;
+            write_private(&path, &id.to_p12(&password)?).with_context(|| format!("Could not write {}", path.display()))?;
             about(id.certificate(), id.person())
         }
         "id_read" => {
@@ -43,6 +51,8 @@ pub fn alone(cmd: &str, a: &Value) -> Result<Option<Value>> {
             let (der, person) = read_certificate(&read(arg(a, "from")?)?)?;
             about(&der, person)
         }
+        // For each certificate, why it cannot be used, or null.
+        "receivers" => arg::<Vec<String>>(a, "certificates")?.iter().map(|c| Ok(json!(cannot_receive(&BASE64_STANDARD.decode(c)?)))).collect::<Result<Value>>()?,
         "certificate_save" => {
             let path = arg::<PathBuf>(a, "to")?;
             std::fs::write(&path, BASE64_STANDARD.decode(arg::<String>(a, "data")?)?).with_context(|| format!("Could not write {}", path.display()))?;

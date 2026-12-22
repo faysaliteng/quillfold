@@ -285,3 +285,28 @@ fn odd_structures_do_not_stop_the_check() {
     d.remove_risks(&[r[0].id.clone()]).unwrap();
     assert!(d.risks().unwrap().is_empty());
 }
+
+#[test]
+fn passwords_with_any_letters_open_the_file_again() {
+    // The second word is stored as "fi", without the joined letter and the hidden hyphen.
+    for (open_with, owner) in [("Pässwörd-পাস", "ﬁ\u{ad}x"), (&"y".repeat(127), "Ⅸ")] {
+        let mut m = Mk::new();
+        m.page(&text_at(72, 700, "Locked."), helv(), dictionary! {});
+        let mut d = open(&m.done());
+        d.protect(Some(open_with), owner, Rights::default()).unwrap();
+        let b = d.to_bytes().unwrap();
+        let try_with = |word: Option<&str>| eng().open_bytes(b.clone(), word);
+        for (word, may) in [(open_with, false), (owner, true)] {
+            assert_eq!(try_with(Some(word)).unwrap_or_else(|e| panic!("{word}: {e:#}")).protection().owner, may, "{word}");
+        }
+        assert!(try_with(Some("wrong")).is_err());
+        assert!(try_with(None).is_err());
+    }
+    // Readers cut longer ones, so nobody could open such a file.
+    let mut m = Mk::new();
+    m.page(&text_at(72, 700, "Locked."), helv(), dictionary! {});
+    let mut d = open(&m.done());
+    for word in ["y".repeat(128), "ü".repeat(64), "\u{ad}".into(), "a\u{7}b".into()] {
+        assert!(d.protect(None, &word, Rights::default()).is_err() && d.set_password(Some(&word)).is_err());
+    }
+}

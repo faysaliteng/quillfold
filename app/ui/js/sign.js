@@ -84,7 +84,7 @@ function placeSignature(s) {
     } catch (e) { box.classList.remove('busy'); report(e); }
   });
   const bar = () => floatAt(pv, at, h('div', { class: 'selection-bar' }, button({ icon: 'check', text: 'Place here', class: 'primary', onclick: put }), button({ text: 'Cancel', onclick: () => { close(); setTool('select'); } })), true);
-  const box = makeBox(pv, at, { class: 'signature', label: 'Signature. Arrow keys move it, Enter places it.', resize: true, open: (e) => { if (!e) put(); }, move: async (to) => { at = to; closeBar(); closeBar = bar(); } });
+  const box = makeBox(pv, at, { class: 'signature', label: 'Signature. Arrow keys move it, Enter places it.', resize: true, open: (e) => { if (!e) put(); }, follow: (to) => { at = to; }, move: async () => { if (!box.isConnected) return; closeBar(); closeBar = bar(); } });
   box.prepend(preview(s));
   pv.live.append(box);
   closeBar = bar();

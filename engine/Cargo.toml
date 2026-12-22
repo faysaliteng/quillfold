@@ -32,6 +32,7 @@ zeroize = "1"
 aes = "0.9"
 cbc = { version = "0.2", features = ["alloc", "block-padding"] }
 des = "0.9"
+stringprep = "0.1"
 rc2 = "0.9"
 regex = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }

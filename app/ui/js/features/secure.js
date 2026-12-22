@@ -15,6 +15,10 @@ async function saveAs(kind, name, end) {
   if (!path) throw CANCELLED;
   return ending(path, end);
 }
+/** Says at the start what would be refused at the end. */
+function needChanges() {
+  if (S.doc.info.restricted) throw new Error("The author has protected this file against changes. Open it with the owner's password to do this.");
+}
 async function pickOne(kind) {
   const [path] = await pickFiles(kind);
   if (!path) throw CANCELLED;
@@ -57,7 +61,7 @@ async function makeId() {
     ],
     extra: h('p', { class: 'small' }, 'The password has at least 6 characters, and is needed every time you sign. If it is lost, the digital ID cannot be used any more.'),
     ok: 'Choose Where to Save…',
-    check: (f) => (!f.name.trim() ? 'Type the name that the digital ID is for.' : !(f.years >= 1) ? 'Type for how many years it is valid.' : f.one.length < 6 ? 'Choose a password with at least 6 characters.' : f.one !== f.two && 'The two passwords are not the same.'),
+    check: (f) => (!f.name.trim() ? 'Type the name that the digital ID is for.' : [f.name, f.organisation].some((t) => [...t.trim()].length > 64) ? 'Names can have at most 64 characters.' : f.email.trim() && !/^[!-~]+@[!-~]+$/.test(f.email.trim()) ? 'The email address does not look right.' : !(f.years >= 1) ? 'Type for how many years it is valid.' : f.one.length < 6 ? 'Choose a password with at least 6 characters.' : f.one !== f.two && 'The two passwords are not the same.'),
   });
   const to = await saveAs('newid', v.name.trim().replace(/[\\/:*?"<>|]/g, ' '), '.p12');
   const about = { name: v.name, organisation: v.organisation, email: v.email, years: v.years, curve: v.curve === 'ec' };
@@ -193,20 +197,22 @@ function placeIt(name, options, picture) {
     const { doc } = S;
     const img = h('img', { alt: '', draggable: false });
     let closeBar;
-    const look = safely(async () => { img.src = `data:image/png;base64,${await call('signature_look', { doc: doc.id, name, options, ...picture, w: at.w, h: at.h })}`; });
+    const look = async () => { img.src = `data:image/png;base64,${await call('signature_look', { doc: doc.id, name, options, ...picture, w: at.w, h: at.h })}`; };
     const close = () => { box.remove(); closeBar(); setUnfinished(null); };
     const cancel = () => { close(); reject(CANCELLED); };
     const put = () => { close(); resolve([pv.i, at]); };
     const bar = () => floatAt(pv, at, h('div', { class: 'selection-bar' }, button({ icon: 'check', text: 'Sign here', class: 'primary', onclick: put }), button({ text: 'Cancel', onclick: cancel })), true);
     const box = makeBox(pv, at, {
-      class: 'signature', label: 'Signature. Arrow keys move it, Enter signs here.', title: 'Drag to move. Pull a corner to resize; hold Shift to change the shape.', resize: true,
+      class: 'signature', label: 'Signature. Arrow keys move it, Enter signs here.', title: 'Drag to move. Pull a corner to resize; hold Shift to change the shape.', resize: true, inside: true, min: 20,
       open: (e) => { if (!e) put(); }, remove: cancel,
-      move: async (to) => { at = to; closeBar(); closeBar = bar(); await look(); },
+      follow: (to) => { at = to; },
+      // The last step with the arrow keys is reported a moment later, when it may be signed already.
+      move: async () => { if (!box.isConnected) return; closeBar(); closeBar = bar(); await look(); },
     });
     box.prepend(img);
     pv.live.append(box);
     closeBar = bar();
-    look();
+    look().catch((e) => { close(); reject(e); });
     // Choosing another tool drops a signature that was not placed.
     setUnfinished(async () => { cancel(); return true; });
     box.focus({ preventScroll: true });
@@ -231,6 +237,7 @@ async function sign(certify) {
 }
 
 async function stampIt() {
+  needChanges();
   if ((await call('protection', { doc: S.doc.id })).people) throw new Error('This document is encrypted for chosen people. Such files cannot get a time stamp here.');
   const v = await askForm({
     title: 'Add a time stamp', wide: false,
@@ -293,6 +300,18 @@ const RIGHTS = [
   ['print', 'print'], ['print_well', 'print in full quality'], ['copy', 'copy text and pictures'], ['access', 'use a screen reader'],
   ['comment', 'comment, and fill in forms'], ['fill', 'fill in forms and sign'], ['assemble', 'add, turn and remove pages'], ['change', 'change everything else'],
 ];
+/** Rights that come with others: whoever may comment may also fill in forms. */
+const WITH = { print_well: 'print', copy: 'access', comment: 'fill', change: 'assemble' };
+/** Ticks and unticks such pairs together, so that the boxes show what will hold. */
+function pairRights() {
+  let old = {};
+  return (v, d) => {
+    for (const [more, less] of Object.entries(WITH)) {
+      if (v[more] && !v[less]) d.querySelector(`#f-${old[less] ? more : less}`).checked = !old[less];
+    }
+    old = Object.fromEntries(RIGHTS.map(([k]) => [k, d.querySelector(`#f-${k}`).checked]));
+  };
+}
 async function permissions() {
   const { doc } = S;
   const now = await call('protection', { doc: doc.id });
@@ -326,6 +345,7 @@ async function permissions() {
       { id: 'open2', label: 'Password for opening again', type: 'password', when: (f) => f.locked },
     ],
     ok: 'Set Permissions',
+    change: pairRights(),
     check: (f) => (!f.owner ? 'Type an owner’s password.' : f.owner !== f.again ? 'The two owner’s passwords are not the same.' : f.locked && !f.open ? 'Type a password for opening.' : f.locked && f.open !== f.open2 ? 'The two passwords for opening are not the same.' : f.locked && f.open === f.owner && 'The password for opening has to differ from the owner’s password.'),
   });
   await doc.run('protect', { owner: v.owner, open: v.locked ? v.open : null, rights: Object.fromEntries(RIGHTS.map(([k]) => [k, v[k]])) }, { pages: [] });
@@ -336,11 +356,16 @@ async function permissions() {
 
 async function encryptFor() {
   const { doc } = S;
-  const picked = new Set(ids().map((i) => i.data).filter(Boolean));
+  if (!(await call('protection', { doc: doc.id })).owner) throw new Error('Only the owner’s password allows changing the protection of this file. Open it with that password first.');
+  let picked;
   for (;;) {
-    const row = (c, extra) => h('label', { class: 'find-row' }, h('input', { type: 'checkbox', checked: picked.has(c.data), onchange: (e) => picked[e.target.checked ? 'add' : 'delete'](c.data) }), h('div', {}, idText({ ...c, path: '' })), h('small', {}, extra));
-    const mine = ids().filter((i) => i.data);
+    const mine = ids().filter((i, n, all) => i.data && all.findIndex((j) => j.data === i.data) === n);
     const others = trusted().filter((t) => !mine.some((i) => i.data === t.data));
+    const everybody = [...mine, ...others].map((c) => c.data);
+    const reasons = await call('receivers', { certificates: everybody });
+    const why = (c) => reasons[everybody.indexOf(c.data)];
+    picked ??= new Set(mine.filter((i) => !why(i) && i.to * 1000 > Date.now()).map((i) => i.data));
+    const row = (c, extra) => h('label', { class: 'find-row' }, h('input', { type: 'checkbox', disabled: !!why(c), checked: !why(c) && picked.has(c.data), onchange: (e) => picked[e.target.checked ? 'add' : 'delete'](c.data) }), h('div', {}, idText({ ...c, path: why(c) ?? '' })), h('small', {}, extra));
     const list = h('div', { class: 'report' }, mine.map((i) => row(i, 'Your own')), others.map((t) => row(t, 'Trusted')));
     const r = await dialog({
       title: 'Encrypt for chosen people', wide: true,
@@ -359,7 +384,7 @@ async function encryptFor() {
       } catch (e) { report(e); }
       continue;
     }
-    const certificates = [...mine, ...others].map((c) => c.data).filter((c) => picked.has(c));
+    const certificates = everybody.filter((c, i) => picked.has(c) && !reasons[i]);
     if (!certificates.length) { toast('Tick at least one person.'); continue; }
     if (!mine.some((i) => picked.has(i.data))) {
       const sure = await dialog({ title: 'You are not on the list', body: ['You could not open the saved file yourself. Keep an unprotected copy, or tick one of your own digital IDs too.'], actions: [{ text: 'Back', value: '', primary: true }, { text: 'Encrypt Anyway', value: 'ok', danger: true }] });
@@ -390,6 +415,7 @@ function tickList(groups, row) {
 }
 
 async function findPrivate() {
+  needChanges();
   const { doc } = S;
   const last = prefs.get('private-kinds', ['email', 'phone', 'card', 'iban', 'id']);
   const v = await askForm({
@@ -453,6 +479,7 @@ function pageList(text, n) {
   return out.size ? [...out].sort((a, b) => a - b) : null;
 }
 async function redactPages() {
+  needChanges();
   const { doc } = S;
   const n = doc.pages.length;
   const v = await askForm({

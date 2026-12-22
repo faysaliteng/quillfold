@@ -8,10 +8,13 @@ const setRect = (el, r) => Object.assign(el.style, { left: `${r.x}px`, top: `${r
  * Options: label, class, title,
  *   open(event)      a click or Enter,
  *   move(rect, d)    after dragging or nudging, d = {dx, dy},
+ *   follow(rect)     at every step, before `move`,
  *   remove()         the Delete key,
  *   border           only the border drags; the inside is for clicks,
  *   resize           corner handles, keeping the shape unless Shift is held,
  *   free             the other way round: Shift keeps the shape,
+ *   inside           keeps all of it on the page,
+ *   min              the smallest width and height,
  *   ghost            whether to drag a copy of the page picture along.
  */
 export function makeBox(pv, rect, o) {
@@ -26,9 +29,11 @@ export function makeBox(pv, rect, o) {
 
   const show = (r) => {
     // Something always stays on the page, so that it can be dragged back.
-    r = { ...r, x: clamp(r.x, MIN - r.w, pv.page.w - MIN), y: clamp(r.y, MIN - r.h, pv.page.h - MIN) };
+    const [w, hh] = o.inside ? [r.w, r.h] : [MIN, MIN];
+    r = { ...r, x: clamp(r.x, w - r.w, pv.page.w - w), y: clamp(r.y, hh - r.h, pv.page.h - hh) };
     at = r;
     setRect(el, r);
+    o.follow?.(r);
     if (o.ghost && !ghost) {
       ghost = pv.snapshot(start);
       pv.live.append(ghost);
@@ -44,6 +49,7 @@ export function makeBox(pv, rect, o) {
     } catch (e) {
       at = { ...start };
       setRect(el, at);
+      o.follow?.(at);
       report(e);
     } finally {
       ghost?.remove();
@@ -56,8 +62,9 @@ export function makeBox(pv, rect, o) {
     // Corners stop at the edge of the page.
     const maxW = Math.max(start.w, left ? start.x + start.w : pv.page.w - start.x);
     const maxH = Math.max(start.h, top ? start.y + start.h : pv.page.h - start.y);
-    let w = clamp(start.w + (left ? -dx : dx), MIN, maxW);
-    let hh = clamp(start.h + (top ? -dy : dy), MIN, maxH);
+    const min = o.min ?? MIN;
+    let w = clamp(start.w + (left ? -dx : dx), min, maxW);
+    let hh = clamp(start.h + (top ? -dy : dy), min, maxH);
     if (!free) {
       const k = Math.min(Math.max(w / start.w, hh / start.h), maxW / start.w, maxH / start.h);
       [w, hh] = [start.w * k, start.h * k];
