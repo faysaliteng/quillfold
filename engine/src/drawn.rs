@@ -46,6 +46,12 @@ pub(crate) fn fresh_name() -> String {
     b.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// How thick the line of a comment is, which files say in two ways.
+pub(crate) fn line_width(f: &Document, x: &Dictionary) -> f32 {
+    let new = dict(f, x, "BS").and_then(|b| get(f, b, "W")?.as_float().ok()).map(|w| w as f32);
+    new.or_else(|| floats(f, x, "Border").get(2).copied()).unwrap_or(1.0)
+}
+
 /// Something that PDFium drew on a page of its own, ready to go into another file.
 pub(crate) struct Drawn {
     file: Document,

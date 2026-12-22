@@ -132,10 +132,11 @@ impl Doc {
             f.get_dictionary_mut(p)?.set("Annots", all);
             Ok(())
         })?;
+        // Looked up first, because PDFium gives simple pictures to all of them as soon as it draws the page.
+        let bare = (0..ids.len()).map(|id| Ok(!d.annot_copy(0, id)?.1.has(b"AP"))).collect::<Result<Vec<_>>>()?;
         let mut bad = vec![];
-        for id in 0..ids.len() {
-            let (_, x) = d.annot_copy(0, id)?;
-            if !x.has(b"AP") && d.give_look(id).is_err() {
+        for id in (0..ids.len()).filter(|&id| bare[id]) {
+            if d.give_look(id).is_err() {
                 bad.push(id);
             }
         }
@@ -158,7 +159,7 @@ impl Doc {
         let (f, x) = self.annot_copy(0, id)?;
         let kind = name(&f, &x, "Subtype");
         let ink = three(&floats(&f, &x, "C")).unwrap_or([0; 3]);
-        let width = dict(&f, &x, "BS").and_then(|b| get(&f, b, "W")?.as_float().ok()).map_or(1.0, |w| w as f32);
+        let width = line_width(&f, &x);
         let points = |v: &[f32]| v.chunks_exact(2).map(|c| geo.view(c[0], c[1])).collect::<Vec<Pt>>();
         let r = floats(&f, &x, "Rect");
         let &[l, b, r, t] = &r[..] else { bail!("no area") };
@@ -201,7 +202,8 @@ impl Doc {
             "Underline" => NewAnnot::Underline { rects: quads(), color: ink },
             "StrikeOut" => NewAnnot::Strikeout { rects: quads(), color: ink },
             "Squiggly" => NewAnnot::Squiggly { rects: quads(), color: ink },
-            "Text" => NewAnnot::Note { x: rect.x, y: rect.y, text: String::new(), color: three(&floats(&f, &x, "C")).unwrap_or([255, 214, 64]) },
+            // Notes hang from their top left corner, also on turned pages.
+            "Text" => NewAnnot::Note { x: geo.view(l, t).0, y: geo.view(l, t).1, text: String::new(), color: three(&floats(&f, &x, "C")).unwrap_or([255, 214, 64]) },
             "Ink" => NewAnnot::Ink { strokes: list(&f, &x, "InkList").iter().filter_map(|s| Some(points(&s.as_array().ok()?.iter().filter_map(|n| n.as_float().ok()).map(|n| n as f32).collect::<Vec<_>>()))).collect(), color: ink, width },
             "Line" => {
                 let p = points(&floats(&f, &x, "L"));
@@ -363,7 +365,7 @@ fn to_xml(f: &Document, all: &[(usize, ObjectId)], file: &str) -> Result<(Vec<u8
             }
         }
         a.extend(get(f, x, "CA").and_then(|o| o.as_float().ok()).map(|v| ("opacity", v.to_string())));
-        a.extend(dict(f, x, "BS").and_then(|b| get(f, b, "W")?.as_float().ok()).map(|w| ("width", w.to_string())));
+        a.push(("width", line_width(f, x).to_string()));
         a.extend(get(f, x, "Rotate").and_then(|o| o.as_i64().ok()).map(|v| ("rotation", v.to_string())));
         if dict(f, x, "BE").is_some_and(|b| name(f, b, "S") == "C") {
             a.push(("style", "cloudy".into()));

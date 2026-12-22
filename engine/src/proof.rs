@@ -228,7 +228,7 @@ fn rubbed(s: &[Pt], hit: &dyn Fn(Pt) -> bool, radius: f32) -> (Vec<Vec<Pt>>, boo
 /// Gives a drawing new strokes, in the measure of the file.
 fn redraw_ink(f: &mut lopdf::Document, id: lopdf::ObjectId, strokes: &[Vec<Pt>]) -> Result<()> {
     let x = f.get_dictionary(id)?.clone();
-    let width = dict(f, &x, "BS").and_then(|b| get(f, b, "W")?.as_float().ok()).map(|w| w as f32).or_else(|| floats(f, &x, "Border").get(2).copied()).unwrap_or(1.0);
+    let width = line_width(f, &x);
     let c = floats(f, &x, "C");
     let ink = match c[..] {
         [r, g, b] => format!("{r} {g} {b} RG"),
