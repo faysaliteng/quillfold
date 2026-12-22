@@ -13,7 +13,7 @@ pub enum Outline {
 }
 
 #[derive(Deserialize, Debug, Clone)]
-pub struct Figure {
+pub struct MarkShape {
     pub outline: Outline,
     pub points: Vec<(f32, f32)>,
     pub color: [u8; 3],
@@ -123,11 +123,11 @@ fn cloud(frame: &Frame, p: &[Pt], bump: f32) -> String {
 }
 
 impl Doc {
-    pub fn add_figure(&mut self, page: usize, new: &Figure) -> Result<()> {
-        self.change("Add shape", lock::COMMENT, |d| d.put_figure(page, new))
+    pub fn add_mark_shape(&mut self, page: usize, new: &MarkShape) -> Result<()> {
+        self.change("Add shape", lock::COMMENT, |d| d.put_shape(page, new))
     }
     /// Adds a shape as part of a larger change.
-    pub(crate) fn put_figure(&mut self, page: usize, new: &Figure) -> Result<()> {
+    pub(crate) fn put_shape(&mut self, page: usize, new: &MarkShape) -> Result<()> {
         let open = new.outline == Outline::Polyline;
         let p = corners(&new.points, if open { 2 } else { 3 })?;
         let width = new.width.clamp(0.1, 100.0);

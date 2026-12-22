@@ -94,7 +94,7 @@ async function search(jump) {
 }
 /** Matches in the text of comments. */
 async function comments(doc, from, to, q) {
-  const plain = q.text.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
+  const plain = q.text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
   const body = q.pattern ? q.text : q.wild ? plain.replace(/\\\*/g, '\\S*').replace(/\\\?/g, '\\S') : plain;
   const re = new RegExp(q.words ? `(?<![\\p{L}\\p{N}_])(?:${body})(?![\\p{L}\\p{N}_])` : body, q.case ? 'u' : 'iu');
   const out = [];

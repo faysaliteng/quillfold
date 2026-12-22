@@ -342,7 +342,7 @@ addCommands({
   autoscroll: { icon: 'autoscroll', label: 'Auto scroll', title: 'Scrolls slowly by itself. Click again to stop.', on: () => !!gliding },
   'view-left': { icon: 'left', label: 'Turn view left', title: 'Turns what you see. The file stays as it is.', on: () => S.view?.turned === 3 },
   'view-right': { icon: 'right', label: 'Turn view right', title: 'Turns what you see. The file stays as it is.', on: () => S.view?.turned === 1 },
-  split: { icon: 'split-view', label: 'Split view', title: 'Shows two places of a document, or two documents, at once', on: () => !!split, menu: splitMenu },
+  'split-view': { icon: 'split-view', label: 'Split view', title: 'Shows two places of a document, or two documents, at once', on: () => !!split, menu: splitMenu },
   effect: { icon: 'effect', label: 'Page change', title: 'How pages change in full screen', menu: choice('effect', EFFECTS) },
   present: { icon: 'present', label: 'Full screen', title: 'Shows one page after the other on the whole screen' },
 });

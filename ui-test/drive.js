@@ -25,7 +25,9 @@ async function until(what, get, ms = 8000) {
 let [asked, last] = [0, 0];
 const ask = window.fetch.bind(window);
 window.fetch = async (...a) => { asked++; try { return await ask(...a); } finally { asked--; last = performance.now(); } };
-const rest = async () => { await sleep(20); await until('the window to come to rest', () => !asked && performance.now() - last > 45 && !document.querySelector('dialog:not([open])'), 60000); };
+/** Two pictures of the window: a panel that opens moves the page only in the second one. */
+const drawn = () => Promise.race([new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))), sleep(500)]);
+const rest = async () => { await drawn(); await sleep(20); await until('the window to come to rest', () => !asked && performance.now() - last > 45 && !document.querySelector('dialog:not([open])'), 60000); };
 const dialogs = () => [...document.querySelectorAll('dialog[open]')];
 const top = () => dialogs().at(-1);
 const named = (root, text) => [...root.querySelectorAll('button, summary')].find((b) => (b.textContent.trim() || b.getAttribute('aria-label')) === text || b.getAttribute('aria-label') === text);
@@ -202,6 +204,18 @@ const STEPS = {
   goto: async (o, i) => { S.view.goTo(i); await until('the page', () => S.view.current === i); },
   done: async () => { await rest(); await until('the work to end', () => !dialogs().length, 60000); },
   sleep: async () => rest(),
+  // Digital IDs, signatures and lists with tick boxes.
+  pick: async (o, text) => { const d = await until('the list', () => top()?.querySelector('.choices button') && top()); const b = [...d.querySelectorAll('.choices button')].find((x) => x.innerText.includes(text)); if (!b) throw new Error(`the list has no ${text}`); await hit(d, b); },
+  row: async (o, text, on) => { await rest(); const r = [...top().querySelectorAll('.find-row')].find((x) => x.innerText.includes(text)); const t = r?.querySelector('input'); if (!t) throw new Error(`no row ${text}`); if (t.disabled) throw new Error(`${text} cannot be ticked`); if (t.checked !== on) t.click(); },
+  onlyrows: async (o, words) => { await rest(); for (const r of top().querySelectorAll('.find-row')) { const t = r.querySelector('input'); if (!t.disabled && t.checked !== words.some((w) => r.innerText.includes(w))) t.click(); } },
+  group: async (o, title, on) => { await rest(); const all = [...top().querySelectorAll('.report section')]; for (const s of title === '*' ? all : all.filter((x) => x.querySelector('h3').innerText.startsWith(title))) { const t = s.querySelector('h3 input'); if (t.checked !== on || t.indeterminate) t.click(); if (t.checked !== on) t.click(); } },
+  within: async (o, who, text) => { await rest(); const d = top(); const r = [...d.querySelectorAll('article, .find-row')].find((x) => x.innerText.includes(who)); const b = r && named(r, text); if (!b) throw new Error(`no ${text} for ${who}`); await hit(d, b); await rest(); },
+  ticks: async (o) => { await rest(); (o.ticks ??= []).push([...top().querySelectorAll('input[type=checkbox]')].map((t) => [t.id.slice(2) || t.closest('.find-row, h3').innerText, t.checked, t.disabled])); },
+  choices: async (o, id) => { (o.choices ??= []).push([...(await until('the choices', () => top()?.querySelector(`#f-${id}`))).options].map((x) => x.text)); },
+  boxshift: async (o, cls, corner, by) => { const c = middle(document.querySelector(`.box.${cls} [data-corner=${corner}]`)); await pull(c, [c[0] + by[0] * S.view.scale, c[1] + by[1] * S.view.scale], ['Shift']); await rest(); },
+  yes: async (o) => { const d = await until('the question', () => top()?.getAttribute('aria-label').startsWith('This PDF is digitally signed') && top()); await hit(d, main(d)); await rest(); },
+  fields: async (o) => { await rest(); o.fields = Object.fromEntries([...top().querySelectorAll('[id^=f-]')].map((e) => [e.id.slice(2), e.type === 'checkbox' ? e.checked : e.value])); },
+  stored: async (o) => { o.stored = JSON.stringify(localStorage); },
   // For annotate.py. Fields are found by their name, wherever they are on the screen.
   field: async (o, label, value) => { put(await until(label, () => [...(top() ?? document).querySelectorAll('input, select, textarea')].find((e) => (e.ariaLabel === label || e.closest('label')?.innerText.trim() === label) && (e.closest('label') ?? e).getClientRects().length)), value); await sleep(30); await rest(); },
   double: async (o, i, at) => { const [p] = await pageOf(i, at); await tap(p); await tap(p, { clicks: 2 }); await rest(); },

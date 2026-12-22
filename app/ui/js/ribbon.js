@@ -36,10 +36,10 @@ const TABS = [
     ['Change', 'edit', ''],
     ['Add', 'text picture media-add attach', ''],
     ['Shapes', 'shape-rect shape-ellipse shape-line', 'shape-arrow shape-rounded shape-polygon shape-polyline shape-curve'],
-    ['Cover', 'whiteout', ''],
-    ['Words', 'find spelling', ''],
+    ['Words', 'spelling find', ''],
     ['Links', 'link-add link-cross', 'link-find link-list link-remove'],
     ['Bookmarks', 'bookmark-add bookmark-headings', ''],
+    ['Cover', 'whiteout', ''],
     ['Articles', 'article-draw', ''],
   ], 'Edit'],
   ['pages', 'Organise', [
@@ -61,7 +61,7 @@ const TABS = [
     ['Manage', 'compare', 'comments-report comments-export comments-import comments-name keep-tool'],
   ], 'Comment and mark'],
   ['view', 'View', [
-    ['Layout', 'one-page scrolled two-pages cover split', ''],
+    ['Layout', 'one-page scrolled two-pages cover split-view', ''],
     ['Turn', '', 'view-left view-right'],
     ['Zoom', 'zoom', 'fit-width fit-page zoom-100'],
     ['Look closer', 'marquee loupe', ''],
@@ -72,9 +72,10 @@ const TABS = [
   ['forms', 'Form', [['Use', 'hand select', '']], 'Forms'],
   ['protect', 'Protect', [
     ['Use', 'hand select', ''],
-    ['Remove', 'redact whiteout clean-up flatten', ''],
-    ['Lock', 'password', ''],
-    ['Sign', 'sign', ''],
+    ['Remove', 'redact find-private whiteout clean-up', 'redact-pages safety-check flatten'],
+    ['Lock', 'password permissions encrypt-people', ''],
+    ['Sign', 'sign sign-certificate certify', 'time-stamp digital-ids'],
+    ['Check', 'check-signatures', ''],
   ], 'Protect and sign'],
   ['check', 'Accessibility', [['Document', 'properties word-count', '']], 'Check'],
   ['help', 'Help', [['Help', 'tools shortcuts about', '']]],
@@ -83,6 +84,12 @@ const TABS = [
 /** Commands with a button: {name: {icon, label, title, off(), on(), menu}}. */
 const commands = {};
 export const addCommands = (more) => Object.assign(commands, more);
+/** Two tools with one id would hide each other. */
+export function checkIds() {
+  // An entry in the list of all tools may start the tool with the same id and name.
+  const ids = [...Object.keys(commands), ...Object.keys(tools), ...all.filter((f) => tools[f.id]?.label !== f.title).map((f) => f.id)];
+  for (const id of ids.filter((x, i) => ids.indexOf(x) !== i)) console.error(`Two tools are called ${id}.`);
+}
 
 /** What a button for this id looks like and does, or null if nothing has this id. */
 export function find(id) {

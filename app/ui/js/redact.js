@@ -7,7 +7,7 @@ import { button, dialog, h, plural, safely, toast } from './ui.js';
 /** Marked areas, kept with the page they belong to. */
 const marks = new WeakMap();
 const marked = () => S.doc.pages.map((p, i) => [i, marks.get(p) ?? []]).filter(([, r]) => r.length);
-function mark(page, rects) {
+export function mark(page, rects) {
   marks.set(page, [...(marks.get(page) ?? []), ...rects]);
   redecorate();
   refreshBar();

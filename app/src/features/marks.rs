@@ -114,7 +114,7 @@ pub fn run(engine: &Engine, d: &mut Doc, cmd: &str, a: &Value) -> Result<Option<
         "textbox" => return told(d.textbox(page()?, id()?)?),
         "add_textbox" => extra = json!({ "rect": d.add_textbox(page()?, &arg::<TextBox>(a, "box")?)? }),
         "set_textbox" => extra = json!({ "rect": d.set_textbox(page()?, id()?, &arg::<TextBox>(a, "box")?)? }),
-        "add_figure" => d.add_figure(page()?, &arg::<Figure>(a, "shape")?)?,
+        "add_mark_shape" => d.add_mark_shape(page()?, &arg::<MarkShape>(a, "shape")?)?,
         "suggest_insert" => d.suggest_insert(page()?, at()?, arg(a, "tall")?, &text()?, color()?)?,
         "suggest_replace" => d.suggest_replace(page()?, &arg::<Vec<Rect>>(a, "rects")?, &text()?, color()?)?,
         "erase_ink" => extra = json!({ "count": d.erase_ink(page()?, &arg::<Vec<(f32, f32)>>(a, "along")?, arg(a, "radius")?)? }),

@@ -1,7 +1,7 @@
 //! Comments on their own in a file, to be sent around without the document: FDF and XFDF.
 //! FDF is written like a PDF and keeps everything. XFDF is XML, and has no place for the pictures of stamps.
 use crate::annots::NewAnnot;
-use crate::outlines::{Extent, Outline, Figure};
+use crate::markshapes::{Extent, Outline, MarkShape};
 use crate::textbox::three;
 use crate::{annot_dict, drawn::*, file::*, lock, Doc, Rect};
 use anyhow::{bail, Context, Result};
@@ -10,7 +10,7 @@ use serde::Serialize;
 use std::collections::BTreeMap;
 
 #[derive(Serialize, Debug, Clone, Copy, Default, PartialEq)]
-pub struct Brought {
+pub struct Exchanged {
     pub done: usize,
     /// Comments that the file format or the document has no place for.
     pub left_out: usize,
@@ -40,7 +40,7 @@ const FLAGS: [&str; 10] = ["invisible", "hidden", "print", "nozoom", "norotate",
 
 impl Doc {
     /// The comments as a file. `name` is what the document is called.
-    pub fn export_comments(&mut self, xfdf: bool, name: &str) -> Result<(Vec<u8>, Brought)> {
+    pub fn export_comments(&mut self, xfdf: bool, name: &str) -> Result<(Vec<u8>, Exchanged)> {
         let mut f = self.parsed()?;
         let mut all: Vec<(usize, ObjectId)> = vec![];
         for page in 0..self.page_count() {
@@ -59,11 +59,11 @@ impl Doc {
     }
 
     /// Adds the comments of an FDF or XFDF file. Those that are there already, by their name, are left alone.
-    pub fn import_comments(&mut self, data: &[u8]) -> Result<Brought> {
+    pub fn import_comments(&mut self, data: &[u8]) -> Result<Exchanged> {
         let start = &data[..data.len().min(1024)];
         let (from, found) = if start.windows(5).any(|w| w == b"%FDF-") { from_fdf(data)? } else { from_xml(data)? };
         let mut by: BTreeMap<usize, Vec<ObjectId>> = BTreeMap::new();
-        let mut n = Brought::default();
+        let mut n = Exchanged::default();
         let f = self.parsed()?;
         let names: Vec<Vec<String>> = f.page_iter().map(|p| list(&f, f.get_dictionary(p).unwrap_or(&Dictionary::new()), "Annots").iter().filter_map(|a| f.dereference(a).ok()?.1.as_dict().ok()).map(|a| string(&f, a, "NM")).collect()).collect();
         for (page, id) in found {
@@ -222,7 +222,7 @@ impl Doc {
             "Polygon" | "PolyLine" => {
                 let cloudy = dict(&f, &x, "BE").is_some_and(|b| name(&f, b, "S") == "C");
                 let outline = if kind == "PolyLine" { Outline::Polyline } else if cloudy { Outline::Cloud } else { Outline::Polygon };
-                self.put_figure(0, &Figure { outline, points: points(&floats(&f, &x, "Vertices")), color: ink, width, fill: three(&floats(&f, &x, "IC")) })?;
+                self.put_shape(0, &MarkShape { outline, points: points(&floats(&f, &x, "Vertices")), color: ink, width, fill: three(&floats(&f, &x, "IC")) })?;
                 return self.lend_look(id);
             }
             "Caret" => {
@@ -257,7 +257,7 @@ impl Doc {
     }
 }
 
-fn to_fdf(f: Document, all: &[(usize, ObjectId)], name: &str) -> Result<(Vec<u8>, Brought)> {
+fn to_fdf(f: Document, all: &[(usize, ObjectId)], name: &str) -> Result<(Vec<u8>, Exchanged)> {
     let mut t = Document::with_version("1.7");
     t.objects = f.objects;
     t.max_id = f.max_id;
@@ -275,7 +275,7 @@ fn to_fdf(f: Document, all: &[(usize, ObjectId)], name: &str) -> Result<(Vec<u8>
     let mut out = save(&mut t)?;
     let head = out.get_mut(..8).filter(|h| h.starts_with(b"%PDF-")).context("The comments could not be written.")?;
     head.copy_from_slice(b"%FDF-1.2");
-    Ok((out, Brought { done: all.len(), left_out: 0 }))
+    Ok((out, Exchanged { done: all.len(), left_out: 0 }))
 }
 fn from_fdf(data: &[u8]) -> Result<(Document, Vec<(usize, ObjectId)>)> {
     const BAD: &str = "This file is damaged, or does not hold comments.";
@@ -338,9 +338,9 @@ fn pairs(v: &[f32]) -> String {
     v.chunks_exact(2).map(numbers).collect::<Vec<_>>().join(";")
 }
 
-fn to_xml(f: &Document, all: &[(usize, ObjectId)], file: &str) -> Result<(Vec<u8>, Brought)> {
+fn to_xml(f: &Document, all: &[(usize, ObjectId)], file: &str) -> Result<(Vec<u8>, Exchanged)> {
     let mut s = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<xfdf xmlns=\"http://ns.adobe.com/xfdf/\" xml:space=\"preserve\">\n<annots>\n");
-    let mut n = Brought::default();
+    let mut n = Exchanged::default();
     for (page, id) in all {
         let x = f.get_dictionary(*id)?;
         let kind = name(f, x, "Subtype");

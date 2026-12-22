@@ -268,7 +268,7 @@ fn shapes_with_corners() {
     for page in 0..2 {
         for (outline, name) in [(Outline::Polygon, ""), (Outline::Cloud, "cloud"), (Outline::Polyline, "polyline")] {
             let mut d = open(&before);
-            d.add_figure(page, &Figure { outline, points: points.clone(), color: RED, width: 2.0, fill: (outline != Outline::Polyline).then_some([250, 240, 160]) }).unwrap();
+            d.add_mark_shape(page, &MarkShape { outline, points: points.clone(), color: RED, width: 2.0, fill: (outline != Outline::Polyline).then_some([250, 240, 160]) }).unwrap();
             let (b, mut e) = again(&mut d);
             let a = e.annots(page).unwrap()[0].clone();
             assert_eq!((a.kind.as_str(), a.variant.as_str()), ("polygon", name));
@@ -465,7 +465,7 @@ fn marked() -> (Vec<u8>, Vec<AnnotView>) {
         d.add_annot(page, &NewAnnot::Ink { strokes: vec![vec![(100.0, 300.0), (150.0, 330.0), (200.0, 300.0)]], color: c, width: 2.0 }).unwrap();
         d.add_annot(page, &NewAnnot::Square { rect: r(300.0, 300.0, 50.0, 30.0), color: c, width: 2.0 }).unwrap();
         d.add_annot(page, &NewAnnot::Squiggly { rects: vec![r(72.0, 182.0, 80.0, 12.0)], color: c }).unwrap();
-        d.add_figure(page, &Figure { outline: Outline::Cloud, points: vec![(300.0, 200.0), (400.0, 200.0), (350.0, 260.0)], color: c, width: 1.0, fill: None }).unwrap();
+        d.add_mark_shape(page, &MarkShape { outline: Outline::Cloud, points: vec![(300.0, 200.0), (400.0, 200.0), (350.0, 260.0)], color: c, width: 1.0, fill: None }).unwrap();
         d.add_textbox(page, &TextBox { rect: r(200.0, 400.0, 100.0, 40.0), text: "In a box".into(), size: 11.0, color: c, family: None, bold: false, border: Some(c), width: 1.0, fill: None, tip: Some((150.0, 380.0)) }).unwrap();
         d.add_measurement(page, &Measurement { extent: Extent::Distance, points: vec![(100.0, 450.0), (172.0, 450.0)], color: c, width: 1.0, scale: scale(1.0, "in", 1.0, "in") }).unwrap();
         d.suggest_replace(page, &[r(72.0, 82.0, 30.0, 12.0)], "Other", c).unwrap();
@@ -484,7 +484,7 @@ fn comments_travel_in_files_of_their_own() {
         let (file, n) = d.export_comments(xfdf, "sample.pdf").unwrap();
         assert_eq!((n.done, n.left_out), (22, 0));
         let mut e = open(&sample());
-        assert_eq!(e.import_comments(&file).unwrap(), Brought { done: 22, left_out: 0 }, "{}", String::from_utf8_lossy(&file));
+        assert_eq!(e.import_comments(&file).unwrap(), Exchanged { done: 22, left_out: 0 }, "{}", String::from_utf8_lossy(&file));
         let (out, mut e) = again(&mut e);
         let new = e.annots(1).unwrap();
         for (a, b) in old.iter().zip(&new) {
@@ -510,7 +510,7 @@ fn comments_travel_in_files_of_their_own() {
 fn fdf_files_written_by_hand() {
     let fdf = b"%FDF-1.2\n1 0 obj\n<< /FDF << /Annots [2 0 R << /Type /Annot /Subtype /Square /Rect [100 100 200 150] /C [1 0 0] /Page 0 /T (Hand) >>] >> >>\nendobj\n2 0 obj\n<< /Type /Annot /Subtype /Text /Page 9 /Rect [1 1 20 20] >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n";
     let mut d = open(&sample());
-    assert_eq!(d.import_comments(fdf).unwrap(), Brought { done: 1, left_out: 1 });
+    assert_eq!(d.import_comments(fdf).unwrap(), Exchanged { done: 1, left_out: 1 });
     let (b, mut e) = again(&mut d);
     let a = e.annots(0).unwrap();
     assert!(a.len() == 1 && a[0].kind == "square" && a[0].author == "Hand");

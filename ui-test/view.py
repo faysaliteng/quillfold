@@ -55,15 +55,15 @@ V("turned back", [["press", "view-right"], ["press", "view-left"], ["rest"], ["s
 
 # ---- Two panes
 def P(o, k=-1): return o["pane"][k]
-V("split side by side", [["menu", "split", "Side by side"], ["pane"], ["see"]], lambda o: must(P(o)["ink"] and P(o)["text"] == 0 and P(o)["name"] == "sample.pdf" and near(P(o)["main"][2], P(o)["box"][2], 3) and P(o)["main"][0] + P(o)["main"][2] <= P(o)["box"][0], P(o)))
-V("split one above the other", [["menu", "split", "One above the other"], ["pane"]], lambda o: must(P(o)["ink"] and near(P(o)["main"][3], P(o)["box"][3], 3) and P(o)["main"][1] + P(o)["main"][3] <= P(o)["box"][1], P(o)))
-V("split off", [["menu", "split", "Side by side"], ["menu", "split", "Not split"], ["pane"]], lambda o: must(P(o) is None))
-V("split closed by its button", [["menu", "split", "Side by side"], ["hitit", "Close the second view"], ["pane"]], lambda o: must(P(o) is None))
-V("split divider", [["menu", "split", "Side by side"], ["pane"], ["panepull", ".divider", [-120, 0]], ["pane"], ["panepull", ".divider", [120, 0]]], lambda o: must(P(o)["box"][2] > P(o, 0)["box"][2] + 80, [q["box"] for q in o["pane"]]))
-V("split scrolls on its own", [["menu", "split", "Side by side"], ["see"], ["pane"], ["panepull", ".pane .page", [0, -120]], ["pane"], ["see"]], lambda o: must(P(o)["scroll"] > P(o, 0)["scroll"] + 60 and see(o)["scroll"] == see(o, 0)["scroll"], (P(o, 0)["scroll"], P(o)["scroll"])))
-V("split with another document", [["open", str(SAMPLES / "report.pdf")], ["menu", "split", "Beside sample.pdf"], ["pane"], ["see"]], lambda o: must(P(o)["name"] == "sample.pdf" and see(o)["name"] == "report.pdf", P(o)))
-V("split ends when its document closes", [["open", str(SAMPLES / "report.pdf")], ["menu", "split", "Beside sample.pdf"], ["hitit", "Close sample.pdf"], ["pane"]], lambda o: must(P(o) is None))
-case("split shows changes", [["menu", "split", "Side by side"], ["press", "mark-square"], ["drag", 0, [100, 300], [220, 360]], ["pane"]], lambda o, p: must(P(o)["ink"]))
+V("split side by side", [["menu", "split-view", "Side by side"], ["pane"], ["see"]], lambda o: must(P(o)["ink"] and P(o)["text"] == 0 and P(o)["name"] == "sample.pdf" and near(P(o)["main"][2], P(o)["box"][2], 3) and P(o)["main"][0] + P(o)["main"][2] <= P(o)["box"][0], P(o)))
+V("split one above the other", [["menu", "split-view", "One above the other"], ["pane"]], lambda o: must(P(o)["ink"] and near(P(o)["main"][3], P(o)["box"][3], 3) and P(o)["main"][1] + P(o)["main"][3] <= P(o)["box"][1], P(o)))
+V("split off", [["menu", "split-view", "Side by side"], ["menu", "split-view", "Not split"], ["pane"]], lambda o: must(P(o) is None))
+V("split closed by its button", [["menu", "split-view", "Side by side"], ["hitit", "Close the second view"], ["pane"]], lambda o: must(P(o) is None))
+V("split divider", [["menu", "split-view", "Side by side"], ["pane"], ["panepull", ".divider", [-120, 0]], ["pane"], ["panepull", ".divider", [120, 0]]], lambda o: must(P(o)["box"][2] > P(o, 0)["box"][2] + 80, [q["box"] for q in o["pane"]]))
+V("split scrolls on its own", [["menu", "split-view", "Side by side"], ["see"], ["pane"], ["panepull", ".pane .page", [0, -120]], ["pane"], ["see"]], lambda o: must(P(o)["scroll"] > P(o, 0)["scroll"] + 60 and see(o)["scroll"] == see(o, 0)["scroll"], (P(o, 0)["scroll"], P(o)["scroll"])))
+V("split with another document", [["open", str(SAMPLES / "report.pdf")], ["menu", "split-view", "Beside sample.pdf"], ["pane"], ["see"]], lambda o: must(P(o)["name"] == "sample.pdf" and see(o)["name"] == "report.pdf", P(o)))
+V("split ends when its document closes", [["open", str(SAMPLES / "report.pdf")], ["menu", "split-view", "Beside sample.pdf"], ["hitit", "Close sample.pdf"], ["pane"]], lambda o: must(P(o) is None))
+case("split shows changes", [["menu", "split-view", "Side by side"], ["press", "mark-square"], ["drag", 0, [100, 300], [220, 360]], ["pane"]], lambda o, p: must(P(o)["ink"]))
 
 # ---- Look
 for t, v in (("Cream", "cream"), ("Soft green", "green"), ("Grey", "grey"), ("Night", "night"), ("As it is", "")): V(f"paper {t}", [["menu", "shade", t], ["see"], ["paperpixel"]], lambda o, v=v: must(see(o)["paper"] == v and (o["filter"] != "none") == bool(v), (see(o)["paper"], o["filter"])))
