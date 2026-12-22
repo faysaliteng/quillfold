@@ -117,4 +117,26 @@ V("search words of the document", SEEK("Sheet 4") + [["hitit", "Find â€œSheet 4â
 V("all tools", [["press", "tools"], ["dialog", "All tools"], ["write", "crop"], ["key", "Enter"], ["rest"], ["see"]], lambda o: must(see(o)["tool"] == "crop", see(o)["tool"]))
 V("shortcuts", [["press", "shortcuts"], ["dialog", "Keyboard shortcuts"], ["read"], ["shut"]], lambda o: must("Fit width" in o["read"][0]))
 V("about", [["press", "about"], ["dialog", "About Quillfold"], ["read"], ["shut"]], lambda o: must("open-source" in o["read"][0]))
+for n, to in ((1, "#ribbon"), (5, "#ribbon"), (5, "#tabs")): V(f"page {n + 1} dragged out to {to}", G + [["pullout", "#grid .thumb", n, to], ["hitit", "#grid .thumb", 4], ["see"]], lambda o: must(see(o)["chosen"] == [5], see(o)["chosen"]))
+
+# ---- Reading aloud, with voices of our own
+A = lambda o, k=-1: o["spoken"][k]
+WORDS = "Plain words on this sheet stay as they are."
+ALOUD = [["voices"], ["press", "speak"], ["spoken"]]
+def said(o, k=-1): return [t for t, *_ in A(o, k)["said"]]
+def marked(o, k, x, y, w): m = A(o, k)["marks"]; must(len(m) == 1 and near(m[0][0], x, 3) and m[0][1] < y < m[0][1] + m[0][3] and near(m[0][2], w, 6), m)
+V("aloud from this page", [["goto", 2], *ALOUD, ["finish"], ["spoken"]], lambda o: (must(said(o, 0) == ["Sheet 3"] and said(o) == ["Sheet 3", WORDS], said(o)), must(A(o)["page"] == 2 and A(o)["talking"]), marked(o, -1, 72, 204, 206)))
+V("aloud on to the next page", ALOUD + [["finish", 2], ["spoken"]], lambda o: must(said(o) == ["Sheet 1", WORDS, "Sheet 2"] and A(o)["page"] == 1, (said(o), A(o)["page"])))
+V("aloud to the end", [["goto", 7], *ALOUD, ["finish", 2], ["spoken"]], lambda o: must(said(o) == ["Sheet 8", WORDS] and A(o)["bar"] is None and not A(o)["marks"], A(o)))
+V("aloud a selection", [["voices"], ["drag", 0, [73, 259], [164, 259]], ["press", "speak"], ["spoken"], ["finish"], ["spoken"]], lambda o: (must(said(o) == ["Plain words on this"] and A(o)["bar"] is None, A(o)), marked(o, 0, 72, 259, 92)))
+V("aloud pause and go on", ALOUD + [["finish"], ["hitit", ".speaker >> Pause"], ["spoken"], ["hitit", ".speaker >> Go on"], ["spoken"]],
+  lambda o: must(not A(o, 1)["talking"] and A(o, 1)["marks"] and A(o)["talking"] and said(o) == ["Sheet 1", WORDS, WORDS], o["spoken"]))
+V("aloud back and forward", ALOUD + [["hitit", ".speaker >> Next sentence"], ["spoken"], ["hitit", ".speaker >> Sentence before"], ["spoken"], ["hitit", ".speaker >> Sentence before"], ["spoken"]],
+  lambda o: must(said(o) == ["Sheet 1", WORDS, "Sheet 1", "Sheet 1"], said(o)))
+V("aloud stopped", ALOUD + [["hitit", ".speaker >> Stop reading"], ["spoken"]], lambda o: must(not A(o)["talking"] and A(o)["bar"] is None and not A(o)["marks"], A(o)))
+V("aloud stopped by its button", ALOUD + [["press", "speak"], ["spoken"]], lambda o: must(not A(o)["talking"] and A(o)["bar"] is None, A(o)))
+for how in ("mute", "broken"): V(f"aloud with a {how} voice", [["voices", how], ["press", "speak"], ["spoken"], ["see"]], lambda o: must(len(said(o)) == 1 and A(o)["bar"] is None and "could not read" in see(o)["toast"], (A(o), see(o)["toast"])))
+case("aloud stops when the page is changed", ALOUD + [["press", "mark-square"], ["drag", 0, [100, 500], [220, 560]], ["spoken"]], lambda o, p: must(not A(o)["talking"] and A(o)["bar"] is None, A(o)))
+V("aloud faster", ALOUD + [["setit", ".speaker input", "2"], ["spoken"]], lambda o: must(A(o)["said"][-1] == ["Sheet 1", "Ada", 2], A(o)["said"]))
+V("aloud with another voice", ALOUD + [["setit", ".speaker select", "Bruno"], ["spoken"]], lambda o: must(A(o)["said"][-1][:2] == ["Sheet 1", "Bruno"] and A(o)["said"][0][1] == "Ada" and A(o)["voices"] == ["Bruno", "Ada"], A(o)))
 main()
