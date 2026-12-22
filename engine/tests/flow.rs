@@ -10,6 +10,9 @@ fn two(turn: i64) -> Vec<u8> {
     m.page(&content, dictionary! { "Font" => dictionary! { "F1" => dictionary! { "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Times-Bold", "Encoding" => "WinAnsiEncoding" } } }, dictionary! { "Rotate" => turn });
     m.done()
 }
+fn words(b: &BlockView) -> String {
+    b.lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join(" ")
+}
 fn poppler_page(bytes: &[u8], page: usize) -> String {
     let n = (page + 1).to_string();
     String::from_utf8_lossy(&tool("pdftotext", &["-layout", "-f", &n, "-l", &n], bytes, &["-"])).into()
@@ -115,4 +118,20 @@ fn boxes_that_need_each_other_are_refused_and_nothing_changes() {
     assert_eq!(poppler_text(&before), poppler_text(&d.to_bytes().unwrap()));
     f.add = Some((9, 1));
     assert!(d.flow_text(&f).is_err());
+}
+
+#[test]
+fn a_paragraph_that_grows_over_the_next_one_stays_apart_from_it() {
+    // Both have the same distance from line to line, so that the new lines lie exactly on those of the other one.
+    let text = [(700, "Apples stand in the first row"), (686, "next to the wall"), (658, "Pears stand behind them and"), (644, "like more light")];
+    let mut d = open(&one(&text.iter().map(|t| text_at(72, t.0, t.1)).collect::<String>(), dictionary! {}));
+    let id = find(&mut d, 0, "Apples").id;
+    let old = |i: usize, t: &str| NewLine { y: 14.0 * i as f32, pieces: vec![Piece { text: t.into(), at: Some((i, 0)), ..Piece::default() }], ..NewLine::default() };
+    let new = |i: usize, t: &str| NewLine { y: 14.0 * i as f32, pieces: vec![Piece { text: t.into(), like: Some((1, 0)), ..Piece::default() }], ..NewLine::default() };
+    let lines = vec![old(0, text[0].1), old(1, text[1].1), new(2, "that was built long ago"), new(3, "and keeps them warm at"), new(4, "night until the summer")];
+    d.set_lines(0, &[id], &Lines { lines, ..Lines::default() }).unwrap();
+    let all = d.blocks(0).unwrap();
+    let seen: Vec<(usize, bool)> = all.iter().map(|b| (b.lines.len(), words(b).starts_with("Apples") && words(b).contains("summer") && !words(b).contains("Pears"))).collect();
+    assert_eq!(seen, [(5, true), (2, false)], "{all:?}");
+    assert!(words(&all[1]).contains("Pears stand behind them and") && words(&all[1]).contains("like more light"), "{all:?}");
 }

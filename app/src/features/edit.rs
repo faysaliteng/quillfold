@@ -3,7 +3,7 @@ use super::Done;
 use crate::{arg, outside};
 use anyhow::{Context, Result};
 use base64::{prelude::BASE64_STANDARD, Engine as _};
-use engine::{Copied, Doc, Engine, Flow, Lines, Moved, Query, Rect, Restyle, Shape};
+use engine::{Copied, Doc, Engine, Flow, Lines, Moved, Paint, Query, Rect, Restyle, Shape};
 use serde_json::{json, Value};
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -36,7 +36,7 @@ pub fn run(_engine: &Engine, d: &mut Doc, cmd: &str, a: &Value) -> Result<Option
             return told(json!(kind));
         }
         "copy_objects" => {
-            let c = d.copy_objects(page()?, &ids()?)?;
+            let c = d.copy_objects(page()?, &ids()?, &texts()?)?;
             COPIED.with(|x| *x.borrow_mut() = c);
             return told(Value::Null);
         }
@@ -61,6 +61,7 @@ pub fn run(_engine: &Engine, d: &mut Doc, cmd: &str, a: &Value) -> Result<Option
         }
 
         "set_lines" => d.set_lines(page()?, &ids()?, &arg::<Lines>(a, "lines")?)?,
+        "set_paint" => d.set_paint(page()?, id()?, &arg::<Paint>(a, "paint")?)?,
         "flow_text" => d.flow_text(&arg::<Flow>(a, "flow")?)?,
         "arrange" => d.arrange(page()?, &arg::<Vec<Moved>>(a, "objects")?, &arg::<Vec<Moved>>(a, "moved_texts")?)?,
         "set_alpha" => d.set_alpha(page()?, &ids()?, arg(a, "alpha")?)?,
@@ -81,6 +82,7 @@ pub fn run(_engine: &Engine, d: &mut Doc, cmd: &str, a: &Value) -> Result<Option
             }
         }
         "delete_things" => d.delete_things(page()?, &ids()?, &texts()?)?,
+        "move_clip" => d.move_clip(page()?, id()?, arg(a, "to")?)?,
         "paste" => {
             let c = COPIED.with(|x| x.borrow().clone());
             extra = json!({ "at": d.paste(page()?, &c, arg(a, "dx")?, arg(a, "dy")?)? });

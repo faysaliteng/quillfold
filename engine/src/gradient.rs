@@ -1,6 +1,6 @@
 //! Colours that run into each other: what a shading of the file looks like, and how one is written.
-use crate::file::{dict, get};
-use crate::graphics::{self, Area, Change};
+use crate::file::get;
+use crate::graphics::{Area, Change};
 use crate::shapes::{colour, to_page};
 use crate::surgery::{invert, mul, num, Mat};
 use crate::{Doc, Geo};
@@ -152,7 +152,7 @@ fn value(d: &Document, f: &Object, t: f32, depth: usize) -> Option<Vec<f32>> {
         _ => None,
     }
 }
-fn to_rgb(space: &str, c: &[f32]) -> Option<Rgb> {
+pub(crate) fn to_rgb(space: &str, c: &[f32]) -> Option<Rgb> {
     let b = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
     match (space, c) {
         ("gray", &[g]) => Some([b(g); 3]),
@@ -161,7 +161,7 @@ fn to_rgb(space: &str, c: &[f32]) -> Option<Rgb> {
         _ => None,
     }
 }
-fn space(d: &Document, o: &Object) -> Option<&'static str> {
+pub(crate) fn space(d: &Document, o: &Object) -> Option<&'static str> {
     let (_, o) = d.dereference(o).ok()?;
     Some(match o {
         Object::Name(n) => match n.as_slice() {
@@ -185,8 +185,24 @@ fn space(d: &Document, o: &Object) -> Option<&'static str> {
     })
 }
 
-/// The colours of a shading that is drawn with this matrix. `back` leads from the page to what is displayed.
-pub(crate) fn read(d: &Document, x: &Dictionary, ctm: Mat, back: Mat) -> Option<Paint> {
+/// The colours of a shading, and the way they go in its own coordinates.
+pub(crate) struct Known {
+    paint: Paint,
+    way: P2,
+}
+impl Known {
+    /// One colour.
+    pub fn plain(fill: Rgb) -> Known {
+        Known { paint: Paint { fill, ..Paint::default() }, way: (1.0, 0.0) }
+    }
+    /// The same for one that is drawn with this matrix, as it is displayed.
+    pub fn drawn(&self, ctm: Mat, geo: &Geo) -> Option<Paint> {
+        let (m, (x, y)) = (mul(ctm, invert(to_page(geo))?), self.way);
+        let deg = (x * m[1] + y * m[3]).atan2(x * m[0] + y * m[2]).to_degrees();
+        Some(Paint { angle: if self.paint.radial || self.paint.fill2.is_none() { 0.0 } else { (deg * 100.0).round() / 100.0 }, ..self.paint.clone() })
+    }
+}
+pub(crate) fn read(d: &Document, x: &Dictionary) -> Option<Known> {
     let kind = get(d, x, "ShadingType")?.as_i64().ok()?;
     let c = floats(d, x, "Coords")?;
     let (from, to) = match (kind, c.as_slice()) {
@@ -208,6 +224,13 @@ pub(crate) fn read(d: &Document, x: &Dictionary, ctm: Mat, back: Mat) -> Option<
     const N: usize = 128;
     let all: Vec<Rgb> = (0..=N).map(|i| at(i as f32 / N as f32)).collect::<Option<_>>()?;
     let mut keep = vec![0, N];
+    // A colour that was put between two others shows as a joint, also while it is the one that was there anyway.
+    let joints = d.dereference(f).ok().and_then(|f| floats(d, dict_of(f.1)?, "Bounds")).unwrap_or_default();
+    if joints.len() <= 8 {
+        keep.extend(joints.iter().map(|b| ((b - dom[0]) / (dom[1] - dom[0]) * N as f32).round() as usize).filter(|i| (1..N).contains(i)));
+        keep.sort();
+        keep.dedup();
+    }
     loop {
         let mut worst = (5.0, 0);
         for w in keep.windows(2) {
@@ -225,24 +248,14 @@ pub(crate) fn read(d: &Document, x: &Dictionary, ctm: Mat, back: Mat) -> Option<
         keep.push(worst.1);
         keep.sort();
     }
-    let m = mul(ctm, back);
-    let (dx, dy) = (to.0 - from.0, to.1 - from.1);
-    let (vx, vy) = (dx * m[0] + dy * m[2], dx * m[1] + dy * m[3]);
-    let round = |v: f32| (v * 100.0).round() / 100.0;
-    Some(Paint {
-        fill: all[0],
-        fill2: Some(all[N]),
-        angle: if kind == 2 { round(vy.atan2(vx).to_degrees()) } else { 0.0 },
-        radial: kind == 3,
-        more: keep[1..keep.len() - 1].iter().map(|&i| (round(i as f32 / N as f32), all[i])).collect(),
-    })
+    let more = keep[1..keep.len() - 1].iter().map(|&i| ((i as f32 / N as f32 * 100.0).round() / 100.0, all[i])).collect();
+    Some(Known { paint: Paint { fill: all[0], fill2: Some(all[N]), angle: 0.0, radial: kind == 3, more }, way: (to.0 - from.0, to.1 - from.1) })
 }
 
 /// What takes the place of the shading `x`: the same with other colours, or a new one for the area that shows it.
 pub(crate) fn instead(d: &Document, x: &Dictionary, g: &Paint, ctm: Mat, seen: Area, geo: &Geo) -> Result<(Dictionary, Mat)> {
     let v = to_page(geo);
-    let back = invert(v).context("This page has no size.")?;
-    let was = read(d, x, ctm, back).context("The colours of this shading are made in a way that cannot be changed here.")?;
+    let was = read(d, x).and_then(|k| k.drawn(ctm, geo)).context("The colours of this shading are made in a way that cannot be changed here.")?;
     if g.like(&was) {
         let mut new = x.clone();
         new.set("ColorSpace", "DeviceRGB");
@@ -284,9 +297,4 @@ impl Doc {
             Ok(((), was.rect.grow(2.0)))
         })
     }
-}
-/// What is known about the fill of something on the page.
-pub(crate) fn seen(i: &graphics::Item, geo: &Geo) -> Option<Paint> {
-    let (d, x) = i.paint.as_deref()?;
-    read(d, x, i.ctm, invert(to_page(geo))?)
 }

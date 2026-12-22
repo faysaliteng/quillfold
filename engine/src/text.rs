@@ -8,6 +8,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
+#[path = "copy.rs"]
+mod copy;
+pub(crate) use copy::Sample;
 #[path = "find.rs"]
 mod find;
 #[path = "flow.rs"]
@@ -171,6 +174,8 @@ pub struct BlockView {
     pub bold: bool,
     pub italic: bool,
     pub editable: bool,
+    /// The number of the box, if it was written here.
+    pub own: Option<u32>,
     pub lines: Vec<LineView>,
 }
 
@@ -983,10 +988,29 @@ fn group(objs: &[Obj]) -> Vec<Block> {
         }
     }
     let mut lines: Vec<(i32, bool, Line)> = vec![];
+    let end = |o: usize| objs[o].chars.iter().map(|c| c.s + c.adv).fold(f32::MIN, f32::max);
+    let start = |o: usize| objs[o].chars.iter().map(|c| c.s).fold(f32::MAX, f32::min);
+    // A paragraph that has grown may lie on the next one, line on line. Those are still two lines.
+    let mut lanes: Vec<(i32, bool, Vec<usize>)> = vec![];
     for (k, hidden, _, _, mut os) in rows {
-        let end = |o: usize| objs[o].chars.iter().map(|c| c.s + c.adv).fold(f32::MIN, f32::max);
-        let start = |o: usize| objs[o].chars.iter().map(|c| c.s).fold(f32::MAX, f32::min);
         os.sort_by(|&a, &b| start(a).total_cmp(&start(b)));
+        let from = lanes.len();
+        for o in os {
+            let word = |o: usize| !signs(o) && objs[o].chars.iter().filter(|c| c.u != ' ').count() > 1;
+            let on = |l: &(i32, bool, Vec<usize>)| {
+                word(o) && l.2.iter().any(|&x| {
+                    let (a, b) = (objs[o].eff(), objs[x].eff());
+                    word(x) && a.min(b) > 0.85 * a.max(b) && end(x).min(end(o)) - start(o) > a
+                })
+            };
+            let far = |l: &(i32, bool, Vec<usize>)| l.2.iter().map(|&x| x.abs_diff(o)).min();
+            match (from..lanes.len()).filter(|&i| !on(&lanes[i])).min_by_key(|&i| far(&lanes[i])) {
+                Some(i) => lanes[i].2.push(o),
+                None => lanes.push((k, hidden, vec![o])),
+            }
+        }
+    }
+    for (k, hidden, os) in lanes {
         let mut cur: Vec<usize> = vec![];
         let mut right = f32::MIN;
         let mut flush = |cur: &mut Vec<usize>| {
@@ -1009,8 +1033,11 @@ fn group(objs: &[Obj]) -> Vec<Block> {
     }
     lines.sort_by(|a, b| a.0.cmp(&b.0).then(b.2.base.total_cmp(&a.2.base)).then(a.2.left.total_cmp(&b.2.left)));
     let mut open: Vec<(i32, bool, Vec<Line>)> = vec![];
-    for (k, hidden, l) in lines {
-        let fits = |ls: &Vec<Line>| {
+    // How far apart two lines were drawn.
+    let drawn = |a: &Line, b: &Line| a.objs.iter().map(|&x| b.objs.iter().map(|&y| x.abs_diff(y)).min().unwrap_or(0)).min().unwrap_or(0);
+    let mut lines = std::collections::VecDeque::from(lines);
+    while let Some((k, hidden, l)) = lines.pop_front() {
+        let fits = |ls: &Vec<Line>, l: &Line| {
             // What was written as one box stays one, however it is spaced.
             if ls[0].box_id().is_some() || l.box_id().is_some() {
                 return ls[0].box_id() == l.box_id();
@@ -1024,7 +1051,19 @@ fn group(objs: &[Obj]) -> Vec<Block> {
             let ended = !l.rtl && p.right < right - 0.35 * (right - left) && ls.len() > 1 && l.left > p.left + 0.5 * l.size;
             gap > 0.5 * l.size && gap < 1.75 * l.size && same && (l.size / p.size - 1.0).abs() < 0.08 && l.look_bold(objs) == p.look_bold(objs) && (aligned || centred) && !ended
         };
-        match open.iter_mut().filter(|b| b.0 == k && b.1 == hidden && fits(&b.2)).min_by(|a, b| (a.2[0].left - l.left).abs().total_cmp(&(b.2[0].left - l.left).abs())) {
+        // Of lines that lie on each other, the one that was drawn next goes on with a paragraph.
+        let rival = |ls: &Vec<Line>| {
+            let end = &ls[ls.len() - 1];
+            lines.iter().take_while(|r| r.0 == k && (r.2.base - l.base).abs() < 0.3 * l.size).any(|r| r.1 == hidden && r.2.right.min(l.right) - r.2.left.max(l.left) > l.size && fits(ls, &r.2) && drawn(end, &r.2) < drawn(end, &l))
+        };
+        let near = |b: &(i32, bool, Vec<Line>)| (b.2[0].left - l.left).abs();
+        let next = |b: &(i32, bool, Vec<Line>)| drawn(&b.2[b.2.len() - 1], &l);
+        let found = (0..open.len()).filter(|&i| open[i].0 == k && open[i].1 == hidden && fits(&open[i].2, &l) && !rival(&open[i].2));
+        let found = found.min_by(|&a, &b| {
+            let (a, b) = (&open[a], &open[b]);
+            if (near(a) - near(b)).abs() < 0.1 { next(a).cmp(&next(b)) } else { near(a).total_cmp(&near(b)) }
+        });
+        match found.map(|i| &mut open[i]) {
             Some(b) => b.2.push(l),
             None => open.push((k, hidden, vec![l])),
         }
@@ -1234,6 +1273,7 @@ impl Block {
             bold: o.look.bold,
             italic: o.look.italic,
             editable: self.editable(objs),
+            own: self.lines[0].box_id(),
             lines,
         }
     }
