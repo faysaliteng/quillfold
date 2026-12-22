@@ -1,0 +1,461 @@
+// Choosing things on a page (paragraphs, pictures, drawings), and moving, sizing, turning and lining them up.
+import { S, addDecorator, redecorate, refreshBar, tools } from './tools.js';
+import { clamp, emit, h, mod, on, report, safely, svg, toast } from './ui.js';
+import { editor } from './rich.js';
+
+/** What is chosen: {page, items: [{kind: 'text' | 'image' | 'path', id, rect, ...}]}, or null. */
+export let pick = null;
+/** Which things a click reaches: all, text, image or path. */
+export const filter = { now: 'all' };
+/** What a click on a paragraph and a finished crop do. Filled by the Edit tool. */
+export const hooks = { openText: null };
+/** After a change, whatever is at these places is chosen again. */
+let wanted = null;
+
+const EDGE = 5;
+export const union = (rs) => {
+  const [x, y] = [Math.min(...rs.map((r) => r.x)), Math.min(...rs.map((r) => r.y))];
+  return { x, y, w: Math.max(...rs.map((r) => r.x + r.w)) - x, h: Math.max(...rs.map((r) => r.y + r.h)) - y };
+};
+export const viewOf = (page) => [...(S.view?.mounted.values() ?? [])].find((pv) => pv.page === page);
+const key = (i) => `${i.kind} ${i.id}`;
+export const chosen = (kind) => (pick?.items ?? []).filter((i) => !kind || i.kind === kind);
+
+export function choose(pv, items, quiet) {
+  pick = items.length ? { page: pv.page, items } : null;
+  if (quiet) return;
+  frame(pv);
+  refreshBar();
+}
+export function clearPick() {
+  if (!pick) return;
+  const pv = viewOf(pick.page);
+  pick = null;
+  if (pv) frame(pv);
+  refreshBar();
+}
+/** Chooses things again by their places once the page has been drawn. */
+export const chooseLater = (page, list) => { wanted = { page, list }; };
+
+/** Everything on a page that can be chosen, the topmost last. */
+async function things(pv) {
+  const [blocks, objects] = await Promise.all([S.doc.get('blocks', pv.i), S.doc.get('objects', pv.i)]);
+  return [
+    ...objects.map((o) => ({ ...o })),
+    ...blocks.map((b) => ({ kind: 'text', id: b.id, rect: b.rect, locked: !b.editable, block: b })),
+  ];
+}
+const around = (r, x, y, d) => x >= r.x - d && y >= r.y - d && x <= r.x + r.w + d && y <= r.y + r.h + d;
+/** The thing at a point: the smallest one, so that a frame does not hide what is in it. */
+function hit(pv, { x, y }) {
+  const d = 3 / pv.view.scale;
+  const size = (i) => (i.rect.w + 4) * (i.rect.h + 4) * (i.kind === 'text' ? 0.5 : 1);
+  return (pv.things ?? []).filter((i) => reach(pv, i) && around(i.rect, x, y, d)).sort((a, b) => size(a) - size(b))[0];
+}
+
+const large = (pv, i) => i.rect.w * i.rect.h > 0.8 * pv.page.w * pv.page.h;
+/** Whether a click can choose something. The paper itself is often a white rectangle, which is only reached when shapes are asked for. */
+const reach = (pv, i) => (filter.now === 'all' ? i.kind !== 'path' || !large(pv, i) : filter.now === i.kind);
+
+// ---- Frames
+
+const place = (el, r) => Object.assign(el.style, { left: `${r.x}px`, top: `${r.y}px`, width: `${r.w}px`, height: `${r.h}px` });
+addDecorator(async (pv, ok) => {
+  if (S.tool !== 'edit') return;
+  const all = await things(pv);
+  if (!ok()) return;
+  pv.things = all;
+  if (wanted?.page === pv.page) {
+    const near = (a, b) => ['x', 'y', 'w', 'h'].every((k) => Math.abs(a[k] - b[k]) < 3);
+    const items = wanted.list.map((w) => all.findLast((i) => i.kind === w.kind && near(i.rect, w.rect))).filter(Boolean);
+    wanted = null;
+    pick = items.length ? { page: pv.page, items } : null;
+    refreshBar();
+  } else if (pick?.page === pv.page) {
+    // After undo, numbers may belong to something else.
+    const items = pick.items.map((p) => all.find((i) => key(i) === key(p) && Math.abs(i.rect.x - p.rect.x) + Math.abs(i.rect.y - p.rect.y) + Math.abs(i.rect.w - p.rect.w) < 3)).filter(Boolean);
+    pick = items.length ? { page: pv.page, items } : null;
+    refreshBar();
+  }
+  frame(pv);
+});
+
+/** Draws the frames of a page: faint ones that can be reached with the keyboard, and the one around what is chosen. */
+function frame(pv) {
+  if (S.tool !== 'edit' || !pv.things) return;
+  const had = pv.over.contains(document.activeElement);
+  const mine = pick?.page === pv.page ? pick.items : [];
+  const spots = pv.things.filter((i) => i.kind !== 'path').map((i) => {
+    const start = i.block?.lines[0].text.slice(0, 60);
+    const label = i.kind === 'image' ? 'Picture. Enter chooses it.' : i.locked ? 'Text that cannot be edited' : `Paragraph: ${start}. Enter edits it.`;
+    const el = h('div', { class: `spot ${i.kind}${i.locked ? ' locked' : ''}`, tabIndex: 0, role: 'button', 'aria-label': label, title: i.locked ? 'This text cannot be edited: its font has no usable letters, or it is drawn as part of a graphic.' : null });
+    el.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' || e.target !== el) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (i.kind === 'text' && !i.locked) hooks.openText(pv, i.block, null); else choose(pv, [i]);
+    });
+    place(el, i.rect);
+    return el;
+  });
+  const hover = h('div', { class: 'spot path hover', hidden: true });
+  pv.hover = hover;
+  const parts = mine.length > 1 ? mine.map((i) => { const el = h('div', { class: 'part' }); place(el, i.rect); return el; }) : [];
+  const box = mine.length ? [handles(pv, mine)] : [];
+  pv.over.replaceChildren(...spots, hover, ...parts, ...box);
+  if (box.length && (had || !document.activeElement?.closest('input, select, textarea, [contenteditable], #ribbon, #props'))) box[0].focus({ preventScroll: true });
+}
+
+function handles(pv, items) {
+  const texts = items.some((i) => i.kind === 'text');
+  const el = h('div', { class: 'pick', tabIndex: 0, role: 'group', 'aria-label': `${items.length === 1 ? 'Chosen object' : `${items.length} chosen objects`}. Arrow keys move, Delete removes.` });
+  const r = union(items.map((i) => i.rect));
+  place(el, r);
+  const line = items.length === 1 && ['line', 'polyline', 'polygon'].includes(items[0].shape?.kind) && items[0].shape.points.length <= 40 && items[0].shape;
+  if (!texts) {
+    if (!line || line.kind !== 'line') for (const c of ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w']) el.append(h('b', { class: `corner ${c}`, dataset: { grab: c } }));
+    el.append(h('b', { class: 'corner turn', title: 'Drag to turn', dataset: { grab: 'turn' } }));
+  }
+  if (line) line.points.forEach(([x, y], i) => el.append(h('b', { class: 'corner point', title: 'Drag to move this point', dataset: { grab: `point ${i}` }, style: { left: `calc(${x - r.x}px - 5 * var(--px))`, top: `calc(${y - r.y}px - 5 * var(--px))` } })));
+  el.addEventListener('keydown', (e) => keys(pv, e));
+  return el;
+}
+
+// ---- Changes. A matrix [a, b, c, d, e, f] moves (x, y) to (ax + cy + e, bx + dy + f), as in CSS.
+
+const at = (m, x, y) => ({ x: m[0] * x + m[2] * y + m[4], y: m[1] * x + m[3] * y + m[5] });
+export const slide = (dx, dy) => [1, 0, 0, 1, dx, dy];
+const about = ([a, b, c, d], { x, y }) => [a, b, c, d, x - a * x - c * y, y - b * x - d * y];
+const middle = (r) => ({ x: r.x + r.w / 2, y: r.y + r.h / 2 });
+const moved = (m, r) => {
+  const c = [at(m, r.x, r.y), at(m, r.x + r.w, r.y), at(m, r.x, r.y + r.h), at(m, r.x + r.w, r.y + r.h)];
+  return union(c.map((p) => ({ ...p, w: 0, h: 0 })));
+};
+/** Moves each chosen thing by its own matrix, as one step. */
+export async function apply(matrix, more = {}) {
+  const pv = viewOf(pick.page);
+  const { items } = pick;
+  const list = items.map((i) => ({ i, m: matrix(i) })).filter(({ m }) => m.some((v, k) => Math.abs(v - [1, 0, 0, 1, 0, 0][k]) > 1e-4));
+  if (!list.length) return;
+  chooseLater(pick.page, items.map((i) => ({ kind: i.kind, rect: moved(list.find((l) => l.i === i)?.m ?? slide(0, 0), i.rect) })));
+  const send = (texts) => list.filter(({ i }) => (i.kind === 'text') === texts).map(({ i, m }) => ({ id: i.id, m }));
+  try {
+    await S.doc.run('arrange', { page: pv.i, objects: send(false), moved_texts: send(true), ...more }, { pages: [pv.i] });
+  } catch (e) { wanted = null; throw e; }
+  // The box around something that was turned is not known beforehand.
+  if (list.some(({ m }) => Math.abs(m[1]) + Math.abs(m[2]) > 1e-4)) {
+    const now = await S.doc.get('objects', pv.i);
+    chooseLater(pv.page, items.map((i) => ({ kind: i.kind, rect: now.find((o) => o.id === i.id)?.rect ?? i.rect })));
+  }
+  await pv.painted();
+}
+/** The same matrix for all, around the middle of what is chosen. */
+export const turnAll = (abcd) => { const m = about(abcd, middle(union(pick.items.map((i) => i.rect)))); return apply(() => m); };
+export const rotation = (deg) => { const a = (deg * Math.PI) / 180; return [Math.cos(a), Math.sin(a), -Math.sin(a), Math.cos(a)]; };
+
+/** Lines things up with each other, or a single one with the page. */
+export function align(how, toPage = pick.items.length === 1) {
+  const page = { x: 0, y: 0, w: pick.page.w, h: pick.page.h };
+  const box = toPage ? page : union(pick.items.map((i) => i.rect));
+  const all = union(pick.items.map((i) => i.rect));
+  return apply((i) => {
+    // On the page, a group keeps its order.
+    const r = toPage ? all : i.rect;
+    return slide(...{
+      left: [box.x - r.x, 0], center: [box.x + box.w / 2 - r.x - r.w / 2, 0], right: [box.x + box.w - r.x - r.w, 0],
+      top: [0, box.y - r.y], middle: [0, box.y + box.h / 2 - r.y - r.h / 2], bottom: [0, box.y + box.h - r.y - r.h],
+    }[how]);
+  });
+}
+/** Leaves the same room between things. */
+export function distribute(across) {
+  const [p, s] = across ? ['x', 'w'] : ['y', 'h'];
+  const list = [...pick.items].sort((a, b) => a.rect[p] - b.rect[p]);
+  const box = union(list.map((i) => i.rect));
+  const gap = (box[s] - list.reduce((n, i) => n + i.rect[s], 0)) / (list.length - 1);
+  let next = box[p];
+  const to = new Map(list.map((i) => { const d = next - i.rect[p]; next += i.rect[s] + gap; return [i, d]; }));
+  return apply((i) => (across ? slide(to.get(i), 0) : slide(0, to.get(i))));
+}
+/** Gives what is chosen this place and size. */
+export function setRect(to) {
+  const r = union(pick.items.map((i) => i.rect));
+  const n = { ...r, ...to };
+  const [sx, sy] = [r.w > 0.1 ? n.w / r.w : 1, r.h > 0.1 ? n.h / r.h : 1];
+  const m = [sx, 0, 0, sy, n.x - r.x * sx, n.y - r.y * sy];
+  return apply(() => m);
+}
+
+export async function removePick() {
+  const pv = viewOf(pick.page);
+  const { items } = pick;
+  if (items.some((i) => i.locked)) return toast('This text cannot be edited.');
+  pick = null;
+  await S.doc.run('delete_things', { page: pv.i, ids: items.filter((i) => i.kind !== 'text').map((i) => i.id), texts: items.filter((i) => i.kind === 'text').map((i) => i.id) }, { pages: [pv.i] });
+  refreshBar();
+}
+const objects = () => chosen().filter((i) => i.kind !== 'text');
+let pasted = 0;
+export async function copyPick(cut) {
+  const list = objects();
+  if (!list.length) return toast('Pictures and drawings can be copied here. To copy words, open the paragraph and select them.');
+  const pv = viewOf(pick.page);
+  await S.doc.last;
+  const { call } = await import('./host.js');
+  await call('copy_objects', { doc: S.doc.id, page: pv.i, ids: list.map((i) => i.id) });
+  copyPick.has = list.map((i) => i.kind);
+  copyPick.rect = union(list.map((i) => i.rect));
+  copyPick.from = pick.page;
+  pasted = 0;
+  emit('copied');
+  if (cut) await removePick();
+}
+copyPick.has = null;
+export async function pastePick() {
+  if (!copyPick.has) return;
+  const { pv, x, y } = S.view.middle();
+  // Next to the original on the same page, otherwise in the middle of what is on screen.
+  const r = copyPick.rect;
+  pasted++;
+  const near = pv.page === copyPick.from;
+  const [dx, dy] = near ? [12 * pasted, 12 * pasted] : [clamp(x - r.w / 2, 0, Math.max(0, pv.page.w - r.w)) - r.x, clamp(y - r.h / 2, 0, Math.max(0, pv.page.h - r.h)) - r.y];
+  const before = (await S.doc.get('objects', pv.i)).length;
+  await S.doc.run('paste', { page: pv.i, dx, dy }, { pages: [pv.i] });
+  const now = await S.doc.get('objects', pv.i);
+  chooseLater(pv.page, now.slice(before - now.length).map((o) => ({ kind: o.kind, rect: o.rect })));
+  await pv.painted();
+}
+export async function duplicate() {
+  if (!objects().length) return copyPick();
+  await copyPick();
+  await pastePick();
+}
+export async function reorder(front) {
+  const list = objects();
+  const pv = viewOf(pick.page);
+  if (!list.length) return toast('Text always stays where it is. Choose a picture or a drawing.');
+  chooseLater(pick.page, pick.items.map((i) => ({ kind: i.kind, rect: i.rect })));
+  await S.doc.run('order', { page: pv.i, ids: list.map((i) => i.id), front }, { pages: [pv.i] });
+}
+
+// ---- Keys
+
+let nudge = null;
+function keys(pv, e) {
+  if (e.target.classList.contains('pick') === false) return;
+  const arrow = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+  const run = (fn) => Promise.resolve(fn()).catch(report);
+  if (arrow && !mod(e)) {
+    const step = e.shiftKey ? 10 : 1;
+    // Several presses in a row are one step.
+    nudge ??= { d: [0, 0], show: ghost(pv, pick.items) };
+    nudge.d = [nudge.d[0] + arrow[0] * step, nudge.d[1] + arrow[1] * step];
+    nudge.show(slide(...nudge.d));
+    clearTimeout(nudge.timer);
+    nudge.timer = setTimeout(async () => {
+      const n = nudge;
+      nudge = null;
+      await run(() => apply(() => slide(...n.d)));
+      n.show.end();
+    }, 500);
+  } else if (e.key === 'Delete' || e.key === 'Backspace') run(removePick);
+  else if (e.key === 'Escape') clearPick();
+  else if (e.key === 'Enter' && pick.items.length === 1 && pick.items[0].kind === 'text' && !pick.items[0].locked) hooks.openText(pv, pick.items[0].block, null);
+  else if (mod(e) && e.key.toLowerCase() === 'd') run(duplicate);
+  else if (mod(e) && e.key.toLowerCase() === 'a') choose(pv, pv.things.filter((i) => reach(pv, i)));
+  else return;
+  e.preventDefault();
+  e.stopPropagation();
+}
+const free = (e) => S.doc && S.tool === 'edit' && !editor && !e.target.closest?.('input, textarea, [contenteditable]');
+for (const type of ['copy', 'cut']) document.addEventListener(type, (e) => {
+  if (!free(e) || !pick) return;
+  e.preventDefault();
+  copyPick(type === 'cut').catch(report);
+});
+document.addEventListener('paste', (e) => {
+  if (!free(e)) return;
+  const file = [...(e.clipboardData?.files ?? [])].find((f) => /^image\/(png|jpeg)$/.test(f.type));
+  e.preventDefault();
+  if (file) hooks.pasteFile(file).catch(report); else pastePick().catch(report);
+});
+
+// ---- The mouse
+
+/** Shows a copy of things while they are dragged. Returns a function that takes the matrix. */
+function ghost(pv, items) {
+  const r = union(items.map((i) => i.rect));
+  const el = pv.snapshot({ x: r.x, y: r.y, w: Math.max(r.w, 1), h: Math.max(r.h, 1) });
+  place(el, { ...r, w: Math.max(r.w, 1), h: Math.max(r.h, 1) });
+  el.style.transformOrigin = `${-r.x}px ${-r.y}px`;
+  const show = (m) => {
+    if (!el.isConnected) pv.live.append(el);
+    el.style.transform = `matrix(${m.join(',')})`;
+    const f = pv.over.querySelector('.pick');
+    if (f) { f.style.transformOrigin = `${-r.x}px ${-r.y}px`; f.style.transform = `matrix(${m.join(',')})`; }
+  };
+  show.end = () => { el.remove(); const f = pv.over.querySelector('.pick'); if (f) f.style.transform = ''; };
+  return show;
+}
+/** Follows the mouse until the button is let go. `move` returns nothing; `done` runs only after a real drag. */
+export function follow(e, move, done, click) {
+  let far = false;
+  const drag = (m) => {
+    if (!far && Math.hypot(m.clientX - e.clientX, m.clientY - e.clientY) < 4) return;
+    far = true;
+    move(m);
+  };
+  const stop = (u) => {
+    removeEventListener('pointermove', drag);
+    removeEventListener('pointerup', stop);
+    removeEventListener('pointercancel', stop);
+    if (far) done(u); else if (u.type === 'pointerup') click?.(u);
+  };
+  addEventListener('pointermove', drag);
+  addEventListener('pointerup', stop);
+  addEventListener('pointercancel', stop);
+}
+
+function dragPick(pv, e, click) {
+  const { items } = pick;
+  const show = ghost(pv, items);
+  let m = null;
+  follow(e, (p) => {
+    let [dx, dy] = [(p.clientX - e.clientX) / pv.view.scale, (p.clientY - e.clientY) / pv.view.scale];
+    if (p.shiftKey) if (Math.abs(dx) > Math.abs(dy)) dy = 0; else dx = 0;
+    const r = union(items.map((i) => i.rect));
+    // Something always stays on the page, so that it can be dragged back.
+    dx = clamp(dx, 6 - r.x - r.w, pv.page.w - 6 - r.x);
+    dy = clamp(dy, 6 - r.y - r.h, pv.page.h - 6 - r.y);
+    m = slide(dx, dy);
+    show(m);
+  }, async () => { try { await apply(() => m); } catch (err) { report(err); } finally { show.end(); } }, click);
+}
+function grab(pv, e, how) {
+  const { items } = pick;
+  const r = union(items.map((i) => i.rect));
+  if (how.startsWith('point')) return grabPoint(pv, e, +how.slice(6));
+  const show = ghost(pv, items);
+  let m = null;
+  follow(e, (p) => {
+    const q = pv.toPoint(p.clientX, p.clientY);
+    if (how === 'turn') {
+      const c = middle(r);
+      let deg = (Math.atan2(q.y - c.y, q.x - c.x) * 180) / Math.PI + 90;
+      const step = p.shiftKey ? 15 : 90;
+      if (p.shiftKey || Math.abs(Math.round(deg / step) * step - deg) < 2.5) deg = Math.round(deg / step) * step;
+      m = about(rotation(deg), c);
+    } else {
+      const [left, up] = [how.includes('w'), how.includes('n')];
+      const [across, down] = [/[ew]/.test(how), /[ns]/.test(how)];
+      let sx = across && r.w > 0.1 ? Math.max(4, left ? r.x + r.w - q.x : q.x - r.x) / r.w : 1;
+      let sy = down && r.h > 0.1 ? Math.max(4, up ? r.y + r.h - q.y : q.y - r.y) / r.h : 1;
+      // Corners keep the proportions unless Shift is held.
+      if (across && down && !p.shiftKey) sx = sy = Math.max(sx, sy);
+      const [fx, fy] = [left ? r.x + r.w : r.x, up ? r.y + r.h : r.y];
+      m = [sx, 0, 0, sy, fx - fx * sx, fy - fy * sy];
+    }
+    show(m);
+  }, async () => { try { await apply(() => m); } catch (err) { report(err); } finally { show.end(); } });
+}
+function grabPoint(pv, e, n) {
+  const [item] = pick.items;
+  const points = item.shape.points.map((p) => [...p]);
+  const line = svg(item.shape.kind === 'polygon' ? 'polygon' : 'polyline', { class: 'draft', points: points.join(' ') });
+  const sheet = svg('svg', { class: 'sheet', viewBox: `0 0 ${pv.page.w} ${pv.page.h}` }, line);
+  follow(e, (p) => {
+    if (!sheet.isConnected) pv.live.append(sheet);
+    const q = pv.toPoint(p.clientX, p.clientY);
+    const o = points[n ? n - 1 : 1];
+    if (p.shiftKey) if (Math.abs(q.x - o[0]) > Math.abs(q.y - o[1])) q.y = o[1]; else q.x = o[0];
+    points[n] = [q.x, q.y];
+    line.setAttribute('points', points.join(' '));
+  }, async () => { try { await setShape({ points }); } catch (err) { report(err); } finally { sheet.remove(); } });
+}
+/** Changes the chosen shape. */
+export async function setShape(change, alpha) {
+  const [item] = pick.items;
+  const pv = viewOf(pick.page);
+  await S.doc.run('set_shape', { page: pv.i, id: item.id, shape: { ...item.shape, ...change }, alpha: alpha ?? item.alpha }, { pages: [pv.i] });
+  const now = (await S.doc.get('objects', pv.i)).find((o) => o.id === item.id);
+  if (now) chooseLater(pv.page, [{ kind: 'path', rect: now.rect }]);
+  await pv.painted();
+}
+
+/** Drags a frame open and chooses everything in it. */
+function rubber(pv, e, keep, click) {
+  const a = pv.toPoint(e.clientX, e.clientY);
+  const el = h('div', { class: 'frame' });
+  let r = null;
+  follow(e, (p) => {
+    const b = pv.toPoint(p.clientX, p.clientY);
+    r = { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y) };
+    place(el, r);
+    pv.live.append(el);
+  }, () => {
+    el.remove();
+    const inside = pv.things.filter((i) => reach(pv, i) && i.rect.x >= r.x && i.rect.y >= r.y && i.rect.x + i.rect.w <= r.x + r.w && i.rect.y + i.rect.h <= r.y + r.h);
+    choose(pv, [...keep, ...inside.filter((i) => !keep.some((k) => key(k) === key(i)))]);
+  }, click ?? (() => { if (!keep.length) clearPick(); }));
+}
+
+document.addEventListener('pointerdown', (e) => {
+  if (S.tool !== 'edit' || e.button || hooks.busy?.()) return;
+  const el = e.target.closest?.('.page');
+  const pv = el && [...S.view.mounted.values()].find((p) => p.el === el);
+  if (!pv?.things || e.target.closest('.live > *')) return;
+  if (editor) return after(pv, e);
+  e.preventDefault();
+  e.stopPropagation();
+  const { grab: how } = e.target.dataset;
+  if (how) return grab(pv, e, how);
+  const point = pv.toPoint(e.clientX, e.clientY);
+  const item = hit(pv, point);
+  const mine = pick?.page === pv.page ? pick.items : [];
+  const has = item && mine.some((i) => key(i) === key(item));
+  if (e.shiftKey && item) return choose(pv, has ? mine.filter((i) => key(i) !== key(item)) : [...mine, item]);
+  // Inside what is chosen, a drag moves all of it.
+  if (mine.length > 1 && has) return dragPick(pv, e, () => choose(pv, [item]));
+  if (!item) return rubber(pv, e, e.shiftKey ? mine : []);
+  if (item.kind === 'text' && !item.locked) {
+    const d = EDGE / pv.view.scale;
+    const { x, y } = point;
+    const r = item.rect;
+    const border = x < r.x + d * 0.3 || y < r.y + d * 0.3 || x > r.x + r.w - d * 0.3 || y > r.y + r.h - d * 0.3;
+    const open = (u) => hooks.openText(pv, item.block, u);
+    if (!border && !has) return follow(e, () => {}, () => open(e), open);
+    choose(pv, [item]);
+    return dragPick(pv, e, border ? null : open);
+  }
+  // A picture of the whole page is only dragged once it is chosen, so that a frame can be drawn on it.
+  if (large(pv, item) && !has) return rubber(pv, e, [], () => choose(pv, [item]));
+  choose(pv, [item]);
+  if (!item.locked) dragPick(pv, e);
+  else toast('This text cannot be edited: its font has no usable letters, or it is drawn as part of a graphic.');
+}, true);
+/** A click next to an open text applies that, and then opens what was clicked. */
+async function after(pv, e) {
+  e.preventDefault();
+  if (!(await editor.finish())) return;
+  pv.things = await things(pv);
+  const i = hit(pv, pv.toPoint(e.clientX, e.clientY));
+  if (i?.kind === 'text' && !i.locked) hooks.openText(pv, i.block, e);
+}
+document.addEventListener('pointermove', (e) => {
+  if (S.tool !== 'edit' || editor || e.buttons) return;
+  const el = e.target.closest?.('.page');
+  const pv = el && [...S.view.mounted.values()].find((p) => p.el === el);
+  if (!pv?.things || !pv.hover) return;
+  const i = hooks.busy?.() ? null : hit(pv, pv.toPoint(e.clientX, e.clientY));
+  if (pv.hovered === i) return;
+  pv.hovered = i;
+  pv.hover.hidden = !i;
+  pv.hover.className = `spot hover ${i?.kind ?? ''}${i?.locked ? ' locked' : ''}`;
+  if (i) place(pv.hover, i.rect);
+});
+document.addEventListener('dblclick', (e) => {
+  const [i] = chosen();
+  if (S.tool === 'edit' && !editor && chosen().length === 1 && i.kind === 'text' && !i.locked && e.target.closest?.('.page')) hooks.openText(viewOf(pick.page), i.block, e);
+});
+on('tool', () => { if (S.tool !== 'edit') { pick = null; for (const pv of S.view?.mounted.values() ?? []) pv.things = null; } });
+on('active', () => { pick = null; wanted = null; });

@@ -5,6 +5,7 @@ import { call, connect, inApp, pickFiles, pickSave, quit, setTitle } from './hos
 import { Doc, needsPassword, withPassword } from './doc.js';
 import { allTools } from './features.js';
 import './features/pages.js';
+import './features/edit.js';
 import './features/marks.js';
 import './features/forms.js';
 import './features/convert.js';
@@ -17,6 +18,7 @@ import { grid, pageButtons } from './pages.js';
 import './redact.js';
 import './sign.js';
 import { showSide, toggleSide } from './side.js';
+import { textHistory } from './rich.js';
 import { S, redecorate, refreshBar, separator, setTool, settle, tools } from './tools.js';
 import { $, APP, CANCELLED, ask, button, clamp, dialog, emit, fileName, h, icon, isMac, mod, on, popupMenu, prefs, report, safely, toast } from './ui.js';
 import { FULL_SIZE, View, addSource } from './view.js';
@@ -193,6 +195,7 @@ function notice() {
 const editable = () => document.activeElement?.closest('input:not([type=color]), textarea, [contenteditable]');
 /** Undo inside a text field belongs to the field, everywhere else to the document. */
 const history = (cmd) => async () => {
+  if (textHistory(cmd)) return;
   if (editable()) return void document.execCommand(cmd);
   if (!S.doc || !(await settle())) return;
   await S.doc.last;

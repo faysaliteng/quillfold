@@ -8,11 +8,12 @@ use lopdf::{dictionary, Dictionary, Document, Object, ObjectId, Stream};
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::ops::Range;
+use std::rc::Rc;
 
 /// Left, bottom, right, top on the page.
 pub(crate) type Area = (f32, f32, f32, f32);
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) struct Item {
     pub image: bool,
     /// From the picture's unit square, or the drawing's own coordinates, to the page.
@@ -20,6 +21,60 @@ pub(crate) struct Item {
     /// The part that can be seen. Empty if left > right.
     pub seen: Area,
     pub full: Area,
+    /// How solid it is: 1 hides what is behind it.
+    pub alpha: f32,
+    /// How this program described the shape when it drew it.
+    pub shape: Option<Rc<str>>,
+}
+
+/// An object taken out of a page: a form in page coordinates, and what it needs from the file that it came from.
+/// Without `parts`, it can only go back into the same file.
+#[derive(Clone)]
+pub(crate) struct Loose {
+    pub form: Stream,
+    pub parts: HashMap<ObjectId, Object>,
+    pub full: Area,
+}
+impl Loose {
+    /// Collects everything that the form refers to.
+    pub fn pack(&mut self, d: &Document) {
+        let mut todo = vec![Object::Dictionary(self.form.dict.clone())];
+        while let Some(o) = todo.pop() {
+            match o {
+                Object::Reference(id) if !self.parts.contains_key(&id) => {
+                    if let Ok(x) = d.get_object(id) {
+                        self.parts.insert(id, x.clone());
+                        todo.push(x.clone());
+                    }
+                }
+                Object::Array(a) => todo.extend(a),
+                Object::Dictionary(k) => todo.extend(k.into_iter().filter(|(k, _)| k != b"Parent" && k != b"StructParent" && k != b"StructParents").map(|(_, v)| v)),
+                Object::Stream(s) => todo.push(Object::Dictionary(s.dict)),
+                _ => {}
+            }
+        }
+    }
+    /// Puts it into a file, and returns the number of the form.
+    pub fn unpack(&self, d: &mut Document) -> ObjectId {
+        fn point(o: &mut Object, new: &HashMap<ObjectId, ObjectId>) {
+            match o {
+                Object::Reference(id) => *id = *new.get(id).unwrap_or(id),
+                Object::Array(a) => a.iter_mut().for_each(|o| point(o, new)),
+                Object::Dictionary(k) => k.iter_mut().for_each(|(_, o)| point(o, new)),
+                Object::Stream(s) => s.dict.iter_mut().for_each(|(_, o)| point(o, new)),
+                _ => {}
+            }
+        }
+        let new: HashMap<ObjectId, ObjectId> = self.parts.keys().map(|id| (*id, d.new_object_id())).collect();
+        for (id, o) in &self.parts {
+            let mut o = o.clone();
+            point(&mut o, &new);
+            d.objects.insert(new[id], o);
+        }
+        let mut form = Object::Stream(self.form.clone());
+        point(&mut form, &new);
+        d.add_object(form)
+    }
 }
 
 /// Areas that everything has to be taken out of, and what that led to.
@@ -41,6 +96,17 @@ pub(crate) enum Change {
     Move(Mat),
     /// Another picture in the same place: width, height, RGBA.
     Picture(u32, u32, Vec<u8>),
+    /// The same, in this part of the place.
+    Fit(u32, u32, Vec<u8>, Mat),
+    Alpha(f32),
+    /// Shows only what lies in this area of the page.
+    Clip(Area),
+    /// Leaves it there, and hands out a copy.
+    Lift,
+    /// Draws another object instead, this solid.
+    Put(Loose, f32),
+    /// Leaves it there, and draws others right after it.
+    Follow(Vec<Loose>),
 }
 
 pub(crate) fn meet(a: Area, b: Area) -> Area {
@@ -74,6 +140,16 @@ struct Level {
     /// What was set on this level, so that it can be set again.
     log: Vec<u8>,
     text: Style,
+    alpha: f32,
+}
+impl Level {
+    /// Enters all levels but the first, with their settings.
+    fn enter(levels: &[Level], out: &mut Vec<u8>) {
+        for l in &levels[1..] {
+            out.extend(b"q\n");
+            out.extend(&l.log);
+        }
+    }
 }
 
 struct Walk<'a, 'c> {
@@ -84,8 +160,16 @@ struct Walk<'a, 'c> {
     whole: bool,
     cut: Option<Cut<'c>>,
     page: ObjectId,
+    /// How solid the stream as a whole is drawn.
+    alpha: f32,
+    lifted: Vec<Loose>,
 }
 
+impl<'a, 'c> Walk<'a, 'c> {
+    fn new(d: &'a mut Document, decide: &'a mut dyn FnMut(&Item) -> Result<Change>, page: ObjectId, cut: Option<Cut<'c>>) -> Self {
+        Walk { d, decide, names: 0, whole: cut.is_none(), cut, page, alpha: 1.0, lifted: vec![] }
+    }
+}
 impl Walk<'_, '_> {
     /// The only thing that a form draws, if there is only one.
     fn single(&mut self, s: &[u8], res: &Dictionary, base: Mat, clip: Area, depth: usize) -> Option<Item> {
@@ -94,10 +178,10 @@ impl Walk<'_, '_> {
         }
         let mut all = vec![];
         let mut decide = |i: &Item| {
-            all.push(*i);
+            all.push(i.clone());
             Ok(Change::Keep)
         };
-        Walk { d: &mut *self.d, decide: &mut decide, names: 0, whole: true, cut: None, page: self.page }.stream(s, &mut res.clone(), base, clip, depth, self.page).ok()?;
+        Walk { alpha: self.alpha, ..Walk::new(&mut *self.d, &mut decide, self.page, None) }.stream(s, &mut res.clone(), base, clip, depth, self.page).ok()?;
         if all.len() == 1 { all.pop() } else { None }
     }
     fn add(&mut self, x: &mut Dictionary, id: ObjectId) -> String {
@@ -111,6 +195,53 @@ impl Walk<'_, '_> {
         }
     }
 
+    /// A name for a setting of how solid things are.
+    fn solid(&mut self, res: &mut Dictionary, alpha: f32) -> String {
+        let mut g = sub(self.d, res, b"ExtGState");
+        loop {
+            self.names += 1;
+            let n = format!("PkSolid{}", self.names);
+            if !g.has(n.as_bytes()) {
+                g.set(n.clone(), dictionary! { "Type" => "ExtGState", "ca" => alpha, "CA" => alpha });
+                res.set("ExtGState", g);
+                return n;
+            }
+        }
+    }
+    /// A copy of an object with its settings, as a form in page coordinates.
+    fn lift(&mut self, (base, clip): (Mat, Area), levels: &[Level], bytes: &[u8], res: &Dictionary, x: &Dictionary, full: Area) -> Loose {
+        let mut res = res.clone();
+        res.set("XObject", x.clone());
+        // It may land where other settings are in force.
+        let mut s = b"q 0 g 0 G 1 w 0 J 0 j [] 0 d\n".to_vec();
+        if clip != ANYWHERE {
+            let c = clip;
+            s.extend(format!("{} re W n\n", [c.0, c.1, c.2 - c.0, c.3 - c.1].map(num).join(" ")).bytes());
+        }
+        if self.alpha < 1.0 {
+            let n = self.solid(&mut res, self.alpha);
+            s.extend(format!("/{n} gs\n").bytes());
+        }
+        s.extend(format!("{} cm\n", base.map(num).join(" ")).bytes());
+        s.extend(&levels[0].log);
+        Level::enter(levels, &mut s);
+        s.extend(bytes);
+        s.extend(b"\nQ".repeat(levels.len()));
+        // Only what it uses goes along.
+        let used: HashSet<Vec<u8>> = scan(&s).iter().flat_map(|o| &o.args).filter(|a| s[a.start] == b'/').map(|a| s[a.start + 1..a.end].to_vec()).collect();
+        let mut kept = Dictionary::new();
+        for key in ["XObject", "ExtGState", "ColorSpace", "Pattern", "Shading", "Font", "Properties"] {
+            let all: Dictionary = sub(self.d, &res, key.as_bytes()).into_iter().filter(|(k, _)| used.contains(k)).collect();
+            if !all.is_empty() {
+                kept.set(key, all);
+            }
+        }
+        let b = [full.0 - 1.0, full.1 - 1.0, full.2 + 1.0, full.3 + 1.0].map(Object::from).to_vec();
+        let mut form = Stream::new(dictionary! { "Type" => "XObject", "Subtype" => "Form", "BBox" => b, "Resources" => kept }, s);
+        let _ = form.compress();
+        Loose { form, parts: HashMap::new(), full }
+    }
+
     /// Returns the new content, or nothing if it stays as it was.
     fn stream(&mut self, s: &[u8], res: &mut Dictionary, base: Mat, clip: Area, depth: usize, owner: ObjectId) -> Result<Option<Vec<u8>>> {
         let ops = scan(s);
@@ -118,9 +249,10 @@ impl Walk<'_, '_> {
         let props = sub(self.d, res, b"Properties");
         let mut out: Vec<u8> = Vec::with_capacity(s.len() + 64);
         let (mut copied, mut changed) = (0, false);
-        let mut levels = vec![Level { ctm: base, clip, width: 1.0, log: vec![], text: Style::default() }];
+        let mut levels = vec![Level { ctm: base, clip, width: 1.0, log: vec![], text: Style::default(), alpha: self.alpha }];
         let mut pen = Pen::default();
         let fonts = sub(self.d, res, b"Font");
+        let solids = sub(self.d, res, b"ExtGState");
         let mut known: HashMap<Vec<u8>, Option<Font>> = HashMap::new();
         // The numbers of the marked pieces that are open.
         let mut numbers: Vec<Option<i64>> = vec![];
@@ -157,6 +289,10 @@ impl Walk<'_, '_> {
                     }
                     if let (b"w", Some(w)) = (name, v.first()) {
                         top.width = *w;
+                    }
+                    if name == b"gs" {
+                        let g = op.args.last().and_then(|a| dict(self.d, solids.get(&s[a.start + 1..a.end]).ok()?)?.get(b"ca").ok()?.as_float().ok());
+                        top.alpha = g.unwrap_or(top.alpha);
                     }
                 }
                 b"BMC" => {
@@ -199,7 +335,7 @@ impl Walk<'_, '_> {
                         less = cut::path(s, &list, name, m, c.boxes, &mut c.touched).map(|new| (at, new));
                     } else {
                         let full = list.iter().map(|q| q.1).fold(NOWHERE, join);
-                        found = Some((Item { image: false, ctm: m, seen: meet(full, top.clip), full }, at));
+                        found = Some((Item { image: false, ctm: m, seen: meet(full, top.clip), full, alpha: top.alpha, shape: None }, at));
                     }
                 }
                 b"Tj" | b"TJ" | b"'" | b"\"" => {
@@ -212,7 +348,7 @@ impl Walk<'_, '_> {
                 b"ID" => {
                     if let Some(from) = inline.take() {
                         let full = hull(top.ctm, &corners(0.0, 0.0, 1.0, 1.0));
-                        found = Some((Item { image: true, ctm: top.ctm, seen: meet(full, top.clip), full }, from..op.all.end));
+                        found = Some((Item { image: true, ctm: top.ctm, seen: meet(full, top.clip), full, alpha: top.alpha, shape: None }, from..op.all.end));
                     }
                 }
                 b"Do" => {
@@ -223,7 +359,7 @@ impl Walk<'_, '_> {
                     match o.dict.get(b"Subtype").ok().and_then(|n| n.as_name().ok()) {
                         Some(b"Image") => {
                             let full = hull(top.ctm, &corners(0.0, 0.0, 1.0, 1.0));
-                            found = Some((Item { image: true, ctm: top.ctm, seen: meet(full, top.clip), full }, op.all.clone()));
+                            found = Some((Item { image: true, ctm: top.ctm, seen: meet(full, top.clip), full, alpha: top.alpha, shape: None }, op.all.clone()));
                         }
                         Some(b"Form") if depth < 12 => {
                             let list = |k: &[u8]| -> Vec<f32> { o.dict.get(k).ok().and_then(|m| self.d.dereference(m).ok()).and_then(|m| m.1.as_array().ok()).map(|a| a.iter().filter_map(|n| n.as_float().ok()).collect()).unwrap_or_default() };
@@ -234,7 +370,13 @@ impl Walk<'_, '_> {
                             };
                             let mut r = o.dict.get(b"Resources").ok().and_then(|r| dict(self.d, r)).cloned().unwrap_or_else(|| res.clone());
                             let inside = o.get_plain_content().unwrap_or_default();
-                            if let Some(i) = if self.whole { self.single(&inside, &r, m, edge, depth + 1) } else { None } {
+                            let was_alpha = std::mem::replace(&mut self.alpha, top.alpha);
+                            let shape = if self.whole { note(self.d, &o) } else { None };
+                            if shape.is_some() {
+                                // The room around it in the box of the form is not part of the shape.
+                                let full = hull(m, &corners_of(&list(b"BBox")));
+                                found = Some((Item { image: false, ctm: m, seen: meet(full, top.clip), full, alpha: top.alpha, shape }, op.all.clone()));
+                            } else if let Some(i) = if self.whole { self.single(&inside, &r, m, edge, depth + 1) } else { None } {
                                 found = Some((i, op.all.clone()));
                             } else if let Some(data) = self.stream(&inside, &mut r, m, edge, depth + 1, was)? {
                                 let id = surgery::copy_form(self.d, &o, data, r);
@@ -244,6 +386,7 @@ impl Walk<'_, '_> {
                                 }
                                 less = Some((op.all.clone(), format!("/{n} Do").into_bytes()));
                             }
+                            self.alpha = was_alpha;
                         }
                         _ => {}
                     }
@@ -274,13 +417,17 @@ impl Walk<'_, '_> {
             }
             if let Some((item, at)) = found {
                 let change = (self.decide)(&item)?;
-                let acted = !matches!(change, Change::Keep);
+                if let Change::Lift = change {
+                    let l = self.lift((base, clip), &levels, &s[at.clone()], res, &x, item.full);
+                    self.lifted.push(l);
+                }
+                let acted = !matches!(change, Change::Keep | Change::Lift);
                 if acted {
                     // A label that starts inside the replaced bytes cannot exist, so everything up to here can be copied.
                     out.extend(&s[copied..at.start]);
                     copied = at.end;
                     changed = true;
-                    if !matches!(change, Change::Move(_)) {
+                    if matches!(change, Change::Drop | Change::Picture(..) | Change::Fit(..)) {
                         silence(&mut out, &mut labels);
                     }
                     if let Some(c) = &mut self.cut {
@@ -288,7 +435,47 @@ impl Walk<'_, '_> {
                     }
                 }
                 match change {
-                    Change::Keep | Change::Drop => {}
+                    Change::Keep | Change::Drop | Change::Lift => {}
+                    Change::Fit(w, h, rgba, m) => {
+                        let id = picture(self.d, w, h, &rgba)?;
+                        let n = self.add(&mut x, id);
+                        out.extend(format!("q {} cm /{n} Do Q", m.map(num).join(" ")).bytes());
+                    }
+                    Change::Alpha(a) => {
+                        let n = self.solid(res, a);
+                        out.extend(format!("q /{n} gs\n").bytes());
+                        out.extend(&s[at]);
+                        out.extend(b"\nQ\n");
+                    }
+                    Change::Clip(a) => {
+                        let back = invert(levels.last().unwrap().ctm).ok_or_else(|| anyhow!("This object uses a scale that cannot be edited."))?;
+                        let p: Vec<String> = corners(a.0, a.1, a.2, a.3).iter().map(|&(x, y)| [x * back[0] + y * back[2] + back[4], x * back[1] + y * back[3] + back[5]].map(num).join(" ")).collect();
+                        out.extend(format!("q {} m {} l {} l {} l h W n\n", p[0], p[1], p[2], p[3]).bytes());
+                        out.extend(&s[at]);
+                        out.extend(b"\nQ\n");
+                    }
+                    Change::Put(..) | Change::Follow(_) => {
+                        let (list, alpha) = match change {
+                            Change::Put(l, a) => (vec![l], a),
+                            Change::Follow(l) => {
+                                out.extend(&s[at]);
+                                (l, 1.0)
+                            }
+                            _ => unreachable!(),
+                        };
+                        clip_on(&mut out);
+                        let inv = invert(levels[0].ctm).ok_or_else(|| anyhow!("This page uses a scale that cannot be edited."))?;
+                        out.extend(b"\nQ".repeat(levels.len() - 1));
+                        for l in list {
+                            let id = l.unpack(self.d);
+                            let n = self.add(&mut x, id);
+                            let g = if alpha < 1.0 { format!("/{} gs ", self.solid(res, alpha)) } else { String::new() };
+                            out.extend(format!("\nq {} cm {g}/{n} Do Q\n", inv.map(num).join(" ")).bytes());
+                        }
+                        Level::enter(&levels, &mut out);
+                        end_path(&mut shapes, &mut clips);
+                        continue;
+                    }
                     Change::Picture(w, h, rgba) => {
                         let id = picture(self.d, w, h, &rgba)?;
                         let n = self.add(&mut x, id);
@@ -308,10 +495,7 @@ impl Walk<'_, '_> {
                         levels[1..].iter().for_each(|l| out.extend(&l.log));
                         out.extend(&s[at]);
                         out.extend(b"\nQ\n");
-                        for l in &levels[1..] {
-                            out.extend(b"q\n");
-                            out.extend(&l.log);
-                        }
+                        Level::enter(&levels, &mut out);
                         end_path(&mut shapes, &mut clips);
                         continue;
                     }
@@ -344,6 +528,18 @@ impl Walk<'_, '_> {
         }
         Ok(Some(out))
     }
+}
+
+fn corners_of(b: &[f32]) -> [(f32, f32); 4] {
+    match b {
+        &[l, b, r, t] => corners(l + 1.0, b + 1.0, r - 1.0, t - 1.0),
+        _ => corners(0.0, 0.0, 0.0, 0.0),
+    }
+}
+/// The description that this program keeps with a shape.
+fn note(d: &Document, form: &Stream) -> Option<Rc<str>> {
+    let p = dict(d, dict(d, form.dict.get(b"PieceInfo").ok()?)?.get(b"Quillfold").ok()?)?;
+    Some(String::from_utf8(p.get(b"Private").ok()?.as_str().ok()?.to_vec()).ok()?.into())
 }
 
 /// Takes the hidden text out of the open labels. Written with the same length, so that other places stay valid.
@@ -399,10 +595,32 @@ pub(crate) fn items(pdf: &[u8], page: usize) -> Result<Vec<Item>> {
     let (mut res, data) = (resources(&d, id), page_bytes(&d, id));
     let mut out = vec![];
     let mut decide = |i: &Item| {
-        out.push(*i);
+        out.push(i.clone());
         Ok(Change::Keep)
     };
-    Walk { d: &mut d, decide: &mut decide, names: 0, whole: true, cut: None, page: id }.stream(&data, &mut res, SAME, ANYWHERE, 0, id)?;
+    Walk::new(&mut d, &mut decide, id, None).stream(&data, &mut res, SAME, ANYWHERE, 0, id)?;
+    Ok(out)
+}
+
+/// Copies of the objects with these numbers, each with its number.
+pub(crate) fn lift(pdf: &[u8], page: usize, ids: &[usize], pack: bool) -> Result<Vec<Loose>> {
+    let mut d = Document::load_mem(pdf).context("This document has a structure that cannot be read.")?;
+    let id = page_id(&d, page)?;
+    let (mut res, data) = (resources(&d, id), page_bytes(&d, id));
+    let mut n = 0;
+    let mut decide = |_: &Item| {
+        n += 1;
+        Ok(if ids.contains(&(n - 1)) { Change::Lift } else { Change::Keep })
+    };
+    let mut w = Walk::new(&mut d, &mut decide, id, None);
+    w.stream(&data, &mut res, SAME, ANYWHERE, 0, id)?;
+    let mut out = w.lifted;
+    if out.len() != ids.len() {
+        bail!("That object is no longer there.");
+    }
+    if pack {
+        out.iter_mut().for_each(|l| l.pack(&d));
+    }
     Ok(out)
 }
 
@@ -412,7 +630,7 @@ pub(crate) fn edit(pdf: &[u8], page: usize, cut: Option<Cut>, decide: &mut dyn F
     let mut d = Document::load_mem(pdf).context("This document has a structure that cannot be edited.")?;
     let id = page_id(&d, page)?;
     let (mut res, data) = (resources(&d, id), page_bytes(&d, id));
-    let mut w = Walk { d: &mut d, decide, names: 0, whole: cut.is_none(), cut, page: id };
+    let mut w = Walk::new(&mut d, decide, id, cut);
     let new = w.stream(&data, &mut res, SAME, ANYWHERE, 0, id)?.unwrap_or(data);
     let cut = w.cut.take();
     let new = finish(&mut d, id, new, cut)?;

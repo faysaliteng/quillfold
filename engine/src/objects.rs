@@ -1,5 +1,6 @@
 //! Pictures and drawings on the page.
 use crate::graphics::{self, Change};
+use crate::shapes::Shape;
 use crate::{ffi::*, file::*, Doc, Engine, Geo, Rect};
 use anyhow::{bail, Context, Result};
 use image::{metadata::Orientation, ImageDecoder, ImageFormat, ImageReader};
@@ -14,6 +15,10 @@ pub struct ObjView {
     /// image or path
     pub kind: String,
     pub rect: Rect,
+    /// 1 hides what is behind it.
+    pub alpha: f32,
+    /// How to draw it, if it was drawn with this program.
+    pub shape: Option<Shape>,
 }
 
 impl Doc {
@@ -25,15 +30,21 @@ impl Doc {
         Ok(list
             .iter()
             .enumerate()
-            .map(|(id, i)| (id, i.image, graphics::meet(i.seen, edge)))
+            .map(|(id, i)| (id, i, graphics::meet(i.seen, edge)))
             .filter(|(_, _, a)| a.0 <= a.2 && a.1 <= a.3)
-            .map(|(id, image, a)| ObjView { id, kind: if image { "image" } else { "path" }.into(), rect: geo.view_rect(a.0, a.1, a.2, a.3) })
+            .map(|(id, i, a)| ObjView {
+                id,
+                kind: if i.image { "image" } else { "path" }.into(),
+                rect: geo.view_rect(a.0, a.1, a.2, a.3),
+                alpha: i.alpha,
+                shape: i.shape.as_ref().and_then(|s| Shape::read(s, i.ctm, &geo)),
+            })
             .collect())
     }
     fn object(&mut self, page: usize, id: usize) -> Result<Rect> {
         self.objects(page)?.into_iter().find(|o| o.id == id).map(|o| o.rect).context("That object is no longer there.")
     }
-    fn alter(&mut self, page: usize, id: usize, mut change: Option<Change>) -> Result<()> {
+    pub(crate) fn alter(&mut self, page: usize, id: usize, mut change: Option<Change>) -> Result<()> {
         let mut n = 0;
         let mut decide = |_: &graphics::Item| {
             n += 1;

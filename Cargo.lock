@@ -995,12 +995,14 @@ name = "engine"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "flate2",
  "fontdb",
  "getrandom 0.4.4",
  "image",
  "libloading 0.8.9",
  "lopdf",
+ "regex",
  "rustybuzz",
  "serde",
  "serde_json",
@@ -2835,6 +2837,7 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-dialog",
  "tauri-plugin-single-instance",
+ "windows",
 ]
 
 [[package]]
