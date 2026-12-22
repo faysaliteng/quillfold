@@ -37,7 +37,7 @@ const say = (tag) => {
 
 /** Reads pages, one at a time. What was read stays, even if the rest is stopped. */
 async function recognise(pages, { tags, straighten, skip }) {
-  const sum = { pages: [], words: 0, doubtful: 0, left: 0, empty: 0, stopped: false };
+  const sum = { pages: [], words: 0, doubtful: 0, left: 0, empty: 0, unread: [], stopped: false };
   await job('Recognise text', async (step, stopped) => {
     for (const [n, page] of pages.entries()) {
       if (stopped()) { sum.stopped = true; break; }
@@ -46,6 +46,7 @@ async function recognise(pages, { tags, straighten, skip }) {
       if (kind === 'blank' || (skip && kind !== 'scan')) { sum.left++; continue; }
       const slow = setTimeout(() => step(n, pages.length, 'The system is getting ready to read. The first time, this can take a minute.'), 6000);
       const r = await tell('ocr_read', { page, languages: tags }).finally(() => clearTimeout(slow));
+      if (r.unread) sum.unread.push(page + 1);
       if (!r.words) { sum.empty++; continue; }
       sum.pages.push(page);
       sum.words += r.words;
@@ -53,12 +54,13 @@ async function recognise(pages, { tags, straighten, skip }) {
     }
     if (sum.pages.length) { step(1, 1, 'Writing the text…'); await S.doc.run('ocr_add', { straighten }, { pages: sum.pages }); }
   });
+  const gaps = sum.unread.length ? ` Something on page ${sum.unread.join(', ')} looks like text, but nothing could be read there. Please compare.` : '';
   if (!sum.pages.length) {
     if (sum.stopped) return;
-    toast(sum.empty ? 'No text was found in the pictures on these pages.' : 'These pages have text already, or are empty. Nothing was changed.');
+    toast(sum.empty ? `No text was found in the pictures on these pages.${gaps}` : 'These pages have text already, or are empty. Nothing was changed.');
     return;
   }
-  const said = `${plural(sum.words, 'word')} on ${plural(sum.pages.length, 'page')} recognised.${sum.stopped ? ' The other pages were left out.' : ''}`;
+  const said = `${plural(sum.words, 'word')} on ${plural(sum.pages.length, 'page')} recognised.${sum.stopped ? ' The other pages were left out.' : ''}${gaps}`;
   if (!sum.doubtful) return void toast(said);
   const r = await dialog({ title: 'Text recognised', body: [said, `${plural(sum.doubtful, 'word was', 'words were')} hard to read. You can go through them now, or later with “Check words”.`], actions: [{ text: 'Later', value: '' }, { text: 'Check Words', value: 'ok', primary: true }] });
   if (r) await checkWords();

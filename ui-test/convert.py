@@ -288,6 +288,15 @@ if MAC:
     case("ocr picture on a page with text skipped", OCR({"skip": True}), lambda o, p: must(not o["changed"]), file=C + "half.pdf", toast="have text already")
     case("ocr picture on a page with text", OCR({"skip": False}), lambda o, p: must(" ".join(page_text(p, 0).split()).count("Words inside of the picture") == 1 and page_text(p, 0).count("Sheet 1") == 1 and page_text(p, 0).count("Plain words") == 1, page_text(p, 0)), file=C + "half.pdf")
     case("ocr twice does not double", OCR({"which": "now", "skip": False}), lambda o, p: must(share(" ".join(EN), page_text(p, 0)) == 1 and len(page_text(p, 0).split()) <= 63, page_text(p, 0)), before=OCR({"which": "now"}), file=M)
+    # Lines of dots look like text, but nobody can read them.
+    dots = Image.new("RGB", (1000, 1400), "white")
+    for y in range(300, 940):
+        if (y - 300) % 300 < 40:
+            for x in range(100, 800):
+                if (x // 5 + y // 9) % 2 == 0: dots.putpixel((x, y), (0, 0, 0))
+    dots.save(OUT / "dots.pdf", resolution=120)
+    case("ocr says where nothing could be read", OCR({"which": "now"}), lambda o, p: must(not o["changed"]), file=str(OUT / "dots.pdf"), toast="Something on page 1 looks like text")
+    case("ocr says nothing of that kind on a good scan", OCR(), lambda o, p: must("looks like text" not in (o.get("toast") or "") + "".join(o.get("read") or [])), file=M)
     case("ocr stopped", [["press", "ocr"], ["dialog", "Recognise text"], ["ok"], ["halt", "Page 3"], ["work"], ["later"]],
          lambda o, p: (must(len(page_text(p, 0)) > 100 and len(page_text(p, 9)) < 20, "it did not stop")), file=C + "samples.pdf")
     case("ocr remembers its choices", OCR({"main": "de-DE", "second": "fr-FR", "skip": False, "straighten": False, "which": "now"}) + [["press", "ocr"], ["dialog", "Recognise"], ["buttons"], ["click", "Cancel"]], file=M, last=True)

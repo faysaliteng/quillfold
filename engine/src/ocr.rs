@@ -74,6 +74,8 @@ pub struct Reading {
     pub tilt: f32,
     /// How much smaller the page has to be drawn so that nothing is lost at the edges when it is straightened.
     pub shrink: f32,
+    /// Places that look like a line of text, but in which the system read nothing.
+    pub unread: usize,
 }
 
 /// The languages that this system can read, as tags such as "de-DE". Empty if it cannot read at all.
@@ -124,7 +126,7 @@ impl Doc {
         let (w, h) = geo.size();
         let p = self.pixels(page, recognise::longest_side())?;
         let k = p.w as f32 / w;
-        let (turns, rows) = read_all(&p, languages)?;
+        let (turns, rows, unread) = read_all(&p, languages)?;
         let mut words: Vec<Word> = rows.iter().flat_map(|r| words_of(r, k)).collect();
         if turns != 0 {
             // Back from the turned picture to the page as it is displayed.
@@ -145,7 +147,7 @@ impl Doc {
             let hidden: f32 = known.iter().map(|b| b.meet(r)).map(|m| m.w * m.h).sum();
             hidden < 0.3 * r.w * r.h
         });
-        let mut out = Reading { page, turns: upright(&words), shrink: 1.0, ..Reading::default() };
+        let mut out = Reading { page, turns: upright(&words), shrink: 1.0, unread, ..Reading::default() };
         if let Some(lean) = lean(&words) {
             align(&mut words, lean);
             // Text and comments that stand on the page by themselves would no longer fit to a page that was turned a little.
@@ -235,13 +237,20 @@ impl Doc {
 
 /// Reads the picture the right way up, and then once more where it shows lines that were missed.
 /// Vision sometimes leaves out a line that it reads without trouble in a smaller part of the picture.
-fn read_all(p: &Pixels, languages: &[String]) -> Result<(usize, Vec<Row>)> {
+fn read_all(p: &Pixels, languages: &[String]) -> Result<(usize, Vec<Row>, usize)> {
     let (turns, rows) = best_way_up(p, languages)?;
     complete(p, turns, rows, languages)
 }
 
 /// Looks for the lines that are not in `rows`, which were read in the picture after it was turned.
-fn complete(p: &Pixels, mut turns: usize, mut rows: Vec<Row>, languages: &[String]) -> Result<(usize, Vec<Row>)> {
+/// Also counts the places that look like a line, but could not be read. On one Mac, Vision left out clear lines in every
+/// run of one program, and read them in a copy of it with another name. That cannot be repaired here, but it can be told.
+fn complete(p: &Pixels, mut turns: usize, mut rows: Vec<Row>, languages: &[String]) -> Result<(usize, Vec<Row>, usize)> {
+    let mut unread = 0;
+    if rows.is_empty() {
+        let side = p.turned(1);
+        unread = missed(&side, &[]).into_iter().filter(|part| strokes(&side, *part)).count();
+    }
     // Vision also reads text that stands sideways, but missed lines are only found where they are level.
     let aside = if turns == 0 { standing(&rows) } else { 0 };
     if aside != 0 {
@@ -262,6 +271,7 @@ fn complete(p: &Pixels, mut turns: usize, mut rows: Vec<Row>, languages: &[Strin
         turned = p.turned(turns);
         &turned
     };
+    let mut blank = 0;
     let boxes: Vec<[f32; 4]> = rows.iter().flatten().map(edges).collect();
     for part in missed(p, &boxes) {
         let [l, t, r, b] = part;
@@ -269,6 +279,7 @@ fn complete(p: &Pixels, mut turns: usize, mut rows: Vec<Row>, languages: &[Strin
         let px = (t as usize..t as usize + h).flat_map(|y| &p.px[(y * p.w as usize + l as usize) * 4..][..w * 4]).copied().collect();
         // What cannot be read there was no text.
         let Ok(more) = read_in(&Pixels { w: w as u32, h: h as u32, px }, languages) else { continue };
+        blank += (more.is_empty() && strokes(p, part)) as usize;
         for mut row in more {
             for q in &mut row {
                 q.at.iter_mut().for_each(|c| *c = (c.0 + l as f32, c.1 + t as f32));
@@ -284,7 +295,8 @@ fn complete(p: &Pixels, mut turns: usize, mut rows: Vec<Row>, languages: &[Strin
             put_in(&mut rows, row);
         }
     }
-    Ok((turns, rows))
+    unread = unread.max(blank);
+    Ok((turns, rows, unread))
 }
 
 /// Puts a line in front of the line that follows, seen the way this line stands.
@@ -368,6 +380,16 @@ fn edges(q: &Piece) -> [f32; 4] {
     let low = |v: [f32; 4]| v.into_iter().fold(f32::MAX, f32::min);
     let high = |v: [f32; 4]| v.into_iter().fold(f32::MIN, f32::max);
     [low(x), low(y), high(x), high(y)]
+}
+
+/// Whether many strokes stand next to each other here, as in a line of text, and not only dust or an empty frame.
+fn strokes(p: &Pixels, [l, t, r, b]: [u32; 4]) -> bool {
+    let row = |y: u32| {
+        let line = &p.px[((y * p.w + l) * 4) as usize..((y * p.w + r) * 4) as usize];
+        let dark: Vec<bool> = line.chunks_exact(4).map(|c| c[1] < 110).collect();
+        dark.chunk_by(|a, b| a == b).filter(|c| c[0] && (3..60).contains(&c.len())).count() >= 10
+    };
+    (t..b).filter(|y| row(*y)).count() >= 5
 }
 
 /// Parts of the picture with something of the shape of a level line of text outside of the boxes.
@@ -871,13 +893,37 @@ mod tests {
             let mut rows = read_in(&p, &en).unwrap();
             rows.retain(|r| r.iter().any(|q| q.text == "Spring"));
             assert_eq!(rows.len(), 1, "{way}");
-            let (turns, rows) = complete(&p, 0, rows, &en).unwrap();
+            let (turns, rows, _) = complete(&p, 0, rows, &en).unwrap();
             assert_eq!((turns + way) % 4, 0);
             let all = text(&rows);
             for want in ["northern beds", "buckets of compost", "Saturday, 28 March"] {
                 assert!(all.contains(want), "{way} {want}: {all}");
             }
         }
+    }
+
+    #[test]
+    fn what_cannot_be_read_is_counted() {
+        if recognise::languages().is_empty() {
+            return;
+        }
+        let empty = || Pixels { w: 1000, h: 1400, px: vec![255; 1000 * 1400 * 4] };
+        let mut p = empty();
+        // Three lines of dots.
+        for (x, y) in [300, 600, 900].into_iter().flat_map(|t| (t..t + 40).flat_map(move |y| (100..800).map(move |x| (x, y)))).filter(|(x, y)| (x / 5 + y / 9) % 2 == 0) {
+            p.px[(y * 1000 + x) * 4..][..3].fill(0);
+        }
+        for way in 0..4 {
+            assert_eq!(complete(&p.turned(way), 0, vec![], &["en-US".into()]).unwrap().2, 3, "{way}");
+        }
+        // An empty frame has the shape of a line, but is nothing to tell of.
+        let mut p = empty();
+        for (x, y) in (200..900).flat_map(|x| [300, 301, 302, 303, 304, 440, 441, 442, 443].map(|y| (x, y))) {
+            p.px[(y * 1000 + x) * 4..][..3].fill(0);
+        }
+        assert!(!missed(&p, &[]).is_empty());
+        assert_eq!(complete(&p, 0, vec![], &["en-US".into()]).unwrap().2, 0);
+        assert_eq!(complete(&empty(), 0, vec![], &["en-US".into()]).unwrap().2, 0);
     }
 
     #[test]

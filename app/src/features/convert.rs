@@ -90,7 +90,7 @@ pub fn run(_engine: &Engine, d: &mut Doc, cmd: &str, a: &Value) -> Result<Option
         "page_kind" => told(json!(d.page_kind(page()?)?)),
         "ocr_read" => {
             let r = d.read_page(page()?, &arg::<Vec<String>>(a, "languages")?)?;
-            let facts = json!({ "words": r.words.len(), "doubtful": r.words.iter().filter(|w| w.doubtful()).count() });
+            let facts = json!({ "words": r.words.len(), "unread": r.unread, "doubtful": r.words.iter().filter(|w| w.doubtful()).count() });
             WORK.with_borrow_mut(|w| w.readings.push(r));
             told(facts)
         }
