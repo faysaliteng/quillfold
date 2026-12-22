@@ -47,6 +47,20 @@ jobs:
           (Get-ChildItem "$env:RUNNER_TEMP\poppler" -Recurse -Filter pdftotext.exe)[0].DirectoryName >> $env:GITHUB_PATH
       - name: Test
         run: cargo test --profile checks --workspace --locked --no-fail-fast
+      # The key store of the system itself. Only here, because this computer is thrown away afterwards: on a Mac that
+      # somebody uses, these lines would put another Keychain in the place of theirs.
+      - name: Make a Keychain of our own (Mac)
+        if: runner.os == 'macOS'
+        run: |
+          security create-keychain -p thrown-away "$RUNNER_TEMP/test.keychain-db"
+          security set-keychain-settings "$RUNNER_TEMP/test.keychain-db"
+          security unlock-keychain -p thrown-away "$RUNNER_TEMP/test.keychain-db"
+          security list-keychains -d user -s "$RUNNER_TEMP/test.keychain-db"
+          security default-keychain -d user -s "$RUNNER_TEMP/test.keychain-db"
+      - name: Test the key store of the system
+        run: cargo test --profile checks --workspace --locked --test keys -- --ignored
+        env:
+          QUILLFOLD_REAL_KEYS: 1
 
   # Every option of every tool, pressed in a real browser and checked in the saved file. See ui-test/README.md.
   click:

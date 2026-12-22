@@ -6,7 +6,7 @@ if FRESH:
 def made(case_name, f): return str(folder(case_name) / f)
 def last(o): return o["see"][-1]
 FEW = [card(f) for f in ("omar", "rita", "p256")]
-NONE = {"trusted": [], "sign-last": {}, "stamp-server": "", "private-kinds": ["email", "phone", "card", "iban", "id"], "signature": None}
+NONE = {"trusted": [], "sign-last": {}, "stamp-server": "", "private-kinds": ["email", "phone", "card", "iban", "id"], "signature": None, "trusted-places": []}
 STROKES = {"w": 200, "h": 60, "strokes": [[[5, 50], [40, 5], [70, 55], [110, 10], [190, 40]]]}
 def secure(name, steps, check=None, *, file="three.pdf", ids=FEW, prefs={}, **more):
     case(name, steps, check, file=f"secure/{file}", prefs={**NONE, "ids": ids, **prefs}, **more)
@@ -462,5 +462,55 @@ for k, v in RISKS.items(): secure(f"safety without {k}", SAFE + [["group", "*", 
 secure("safety without anything", SAFE + [["group", "*", True], ["click", "Remove Ticked"], ["rest"], ["press", "safety-check"], ["dialog", "Nothing active"], ["shut"]], safe([w for v in RISKS.values() for w in v]), file="risky.pdf")
 secure("safety without one script", SAFE + [["group", "*", False], ["row", "SCRIPTTWO", True], ["click", "Remove Ticked"], ["rest"]], safe(["SCRIPTTWO"]), file="risky.pdf")
 secure("safety nothing ticked", SAFE + [["group", "*", False], ["click", "Remove Ticked"], ["rest"]], untouched, file="risky.pdf", toast="Nothing was ticked")
+
+# ---- Trusted files and folders
+AT = lambda p: os.path.realpath(D / "places" / p)
+trust = lambda *ps: {"trusted-places": [{"path": AT(p), "folder": not p.endswith(".pdf"), "shown": AT(p)} for p in ps]}
+def bar(*words, k=-1): return lambda o, p: must(all(w in o["see"][k]["active"] for w in words) if words else not o["see"][k]["active"], f"the bar says “{o['see'][k]['active']}”")
+def both(*checks): return lambda o, p: [c(o, p) for c in checks]
+def web(*urls): return lambda o, p: must([u for l in o["opened"] for u in l] == list(urls), o["opened"])
+LINK = [["tap", 0, [135, 132]]]
+ASKED = LINK + [["dialog", "Open this web page"], ["click", "Cancel"], ["opened"], ["see"]]
+FREE = LINK + [["rest"], ["opened"], ["see"]]
+RISKY = "places/out/risky.pdf"
+WARNS = bar("an attached program, a link or button that starts a program or opens a file and 4 scripts", "None of it runs here", "Trust this file")
+secure("places, a bar over an active file", [["see"]], both(WARNS, untouched), file=RISKY)
+secure("places, no bar over a plain file", [["see"]], bar())
+secure("places, no bar for common scripts of forms", [["see"]], bar(), file="usual.pdf")
+secure("places, the bar leads to the safety check", [["hitit", "#active >> Look at it…"], ["dialog", "What this"], ["click", "Close"], ["see"]], WARNS, file=RISKY)
+secure("places, the bar goes with what it tells of", SAFE + [["group", "*", True], ["click", "Remove Ticked"], ["rest"], ["see"]], bar(), file=RISKY)
+secure("places, the bar stays if something is left", SAFE + [["group", "*", False], ["row", "SCRIPTTWO", True], ["click", "Remove Ticked"], ["rest"], ["see"]], bar("3 scripts"), file=RISKY)
+secure("places, the bar put away stays away", [["hitit", "#active >> Put this away"], ["see"], ["open", str(D / "three.pdf")], ["rest"], ["hitit", "#tabs >> risky.pdf"], ["see"]], both(bar(k=0), bar()), file=RISKY)
+secure("places, the bar is for one document only", [["see"], ["open", str(D / "three.pdf")], ["see"]], both(lambda o, p: must(o["see"][0]["active"]), bar()), file=RISKY)
+# What is trusted, and what is not.
+secure("places, an unknown file asks", ASKED, both(web(), WARNS), file=RISKY)
+for n, f, t in [("the file itself", "in/risky.pdf", "in/risky.pdf"), ("a file in the folder", "in/risky.pdf", "in"), ("a file deeper in the folder", "in/deep/risky.pdf", "in"), ("one of several", "in2/risky.pdf", ("out", "in2"))]:
+    secure(f"places, trusts {n}", FREE, both(web("https://example.org/link"), bar(), untouched), file=f"places/{f}", prefs=trust(*([t] if isinstance(t, str) else t)))
+for n, f, t in [("a folder whose name starts the same", "in2/risky.pdf", "in"), ("another file of that name", "out/risky.pdf", "in/risky.pdf"), ("a file next to it by a way through it", "in/../out/risky.pdf", "in"), *([] if os.name == "nt" else [("what a link in it leads to", "in/link.pdf", "in")])]:
+    secure(f"places, does not trust {n}", ASKED, both(web(), WARNS), file=f"places/{f}", prefs=trust(t))
+if sys.platform in ("darwin", "win32"): secure("places, trusts in other letter case", FREE, both(web("https://example.org/link"), bar()), file="places/IN/Risky.PDF", prefs=trust("in"))
+SITE = [["tap", 0, [115, 280]]]
+secure("places, a button of a form asks", SITE + [["dialog", "Open this web page"], ["click", "Cancel"], ["opened"]], web(), file="usual.pdf")
+secure("places, a button of a form that is trusted", SITE + [["opened"]], web("https://example.org/site"), file="usual.pdf", prefs={"trusted-places": [{"path": os.path.realpath(D / "usual.pdf"), "folder": False, "shown": "usual.pdf"}]})
+SEND = [["tap", 0, [116, 280]], ["dialog", "Send this form"], ["read"], ["click", "Cancel"], ["rest"]]
+secure("places, a trusted form still asks before it sends", SEND, both(says("example.org/collect"), untouched), file=RISKY, prefs=trust("out"))
+def program(name, asked): return [["hitit", "#strip [aria-label='Attached files']"], ["hitit", ".item.file [aria-label^='Save']"], *([["until", "is a program"], ["click", "Save It Anyway"]] if asked else []), ["type", made(name, "t.exe")], ["rest"]]
+got = lambda name: lambda o, p: must(open(made(name, "t.exe"), "rb").read() == b"PAYLOAD99")
+secure("places, an attached program is warned of", program("place1", True), got("place1"), file=RISKY)
+secure("places, an attached program from a trusted file", program("place2", False), got("place2"), file=RISKY, prefs=trust("out"))
+# Making and changing the list.
+remembered = lambda o: json.loads(json.loads(o["stored"]).get("trusted-places", "[]"))
+secure("places, found in the settings", [["press", "settings"], ["hitit", ".settings-nav >> Privacy"], ["hitit", ".setting >> Show…", 1], ["dialog", "Trusted files"], ["read"], ["click", "Done"]], says("None yet"))
+def on_list(*ps): return lambda o, p: must([(x["path"], x["folder"]) for x in remembered(o)] == [(AT(q), not q.endswith(".pdf")) for q in ps], remembered(o))
+THIS = [["hitit", "#active >> Trust this file…"], ["dialog", "Trust “risky.pdf”"], ["read"]]
+secure("places, this file from the bar", THIS + [["click", "Trust This File"], ["rest"], ["stored"]] + FREE, both(on_list("out/risky.pdf"), bar(), web("https://example.org/link"), says("Scripts never run", "never sent without a question"), untouched), file=RISKY)
+secure("places, its folder from the bar", THIS + [["click", "Trust Its Folder…"], ["dialog", "Trust everything in"], ["read"], ["click", "Trust the Folder"], ["rest"], ["stored"], ["open", AT("out/risky.pdf")], ["see"]], both(on_list("out"), bar(), says(AT("out"))), file=RISKY)
+secure("places, not after all", THIS + [["click", "Cancel"], ["rest"], ["stored"], ["see"]], both(on_list(), WARNS), file=RISKY)
+PLACES = [["press", "trusted-places"], ["dialog", "Trusted files"]]
+secure("places, a folder added to the list", PLACES + [["click", "Add a folder…"], ["type", str(D / "places/out/../in")], ["rest"], ["read"], ["stored"], ["click", "Done"], ["see"]], both(on_list("in"), says("Everything in " + AT("in"), "downloads"), bar()), file="places/in/risky.pdf")
+secure("places, a file added to the list", PLACES + [["click", "Add a file…"], ["type", str(D / "places/out/risky.pdf")], ["rest"], ["read"], ["stored"], ["click", "Done"]], both(on_list("out/risky.pdf"), says("Only " + AT("out/risky.pdf"))))
+secure("places, taken off the list", PLACES + [["within", "in2", "Take off the list"], ["rest"], ["stored"], ["click", "Done"], ["see"]], both(on_list("out"), WARNS), file="places/in2/risky.pdf", prefs=trust("out", "in2"))
+secure("places, a whole disk is refused", PLACES + [["click", "Add a folder…"], ["type", os.path.abspath(os.sep)], ["rest"], ["stored"], ["click", "Done"]], on_list(), toast="whole disk")
+secure("places, a copy elsewhere is not trusted", [["see"], ["press", "save-as"], ["type", made("place3", "copy.pdf")], ["rest"], ["see"]], both(bar(k=0), WARNS), file=RISKY, prefs=trust("out"))
 secure("safety of a plain file", [["press", "safety-check"], ["dialog", "Nothing active"], ["read"], ["shut"]], says("not a virus scan"))
 main()

@@ -200,7 +200,7 @@ impl Session {
                 return json(self.shelf.as_mut().unwrap().keep(id, d)?);
             }
             _ => {
-                for alone in [features::secure::alone, features::window::alone] {
+                for alone in [features::secure::alone, features::window::alone, features::places::alone] {
                     if let Some(v) = alone(cmd, &a)? {
                         return json(v);
                     }
