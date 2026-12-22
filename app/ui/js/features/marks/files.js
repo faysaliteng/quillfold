@@ -50,7 +50,7 @@ async function load() {
 }
 
 tools.pin = {
-  label: 'File on a page', icon: 'pin', title: 'Attaches a file at a place on a page', cursor: 'crosshair',
+  label: 'File on a page', icon: 'pin', title: 'Attaches a file at a place on a page', cursor: 'crosshair', quiet: true,
   bar: () => hint('Click where the file should be pinned.'),
   async press(pv, e, { x, y }) {
     e.preventDefault();

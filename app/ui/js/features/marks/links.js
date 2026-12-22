@@ -5,7 +5,7 @@ import { feature } from '../../features.js';
 import { call, openLink } from '../../host.js';
 import { clearSelection, selectedAreas, selectionActions } from '../../text.js';
 import { S, addDecorator, hint, setTool, tools } from '../../tools.js';
-import { askForm, button, dialog, h, plural, progress, safely, toast } from '../../ui.js';
+import { askForm, dialog, h, plural, progress, safely, toast } from '../../ui.js';
 import '../../viewtools.js';
 import { findHeadings } from './bookmarks.js';
 import { drag, goTo } from './parts.js';
@@ -101,7 +101,7 @@ async function askTarget(title, now, places, ok) {
     title, ok, fields: [
       { id: 'kind', label: 'Opens', type: 'select', value: kind, options: kinds },
       { id: 'page', label: `Page (1 to ${n})`, type: 'number', min: 1, max: n, step: 1, value: now?.kind === 'page' ? now.page + 1 : (S.view.current ?? 0) + 1, when: (x) => x.kind === 'page' },
-      { id: 'place', label: 'Heading or bookmark', type: 'select', value: 0, options: places.map(([text, to], i) => [i, `${text}  (${to.page + 1})`]), when: (x) => x.kind === 'place' },
+      { id: 'place', label: 'Heading or bookmark', type: 'select', value: 0, options: places.map(([text, to], i) => [i, `${text}, page ${to.page + 1}`]), when: (x) => x.kind === 'place' },
       { id: 'url', label: 'Address', value: now?.kind === 'web' ? now.url : '', placeholder: 'https://example.org', when: (x) => x.kind === 'web' },
     ],
     check: (x) => (x.kind === 'web' && !x.url.trim() ? 'Type an address first.' : x.kind === 'page' && !x.page ? 'Type a page number.' : null),
@@ -138,13 +138,9 @@ const begin = (cross) => safely(async () => {
 let refs = null;
 
 tools.link = {
-  label: 'Link', icon: 'link', title: 'Makes the selected text or an area into a link', cursor: 'crosshair',
+  label: 'Link', icon: 'link', title: 'Makes the selected text or an area into a link', cursor: 'crosshair', quiet: true,
   leave: () => { refs = null; },
-  bar: () => [
-    button({ icon: 'find', text: 'Find addresses…', title: 'Makes links from web addresses in the text', onclick: fromText }),
-    button({ icon: 'list', text: 'All links…', onclick: showAll }),
-    hint(refs ? 'Drag over what should lead to a heading.' : 'Drag over what should be a link. Click a link to change it.'),
-  ],
+  bar: () => hint(refs ? 'Drag over what should lead to a heading.' : 'Drag over what should be a link. Click a link to change it, or drag it to another place.'),
   press: (pv, e, a) => drag(pv, e, a, safely(async (r) => { if (r) await addTo([[pv, [r]]], refs); })),
 };
 selectionActions.push({ icon: 'link', label: 'Link', more: true, run: begin(false) }, { icon: 'crossref', label: 'Cross reference', more: true, run: begin(true) });

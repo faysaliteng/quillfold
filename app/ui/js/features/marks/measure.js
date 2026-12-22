@@ -60,7 +60,8 @@ tools.measure = {
   leave: () => { finding = false; },
   panel: () => {
     const unit = (value, change) => h('select', { 'aria-label': 'Unit on paper', onchange: (e) => change(e.target.value) }, Object.keys(INCH).map((u) => h('option', { selected: u === value }, u)));
-    const real = h('input', { type: 'text', list: 'real-units', class: 'unit', 'aria-label': 'Unit in reality', value: scale.real_unit, maxLength: 12, onchange: (e) => { if (e.target.value.trim()) setScale({ real_unit: e.target.value.trim() }); } });
+    const real = h('input', { type: 'text', class: 'unit', 'aria-label': 'Unit in reality', value: scale.real_unit, maxLength: 12, onchange: (e) => { if (e.target.value.trim()) setScale({ real_unit: e.target.value.trim() }); } });
+    real.setAttribute('list', 'real-units');
     return [
       ['Scale', [
         h('div', { class: 'scale' }, exact('Length on paper', scale.paper, (v) => setScale({ paper: v })), unit(scale.paper_unit, (v) => setScale({ paper_unit: v })), h('span', {}, 'on paper is'),

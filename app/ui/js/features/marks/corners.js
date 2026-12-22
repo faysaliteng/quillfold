@@ -1,11 +1,11 @@
 // Setting corners one after the other, for shapes and for measuring.
 import { setUnfinished } from '../../tools.js';
-import { on, report, svg } from '../../ui.js';
+import { clamp, on as listen, report, svg } from '../../ui.js';
 import { pathOf, sheet, snap } from './parts.js';
 
 /** What is being drawn, if anything. */
 let now = null;
-on('active', () => now?.stop());
+listen('active', () => now?.stop());
 
 /**
  * A press handler that collects corners. Options, each a function of nothing unless it says otherwise:
@@ -15,8 +15,7 @@ export const corners = (o) => (pv, e, point) => {
   e.preventDefault();
   const at = [point.x, point.y];
   if (now) {
-    if (now.pv !== pv) return;
-    now.add(at, e);
+    if (now.pv === pv) now.add(at, e);
     return;
   }
   const points = [at];
@@ -36,12 +35,20 @@ export const corners = (o) => (pv, e, point) => {
     words.textContent = said ?? '';
     if (said) { words.setAttribute('font-size', 12 / pv.view.scale); words.setAttribute('x', to[0] + 10 / pv.view.scale); words.setAttribute('y', to[1] - 8 / pv.view.scale); words.setAttribute('stroke-width', 4 / pv.view.scale); }
   };
-  const move = (m) => { const p = pv.toPoint(m.clientX, m.clientY); to = snap(points.at(-1), [p.x, p.y], m.shiftKey); draw(); };
+  const on = (e) => { const p = pv.toPoint(e.clientX, e.clientY); return [clamp(p.x, 0, pv.page.w), clamp(p.y, 0, pv.page.h)]; };
+  const move = (m) => { to = snap(points.at(-1), on(m), m.shiftKey); draw(); };
+  // Clicks next to the page set corners at its edge.
+  const beside = (m) => { if (!m.button && pv.view.el.contains(m.target) && !pv.el.contains(m.target)) { m.preventDefault(); m.stopPropagation(); add(on(m), m); } };
   const stop = () => {
+    rest();
+    el.remove();
+  };
+  /** No more corners. */
+  const rest = () => {
     removeEventListener('pointermove', move);
+    removeEventListener('pointerdown', beside, true);
     removeEventListener('pointerup', up);
     removeEventListener('keydown', keys, true);
-    el.remove();
     now = null;
     setUnfinished(null);
   };
@@ -51,10 +58,7 @@ export const corners = (o) => (pv, e, point) => {
     if (points.length < need) { stop(); return true; }
     const kept = [...points];
     // The drawing stays until the page shows the result.
-    removeEventListener('pointermove', move);
-    removeEventListener('keydown', keys, true);
-    now = null;
-    setUnfinished(null);
+    rest();
     try { await o.done(pv, kept); await pv.painted(); return true; } catch (err) { report(err); return false; } finally { el.remove(); }
   };
   const add = (p, ev) => {
@@ -68,8 +72,7 @@ export const corners = (o) => (pv, e, point) => {
   // A line can also be drawn by dragging.
   const up = (u) => {
     removeEventListener('pointerup', up);
-    const p = pv.toPoint(u.clientX, u.clientY);
-    if (now && points.length === 1 && !same([p.x, p.y], points[0], 8)) add([p.x, p.y], { shiftKey: u.shiftKey, detail: 1 });
+    if (points.length === 1 && !same(on(u), points[0], 8)) add(on(u), { shiftKey: u.shiftKey, detail: 1 });
   };
   const keys = (k) => {
     if (k.target.closest?.('input, textarea, select')) return;
@@ -81,6 +84,7 @@ export const corners = (o) => (pv, e, point) => {
     k.stopPropagation();
   };
   addEventListener('pointermove', move);
+  addEventListener('pointerdown', beside, true);
   addEventListener('pointerup', up);
   addEventListener('keydown', keys, true);
   now = { pv, add, stop };
