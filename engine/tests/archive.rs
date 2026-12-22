@@ -41,13 +41,15 @@ fn sound(before: Option<&[u8]>, after: &[u8], what: &str) {
     look_alike(before.map(|b| open(b).to_bytes().unwrap()).map(|b| (0..load(&b).get_pages().len()).map(|i| poppler(&b, i)).collect()), after, what)
 }
 /// The same for a file that only names its fonts: every program shows such a file with other fonts, so what we show counts.
-fn sound_here(before: &[u8], after: &[u8], what: &str) {
+fn sound_here(before: &[u8], after: &[u8], what: &str, turned: &[usize]) {
     look_alike(None, after, what);
     let (mut a, mut b) = (open(before), open(after));
     for i in 0..a.page_count() {
         let (large_a, large_b) = (mean_pic(&mut a, i), mean_pic(&mut b, i));
         let (b, other) = (engine_pic(&mut b, i), poppler(after, i));
-        let off = other_dots(&large_a, &large_b);
+        // The thinnest lines are one dot wide, whatever a dot is. So they are lighter or darker in a picture of the page,
+        // but they are there, and nothing else is.
+        let off = if turned.contains(&i) { apart(&large_a, &large_b) } else { other_dots(&large_a, &large_b) };
         println!("{what}: page {} has {off} other dots, {} are allowed", i + 1, b.w * b.h / 5000);
         assert!(off * 5000 <= b.w * b.h, "{what}: page {} differs in {off} dots", i + 1);
         // The other program draws the letters of the copy where we draw them.
@@ -376,10 +378,10 @@ fn samples() {
             match name.as_str() {
                 "comments" => sound(None, &b, &what),
                 // A page that became a picture shows the letters as we draw them.
-                _ if !turned.is_empty() => sound_here(bytes, &b, &what),
+                _ if !turned.is_empty() => sound_here(bytes, &b, &what, &turned),
                 // Print colours without a profile look different in every program, and the other files are broken in
                 // ways that poppler complains about. So what we show counts.
-                "usual-fonts" | "colours" | "see-through" | "fields" | "packings" => sound_here(bytes, &b, &what),
+                "usual-fonts" | "colours" | "see-through" | "fields" | "packings" => sound_here(bytes, &b, &what, &turned),
                 _ => sound((*small || level == Standard::A2b).then_some(bytes), &b, &what),
             }
             if let Some(dir) = &out {
@@ -643,7 +645,7 @@ fn fonts_are_put_inside() {
     let mut d = open(&b);
     assert_eq!(d.embed_fonts().unwrap(), Vec::<String>::new());
     let out = d.to_bytes().unwrap();
-    sound_here(&b, &out, "fonts inside");
+    sound_here(&b, &out, "fonts inside", &[]);
     assert!(d.check_print(&[0], 150.0).unwrap().iter().all(|r| r.rule != "font"));
     assert!(d.embed_fonts().is_err(), "there is nothing left to do");
     d.undo().unwrap();
@@ -747,4 +749,16 @@ fn damaged_files_do_not_stop_the_program() {
         let _ = d.check_print(&[0], 150.0);
         let _ = archive(&mut d, Standard::A2b, false);
     }
+}
+
+/// Windows once made a picture of a page of this form, which no other test does.
+#[test]
+fn a_form_becomes_a_picture() {
+    let b = std::fs::read(root().join("tests-pdf/form.pdf")).unwrap();
+    let mut d = open(&b);
+    d.archive_start(Standard::A1b, &[0]).unwrap();
+    d.archive_picture(0).unwrap();
+    assert!(d.archive_build().unwrap().faults.is_empty());
+    assert!((0..d.page_count()).all(|i| d.archive_look(i).unwrap()));
+    sound_here(&b, &d.archive_bytes().unwrap(), "form", &[0]);
 }
