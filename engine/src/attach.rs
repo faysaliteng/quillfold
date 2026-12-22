@@ -1,5 +1,5 @@
 //! Files that are attached to a document, or to a place on one of its pages.
-use crate::{drawn::*, file::*, links::drop_from_page, lock, Doc, Rect};
+use crate::{drawn::*, file::*, links::drop_from_page, lock, Doc, NewFile, Rect};
 use anyhow::{Context, Result};
 use lopdf::{dictionary, text_string, Dictionary, Document, Object, ObjectId, Stream};
 use serde::Serialize;
@@ -11,6 +11,8 @@ pub struct Attachment {
     pub name: String,
     pub size: Option<usize>,
     pub note: String,
+    /// When the file was changed last, as PDF writes it.
+    pub date: String,
     /// The page it is pinned to. The others belong to the whole document.
     pub page: Option<usize>,
     /// Its name says that it can run as a program.
@@ -69,8 +71,15 @@ fn entries(f: &Document) -> Vec<Entry> {
     }
     out
 }
+/// Which file in the list of the document this attachment is.
+pub(crate) fn seat(f: &Document, id: usize) -> Option<usize> {
+    match entries(f).get(id)?.seat {
+        Seat::Listed(i) => Some(i),
+        _ => None,
+    }
+}
 /// The names and files in the list of the document.
-fn listed(f: &Document) -> Vec<(Object, Object)> {
+pub(crate) fn listed(f: &Document) -> Vec<(Object, Object)> {
     fn walk(f: &Document, x: &Dictionary, seen: &mut Ids, out: &mut Vec<(Object, Object)>) {
         out.extend(list(f, x, "Names").chunks_exact(2).map(|p| (p[0].clone(), p[1].clone())));
         for k in refs(f, x, "Kids") {
@@ -87,7 +96,7 @@ fn listed(f: &Document) -> Vec<(Object, Object)> {
     }
     out
 }
-fn set_listed(f: &mut Document, all: Vec<(Object, Object)>) -> Result<()> {
+pub(crate) fn set_listed(f: &mut Document, all: Vec<(Object, Object)>) -> Result<()> {
     let c = f.catalog()?.clone();
     let mut names = dict(f, &c, "Names").cloned().unwrap_or_default();
     if all.is_empty() {
@@ -118,7 +127,8 @@ impl Doc {
             .map(|(id, e)| {
                 let name = called(&f, &e.spec);
                 let size = stream(&f, &e.spec).and_then(|s| dict(&f, &s.dict, "Params")?.get(b"Size").ok()?.as_i64().ok()).and_then(|n| usize::try_from(n).ok());
-                Attachment { id, program: is_program(&name), name, size, note: string(&f, &e.spec, "Desc"), page: if let Seat::Pinned(p, _) = e.seat { Some(p) } else { None } }
+                let date = stream(&f, &e.spec).and_then(|s| dict(&f, &s.dict, "Params")).map(|p| string(&f, p, "ModDate")).unwrap_or_default();
+                Attachment { id, program: is_program(&name), name, size, date, note: string(&f, &e.spec, "Desc"), page: if let Seat::Pinned(p, _) = e.seat { Some(p) } else { None } }
             })
             .collect())
     }
@@ -132,20 +142,7 @@ impl Doc {
         Ok((data, program))
     }
     pub fn add_attachment(&mut self, name: &str, data: &[u8], note: &str) -> Result<()> {
-        let name = plain_name(name);
-        self.change("Attach file", lock::MODIFY, |d| {
-            d.surgery(|f| {
-                let spec = embed(f, &name, data, note);
-                let mut all = listed(f);
-                let bytes = |o: &Object| f.dereference(o).ok().and_then(|o| o.1.as_str().ok()).map(<[u8]>::to_vec).unwrap_or_default();
-                let used: Vec<Vec<u8>> = all.iter().map(|p| bytes(&p.0)).collect();
-                // Names in the list have to differ. The file keeps its own one.
-                let key = (1..).map(|n| if n == 1 { name.clone() } else { format!("{name} ({n})") }).map(|n| text_string(&n)).find(|k| !used.contains(&bytes(k))).unwrap();
-                all.push((key, spec.into()));
-                all.sort_by_key(|p| bytes(&p.0));
-                set_listed(f, all)
-            })
-        })
+        self.add_files(&[NewFile { name: name.into(), data: data.to_vec(), date: String::new(), note: note.into() }])
     }
     pub fn delete_attachment(&mut self, id: usize) -> Result<()> {
         self.change("Remove attachment", lock::MODIFY, |d| {
@@ -171,6 +168,19 @@ impl Doc {
     }
 }
 
+/// Puts a file into the list of the document.
+pub(crate) fn attach(f: &mut Document, new: &NewFile) -> Result<()> {
+    let name = plain_name(&new.name);
+    let spec = embed_dated(f, &name, &new.data, &new.note, &new.date);
+    let mut all = listed(f);
+    let bytes = |o: &Object| f.dereference(o).ok().and_then(|o| o.1.as_str().ok()).map(<[u8]>::to_vec).unwrap_or_default();
+    let used: Vec<Vec<u8>> = all.iter().map(|p| bytes(&p.0)).collect();
+    // Names in the list have to differ. The file keeps its own one.
+    let key = (1..).map(|n| if n == 1 { name.clone() } else { format!("{name} ({n})") }).map(|n| text_string(&n)).find(|k| !used.contains(&bytes(k))).unwrap();
+    all.push((key, spec.into()));
+    all.sort_by_key(|p| bytes(&p.0));
+    set_listed(f, all)
+}
 /// Takes a file out of the list of files that belong to the document's contents.
 fn unlink(f: &mut Document, spec: ObjectId) -> Result<()> {
     let c = f.catalog()?.clone();
@@ -207,7 +217,10 @@ impl Doc {
 
 /// Puts a file into the document, and returns its description.
 pub(crate) fn embed(f: &mut Document, name: &str, data: &[u8], note: &str) -> ObjectId {
-    let day = Object::string_literal(now());
+    embed_dated(f, name, data, note, "")
+}
+fn embed_dated(f: &mut Document, name: &str, data: &[u8], note: &str, date: &str) -> ObjectId {
+    let day = Object::string_literal(if date.is_empty() { now() } else { date.into() });
     let mut s = Stream::new(dictionary! { "Type" => "EmbeddedFile", "Params" => dictionary! { "Size" => data.len() as i64, "ModDate" => day } }, data.to_vec());
     let _ = s.compress();
     let s = f.add_object(s);
