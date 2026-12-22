@@ -327,7 +327,7 @@ def handed(kind, path):
         a, b = list(csv.reader(io.StringIO(t.lstrip("\ufeff")))); v = dict(zip(a, b)); eq((v["name"], v["size"], v["when"], v["notes"]), ('Ada "A", B', "M", "24/12/2026", "One\nTwo"))
     if kind == "xfdf":
         import xml.etree.ElementTree as E
-        ns = "{http://ns.adobe.com/xfdf/}"; v = {f.get("name"): [x.text for x in f.findall(ns + "value")] for f in E.fromstring(t.encode()).iter(ns + "setting")}; eq((v["name"], v["many"], v["size"]), (['Ada "A", B'], ["One", "Three"], ["M"]))
+        ns = "{http://ns.adobe.com/xfdf/}"; v = {f.get("name"): [x.text for x in f.findall(ns + "value")] for f in E.fromstring(t.encode()).iter(ns + "field")}; eq((v["name"], v["many"], v["size"]), (['Ada "A", B'], ["One", "Three"], ["M"]))
     if kind == "fdf": must(t.startswith("%FDF-1.2") and '/T <6E616D65>/V <416461202241222C2042>'.replace(" ", "") in t.replace(" ", ""), t[:200])
 for k in ("fdf", "xfdf", "csv", "json"):
     f = str(folder("data") / f"data.{k}")

@@ -167,7 +167,9 @@ fn odd_page_frames_keep_the_words_in_place() {
     d = open(&b);
     let r = d.read_page(0, &en()).unwrap();
     d.add_readings(&[r], false).unwrap();
-    let hit = d.search("invoice").unwrap()[0].rects[0];
+    let hits = d.search("invoice").unwrap();
+    assert_eq!(hits.len(), 1, "{:?}", d.text(0).unwrap());
+    let hit = hits[0].rects[0];
     // In the file the word stands at x = 113 to 151, y = 650. Shown sideways, x comes from the height.
     let mid = (hit.x + hit.w / 2.0, hit.y + hit.h / 2.0);
     assert!((mid.0 - (650.0 + 4.0 - 300.0)).abs() < 5.0 && (mid.1 - (132.0 - 40.0)).abs() < 6.0, "{hit:?}");

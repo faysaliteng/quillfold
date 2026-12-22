@@ -119,7 +119,7 @@ impl Doc {
 /// Makes a picture ready to be kept as a stamp: upright, not too large, as PNG. Returns its width and height too.
 pub fn stamp_picture(data: &[u8]) -> Result<(Vec<u8>, u32, u32)> {
     Picture::read(data)?;
-    let unreadable = "This picture could not be read. Use a PNG or JPEG file.";
+    let unreadable = "This picture could not be read. Use a PNG, JPEG, WebP, GIF, BMP or TIFF file.";
     let mut r = ImageReader::new(Cursor::new(data)).with_guessed_format()?.into_decoder().context(unreadable)?;
     let turn = r.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
     let mut i = DynamicImage::from_decoder(r).context(unreadable)?;

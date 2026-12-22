@@ -430,9 +430,9 @@ impl Doc {
     /// Shows another picture in the place of one, as large as it fits without changing its shape.
     pub fn replace_picture(&mut self, page: usize, id: usize, data: &[u8]) -> Result<()> {
         use image::{DynamicImage, ImageDecoder};
-        let mut r = image::ImageReader::new(std::io::Cursor::new(data)).with_guessed_format()?.into_decoder().context("This picture could not be read. Use a PNG or JPEG file.")?;
+        let mut r = image::ImageReader::new(std::io::Cursor::new(data)).with_guessed_format()?.into_decoder().context("This picture could not be read. Use a PNG, JPEG, WebP, GIF, BMP or TIFF file.")?;
         let turn = r.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
-        let mut pic = DynamicImage::from_decoder(r).context("This picture could not be read. Use a PNG or JPEG file.")?;
+        let mut pic = DynamicImage::from_decoder(r).context("This picture could not be read. Use a PNG, JPEG, WebP, GIF, BMP or TIFF file.")?;
         pic.apply_orientation(turn);
         let pic = pic.to_rgba8();
         self.guarded("Replace picture", page, |d| {
