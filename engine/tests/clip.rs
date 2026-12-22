@@ -194,3 +194,23 @@ fn a_picture_goes_to_another_program_and_back() {
     // Still half solid, in the same place and inside the same circle.
     assert!(like(p.at(340.0, 640.0), [127, 208, 127]) && p.at(305.0, 595.0) == WHITE, "{:?}", p.at(340.0, 640.0));
 }
+
+#[test]
+fn what_lies_beside_the_page_can_be_brought_back() {
+    let file = picture("", "", dictionary! {});
+    let mut d = open(&file);
+    let before = saved(&mut d);
+    let shift = |d: &mut Doc, x: f32| {
+        let o = only(d, "image");
+        d.arrange(0, &[Moved { id: o.id, m: [1.0, 0.0, 0.0, 1.0, x, 0.0] }], &[]).unwrap();
+        only(d, "image")
+    };
+    // Half of it on the page: its size is still that of all of it.
+    let half = shift(&mut d, -150.0);
+    assert!((half.rect.x + 50.0).abs() < 0.1 && (half.rect.w - 100.0).abs() < 0.1 && !half.away, "{half:?}");
+    let gone = shift(&mut d, -3000.0);
+    assert!((gone.rect.x + 3050.0).abs() < 0.1 && (gone.rect.w - 100.0).abs() < 0.1 && gone.away, "{gone:?}");
+    let back = shift(&mut d, 3150.0);
+    assert!((back.rect.x - 100.0).abs() < 0.1 && !back.away, "{back:?}");
+    assert_eq!(same(&before, &saved(&mut d)), 0);
+}

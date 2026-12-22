@@ -74,7 +74,7 @@ def ruled(path, ws, low, high, i=0):
     return False
 
 # ---- Steps
-EDIT = [["press", "edit"], ["rest"]]
+EDIT = [["press", "edit-all"], ["rest"]]
 APPLY = [["hitit", "#props >> Apply"], ["pause", 60]]
 def button(label): return ["hitit", f'#props [aria-label^="{label}"]']
 def T(name, file, steps, check, mark=None, all_=False, tag="", **more):
@@ -124,9 +124,12 @@ for f_ in FILES_:
 def field(label, v): return ["edfield", label, v]
 each("size 1", [field("Size", 1), ["values"]], lambda o, p, *a: (must(o["values"][0]["Size"] == "1"), others(o, p, a[3])))
 each("size 8.5", [field("Size", 8.5)], sized(8.5)); each("size 30", [field("Size", 30)], sized(30, True))
-each("size 500", [field("Size", 500), ["values"]], lambda o, p, *a: must(o["values"][0]["Size"] == "500"), files=["report.pdf"])
+def big_(v):
+    """The field shows it, and another program finds a letter of that size in the file."""
+    return lambda o, p, *a: (must(o["values"][-1]["Size"] == v, o["values"][-1]["Size"]), must(o["changed"] and any(near(r[6], 500, 3) for r in runs(p)), sorted({r[6] for r in runs(p)})))
+each("size 500", [field("Size", 500), ["values"]], big_("500"), files=["report.pdf"])
 def shows(label, v): return lambda o, p, *a: must(float(o["values"][-1][label]) == v, o["values"][-1][label])
-each("size 0 becomes 1", [field("Size", 0), ["values"]], shows("Size", 1)); each("size 9999 becomes 500", [field("Size", 9999), ["values"]], shows("Size", 500), files=["report.pdf"])
+each("size 0 becomes 1", [field("Size", 0), ["values"]], shows("Size", 1)); each("size 9999 becomes 500", [field("Size", 9999), ["values"]], big_("500"), files=["report.pdf"])
 def nothing(label, o, area, big): must(not o["changed"], "changed the page")
 for lab in ("Size", "Indent", "First line", "Lines", "Before paragraph", "Letters", "Words", "Letter width"):
     each(f"{lab.lower()} abc is put back", [["values"], field(lab, "abc"), ["values"]], lambda o, p, *a, lab=lab: must(not o["changed"] and o["values"][0][lab] == o["values"][1][lab], (o["values"][0][lab], o["values"][1][lab])), files=["report.pdf"])
@@ -181,7 +184,11 @@ for f_ in FILES_:
         T(f"align {how}", f_, [button(first), button(lab)], aligned(how), all_=True)
 def listed(mark):
     def f(o, p, file, at, words, area, big):
-        ls = mine(o, p, area); must(ls[0][0][0].startswith(mark), ls[0][:3]); must(near(ls[0][1][1] - ls[0][0][1], 18, 3.5), ls[0][:2]); must(len(ls) < 2 or near(ls[1][0][1], ls[0][1][1], 14), "second line")
+        ls = mine(o, p, area); must(ls[0][0][0].startswith(mark), ls[0][:3]); must(near(ls[0][1][1] - ls[0][0][1], 18, 3.5), ls[0][:2]); 
+
+        if file == "latex.pdf":         # Its lines have one middle, which stays so for what follows the mark.
+            c = [(l[0][1] + l[-1][3]) / 2 for l in [ls[0][1:], *ls[1:]]]; must(len(c) > 1 and max(c) - min(c) < 1.5, c)
+        else: must(len(ls) < 2 or near(ls[1][0][1], ls[0][1][1], 14), "second line")
     return f
 each("bullets on", [button("Bullets")], listed("•")); each("numbers on", [button("Numbers")], listed("1."))
 each("bullets on and off", two("Bullets"), plain); each("numbers on and off", two("Numbers"), plain)
@@ -213,7 +220,8 @@ def before(v):
     def f(o, p, file, at, words, area, big):
         ys = [r[0][4] for r in mine(o, p, area)]; steps = [b - a for a, b in zip(ys, ys[1:])]; must(near(max(steps) - min(steps), v, 0.1 * big + 0.5), steps)
     return f
-SPLIT = [["key", "Enter"]]
+# In front of the marked words: with them marked, Enter would take their place.
+SPLIT = [["key", "ArrowLeft"], ["key", "Enter"]]
 each("before paragraph 20", SPLIT + [field("Before paragraph", 20)], before(20), files=FLAT)
 each("before paragraph 200", SPLIT + [field("Before paragraph", 200), ["values"]], shows("Before paragraph", 200), files=FLAT); each("before paragraph 999 becomes 200", SPLIT + [field("Before paragraph", 999), ["values"]], shows("Before paragraph", 200), files=FLAT)
 each("before paragraph -99 becomes -20", SPLIT + [field("Before paragraph", -99), ["values"]], shows("Before paragraph", -20), files=FLAT)

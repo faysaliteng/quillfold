@@ -1178,6 +1178,8 @@ struct Run {
     items: Vec<(Code, char, f32)>,
     base: f32,
     note: Option<Note>,
+    /// Readers have to be told its text, see `lone`.
+    told: bool,
 }
 
 /// Measures characters and builds text objects.
@@ -1241,7 +1243,9 @@ impl Setter {
             }
             let font = f as FPDF_FONT;
             let more = self.beyond(font);
-            let need: Vec<char> = chars.into_iter().filter(|c| seen.contains_key(c) || more(*c)).collect();
+            let mut need: Vec<char> = chars.into_iter().filter(|c| seen.contains_key(c) || more(*c)).collect();
+            // In a fixed order, so that a font measured twice has the same widths to the last digit.
+            need.sort_unstable();
             let text: Vec<Code> = need.iter().map(|c| Code::Text(*c)).collect();
             let all: Vec<Code> = (0..256).map(Code::Number).collect();
             let fits = |c: char, ink: Ink| {
@@ -1555,10 +1559,36 @@ impl Setter {
                 return;
             }
         }
-        self.runs.push(Run { style: style.clone(), items: vec![item], base, note: self.note.clone() });
+        self.runs.push(Run { style: style.clone(), items: vec![item], base, note: self.note.clone(), told: false });
+    }
+
+    /// PDFium takes a letter for the second print of a bold one if the same letter stands close before it, measured by
+    /// its own size. Next to small text a huge letter is too close by that, and would be left out when the page is read.
+    /// Such letters become objects of their own that say which text they are.
+    fn lone(&mut self) {
+        let font = |r: &Run| r.style.face.map_or_else(|| Err(self.objs[r.style.obj].font as usize), Ok);
+        let old = self.objs.iter().flat_map(|o| o.chars.iter().map(|c| (Err(o.font as usize), c.u, c.s, c.t, o.eff())));
+        let new = self.runs.iter().flat_map(|r| r.items.iter().map(move |i| (font(r), i.1, i.2, r.base, r.style.size)));
+        let all: Vec<_> = old.chain(new).filter(|c| c.1 != ' ').collect();
+        let close = |r: &Run, i: &(Code, char, f32)| {
+            let (f, reach) = (font(r), 0.08 * r.style.size * r.style.wide.max(1.0));
+            all.iter().any(|c| c.4 < 0.9 * r.style.size && c.1 == i.1 && c.0 == f && (c.2 - i.2).abs() < reach && (c.3 - r.base).abs() < reach)
+        };
+        let mut out = vec![];
+        for r in &self.runs {
+            let mut rest = r.items.clone();
+            while !rest.is_empty() {
+                let told = close(r, &rest[0]);
+                let n = if told { 1 } else { rest.iter().position(|i| close(r, i)).unwrap_or(rest.len()) };
+                let next = rest.split_off(n);
+                out.push(Run { style: r.style.clone(), items: std::mem::replace(&mut rest, next), base: r.base, note: r.note.clone(), told });
+            }
+        }
+        self.runs = out;
     }
 
     fn finish(mut self) -> Result<Vec<FPDF_PAGEOBJECT>> {
+        self.lone();
         let mut fonts = HashMap::new();
         for (id, s) in &self.subsets {
             fonts.insert(*id, s.embed(&self.fonts, self.p, self.doc, *id)?);
@@ -1609,6 +1639,11 @@ impl Setter {
                 self.p.FPDFPageObj_SetMatrix(t, &FS_MATRIX { a, b, c, d, e, f });
                 if let Some(n) = &r.note {
                     n.write(self.p, self.doc, t);
+                }
+                if r.told {
+                    let m = self.p.FPDFPageObj_AddMark(t, c"Span".as_ptr());
+                    let text: Vec<u8> = [0xFE, 0xFF].into_iter().chain(r.items.iter().flat_map(|i| i.1.to_string().encode_utf16().flat_map(u16::to_be_bytes).collect::<Vec<_>>())).collect();
+                    self.p.FPDFPageObjMark_SetBlobParam(self.doc, t, m, c"ActualText".as_ptr(), text.as_ptr() as _, text.len() as _);
                 }
                 out.push(t);
             }

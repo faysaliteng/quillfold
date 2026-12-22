@@ -24,7 +24,12 @@ export function dress(l, change) {
   delete n.track;
   delete n.space;
   if ('family' in change || 'bold' in change || 'italic' in change) Object.assign(n, { font: null, ls: change.track ?? l.d.track ?? 0, ws: change.space ?? l.d.space ?? 0 });
-  if ('wide' in change) n.font = null;
+  if ('wide' in change) {
+    n.font = null;
+    // Between very narrow letters a space would be too thin for other programs to tell the words apart. The engine does the same.
+    const least = (w) => Math.max(0, (0.11 - 0.25 * w) * n.size);
+    n.ws = Math.max(n.ws - least(l.wide), least(n.wide));
+  }
   if ('size' in change) for (const [k, to] of [['ls', 'track'], ['ws', 'space']]) if (l.d[to] == null) n[k] = (n[k] * change.size) / l.size;
   if ('track' in change) n.ls = change.track;
   if ('space' in change) n.ws = change.space;
@@ -412,7 +417,7 @@ export class Layout {
           const fits = Math.abs(was.x - at.x) < off && (at.fill == null || Math.abs(was.w - at.fill) < 2 * off);
           if (fits) Object.assign(at, { x: was.x, fill: null, spread: null, max: null });
         } else if (l.chars[0]?.at && Math.abs(this.old[l.chars[0].at[0]].x - at.x) < 0.6 && at.fill == null) at.x = this.old[l.chars[0].at[0]].x;
-        if (p.list && !i) at.mark = { text: p.list === 'number' ? `${num}.` : '•', x: this.x + p.left - STEP, s: look({ ...p.mark, under: null, strike: null, rise: 0, d: { ...p.mark.d, ...(p.mark.under && { under: false }), ...(p.mark.strike && { strike: false }) } }), like: l.chars[0]?.at ?? l.chars[0]?.like };
+        if (p.list && !i) at.mark = { text: p.list === 'number' ? `${num}.` : '•', x: (p.align === 'center' || p.align === 'right' ? at.x : this.x + p.left) - STEP, s: look({ ...p.mark, under: null, strike: null, rise: 0, d: { ...p.mark.d, ...(p.mark.under && { under: false }), ...(p.mark.strike && { strike: false }) } }), like: l.chars[0]?.at ?? l.chars[0]?.like };
         out.push(at);
       });
     });

@@ -153,6 +153,8 @@ def judge(o):
     try:
         assert not o.get("error"), o["error"]
         assert "bad argument" not in (o.get("toast") or ""), o["toast"]
+        assert "still open" not in (o.get("toast") or "") or c["toast"], f"not applied: {o['toast']}"
+        assert not o.get("fresh"), "the text is still open at the end"
         if c["refused"] is not None:
             assert o.get("refused"), "was not refused"
             assert re.search(c["refused"], o["refused"]), f"refused with: {o['refused']}"

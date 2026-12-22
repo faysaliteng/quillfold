@@ -297,3 +297,33 @@ fn new_fonts_have_their_name_and_say_that_they_are_a_part() {
         assert!(run(&sheet(&mut round(&mut d), "several"), "several").text.trim() == "several");
     }
 }
+
+#[test]
+fn letters_as_tall_as_the_page_do_not_hide_the_others() {
+    let mut d = sample("report.pdf");
+    let id = find(&mut d, 0, "about our").id;
+    let s = d.sheet(0, &[id], &[]).unwrap();
+    // One huge letter for each line, as there is no room for more.
+    let mut l = back(&s);
+    let line = l.lines.remove(0);
+    let (mut pieces, mut y) = (vec![], 390.4);
+    let mut lines = vec![];
+    for p in line.pieces {
+        let at = p.at.unwrap();
+        for (k, c) in p.text.chars().enumerate() {
+            let i = at.1 + k;
+            let big = (31..40).contains(&i);
+            if big && i > 31 && c != ' ' {
+                lines.push(NewLine { y, pieces: std::mem::take(&mut pieces), ..NewLine::default() });
+                y += 593.75;
+            }
+            pieces.push(Piece { text: c.into(), at: Some((at.0, i)), style: dress(|d| d.basic.size = big.then_some(500.0)), ..Piece::default() });
+        }
+    }
+    lines.push(NewLine { y, pieces, ..NewLine::default() });
+    lines.extend(l.lines.into_iter().map(|l| NewLine { y: l.y + y, ..l }));
+    let before = d.text(0).unwrap();
+    d.set_lines(0, &[id], &Lines { lines, ..Lines::default() }).unwrap();
+    let count = |t: &str| t.chars().filter(|c| c.is_alphabetic()).count();
+    assert_eq!(count(&d.text(0).unwrap()), count(&before));
+}

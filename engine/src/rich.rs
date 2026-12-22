@@ -476,6 +476,11 @@ impl Doc {
                 }
                 w.learn(self, &part)?;
                 let mut part = w.resolve(self, part)?;
+                // A number and its full stop come from one font.
+                if let Some(face) = part.iter().find_map(|c| c.style.face).filter(|_| bullet) {
+                    part.iter_mut().for_each(|c| c.style.face = Some(face));
+                    part = w.resolve(self, part)?;
+                }
                 part.iter().for_each(|c| *added.entry(c.u).or_default() += 1);
                 w.note = l.note.as_deref().map(|t| Note::new(t, bullet)).transpose()?;
                 let s = left + if bullet { l.mark_x } else { l.x };
@@ -594,7 +599,11 @@ impl Doc {
             s.rise = r.clamp(-3.0, 3.0) * s.size;
         }
         if let Some(w) = d.wide {
-            s.wide = w.clamp(0.1, 10.0);
+            let w = w.clamp(0.1, 10.0);
+            // Between very narrow letters a space would be too thin for other programs to tell the words apart.
+            let least = |w: f32| ((0.11 - 0.25 * w) * s.size).max(0.0);
+            s.loose.1 = (s.loose.1 - least(s.wide)).max(least(w));
+            s.wide = w;
         }
         s.track = d.track.map(|v| v.clamp(-100.0, 500.0));
         s.space = d.space.map(|v| v.clamp(-100.0, 500.0));

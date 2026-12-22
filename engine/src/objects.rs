@@ -15,6 +15,8 @@ pub struct ObjView {
     /// image, path or shading
     pub kind: String,
     pub rect: Rect,
+    /// Whether it lies beside the page, where it cannot be seen.
+    pub away: bool,
     /// 1 hides what is behind it.
     pub alpha: f32,
     /// Whether something hides a part of it: empty, `loose` if that can be taken away, or `fixed`.
@@ -32,12 +34,14 @@ impl Doc {
         Ok(list
             .iter()
             .enumerate()
-            .map(|(id, i)| (id, i, graphics::meet(i.seen, edge)))
+            // A shading without an edge fills the page.
+            .map(|(id, i)| (id, i, if [i.seen.0, i.seen.1, i.seen.2, i.seen.3].iter().any(|v| v.abs() > 1e6) { graphics::meet(i.seen, edge) } else { i.seen }))
             .filter(|(_, _, a)| a.0 <= a.2 && a.1 <= a.3)
             .map(|(id, i, a)| ObjView {
                 id,
                 kind: if i.image { "image" } else if i.shading { "shading" } else { "path" }.into(),
                 rect: geo.view_rect(a.0, a.1, a.2, a.3),
+                away: (|b: graphics::Area| b.0 > b.2 || b.1 > b.3)(graphics::meet(a, edge)),
                 alpha: i.alpha,
                 clip: match i.clip { graphics::Clipping::No => "", graphics::Clipping::Loose => "loose", graphics::Clipping::Fixed => "fixed" }.into(),
                 shape: i.shape.as_ref().and_then(|s| Shape::read(s, i.ctm, &geo)),
@@ -68,8 +72,9 @@ impl Doc {
             d.alter(page, id, Some(Change::Move([sx, 0.0, 0.0, sy, b.0 - a.0 * sx, b.1 - a.1 * sy])))?;
             // It may be cut off at the edge of a group that it belongs to.
             let (w, h) = geo.size();
-            let want = to.meet(Rect { x: 0.0, y: 0.0, w, h });
-            let now = d.object(page, id).unwrap_or_default();
+            let paper = Rect { x: 0.0, y: 0.0, w, h };
+            let want = to.meet(paper);
+            let now = d.object(page, id).unwrap_or_default().meet(paper);
             let near = |x: f32, y: f32| (x - y).abs() < 2.0;
             if !(near(now.x, want.x) && near(now.y, want.y) && near(now.w, want.w) && near(now.h, want.h)) {
                 bail!("This object belongs to a group and cannot be moved out of it.");

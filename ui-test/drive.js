@@ -391,6 +391,8 @@ async function one(c, out) {
       await copy('.redo');
     }
   } catch (e) { o.error = e.message; o.toast = document.getElementById('toast').textContent; }
+  // What a failed case has left open must not reach the next one: the runner loads the page anew.
+  if (o.error || document.querySelector('.ed')) { o.fresh = true; return o; }
   for (const d of dialogs().reverse()) d.close();
   if (document.querySelector('.glass')) press('loupe');
   if (localStorage.getItem('props-folded') === 'true') document.getElementById('props-handle').click();
@@ -411,15 +413,17 @@ async function one(c, out) {
 }
 
 /** Runs all cases of `out/cases.json`, or those whose name fits. */
-export async function start(suite, part = 0, parts = 1, filter = '') {
+export async function start(suite, part = 0, parts = 1, filter = '', kept = []) {
   const { cases, out, id } = await (await fetch(`/test/out/cases-${suite}.json`)).json();
   const list = cases.filter((c) => new RegExp(filter).test(c.name)).filter((c, i) => i % parts === part);
-  const results = [];
+  const results = kept;
   const t = performance.now();
-  window.testing = { done: 0, of: list.length };
-  for (const c of list) {
-    results.push(await one(c, out));
+  window.testing = { done: results.length, of: list.length };
+  for (const c of list.slice(results.length)) {
+    const o = await one(c, out);
+    results.push(o);
     window.testing.done++;
+    if (o.fresh && results.length < list.length) return { kept: results };
   }
   await fetch(`/api/test-results-${suite}-${part}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id, parts, results }) });
   window.testing.end = `TESTS DONE: ${results.length} in ${Math.round((performance.now() - t) / 1000)} s, ${results.filter((r) => r.error).length} with an error`;

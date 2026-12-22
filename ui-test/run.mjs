@@ -81,6 +81,12 @@ async function act(session, { id, list }) {
   await send('Runtime.evaluate', { expression: `window.robotDone(${id})` }, session);
 }
 
+/** Loads the page, without what it remembers. */
+async function open(sessionId, k) {
+  await send('Storage.clearDataForOrigin', { origin: `http://127.0.0.1:${FIRST + k}`, storageTypes: 'local_storage' }, sessionId);
+  await send('Page.navigate', { url: `http://127.0.0.1:${FIRST + k}/` }, sessionId);
+  await new Promise((r) => { setTimeout(r, 1200); });
+}
 const pages = await Promise.all(Array.from({ length: parts }, async (_, k) => {
   // A context of its own, so that what one page remembers does not reach the others.
   const { browserContextId } = await send('Target.createBrowserContext');
@@ -92,16 +98,22 @@ const pages = await Promise.all(Array.from({ length: parts }, async (_, k) => {
   await send('Emulation.setFocusEmulationEnabled', { enabled: true }, sessionId);
   await send('Emulation.setTimezoneOverride', { timezoneId: 'Europe/Berlin' }, sessionId);
   for (let n = 0; ; n++) { try { await fetch(`http://127.0.0.1:${FIRST + k}/`); break; } catch (e) { if (n > 50) throw e; await new Promise((r) => { setTimeout(r, 100); }); } }
-  await send('Page.navigate', { url: `http://127.0.0.1:${FIRST + k}/` }, sessionId);
-  await new Promise((r) => { setTimeout(r, 1200); });
+  await open(sessionId, k);
   return sessionId;
 }));
 let bad = 0;
 for (const s of sets) {
   await Promise.all(pages.map(async (sessionId, k) => {
-    const r = await send('Runtime.evaluate', { expression: `import('/test/drive.js').then((m) => m.start(${JSON.stringify(s)}, ${k}, ${parts}, ${JSON.stringify(only)}))`, awaitPromise: true, returnByValue: true }, sessionId);
-    if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text);
-    if (k === 0) console.log(`${s}: ${r.result.value.replace('TESTS DONE: ', '')} (one part of ${parts})`);
+    const began = Date.now();
+    let r;
+    for (let kept = []; ; ({ kept } = r.result.value)) {
+      r = await send('Runtime.evaluate', { expression: `import('/test/drive.js').then((m) => m.start(${JSON.stringify(s)}, ${k}, ${parts}, ${JSON.stringify(only)}, ${JSON.stringify(kept)}))`, awaitPromise: true, returnByValue: true }, sessionId);
+      if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text);
+      if (typeof r.result.value === 'string') break;
+      // A case went wrong. The next one starts in a new window.
+      await open(sessionId, k);
+    }
+    if (k === 0) console.log(`${s}: ${r.result.value.replace('TESTS DONE: ', '').replace(/in \d+ s/, `in ${Math.round((Date.now() - began) / 1000)} s`)} (one part of ${parts})`);
   }));
   bad += spawnSync(python, [join(here, `${s}.py`), 'check'], { stdio: 'inherit' }).status;
 }

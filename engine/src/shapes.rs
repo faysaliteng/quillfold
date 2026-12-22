@@ -613,7 +613,7 @@ impl Doc {
     /// The pictures with one of these marks, the closest to a place first. A picture can be on a page several times.
     pub fn find_picture(&mut self, page: usize, marks: &[String], near: Rect) -> Result<Vec<usize>> {
         let far = |r: Rect| (r.x + r.w / 2.0 - near.x - near.w / 2.0).hypot(r.y + r.h / 2.0 - near.y - near.h / 2.0);
-        let mut all: Vec<ObjView> = self.objects(page)?.into_iter().filter(|o| o.kind == "image").collect();
+        let mut all: Vec<ObjView> = self.objects(page)?.into_iter().filter(|o| o.kind == "image" && !o.away).collect();
         all.sort_by(|a, b| far(a.rect).total_cmp(&far(b.rect)));
         let mut found = vec![];
         for o in all {

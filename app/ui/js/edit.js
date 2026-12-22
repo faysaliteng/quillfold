@@ -215,7 +215,7 @@ async function join(unite) {
 const say = (o) => ({ page: S.doc.pages.indexOf(pick.page), ...o });
 /** Runs a change that leaves the chosen things where they are. */
 async function keep(cmd, args) {
-  chooseLater(pick.page, pick.items.map((i) => ({ kind: i.kind, rect: i.rect })));
+  chooseLater(pick.page, pick.items.map((i) => ({ kind: i.kind, id: i.id, rect: i.rect })));
   await S.doc.run(cmd, say(args), { pages: [say().page] });
 }
 const tan = (deg) => Math.tan((clamp(deg, -75, 75) * Math.PI) / 180);
@@ -246,7 +246,7 @@ async function unclip() {
   const ids = items.filter((i) => i.kind !== 'text').map((i) => i.id);
   const { left } = await S.doc.run('unclip_objects', say({ ids }), { pages: [pv.i] });
   const now = await S.doc.get('objects', pv.i);
-  chooseLater(page, items.map((i) => ({ kind: i.kind, rect: i.kind === 'text' ? i.rect : now.find((o) => o.id === i.id)?.rect ?? i.rect })));
+  chooseLater(page, items.map((i) => ({ kind: i.kind, id: i.id, rect: i.kind === 'text' ? i.rect : now.find((o) => o.id === i.id)?.rect ?? i.rect })));
   if (left) toast('A part is still hidden by a clipping that belongs to a group in the file. That one has to stay.');
 }
 function clipSection(objects) {
@@ -354,7 +354,7 @@ async function endCrop(yes) {
   setUnfinished(null);
   el.remove();
   if (yes) {
-    chooseLater(pv.page, [{ kind: item.kind, rect }]);
+    chooseLater(pv.page, [{ kind: item.kind, id: item.id, rect }]);
     await S.doc.run('crop_object', { page: pv.i, id: item.id, keep: rect }, { pages: [pv.i] });
   } else choose(pv, [item]);
   refreshBar();
@@ -527,7 +527,7 @@ const none = (n = 1) => () => !!editor || !S.doc || S.tool !== 'edit' || filter.
 const list = (items) => (el) => popupMenu(el, items().map((i) => i && { ...i, run: safely(i.run) }));
 const FACES = { all: 'everything', text: 'edittext', image: 'picture', path: 'shapes', shading: 'shading' };
 addCommands({
-  edit: { icon: 'edit', label: 'Edit', title: 'Edit text, pictures and drawings', on: editing2('all'), run: () => work('all') },
+  'edit-all': { icon: 'edit', label: 'Edit', title: 'Edit text, pictures and drawings', on: editing2('all'), run: () => work('all') },
   'edit-text': { icon: 'edittext', label: 'Edit text', title: 'Only text reacts to clicks', on: editing2('text'), run: () => work('text') },
   'edit-objects': { icon: 'editobjects', label: 'Edit objects', title: 'Choose text boxes, pictures, shapes or shadings to move and change them', on: editing2('objects'),
     menu: list(() => FILTERS.map(([k, text]) => ({ text, icon: FACES[k], on: editing2('objects')() && filter.now === k, run: () => work('objects', k) }))) },
