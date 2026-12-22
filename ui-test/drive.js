@@ -505,7 +505,14 @@ const STEPS = {
   },
   later: async (o) => { const b = top() && named(top(), 'Later'); if (b) { await STEPS.read(o); await hit(top(), b); } },
   /** Presses “Stop” as soon as the window with the bar says this. */
-  halt: async (o, words) => { const d = await until(words, () => dialogs().find((x) => x.querySelector('progress') && x.innerText.includes(words)), 60000); named(d, 'Stop').click(); },
+  halt: async (o, words) => {
+    // Looking now and then is not enough: on a quick computer the words stand there for a moment only.
+    const look = () => { const d = dialogs().find((x) => x.querySelector('progress') && x.textContent.includes(words)); if (d) named(d, 'Stop').click(); return !!d; };
+    let done = look();
+    const eye = new MutationObserver(() => { done ||= look(); });
+    if (!done) eye.observe(document.body, { childList: true, subtree: true, characterData: true });
+    try { await until(words, () => done, 60000); } finally { eye.disconnect(); }
+  },
   /** A paste of our own making. The clipboard of the computer is left alone. */
   paste: async (o, { text, html, file }) => {
     const data = new DataTransfer();
