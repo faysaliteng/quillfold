@@ -1,7 +1,7 @@
 //! Shapes that are drawn into the page. Each is a form that carries its own description, so that it can be changed later.
-use crate::graphics::{self, Area, Change, Loose};
+use crate::graphics::{self, Area, Change, Clipping, Loose};
 use crate::surgery::{invert, mul, num, Mat};
-use crate::{Doc, Geo, Rect};
+use crate::{Doc, Geo, ObjView, Rect};
 use anyhow::{bail, Context, Result};
 use lopdf::{dictionary, Dictionary, Object, Stream};
 use serde::{Deserialize, Serialize};
@@ -216,6 +216,10 @@ impl Shape {
     }
 }
 
+fn images_of(l: &Loose) -> Vec<&Stream> {
+    l.parts.values().filter_map(|o| o.as_stream().ok()).filter(|s| s.dict.get(b"Subtype").is_ok_and(|n| n.as_name().is_ok_and(|n| n == b"Image"))).collect()
+}
+
 /// Now, as PDF writes it.
 fn date() -> String {
     let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()) as i64;
@@ -384,6 +388,45 @@ impl Doc {
             Ok(((), area.grow(1.0)))
         })
     }
+    /// Shows only what lies inside a shape. The rest stays in the file. Open lines are closed for that.
+    pub fn clip_objects(&mut self, page: usize, ids: &[usize], shape: &Shape) -> Result<()> {
+        let s = Shape { kind: if shape.kind == "polyline" || shape.kind == "line" { "polygon".into() } else { shape.kind.clone() }, fill: Some([0; 3]), start: false, end: false, ..shape.clone() };
+        s.check()?;
+        self.guarded("Clip", page, |d| {
+            let area = d.areas(page, ids)?;
+            let v = to_page(&d.geo(page)?);
+            let s = s.clone();
+            let outline = move |back: Mat| {
+                let m = mul(v, back);
+                let p: Vec<P2> = s.points.iter().map(|&q| apply(m, q)).collect();
+                s.outline(&p, (m[0] * m[3] - m[1] * m[2]).abs().sqrt(), (0.0, 0.0)).0
+            };
+            let outline: std::rc::Rc<dyn Fn(Mat) -> String> = std::rc::Rc::new(outline);
+            d.each(page, &|n, _| if ids.contains(&n) { Change::Within(outline.clone()) } else { Change::Keep })?;
+            if d.areas(page, ids).is_err() {
+                bail!("The shape does not touch everything that is chosen, so nothing would be left of it.");
+            }
+            Ok(((), area.grow(1.0)))
+        })
+    }
+    /// Shows all of the objects again that have a clipping around them. Returns how many still have one that has to stay,
+    /// because it belongs to a group with other things in it.
+    pub fn unclip_objects(&mut self, page: usize, ids: &[usize]) -> Result<usize> {
+        let before = graphics::items(&*self.bytes()?, page)?;
+        let kind = |i: &usize| before.get(*i).map(|x| x.clip);
+        if !ids.iter().any(|i| kind(i) == Some(Clipping::Loose)) {
+            if ids.iter().any(|i| kind(i) == Some(Clipping::Fixed)) {
+                bail!("This clipping belongs to a group in the file. Other things need it, so it has to stay.");
+            }
+            bail!("Nothing hides a part of this.");
+        }
+        self.guarded("Remove clipping", page, |d| {
+            let area = d.areas(page, ids)?;
+            d.each(page, &|n, i| if ids.contains(&n) && i.clip == Clipping::Loose && !i.shading { Change::Unclip } else { Change::Keep })?;
+            let left = graphics::items(&*d.bytes()?, page)?.iter().enumerate().filter(|(n, i)| ids.contains(n) && i.clip == Clipping::Fixed && !i.shading).count();
+            Ok((left, area.union(d.areas(page, ids)?).grow(2.0)))
+        })
+    }
     /// Shows another picture in the place of one, as large as it fits without changing its shape.
     pub fn replace_picture(&mut self, page: usize, id: usize, data: &[u8]) -> Result<()> {
         use image::{DynamicImage, ImageDecoder};
@@ -506,11 +549,86 @@ impl Doc {
         Ok(area)
     }
 
+    /// A picture as it is in the file, without the turns, the clipping and the opacity that the page gives it, to be
+    /// changed in another program and put back with `replace_picture`. Returns the data and the ending.
+    pub fn picture_source(&mut self, page: usize, id: usize) -> Result<(Vec<u8>, &'static str)> {
+        let (item, l) = self.picture(page, id)?;
+        let images = images_of(&l);
+        let is = |i: &Stream, k: &[u8], v: &[u8]| i.dict.get(k).is_ok_and(|n| n.as_name().is_ok_and(|n| n == v));
+        if let [i] = images.as_slice() {
+            if is(i, b"Filter", b"DCTDecode") && !is(i, b"ColorSpace", b"DeviceCMYK") && !i.dict.has(b"Decode") {
+                return Ok((i.content.clone(), "jpg"));
+            }
+        }
+        let side = |k: &[u8]| images.iter().filter_map(|i| i.dict.get(k).ok()?.as_i64().ok()).max();
+        let (mut w, mut h) = match (side(b"Width"), side(b"Height")) {
+            (Some(w), Some(h)) => (w as f32, h as f32),
+            // Written into the page itself, where its size in pixels is not told.
+            _ => (item.ctm[0].hypot(item.ctm[1]) * 3.0, item.ctm[2].hypot(item.ctm[3]) * 3.0),
+        };
+        let k = (6000.0 / w.max(h)).min(1.0);
+        (w, h) = ((w * k).round().max(1.0), (h * k).round().max(1.0));
+        let m = mul(invert(item.ctm).context("This picture uses a scale that cannot be edited.")?, [w, 0.0, 0.0, h, 0.0, 0.0]);
+        // Without the clipping around it.
+        let mut own = crate::Engine { p: self.p, fonts: self.fonts.clone() }.open_bytes(self.extract(&[page])?, None)?;
+        if item.clip == Clipping::Loose {
+            own.unclip_objects(0, &[id])?;
+        }
+        let l = graphics::lift(&*own.bytes()?, 0, &[id], true)?.pop().context("That object is no longer there.")?;
+        // Drawn on white and on black, the difference tells how far one can see through it.
+        let on = |ground: [u8; 3]| -> Result<Vec<u8>> {
+            let mut d = crate::Engine { p: self.p, fonts: self.fonts.clone() }.blank(w, h)?;
+            let g = Shape { kind: "rect".into(), points: vec![(-2.0, -2.0), (w + 2.0, -2.0), (-2.0, h + 2.0)], fill: Some(ground), ..Shape::default() }.form(&d.geo(0)?)?;
+            d.draw_over(0, &[(g, [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]), (l.clone(), m)], 1.0)?;
+            Ok(d.render(0, 1.0, None)?.2)
+        };
+        let (white, black) = (on([255; 3])?, on([0; 3])?);
+        let mut px = Vec::with_capacity(white.len());
+        for (a, b) in white.chunks_exact(4).zip(black.chunks_exact(4)) {
+            let solid = 255 - (0..3).map(|i| a[i].saturating_sub(b[i])).max().unwrap_or(0);
+            px.extend((0..3).map(|i| if solid == 0 { 255 } else { (b[i] as f32 * 255.0 / solid as f32).round().min(255.0) as u8 }));
+            px.push((solid as f32 / item.alpha.clamp(0.01, 1.0)).round().min(255.0) as u8);
+        }
+        let mut out = vec![];
+        let i = image::RgbaImage::from_raw(w as u32, h as u32, px).context("The picture could not be read.")?;
+        let i = if i.pixels().all(|p| p[3] == 255) { image::DynamicImage::from(i).to_rgb8().into() } else { image::DynamicImage::from(i) };
+        i.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)?;
+        Ok((out, "png"))
+    }
+    fn picture(&mut self, page: usize, id: usize) -> Result<(graphics::Item, Loose)> {
+        let item = graphics::items(&*self.bytes()?, page)?.get(id).cloned().filter(|i| i.image).context("That is not a picture.")?;
+        let l = graphics::lift(&*self.bytes()?, page, &[id], true)?.pop().context("That object is no longer there.")?;
+        Ok((item, l))
+    }
+    /// A number that stays the same while a picture is moved, turned or clipped, and that is another one for another picture.
+    pub fn picture_mark(&mut self, page: usize, id: usize) -> Result<String> {
+        let (_, l) = self.picture(page, id)?;
+        let mut all: Vec<u64> = images_of(&l).iter().map(|i| crate::file::sum(&i.content)).collect();
+        if all.is_empty() {
+            all.push(crate::file::sum(&l.form.content));
+        }
+        all.sort();
+        Ok(all.iter().map(|v| format!("{v:016x}")).collect())
+    }
+    /// The pictures with one of these marks, the closest to a place first. A picture can be on a page several times.
+    pub fn find_picture(&mut self, page: usize, marks: &[String], near: Rect) -> Result<Vec<usize>> {
+        let far = |r: Rect| (r.x + r.w / 2.0 - near.x - near.w / 2.0).hypot(r.y + r.h / 2.0 - near.y - near.h / 2.0);
+        let mut all: Vec<ObjView> = self.objects(page)?.into_iter().filter(|o| o.kind == "image").collect();
+        all.sort_by(|a, b| far(a.rect).total_cmp(&far(b.rect)));
+        let mut found = vec![];
+        for o in all {
+            if marks.contains(&self.picture_mark(page, o.id)?) {
+                found.push(o.id);
+            }
+        }
+        Ok(found)
+    }
+
     /// An object as a picture file: the JPEG that is in the document, or else a PNG. Returns the data and the ending.
     pub fn object_picture(&mut self, page: usize, id: usize) -> Result<(Vec<u8>, &'static str)> {
         let l = graphics::lift(&*self.bytes()?, page, &[id], true)?.pop().context("That object is no longer there.")?;
         let item = graphics::items(&*self.bytes()?, page)?.get(id).cloned().context("That object is no longer there.")?;
-        let images: Vec<&Stream> = l.parts.values().filter_map(|o| o.as_stream().ok()).filter(|s| s.dict.get(b"Subtype").is_ok_and(|n| n.as_name().is_ok_and(|n| n == b"Image"))).collect();
+        let images = images_of(&l);
         if let ([i], true) = (images.as_slice(), item.image) {
             let is = |k: &[u8], v: &[u8]| i.dict.get(k).is_ok_and(|n| n.as_name().is_ok_and(|n| n == v));
             if is(b"Filter", b"DCTDecode") && !is(b"ColorSpace", b"DeviceCMYK") && !i.dict.has(b"Decode") && item.shape.is_none() {

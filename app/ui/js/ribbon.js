@@ -33,14 +33,14 @@ const TABS = [
   ], 'Convert'],
   ['edit', 'Edit', [
     ['Use', 'hand select', ''],
-    ['Change', 'edit', ''],
-    ['Add', 'text picture media-add attach', ''],
-    ['Shapes', 'shape-rect shape-ellipse shape-line', 'shape-arrow shape-rounded shape-polygon shape-polyline shape-curve'],
-    ['Words', 'spelling find', ''],
+    ['Change', 'edit-text edit-objects edit-join spelling find', ''],
+    ['Add', 'text picture', ''],
+    ['Shapes', 'shape-rect', 'shape-ellipse shape-line shape-arrow shape-rounded shape-polygon shape-polyline shape-curve'],
+    ['Chosen object', '', 'object-order object-align object-turn object-clip object-outside'],
     ['Articles', 'article-draw', ''],
-    ['Links', 'link-add link-cross', 'link-find link-list link-remove'],
+    ['Links', 'link-find link-add link-cross', 'link-list link-remove'],
     ['Bookmarks', 'bookmark-add bookmark-headings', ''],
-    ['Cover', 'whiteout', ''],
+    ['Insert', 'attach media-add whiteout', ''],
   ], 'Edit'],
   ['pages', 'Organise', [
     ['Use', 'hand select', ''],
@@ -222,3 +222,4 @@ export function refreshRibbon() {
 }
 new ResizeObserver(refreshRibbon).observe($('ribbon-tabs'));
 on('view', refreshRibbon);
+on('pick', refreshRibbon);

@@ -6,6 +6,7 @@ import { Doc, needsPassword, withPassword } from './doc.js';
 import { allTools } from './features.js';
 import './features/pages.js';
 import './features/edit.js';
+import './features/outside.js';
 import './features/marks.js';
 import './features/forms.js';
 import './features/convert.js';

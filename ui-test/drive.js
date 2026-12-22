@@ -83,7 +83,7 @@ document.execCommand = (name, ...a) => (name === 'copy' ? copy() : command(name,
 
 const works = new Map();
 window.robotDone = (id) => { works.get(id)(); works.delete(id); };
-const robot = (list) => new Promise((r) => { works.set(++ticket, r); window.robot(JSON.stringify({ id: ticket, list })); });
+const robot = (list) => Promise.race([new Promise((r) => { works.set(++ticket, r); window.robot(JSON.stringify({ id: ticket, list })); }), sleep(30000).then(() => { throw new Error('the mouse does not answer'); })]);
 const MOD = /Mac/.test(navigator.platform) ? 'Meta' : 'Control';
 const hold = (held) => (held ?? []).map((k) => (k === 'Mod' ? MOD : k));
 async function pageOf(i, ...points) {
@@ -227,13 +227,76 @@ const STEPS = {
   reading: async (o) => { await rest(); await sleep(60); const [b, r, v] = ['.speaker', '.bead-read', '.view'].map((q) => document.querySelector(q)); const at = r?.getBoundingClientRect(); const w = S.view.el.getBoundingClientRect(); (o.reading ??= []).push({ text: b?.innerText ?? null, box: at && [at.left - w.left, at.top - w.top, at.width, at.height], room: [w.width, w.height], page: S.view.current, zoom: S.view.scale, tool: S.tool }); },
   /** The sound or video that is open. */
   player: async (o) => { await rest(); await sleep(250); const e = document.querySelector('.player :is(video, audio)'); const r = e?.parentElement.getBoundingClientRect(); (o.player ??= []).push(e && { kind: e.localName, paused: e.paused, time: e.currentTime, loop: e.loop, controls: e.controls, volume: e.volume, size: [e.videoWidth, e.videoHeight], error: !!e.error, box: [r.width, r.height], scale: S.view.scale }); },
+  // Editing words and objects on the page.
+  /** Opens the paragraph at a place. */
+  edtap: async (o, i, at) => { await STEPS.tap(o, i, at); await until('the open text', () => document.querySelector('.ed')); await rest(); },
+  /** Chooses words of the open text with the mouse. */
+  edmark: async (o, from, to = from) => {
+    const place = (word, end) => { const w = document.createTreeWalker(document.querySelector('.ed'), NodeFilter.SHOW_TEXT); let all = ''; const nodes = []; while (w.nextNode()) { nodes.push([w.currentNode, all.length]); all += w.currentNode.data; } const k = all.indexOf(word) + (end ? word.length - 1 : 0); if (!all.includes(word)) throw new Error(`the open text has no ${word}`); const [n, at] = nodes.findLast((x) => x[1] <= k); const r = document.createRange(); r.setStart(n, k - at); r.setEnd(n, k - at + 1); const b = r.getBoundingClientRect(); return [end ? b.right - b.width * 0.1 : b.left + b.width * 0.1, b.top + b.height / 2]; };
+    await pull(place(from), place(to, true)); await sleep(200); await rest();
+  },
+  /** Types into a field of the panel, whatever it may say to that. */
+  edfield: async (o, label, text) => {
+    const el = await until(label, () => document.querySelector(`#props [aria-label="${label}"]`));
+    await tap(middle(el), { clicks: 1 }); el.select?.(); await robot([['text', String(text)], ['down', 'Enter'], ['up', 'Enter']]); await sleep(150); await rest();
+  },
+  /** Sets a control of the panel that the mouse cannot reach, such as the colours of the system. */
+  setit: async (o, sel, value) => { const el = await until(sel, () => document.querySelector(sel)); el.value = value; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); await sleep(100); await rest(); },
+  font: async (o, name) => {
+    await tap(middle(await until('the font', () => document.querySelector('#props .font-name'))));
+    const s = await until('the list of fonts', () => document.querySelector('.fonts input'));
+    await until('fonts', () => document.querySelector('.font-list button'));
+    s.focus(); await robot([['text', name]]); await rest();
+    const b = [...document.querySelectorAll('.font-list button')].find((x) => x.textContent === name);
+    if (!b) throw new Error(`there is no font ${name}`);
+    await tap(middle(b)); await sleep(100); await rest();
+  },
+  /** Gives a paragraph every font of the computer in turn, and saves each. */
+  allfonts: async (o, i, at, folder) => {
+    const all = await call('fonts');
+    o.fonts = [];
+    for (const [k, name] of all.entries()) {
+      try {
+        await STEPS.edtap(o, i, at); await robot([['down', 'a', [MOD]], ['up', 'a', [MOD]]]); await STEPS.font(o, name);
+        await STEPS.hitit(o, '#props >> Apply'); await until('the text to close', () => !document.querySelector('.ed'));
+        await call('save_copy', { doc: S.doc.id, folder, name: `font${k}` });
+        o.fonts.push([k, name, S.doc.info.undo ? '' : 'nothing changed']);
+      } catch (e) { o.fonts.push([k, name, `${e.message} ${document.getElementById('toast').textContent}`]); }
+      if (document.querySelector('.ed')) await STEPS.key(o, 'Escape');
+      while (S.doc.info.undo) await S.doc.run('undo');
+      await rest();
+    }
+  },
+  values: async (o) => { await rest(); (o.values ??= []).push(Object.fromEntries([...document.querySelectorAll('#props :is(input, button, select)[aria-label]')].map((e) => [e.ariaLabel, e.value !== undefined && e.tagName !== 'BUTTON' ? e.value : e.disabled ? 'off' : e.ariaPressed]))); },
+  typed: async (o) => { (o.typed ??= []).push(document.querySelector('.ed')?.innerText ?? null); },
+  cutclip: async () => { const e = new ClipboardEvent('cut', { clipboardData: new DataTransfer(), bubbles: true, cancelable: true }); document.activeElement.dispatchEvent(e); clip = new Blob([e.clipboardData.getData('text/plain')], { type: 'text/plain' }); await rest(); },
+  pasteclip: async (o, text) => { const d = new DataTransfer(); d.setData('text/plain', text ?? (await clip.text())); (document.activeElement ?? document.body).dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); await sleep(50); await rest(); },
+  pastepicture: async (o, kind) => {
+    const c = new OffscreenCanvas(80, 40); const g = c.getContext('2d'); g.fillStyle = '#c81e1e'; g.fillRect(0, 0, 80, 40);
+    const d = new DataTransfer(); d.items.add(new File([await c.convertToBlob({ type: `image/${kind}` })], `a.${kind}`, { type: `image/${kind}` }));
+    document.body.dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); await sleep(300); await rest();
+  },
+  /** Drags one of the handles by some points. */
+  handle: async (o, sel, by, held) => { const el = await until(sel, () => document.querySelector(sel)); const r = el.getBoundingClientRect(); const a = [r.left + r.width / 2, r.top + r.height / 2]; await pull(a, [a[0] + by[0] * S.view.scale, a[1] + by[1] * S.view.scale], hold(held)); await sleep(60); await rest(); },
+  path: async (o, i, points) => { const q = await pageOf(i, ...points); await robot([['move', ...q[0]], ['press', ...q[0]], ...q.map((p) => ['move', ...p, { button: 'held' }]), ['release', ...q.at(-1)]]); await sleep(60); await rest(); },
+  chosen: async (o) => { const { pick } = await import('/js/arrange.js'); (o.chosen ??= []).push((pick?.items ?? []).map((x) => [x.kind, x.rect.x, x.rect.y, x.rect.w, x.rect.h, x.shape ?? null])); },
+  view: async (o, zoom) => { S.view.zoomTo(zoom); await rest(); },
+  /** Presses twice at a place. */
+  /** Chooses from the menu that is open. */
+  menuitem: async (o, text) => { const m = await until('the menu', () => document.querySelector('.menu:popover-open')); const b = [...m.querySelectorAll('button')].find((x) => x.innerText.replace('✓', '').trim().startsWith(text)); if (!b) throw new Error(`the menu has no ${text}`); await tap(middle(b)); await rest(); },
+  /** What cannot be pressed in the panel. */
+  off: async (o) => { await rest(); (o.off ??= []).push([...document.querySelectorAll('#props button:disabled')].map((b) => b.textContent.trim() || b.ariaLabel)); },
+  /** Plays the other app: saves a file over the picture that was opened last, and tells what was opened. */
+  play: async (o, file) => { (o.play ??= []).push(await call('play_outside', { doc: S.doc.id, with: file })); },
+  context: async (o, i, at, text) => { await STEPS.tap(o, i, at, { button: 'right' }); const m = await until('the menu', () => document.querySelector('.menu:popover-open')); const b = [...m.querySelectorAll('button')].find((x) => x.innerText.trim() === text); if (!b) throw new Error(`the menu has no ${text}`); if (b.disabled) throw new Error(`${text} is off`); await tap(middle(b)); await sleep(100); await rest(); },
+  compose: async (o, parts, end) => { await robot([...parts.map((t) => ['compose', t]), ['text', end]]); await rest(); },
 };
 
 async function one(c, out) {
   const o = { name: c.name };
   clip = null;
   const old = S.doc;
-  for (const k of Object.keys(localStorage)) if (/^(mark-|page-pictures|batch-)/.test(k)) localStorage.removeItem(k);
+  for (const k of Object.keys(localStorage)) if (/^(mark-|page-pictures|batch-|text-style|fonts-used|find-options)/.test(k)) localStorage.removeItem(k);
   for (const [k, v] of Object.entries(c.prefs ?? {})) prefs.set(k, v);
   document.getElementById('toast').textContent = '';
   try {

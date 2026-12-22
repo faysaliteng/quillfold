@@ -281,3 +281,19 @@ fn lines_written_close_together_stay_apart() {
     let n = sheet(&mut d, "entity/individual. An");
     assert_eq!(text(&n), text(&s));
 }
+
+#[test]
+fn new_fonts_have_their_name_and_say_that_they_are_a_part() {
+    for family in ["Helvetica", "Arial", "Courier New"] {
+        let mut d = sample("report.pdf");
+        let s = sheet(&mut d, "important");
+        let mut l = back(&s);
+        restyle(&mut l, "several", dress(|d| d.basic.family = Some(family.into())));
+        d.set_lines(0, &[s.id], &l).unwrap();
+        let file = load(&d.to_bytes().unwrap());
+        let names: Vec<String> = file.objects.values().filter_map(|o| o.as_dict().ok()?.get(b"BaseFont").ok()?.as_name().ok()).map(|n| String::from_utf8_lossy(n).into_owned()).collect();
+        let want = family.replace(' ', "");
+        assert!(names.iter().any(|n| n.get(6..7) == Some("+") && n.contains(&want)) && !names.iter().any(|n| n.contains("Untitled")), "{family}: {names:?}");
+        assert!(run(&sheet(&mut round(&mut d), "several"), "several").text.trim() == "several");
+    }
+}

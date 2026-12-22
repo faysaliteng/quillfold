@@ -1,10 +1,11 @@
 // The Edit tool: opening paragraphs, the Format panel for text and objects, and the tools that add text and pictures.
-import { align, apply, choose, chooseLater, chosen, clearPick, copyPick, distribute, duplicate, filter, follow, hooks, pastePick, pick, removePick, reorder, rotation, setRect, setShape, slide, turnAll, union, viewOf } from './arrange.js';
+import { align, apply, choose, chooseLater, chosen, clearPick, copyPick, distribute, duplicate, filter, follow, hooks, pastePick, pick, reachAlso, removePick, reorder, rotation, setRect, setShape, slide, turnAll, union, viewOf } from './arrange.js';
 import { makeBox } from './box.js';
 import { call, pickFiles, pickSave } from './host.js';
+import { addCommands } from './ribbon.js';
 import { Editor, editor, newStyle, prepare, read } from './rich.js';
-import { S, hint, refreshBar, setTool, setUnfinished, settle, tools } from './tools.js';
-import { $, button, clamp, h, icon, isMac, on, popupMenu, prefs, report, safely, toast } from './ui.js';
+import { S, hint, redecorate, refreshBar, setTool, setUnfinished, settle, tools } from './tools.js';
+import { $, button, clamp, emit, h, icon, isMac, on, popupMenu, prefs, report, safely, toast } from './ui.js';
 
 // ---- Small controls of the panel
 
@@ -177,6 +178,20 @@ function boxSection() {
       : [wide('joinbox', 'Join as one paragraph', () => join(true), { disabled: texts.length < 2, title: 'Choose several paragraphs first, with Shift' }), wide('linkbox', 'Join as one box', () => join(false), { disabled: texts.length < 2, title: 'The paragraphs stay apart but move and wrap together' })],
   ]];
 }
+/** Gives the paragraphs of the chosen boxes, or even their lines, boxes of their own. */
+const takeApart = (lines) => () => change((e) => { if ((lines ? e.layout.rows() : e.layout.pars).length > 1) e.layout.apart(lines); });
+function joinSection() {
+  const texts = chosen('text').filter((i) => !i.locked);
+  const list = texts.length ? quietly() : null;
+  const most = (get) => Math.max(0, ...(list ?? []).map(get));
+  return ['Text boxes', [
+    h('p', { class: 'small' }, texts.length ? `${texts.length} text ${texts.length === 1 ? 'box is' : 'boxes are'} chosen. Click a box to add it or to leave it out.` : 'Click the text boxes that belong together, or drag a frame around them.'),
+    wide('joinbox', 'Join as one paragraph', () => join(true), { disabled: texts.length < 2, title: 'The words run on from one box into the next' }),
+    wide('linkbox', 'Link as one box', () => join(false), { disabled: texts.length < 2, title: 'The paragraphs stay apart but move and wrap together' }),
+    wide('unlinkbox', 'Unlink the paragraphs', takeApart(false), { disabled: most((e) => e.layout.pars.length) < 2, title: 'Every paragraph becomes a box of its own' }),
+    wide('linesbox', 'Split into lines', takeApart(true), { disabled: most((e) => e.layout.rows().length) < 2, title: 'Every line becomes a box of its own' }),
+  ]];
+}
 /** Makes one text box of several. */
 async function join(unite) {
   const { page } = pick;
@@ -205,13 +220,52 @@ async function keep(cmd, args) {
 }
 const tan = (deg) => Math.tan((clamp(deg, -75, 75) * Math.PI) / 180);
 const EDGES = [['left', 'alignl', 'left edges'], ['center', 'alignc', 'centres, side to side'], ['right', 'alignr', 'right edges'], ['top', 'alignt', 'top edges'], ['middle', 'alignm', 'middles, up and down'], ['bottom', 'alignb', 'bottom edges']];
+/** What the panel holds while nothing is chosen, so that one sees what there is. */
+const NOTHING = [{ kind: 'image', id: -1, rect: { x: 0, y: 0, w: 2, h: 2 }, alpha: 1, clip: '' }];
+function asleep(sections) {
+  for (const n of sections.flatMap((s) => s[1]).flat(3)) for (const el of n?.querySelectorAll?.('button, input, select') ?? []) {
+    el.disabled = true;
+    if (el.type === 'number') Object.assign(el, { value: '', placeholder: '' });
+    if (el.ariaPressed) el.ariaPressed = 'false';
+  }
+  // A button that is not inside of anything.
+  for (const n of sections.flatMap((s) => s[1]).flat(3)) if (n?.matches?.('button')) n.disabled = true;
+  return sections;
+}
+function centre(how) {
+  const { w, h: hh } = pick.page;
+  const r = union(pick.items.map((i) => i.rect));
+  return apply(() => slide(how === 'down' ? 0 : w / 2 - r.x - r.w / 2, how === 'across' ? 0 : hh / 2 - r.y - r.h / 2));
+}
+const CENTRE = [['across', 'centerx', 'side to side'], ['down', 'centery', 'up and down'], ['both', 'centerpage', 'both ways']];
+const CLIPS = [['circle', 'round', 'Circle'], ['ellipse', 'circle', 'Ellipse'], ['rect', 'square', 'Rectangle'], ['polygon', 'polygon', 'Polygon'], ['polyline', 'polyline', 'Connected lines'], ['curve', 'curve', 'Free curve']];
+/** Shows all of the chosen objects again. */
+async function unclip() {
+  const { page, items } = pick;
+  const pv = viewOf(page);
+  const ids = items.filter((i) => i.kind !== 'text').map((i) => i.id);
+  const { left } = await S.doc.run('unclip_objects', say({ ids }), { pages: [pv.i] });
+  const now = await S.doc.get('objects', pv.i);
+  chooseLater(page, items.map((i) => ({ kind: i.kind, rect: i.kind === 'text' ? i.rect : now.find((o) => o.id === i.id)?.rect ?? i.rect })));
+  if (left) toast('A part is still hidden by a clipping that belongs to a group in the file. That one has to stay.');
+}
+function clipSection(objects) {
+  const loose = objects.some((o) => o.clip === 'loose');
+  const why = objects.every((o) => o.kind === 'shading') ? 'The clipping of a shading is its shape, so it stays.'
+    : objects.some((o) => o.clip === 'fixed') ? `${loose ? 'One' : 'This'} clipping belongs to a group in the file. Other things need it, so it cannot be removed.` : null;
+  return ['Clipping', [
+    row('Clip to a shape', CLIPS.map(([k, name, label]) => tool(name, `Clip to a shape: ${label}`, () => hooks.clip(k)))),
+    wide('unclip', 'Remove clipping', unclip, { disabled: !loose, title: 'Shows all of it again' }),
+    why && h('p', { class: 'small' }, why),
+  ]];
+}
 function arrangePanel(items) {
   const objects = items.filter((i) => i.kind !== 'text');
   const mixed = objects.length < items.length;
   const r = union(items.map((i) => i.rect));
   const list = [];
   const [one] = objects;
-  if (items.length === 1 && one?.kind === 'image') list.push(['Picture', [h('div', { class: 'pair' }, wide('swapfile', 'Replace…', replacePicture, { title: 'Puts another picture in the same place' }), wide('save', 'Save…', savePicture, { title: 'Saves the picture as a file' }))]]);
+  if (items.length === 1 && one?.kind === 'image') list.push(['Picture', [h('div', { class: 'pair' }, wide('swapfile', 'Replace…', replacePicture, { title: 'Puts another picture in the same place' }), wide('save', 'Save…', savePicture, { title: 'Saves the picture as a file' })), hooks.outside?.()]]);
   if (items.length === 1 && one?.shape) list.push(shapeSection(one.shape, one.alpha, (c) => setShape(c)));
   list.push(['Arrange', [
     row('Order', tool('tofront', 'Bring to front', () => reorder(true), { disabled: !one }), tool('toback', 'Send to back', () => reorder(false), { disabled: !one }),
@@ -226,9 +280,9 @@ function arrangePanel(items) {
   const six = (toPage) => EDGES.map(([k, name, label]) => tool(name, `${toPage ? 'To the page' : 'To each other'}: ${label}`, () => align(k, toPage)));
   list.push(['Align', [
     items.length > 1 && [h('span', { class: 'cap-text' }, 'To each other'), row('To each other', six(false)), h('span', { class: 'cap-text' }, 'To the page')], row('To the page', six(true)),
-    wide('centerpage', 'Centre on the page', () => { const p = pick.page; return apply(() => slide(p.w / 2 - r.x - r.w / 2, p.h / 2 - r.y - r.h / 2)); }),
+    h('span', { class: 'cap-text' }, 'Centre on the page'), row('Centre on the page', CENTRE.map(([k, name, label]) => tool(name, `Centre on the page: ${label}`, () => centre(k)))),
   ]]);
-  if (items.length > 1) list.push(['Distribute', [row('Distribute', tool('spreadx', 'Same room between, side to side', () => distribute(true), { disabled: items.length < 3 }), tool('spready', 'Same room between, up and down', () => distribute(false), { disabled: items.length < 3 })), items.length < 3 && h('p', { class: 'small' }, 'Choose three or more things.')]]);
+  list.push(['Distribute', [row('Distribute', tool('spreadx', 'Same room between, side to side', () => distribute(true), { disabled: items.length < 3 }), tool('spready', 'Same room between, up and down', () => distribute(false), { disabled: items.length < 3 })), items.length < 3 && items !== NOTHING && h('p', { class: 'small' }, 'Choose three or more things.')]]);
   if (one) {
     const alphas = new Set(objects.map((o) => Math.round(o.alpha * 100)));
     const alpha = alphas.size === 1 ? [...alphas][0] : 100;
@@ -238,6 +292,7 @@ function arrangePanel(items) {
       !mixed && h('div', { class: 'pair' }, amount('Lean sideways', 0, { min: -75, max: 75, step: 5, unit: '°' }, (d) => turnAll([1, 0, -tan(d), 1])), amount('Lean upwards', 0, { min: -75, max: 75, step: 5, unit: '°' }, (d) => turnAll([1, -tan(d), 0, 1]))),
       items.length === 1 && wide('crop', one.kind === 'image' ? 'Crop…' : 'Show only a part…', () => startCrop(viewOf(pick.page), one)),
     ]]);
+    if (!mixed) list.push(clipSection(objects));
   }
   return list;
 }
@@ -333,9 +388,13 @@ hooks.openText = safely(async (pv, block, at) => {
 async function afterEdit(e) {
   const { pv, rect: was } = e;
   if (!was || e.angle || e.turn || !e.layout.text().trim()) return;
-  const { rev } = S.doc.info;
-  const blocks = await S.doc.get('blocks', pv.i);
-  const objects = await S.doc.get('objects', pv.i);
+  // The document may be closed while this looks at it.
+  const { doc } = S;
+  if (!doc || doc !== pv.view.doc) return;
+  const { rev } = doc.info;
+  const blocks = await doc.get('blocks', pv.i);
+  const objects = await doc.get('objects', pv.i);
+  if (S.doc !== doc) return;
   const at = { ...was, x: was.x + e.shift.x, y: was.y + e.shift.y };
   const me = nearest(blocks, at);
   if (!me) return;
@@ -363,7 +422,7 @@ async function afterEdit(e) {
   if (newBottom > pv.page.h - 4) return toast(`${covers}, and there is no room below to move that down.`, 'error');
   if (moves.some(({ t }) => !t.ok)) return toast(`${covers}.`, 'error');
   toast(`${covers}.`, '', { text: 'Move the rest down', run: safely(async () => {
-    if (S.doc.info.rev !== rev) return;
+    if (S.doc !== doc || doc.info.rev !== rev) return;
     const send = (text) => moves.filter(({ t }) => (t.kind === 'text') === text).map(({ t, dy }) => ({ id: t.id, m: slide(0, dy) }));
     await S.doc.run('arrange', { page: pv.i, objects: send(false), moved_texts: send(true), join: true }, { pages: [pv.i] });
   }) });
@@ -371,10 +430,21 @@ async function afterEdit(e) {
 
 // ---- The tools
 
-const FILTERS = [['all', 'All'], ['text', 'Text'], ['image', 'Pictures'], ['path', 'Shapes']];
+const FILTERS = [['all', 'All'], ['text', 'Text'], ['image', 'Pictures'], ['path', 'Shapes'], ['shading', 'Shadings']];
+/** Starts the Edit tool in one of its ways. */
+export const work = safely(async (mode, now = 'all') => {
+  if (S.tool === 'edit' && !(await settle())) return;
+  Object.assign(filter, { mode, now });
+  if (S.tool === 'edit') { clearPick(); redecorate(); refreshBar(); emit('view'); } else await setTool('edit');
+});
+const TELLS = {
+  all: 'Click words to change them. Drag their edge to move them. Click a picture or a drawing to choose it; hold Shift for several, or drag a frame around them.',
+  text: 'Click words to change them. Drag the edge of a text box to move it. Pictures and drawings do not react.',
+  objects: 'Click something to choose it, also a text box as a whole. Hold Shift for several, or drag a frame around them. Double-click a text box to change its words.',
+};
 const chooser = () => ['Choose', [
-  row('What a click reaches', FILTERS.map(([k, text]) => button({ text, pressed: filter.now === k, onclick: () => { filter.now = k; clearPick(); refreshBar(); } }))),
-  h('p', { class: 'small' }, 'Click words to change them. Drag their edge to move them. Click a picture or a drawing to choose it; hold Shift for several, or drag a frame around them.'),
+  filter.mode !== 'text' && row('What a click reaches', FILTERS.map(([k, text]) => button({ text, pressed: filter.now === k, onclick: () => work(filter.mode, k) }))),
+  h('p', { class: 'small' }, TELLS[filter.mode]),
   h('div', { class: 'pair' }, wide('text', 'Add text', () => setTool('text')), wide('picture', 'Add picture', addPicture)),
 ]];
 const said = (text) => ['', [hint(text)]];
@@ -384,7 +454,11 @@ tools.edit = {
     if (crop) return [['Crop', [h('p', { class: 'small' }, 'Drag the corners around the part to keep. The rest is hidden, not removed from the file.'), h('div', { class: 'pair' }, button({ class: 'primary', text: 'Crop', onclick: safely(() => endCrop(true)) }), button({ text: 'Cancel', onclick: () => endCrop(false) }))]]];
     if (editor) return [editing(), ...liveText(editor.now), boxSection()];
     const items = chosen();
-    if (!items.length) return [chooser(), said('Click words to change them, or a picture or drawing to choose it.')];
+    if (filter.mode === 'join') return [joinSection(), said('Click text boxes to choose them, then join, link or split them on the right.')];
+    if (!items.length) {
+      const now = { ...newStyle(), align: null, left: null, first: null, k: null, before: null, track: null, space: null, wide: null };
+      return [chooser(), ...asleep(filter.mode === 'text' ? liveText(now) : arrangePanel(NOTHING)), said(filter.mode === 'text' ? 'Click words to change them.' : 'Click words to change them, or a picture or drawing to choose it.')];
+    }
     const list = [];
     if (items.every((i) => i.kind === 'text' && !i.locked)) {
       const quiet = quietly();
@@ -440,14 +514,40 @@ document.addEventListener('contextmenu', (e) => {
   popupMenu({ getBoundingClientRect: () => ({ left: e.clientX, bottom: e.clientY - 4 }), focus: () => document.querySelector('.pick')?.focus({ preventScroll: true }) }, [
     { text: 'Cut', disabled: !some, run: run(() => copyPick(true)) }, { text: 'Copy', disabled: !some, run: run(() => copyPick()) }, { text: 'Paste', disabled: !copyPick.has, run: run(pastePick) }, { text: 'Duplicate', disabled: !some, run: run(duplicate) }, null,
     { text: 'Bring to front', disabled: !some, run: run(() => reorder(true)) }, { text: 'Send to back', disabled: !some, run: run(() => reorder(false)) }, null,
+    ...(pick?.items.length === 1 && pick.items[0].kind === 'image' ? [{ text: 'Replace…', run: run(replacePicture) }, { text: 'Edit in another app', run: run(() => hooks.openOutside()) }] : []),
+    { text: 'Remove clipping', disabled: !chosen().some((i) => i.clip === 'loose'), run: run(unclip) }, null,
     { text: 'Delete', disabled: !pick, run: run(removePick) },
   ]);
+});
+
+// ---- The same in the ribbon
+
+const editing2 = (mode) => () => S.tool === 'edit' && filter.mode === mode;
+const none = (n = 1) => () => !!editor || !S.doc || S.tool !== 'edit' || filter.mode === 'join' || chosen().filter((i) => i.kind !== 'text').length < n;
+const list = (items) => (el) => popupMenu(el, items().map((i) => i && { ...i, run: safely(i.run) }));
+addCommands({
+  edit: { icon: 'edit', label: 'Edit', title: 'Edit text, pictures and drawings', on: editing2('all'), run: () => work('all') },
+  'edit-text': { icon: 'edittext', label: 'Edit text', title: 'Only text reacts to clicks', on: editing2('text'), run: () => work('text') },
+  'edit-objects': { icon: 'editobjects', label: 'Edit objects', title: 'Choose text boxes, pictures, shapes or shadings to move and change them', on: editing2('objects'),
+    menu: list(() => FILTERS.map(([k, text]) => ({ text: `${editing2('objects')() && filter.now === k ? '✓ ' : '    '}${text}`, run: () => work('objects', k) }))) },
+  'edit-join': { icon: 'editjoin', label: 'Link and join', title: 'Join, link, split and unlink text boxes', on: editing2('join'), run: () => work('join') },
+  'object-order': { icon: 'tofront', label: 'Order', title: 'What lies in front', off: none(), menu: list(() => [{ text: 'Bring to front', run: () => reorder(true) }, { text: 'Send to back', run: () => reorder(false) }]) },
+  'object-align': { icon: 'alignl', label: 'Align', title: 'Line up what is chosen', off: none(), menu: list(() => [
+    ...EDGES.map(([k, , label]) => ({ text: `${pick.items.length > 1 ? 'To each other' : 'To the page'}: ${label}`, run: () => align(k) })), null,
+    ...CENTRE.map(([k, , label]) => ({ text: `Centre on the page: ${label}`, run: () => centre(k) })), null,
+    { text: 'Same room between, side to side', disabled: pick.items.length < 3, run: () => distribute(true) }, { text: 'Same room between, up and down', disabled: pick.items.length < 3, run: () => distribute(false) }]) },
+  'object-turn': { icon: 'right', label: 'Turn', title: 'Turn and mirror', off: () => none()() || chosen('text').length > 0, menu: list(() => [
+    { text: 'Turn left', run: () => turnAll(rotation(-90)) }, { text: 'Turn right', run: () => turnAll(rotation(90)) }, { text: 'Mirror left to right', run: () => turnAll([-1, 0, 0, 1]) }, { text: 'Mirror top to bottom', run: () => turnAll([1, 0, 0, -1]) }]) },
+  'object-clip': { icon: 'clip', label: 'Clip', title: 'Show only what lies inside a shape', off: () => none()() || chosen('text').length > 0, menu: list(() => [
+    ...CLIPS.map(([k, , label]) => ({ text: label, run: () => hooks.clip(k) })), null, { text: 'Remove clipping', disabled: !chosen().some((i) => i.clip === 'loose'), run: unclip }]) },
+  'object-outside': { icon: 'outside', label: 'Edit in another app', title: 'Opens the chosen picture in another app and takes over what is saved there', off: () => none()() || pick.items.length > 1 || pick.items[0].kind !== 'image', menu: (el) => hooks.outsideMenu(el) },
 });
 
 // ---- Adding pictures
 
 /** Puts a picture of `size` in the middle of what is on screen, ready to be moved and resized. */
 async function placePicture(source, size) {
+  reachAlso('image');
   if (!(await setTool('edit'))) return;
   const { pv, x, y } = S.view.middle();
   const { w: pw, h: ph } = pv.page;

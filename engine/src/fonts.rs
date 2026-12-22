@@ -262,6 +262,14 @@ impl Subset {
         self.cids.insert(key, c);
         c
     }
+    /// The name of the font, with six letters in front that say that it is only a part of it.
+    fn name(&self, store: &FontStore, id: ID) -> String {
+        let name = store.db().face(id).map(|f| f.post_script_name.clone()).unwrap_or_default();
+        let mut sum = self.order.iter().fold(id_sum(&name), |s, (g, t)| s.wrapping_mul(31).wrapping_add(*g as u32 + t.len() as u32));
+        let tag: String = (0..6).map(|_| { let c = (b'A' + (sum % 26) as u8) as char; sum /= 26; c }).collect();
+        let name: String = name.chars().filter(|c| c.is_ascii_graphic() && !"()[]<>{}/%#".contains(*c)).take(56).collect();
+        format!("{tag}+{}", if name.is_empty() { "Font" } else { &name })
+    }
     /// The font with only these glyphs, the glyph that each code means, and a table with the text of each code.
     fn pack(&self, store: &FontStore, id: ID) -> Result<(Vec<u8>, Vec<u8>, String)> {
         let mut map = subsetter::GlyphRemapper::new();
@@ -270,7 +278,7 @@ impl Subset {
             gids.extend(map.remap(*g).to_be_bytes());
         }
         let data = store.db().with_face_data(id, |d, i| subsetter::subset(d, i, &map)).ok_or_else(|| anyhow!("A system font could not be read."))?.map_err(|e| anyhow!("The font could not be embedded: {e}"))?;
-        let data = named(&data, &store.db().face(id).map(|f| f.post_script_name.clone()).unwrap_or_default());
+        let data = named(&data, &self.name(store, id)).unwrap_or(data);
         let mut cmap = String::from("/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n/CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n");
         // Readers show the bare code of a glyph without text, so the later parts of a cluster get an invisible character.
         let texts: Vec<_> = self.order.iter().map(|(_, t)| if t.is_empty() { "\u{200b}" } else { t }).enumerate().collect();
@@ -296,7 +304,7 @@ impl Subset {
     /// Writes the font into a file without the help of PDFium, as the object `to`.
     pub fn write(&self, store: &FontStore, d: &mut Document, id: ID, to: ObjectId) -> Result<()> {
         let (data, gids, cmap) = self.pack(store, id)?;
-        let name = store.db().face(id).map(|f| f.post_script_name.clone()).unwrap_or_default();
+        let name = self.name(store, id);
         let (widths, [ascent, descent, cap], bbox) = store
             .db()
             .with_face_data(id, |d, i| {
@@ -308,10 +316,6 @@ impl Subset {
             })
             .flatten()
             .ok_or_else(|| anyhow!("A system font could not be read."))?;
-        // Six letters in front of the name say that it is only a part of the font.
-        let mut sum = self.order.iter().fold(id_sum(&name), |s, (g, t)| s.wrapping_mul(31).wrapping_add(*g as u32 + t.len() as u32));
-        let tag: String = (0..6).map(|_| { let c = (b'A' + (sum % 26) as u8) as char; sum /= 26; c }).collect();
-        let name = format!("{tag}+{}", name.replace(' ', ""));
         let mut packed = |dict: Dictionary, data: Vec<u8>| {
             let mut s = Stream::new(dict, data);
             let _ = s.compress();
@@ -335,42 +339,50 @@ impl Subset {
         Ok(())
     }
 }
-/// A font file with its name written in the common way. Helvetica of macOS has it only in an old one, and would be called
-/// "Untitled" in the document.
-fn named(font: &[u8], name: &str) -> Vec<u8> {
-    let short = |at: usize| font.get(at..at + 2).map(|b| u16::from_be_bytes([b[0], b[1]]));
-    let long = |at: usize| font.get(at..at + 4).map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]) as usize);
-    let table = |i: usize| {
+/// A font file with this name in it. PDFium takes the name from the file, and calls a font without one “Untitled”.
+fn named(font: &[u8], name: &str) -> Option<Vec<u8>> {
+    let short = |at: usize| Some(u16::from_be_bytes(font.get(at..at + 2)?.try_into().ok()?));
+    let long = |at: usize| Some(u32::from_be_bytes(font.get(at..at + 4)?.try_into().ok()?) as usize);
+    let mut tables = vec![];
+    for i in 0..short(4)? as usize {
         let at = 12 + 16 * i;
-        let (from, len) = (long(at + 8)?, long(at + 12)?);
-        Some((font.get(at..at + 4)?.to_vec(), font.get(from..from + len)?.to_vec()))
-    };
-    let Some(mut tables) = short(4).and_then(|n| (0..n as usize).map(table).collect::<Option<Vec<_>>>()) else { return font.to_vec() };
-    let text: Vec<u8> = name.encode_utf16().flat_map(u16::to_be_bytes).collect();
-    // One text for the family, the full and the PostScript name, for Windows and in English.
-    let mut new = [0u16, 3, 6 + 3 * 12].map(u16::to_be_bytes).concat();
-    for id in [1, 4, 6] {
-        new.extend([3, 1, 0x409, id, text.len() as u16, 0].map(u16::to_be_bytes).concat());
+        let from = long(at + 8)?;
+        tables.push((font.get(at..at + 4)?, font.get(from..from.checked_add(long(at + 12)?)?)?.to_vec()));
     }
-    new.extend(text);
     tables.retain(|t| t.0 != b"name");
-    tables.push((b"name".to_vec(), new));
-    tables.sort_by(|a, b| a.0.cmp(&b.0));
-    let count = tables.len() as u16;
-    let steps = count.ilog2() as u16;
-    let mut head = font[..4].to_vec();
-    head.extend([count, 16 << steps, steps, 16 * count - (16 << steps)].map(u16::to_be_bytes).concat());
-    let mut body = vec![];
+    // One record for the family, the whole name and the PostScript name each.
+    let text: Vec<u8> = name.encode_utf16().flat_map(u16::to_be_bytes).collect();
+    let mut table: Vec<u8> = [0u16, 3, 6 + 3 * 12].iter().flat_map(|v| v.to_be_bytes()).collect();
+    for kind in [1, 4, 6] {
+        table.extend([3, 1, 0x409, kind, text.len() as u16, 0].iter().flat_map(|v: &u16| v.to_be_bytes()));
+    }
+    table.extend(text);
+    tables.push((b"name", table));
+    tables.sort_by_key(|t| t.0);
+    let (n, sum) = (tables.len(), |b: &[u8]| b.chunks(4).fold(0u32, |s, c| s.wrapping_add(c.iter().enumerate().fold(0, |v, (i, b)| v | (*b as u32) << (24 - 8 * i)))));
+    let power = 1usize << n.ilog2();
+    let mut out = font.get(..4)?.to_vec();
+    for v in [n, 16 * power, power.ilog2() as usize, 16 * (n - power)] {
+        out.extend((v as u16).to_be_bytes());
+    }
+    let (mut body, mut head) = (vec![], None);
     for (tag, mut data) in tables {
-        let len = data.len() as u32;
+        let at = 12 + 16 * n + body.len();
+        if tag == b"head" {
+            data.get_mut(8..12)?.fill(0);
+            head = Some(at + 8);
+        }
+        out.extend(tag);
+        for v in [sum(&data), at as u32, data.len() as u32] {
+            out.extend(v.to_be_bytes());
+        }
         data.resize(data.len().next_multiple_of(4), 0);
-        let sum = data.chunks(4).fold(0u32, |s, b| s.wrapping_add(u32::from_be_bytes([b[0], b[1], b[2], b[3]])));
-        head.extend(tag);
-        head.extend([sum, 12 + 16 * count as u32 + body.len() as u32, len].map(u32::to_be_bytes).concat());
         body.extend(data);
     }
-    head.extend(body);
-    head
+    out.extend(body);
+    let all = 0xB1B0_AFBAu32.wrapping_sub(sum(&out));
+    out.get_mut(head?..head? + 4)?.copy_from_slice(&all.to_be_bytes());
+    Some(out)
 }
 fn id_sum(s: &str) -> u32 {
     s.bytes().fold(7, |a, b| a.wrapping_mul(31).wrapping_add(b as u32))

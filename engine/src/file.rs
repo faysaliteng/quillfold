@@ -391,3 +391,11 @@ pub(crate) fn prune_marks(d: &mut Document, gone: &mut Ids) -> Result<()> {
     }
     Ok(())
 }
+
+/// A number for some bytes. The same bytes always give the same one while the program runs.
+pub(crate) fn sum(b: &[u8]) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut h = DefaultHasher::new();
+    b.hash(&mut h);
+    h.finish()
+}

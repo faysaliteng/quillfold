@@ -12,11 +12,13 @@ use std::io::Cursor;
 #[derive(Serialize, Debug, Clone)]
 pub struct ObjView {
     pub id: usize,
-    /// image or path
+    /// image, path or shading
     pub kind: String,
     pub rect: Rect,
     /// 1 hides what is behind it.
     pub alpha: f32,
+    /// Whether something hides a part of it: empty, `loose` if that can be taken away, or `fixed`.
+    pub clip: String,
     /// How to draw it, if it was drawn with this program.
     pub shape: Option<Shape>,
 }
@@ -34,9 +36,10 @@ impl Doc {
             .filter(|(_, _, a)| a.0 <= a.2 && a.1 <= a.3)
             .map(|(id, i, a)| ObjView {
                 id,
-                kind: if i.image { "image" } else { "path" }.into(),
+                kind: if i.image { "image" } else if i.shading { "shading" } else { "path" }.into(),
                 rect: geo.view_rect(a.0, a.1, a.2, a.3),
                 alpha: i.alpha,
+                clip: match i.clip { graphics::Clipping::No => "", graphics::Clipping::Loose => "loose", graphics::Clipping::Fixed => "fixed" }.into(),
                 shape: i.shape.as_ref().and_then(|s| Shape::read(s, i.ctm, &geo)),
             })
             .collect())

@@ -690,7 +690,7 @@ impl Doc {
         use crate::graphics::{self, Change};
         let near = |a: f32, b: f32| (a - b).abs() < 0.6;
         let mut decide = |i: &graphics::Item| {
-            let hit = left.iter().position(|(a, _)| !i.image && near(a.0, i.full.0) && near(a.1, i.full.1) && near(a.2, i.full.2) && near(a.3, i.full.3));
+            let hit = left.iter().position(|(a, _)| !i.image && !i.shading && near(a.0, i.full.0) && near(a.1, i.full.1) && near(a.2, i.full.2) && near(a.3, i.full.3));
             Ok(match hit.map(|k| left.remove(k).1) {
                 Some(m) if m == [0.0; 6] => Change::Drop,
                 Some(m) => Change::Move(m),

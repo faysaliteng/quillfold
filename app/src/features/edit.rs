@@ -1,6 +1,6 @@
 //! Editing paragraphs piece by piece, objects, shapes, finding and spelling.
 use super::Done;
-use crate::arg;
+use crate::{arg, outside};
 use anyhow::{Context, Result};
 use base64::{prelude::BASE64_STANDARD, Engine as _};
 use engine::{Copied, Doc, Engine, Lines, Moved, Query, Rect, Restyle, Shape};
@@ -39,6 +39,20 @@ pub fn run(_engine: &Engine, d: &mut Doc, cmd: &str, a: &Value) -> Result<Option
             COPIED.with(|x| *x.borrow_mut() = c);
             return told(Value::Null);
         }
+        "edit_outside" => {
+            let (data, kind) = d.picture_source(page()?, id()?)?;
+            let mark = d.picture_mark(page()?, id()?)?;
+            let path = outside::start(data, kind, arg::<Option<PathBuf>>(a, "with")?.as_deref())?;
+            return told(json!({ "path": path, "mark": mark }));
+        }
+        "look_outside" => return told(json!(outside::look(&arg::<PathBuf>(a, "copy")?))),
+        "end_outside" => {
+            outside::end(&arg::<PathBuf>(a, "copy")?);
+            return told(Value::Null);
+        }
+        #[cfg(feature = "devserver")]
+        "play_outside" => return told(json!(outside::play(arg::<Option<PathBuf>>(a, "with")?.as_deref())?)),
+        "find_picture" => return told(json!(d.find_picture(page()?, &arg::<Vec<String>>(a, "marks")?, arg::<Rect>(a, "near")?)?)),
         "check_spelling" => return told(serde_json::to_value(crate::spelling::check(&arg::<String>(a, "text")?)?)?),
         "learn_word" => {
             crate::spelling::learn(&arg::<String>(a, "word")?)?;
@@ -49,13 +63,20 @@ pub fn run(_engine: &Engine, d: &mut Doc, cmd: &str, a: &Value) -> Result<Option
         "arrange" => d.arrange(page()?, &arg::<Vec<Moved>>(a, "objects")?, &arg::<Vec<Moved>>(a, "moved_texts")?)?,
         "set_alpha" => d.set_alpha(page()?, &ids()?, arg(a, "alpha")?)?,
         "order" => d.order(page()?, &ids()?, arg(a, "front")?)?,
+        "clip_objects" => d.clip_objects(page()?, &ids()?, &arg::<Shape>(a, "shape")?)?,
+        "unclip_objects" => extra = json!({ "left": d.unclip_objects(page()?, &ids()?)? }),
         "crop_object" => d.crop_object(page()?, id()?, arg::<Rect>(a, "keep")?)?,
         "replace_picture" => {
-            let data = match arg::<Option<String>>(a, "data")? {
-                Some(b64) => BASE64_STANDARD.decode(b64)?,
-                None => std::fs::read(arg::<PathBuf>(a, "path")?).context("Could not read the picture")?,
+            let copy = arg::<Option<PathBuf>>(a, "copy")?;
+            let data = match (arg::<Option<String>>(a, "data")?, &copy) {
+                (Some(b64), _) => BASE64_STANDARD.decode(b64)?,
+                (_, Some(c)) => outside::data(c).context("The picture is no longer watched.")?,
+                _ => std::fs::read(arg::<PathBuf>(a, "path")?).context("Could not read the picture")?,
             };
             d.replace_picture(page()?, id()?, &data)?;
+            if copy.is_some() {
+                extra = json!({ "mark": d.picture_mark(page()?, id()?)? });
+            }
         }
         "delete_things" => d.delete_things(page()?, &ids()?, &texts()?)?,
         "paste" => {
