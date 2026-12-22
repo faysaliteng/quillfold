@@ -78,7 +78,7 @@ function line({ a, page, i, answers, status: state }) {
     if (!(await setTool('select'))) return;
     S.view.goTo(S.doc.pages.indexOf(page), a.rect);
     pick(S.view.mounted.get(page), a);
-  }) }, h('span', { class: 'kind', style: { '--mark': color ?? '' } }, icon(MORE_ICONS[a.variant] ?? ICONS[a.kind])), h('span', { class: 'what' },
+  }) }, h('span', { class: 'kind', style: { borderColor: color ?? 'transparent' } }, icon(MORE_ICONS[a.variant] ?? ICONS[a.kind])), h('span', { class: 'what' },
     h('b', {}, nameOf(a), order !== 'page' && h('small', {}, `  page ${i + 1}`)), byLine(a) && h('small', {}, byLine(a)), a.contents && h('span', { class: 'said' }, a.contents),
     state !== 'None' && h('span', { class: `state ${state.toLowerCase()}` }, STATES[state]), answers.map((r) => h('span', { class: 'reply' }, h('small', {}, r.author || 'Answer'), ' ', r.contents))));
 }
@@ -86,6 +86,8 @@ addPanel('comments', 'Comments', panel, load, 'comment');
 
 // ---- Reports and files
 
+/** Year first, so that a list can be sorted: 2026-12-22 11:05. */
+const day = (r) => dateOf(r)?.toLocaleString('sv').slice(0, 16) ?? '';
 const report = safely(async () => {
   if (!(await settle())) return;
   const { doc } = S;
@@ -95,7 +97,7 @@ const report = safely(async () => {
     for (let i = 0; i < doc.pages.length; i++) {
       if (stopped()) return null;
       step(i, doc.pages.length, `Page ${i + 1} of ${doc.pages.length}`);
-      list.push(...(await call('remarks', { doc: doc.id, page: i })));
+      list.push(...(await call('remarks', { doc: doc.id, page: i })).map((r) => ({ ...r, date: day(r), answers: r.answers.map((x) => ({ ...x, date: day(x) })) })));
     }
     return list;
   });

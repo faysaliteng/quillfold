@@ -1,7 +1,7 @@
 // Marks of proofreaders: insert this, replace this. And the eraser for drawings.
 import { addKind, colorOf, newCard, put, setColor } from '../../comment.js';
 import { clearSelection, measure, nearest, selectedAreas, selectionActions } from '../../text.js';
-import { S, hint, numberBox, swatch } from '../../tools.js';
+import { S, numberBox, swatch } from '../../tools.js';
 import { prefs, report, svg, toast } from '../../ui.js';
 import { follow, pathOf, row, sheet } from './parts.js';
 
@@ -20,15 +20,16 @@ function replaceSelection() {
   });
 }
 addKind('replace', {
-  label: 'Replace', hint: 'Select the text that should be replaced.', icon: 'replace', text: true,
-  selected: replaceSelection, bar: () => [tint('replace'), hint('Select the text that should be replaced. It is struck out, and the new words go into a comment.')],
+  label: 'Replace', hint: 'Select the text that should be replaced. It is struck out, and the new words go into a comment.', icon: 'replace', text: true,
+  selected: replaceSelection, bar: () => [tint('replace')],
 });
 selectionActions.push({ icon: 'replace', label: 'Suggest other words', more: true, run: replaceSelection });
 
 addKind('caret', {
   label: 'Insert', hint: 'Click between two letters, where text is missing.', icon: 'caret', text: true,
-  bar: () => [tint('caret'), hint('Click between two letters, where text is missing.')],
+  bar: () => [tint('caret')],
   press(pv, e) {
+    e.preventDefault();
     const spot = nearest(e.clientX, e.clientY);
     const span = spot?.[0].parentElement;
     if (!span || !pv.text.contains(span)) return toast('There is no text here to add to.');
@@ -46,7 +47,7 @@ addKind('caret', {
 let size = prefs.get('eraser', 10);
 addKind('eraser', {
   label: 'Eraser', hint: 'Rub over drawings of the pen to remove parts of them.', icon: 'eraser', cursor: 'crosshair',
-  bar: () => [row('Size', numberBox('Size of the eraser', size, { min: 2, max: 100, step: 1 }, (v) => { size = v; prefs.set('eraser', v); })), hint('Rub over drawings of the pen to remove parts of them.')],
+  bar: () => [row('Size', numberBox('Size of the eraser', size, { min: 2, max: 100, step: 1 }, (v) => { size = v; prefs.set('eraser', v); }))],
   press(pv, e, p) {
     e.preventDefault();
     const along = [[p.x, p.y]];

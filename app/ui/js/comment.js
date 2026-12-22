@@ -127,12 +127,16 @@ on('tool', unpick);
 on('changed', unpick);
 document.addEventListener('pointerdown', (e) => { if (closeCard && !e.target.closest('.card, .picked, .menu, dialog')) leave(); }, true);
 
-/** Asks for some words next to a place on a page: {title, text, actions, submit(text), more}. */
-export function card(pv, rect, { title, by, text, actions, submit, more, ok = 'Save', hint: placeholder = 'Write a comment' }) {
+/** Asks for some words next to a place on a page: {title, text, actions, submit(text), more, first()}. */
+export function card(pv, rect, { title, by, text, actions, submit, more, first, ok = 'Save', hint: placeholder = 'Write a comment' }) {
   const area = submit && h('textarea', { rows: 4, 'aria-label': 'Comment text', placeholder, value: text });
   let job = null;
   // Once at a time: a click on another tool both leaves the comment and asks for it to be finished.
-  const store = () => (job ??= Promise.resolve(!area || area.value === text ? unpick() : submit(area.value)).finally(() => { job = null; }));
+  const store = () => (job ??= (async () => {
+    const changed = area && area.value !== text;
+    await first?.();
+    return changed ? submit(area.value) : unpick();
+  })().finally(() => { job = null; }));
   const save = safely(store);
   const el = h('div', { class: 'card', role: 'dialog', 'aria-label': title, onkeydown: (e) => {
     if (e.key === 'Escape') unpick();
@@ -197,6 +201,8 @@ export function pick(pv, a) {
     // The words of a text box are changed in their place, and those of a measurement are its value.
     submit: a.kind !== 'freetext' && !['distance', 'path', 'area'].includes(a.variant) && ((text) => run('set_note', { text })),
     more: talk,
+    // An answer that was typed but not sent is kept as well.
+    first: async () => { const said = talk.querySelector('input')?.value.trim(); if (said) await run('add_reply', { text: said }); },
   });
   closeCard = () => { box.remove(); c.close(); };
   converse(pv, a, talk, run).catch(report);
@@ -206,12 +212,12 @@ export function pick(pv, a) {
 async function converse(pv, a, el, run) {
   const { answers, status } = threadOf(a, await S.doc.get('annots', pv.i));
   const input = h('input', { type: 'text', placeholder: 'Answer', 'aria-label': 'Answer' });
-  const send = safely(async () => { if (input.value.trim()) await run('add_reply', { text: input.value }); });
+  const send = safely(async () => { if (input.value.trim()) await keepText?.(); });
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !mod(e)) { e.preventDefault(); send(); } });
   el.replaceChildren(
     ...answers.map((r) => h('div', { class: 'answer' }, h('small', {}, byLine(r)), button({ icon: 'close', label: 'Delete this answer', onclick: safely(() => S.doc.run('delete_annot', { page: pv.i, id: r.id }, { pages: [pv.i] })) }), h('p', {}, r.contents))),
     h('div', { class: 'row' }, input, button({ icon: 'send', label: 'Send the answer', onclick: send })),
-    h('select', { 'aria-label': 'Status', onchange: safely((e) => run('set_state', { state: e.target.value })) }, Object.entries(STATES).map(([v, text]) => h('option', { value: v, selected: v === status }, text))),
+    h('select', { 'aria-label': 'Status', onchange: safely(async (e) => { const state = e.target.value; await keepText?.(); await run('set_state', { state }); }) }, Object.entries(STATES).map(([v, text]) => h('option', { value: v, selected: v === status }, text))),
   );
   emit('scrolled'); // The card has grown, so it is put in its place again.
 }

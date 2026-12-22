@@ -27,7 +27,7 @@ const line = () => [named && prefs.get('author', ''), dated && new Date().toLoca
 /** A stamp as it will look, for the choice in the panel. */
 function preview(s) {
   if (s.data) return h('img', { src: `data:image/png;base64,${s.data}`, alt: '' });
-  return h('span', { class: s.look === 'double' ? 'stamp-face double' : 'stamp-face', style: { '--ink': css(s.color), color: s.look === 'solid' ? '#fff' : css(s.color), borderColor: css(s.color), background: s.look === 'solid' ? css(s.color) : '' } }, h('b', {}, s.title), line() && h('small', {}, line()));
+  return h('span', { class: s.look === 'double' ? 'stamp-face double' : 'stamp-face', style: { color: s.look === 'solid' ? '#fff' : css(s.color), borderColor: css(s.color), background: s.look === 'solid' ? css(s.color) : '' } }, h('b', {}, s.title), line() && h('small', {}, line()));
 }
 const choice = (kind) => (s, i) => {
   const b = h('button', { type: 'button', class: 'stamp-pick', 'aria-label': s.title, title: s.title, 'aria-pressed': String(chosen[0] === kind && chosen[1] === i), onclick: () => { chosen = [kind, i]; refreshBar(); } }, preview(s));

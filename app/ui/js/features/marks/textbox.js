@@ -2,7 +2,7 @@
 import { makeBox } from '../../box.js';
 import { addKind, cardActions, put, resizers, setKind, unpick } from '../../comment.js';
 import { call } from '../../host.js';
-import { S, css, hint, numberBox, refreshBar, setUnfinished, swatch } from '../../tools.js';
+import { S, css, numberBox, refreshBar, setUnfinished, swatch } from '../../tools.js';
 import { clamp, h, mod, on, prefs, report, safely, svg } from '../../ui.js';
 import { check, choose, drag, follow, maybeColor, pathOf, pen, row, sheet } from './parts.js';
 
@@ -126,9 +126,9 @@ const fresh = (rect, tip) => ({ rect, text: '', tip });
 const within = (pv, r) => ({ ...r, x: clamp(r.x, 0, Math.max(0, pv.page.w - r.w)), y: clamp(r.y, 0, Math.max(0, pv.page.h - r.h)) });
 
 addKind('textbox', {
-  label: 'Text box', hint: 'Click or drag where the text should go.', icon: 'textbox', cursor: 'crosshair',
+  label: 'Text box', hint: 'Click or drag where the text should go. Click outside of the box when you are done.', icon: 'textbox', cursor: 'crosshair',
   press: (pv, e, p) => drag(pv, e, p, (r) => edit(pv, fresh(within(pv, r ?? { x: p.x, y: p.y, w: 160, h: look.size * 1.3 + 8 })))),
-  bar: () => [...controls(), hint('Click or drag where the text should go. Click outside of the box when you are done.')],
+  bar: controls,
 });
 addKind('callout', {
   label: 'Callout', hint: 'Press on what it is about, and drag to where the text should go.', icon: 'callout', cursor: 'crosshair',
@@ -145,7 +145,7 @@ addKind('callout', {
       edit(pv, fresh(box(), [p.x, p.y]));
     });
   },
-  bar: () => [...controls(), hint('Press on what it is about, and drag to where the text should go.')],
+  bar: controls,
 });
 
 const read = (pv, a) => call('textbox', { doc: S.doc.id, page: pv.i, id: a.id });

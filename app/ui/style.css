@@ -381,6 +381,7 @@ progress { width: 100%; accent-color: var(--accent); }
 .writing, .writing:is(:hover, :focus) { cursor: auto; background: none; box-shadow: 0 0 0 var(--px) #14666b; z-index: 2; }
 .writing .corner { display: block; }
 .box-text { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; resize: none; overflow: hidden; border-radius: 0; line-height: 1.2; color-scheme: light; white-space: pre-wrap; overflow-wrap: anywhere; }
+.box-text:focus-visible { outline: none; }
 .box-text::placeholder { color: #888; }
 .cover { position: absolute; }
 .knob { position: absolute; z-index: 3; width: calc(12 * var(--px)); height: calc(12 * var(--px)); margin: calc(-6 * var(--px)); border-radius: 50%; border: calc(1.5 * var(--px)) solid #14666b; background: #fff; cursor: move; }
@@ -411,7 +412,7 @@ progress { width: 100%; accent-color: var(--accent); }
 .props-items .stamp-pick[aria-pressed=true] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .stamp-pick img { max-width: 100%; max-height: 40px; }
 .stamp-face { display: grid; justify-items: center; max-width: 100%; padding: 2px 6px; border: 1.5px solid; border-radius: 4px; line-height: 1.25; overflow: hidden; }
-.stamp-face.double { outline: 1px solid var(--ink); outline-offset: -4px; padding: 5px 8px; border-radius: 2px; }
+.stamp-face.double { outline: 1px solid; outline-offset: -4px; padding: 5px 8px; border-radius: 2px; }
 .stamp-face b { max-width: 100%; overflow: hidden; text-overflow: ellipsis; font-size: 10px; letter-spacing: .02em; }
 .stamp-face small { color: inherit; font-size: 7px; white-space: nowrap; }
 .stamp-own { position: relative; }
@@ -428,7 +429,7 @@ progress { width: 100%; accent-color: var(--accent); }
 .remark { gap: 8px; padding: 6px; border-bottom: 1px solid var(--line); border-radius: 0; }
 .remark .what { flex: 1; min-width: 0; display: grid; gap: 1px; }
 .remark .said { color: var(--ink); }
-.kind { padding-bottom: 2px; border-bottom: 3px solid var(--mark, transparent); }
+.kind { padding-bottom: 2px; border-bottom: 3px solid; }
 .kind .icon { display: block; width: 16px; height: 16px; }
 .reply { padding-left: 7px; border-left: 2px solid var(--line); }
 .state { justify-self: start; margin-top: 2px; padding: 0 6px; border-radius: 9px; font-size: 11px; background: var(--line); }

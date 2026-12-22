@@ -1,6 +1,6 @@
 // Shapes with corners: polygon, cloud and open shape. And the highlighted area.
 import { addKind, colorOf, lineWidth, put, setColor } from '../../comment.js';
-import { css, hint, numberBox, swatch } from '../../tools.js';
+import { css, numberBox, swatch } from '../../tools.js';
 import { prefs, report } from '../../ui.js';
 import { corners } from './corners.js';
 import { drag, maybeColor, pen, row } from './parts.js';
@@ -18,7 +18,6 @@ const shape = (k, label, told, closed) => addKind(k, {
     row('Colour', swatch('Colour', colorOf(k), (c) => setColor(k, c))),
     row('Line width', numberBox('Line width', width, { min: 0.5, max: 30, step: 0.5 }, (w) => { width = w; prefs.set('shape-width', w); })),
     closed && maybeColor('Fill', fill, [255, 240, 170], (c) => { fill = c; prefs.set('shape-fill', c); }),
-    hint(told),
   ].filter(Boolean),
 });
 const how = 'Click for each corner. A double click or Enter ends it, Backspace takes the last corner back.';
@@ -29,5 +28,5 @@ shape('polyline', 'Open shape', how, false);
 addKind('area', {
   label: 'Area highlight', hint: 'Drag over an area to highlight it, also where there is no text.', icon: 'area',
   press: (pv, e, p) => drag(pv, e, p, (r) => { if (r) put(pv, 'add_annot', { annot: { kind: 'highlight', rects: [r], color: colorOf('highlight') } }).catch(report); }, 'frame'),
-  bar: () => [row('Colour', swatch('Colour', colorOf('highlight'), (c) => setColor('highlight', c))), hint('Drag over an area to highlight it, also where there is no text.')],
+  bar: () => [row('Colour', swatch('Colour', colorOf('highlight'), (c) => setColor('highlight', c)))],
 });

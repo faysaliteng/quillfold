@@ -109,7 +109,7 @@ async function show(a, b, found) {
     if (s.page === page) paint(s.canvas, img);
   };
   const rows = list.map((d, i) => h('button', { type: 'button', class: `item change ${d.kind}`, onclick: safely(() => go(i)) }, h('b', {}, NAMES[d.kind], h('small', {}, `  ${[d.p != null && d.kind !== 'added' ? `page ${d.p + 1}` : '', d.q != null && d.kind !== 'removed' ? `page ${d.q + 1}` : ''].filter(Boolean).filter((x, j, all) => all.indexOf(x) === j).join(' → ')}`)),
-    h('span', { class: 'said' }, d.kind === 'changed' ? d.words.map(([t, text]) => (t ? h(t < 0 ? 'del' : 'ins', {}, text) : clip(text))) : d.kind === 'look' ? plural(d.rects.length, 'area') : (d.new ?? d.old).text.slice(0, 160))));
+    h('span', { class: 'said' }, d.kind === 'changed' ? d.words.map(([t, text], j) => (t ? [d.words[j - 1]?.[0] === -1 && ' ', h(t < 0 ? 'del' : 'ins', {}, text)] : clip(text))) : d.kind === 'look' ? plural(d.rects.length, 'area') : (d.new ?? d.old).text.slice(0, 160))));
   const count = h('span', { class: 'small', 'aria-live': 'polite' });
   async function go(i) {
     at = i;
@@ -152,6 +152,6 @@ async function show(a, b, found) {
   });
 }
 /** Unchanged words around a change, without the long part in the middle. */
-const clip = (t) => (t.length > 60 ? `${t.slice(0, 25)} … ${t.slice(-25)}` : t);
+const clip = (t) => (t.length > 60 ? `${t.slice(0, t.lastIndexOf(' ', 25) + 1 || 25)}… ${t.slice(t.indexOf(' ', t.length - 25) + 1 || -25)}` : t);
 
 feature({ id: 'compare', group: 'Comment and mark', title: 'Compare', text: 'Shows what is different between this document and another PDF.', icon: 'compare', run: start });

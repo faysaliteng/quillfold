@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Serialize, Deserialize, Debug, Clone, Default)]
 pub struct Answer {
     pub author: String,
+    /// As it is in the file. The window writes it the way of the place and its time before a report is made.
     pub date: String,
     pub text: String,
 }
@@ -33,16 +34,6 @@ pub enum Format {
     Pdf,
 }
 
-/// A date from a PDF file as people write it: 2026-12-22 11:05.
-fn day(d: &str) -> String {
-    let n: String = d.trim_start_matches("D:").chars().take_while(char::is_ascii_digit).collect();
-    let part = |a: usize, b: usize| n.get(a..b).unwrap_or_default();
-    match n.len() {
-        0..=7 => part(0, 4).into(),
-        8..=11 => format!("{}-{}-{}", part(0, 4), part(4, 6), part(6, 8)),
-        _ => format!("{}-{}-{} {}:{}", part(0, 4), part(4, 6), part(6, 8), part(8, 10), part(10, 12)),
-    }
-}
 fn title(a: &AnnotView) -> &'static str {
     match (a.kind.as_str(), a.variant.as_str()) {
         (_, "distance") => "Distance",
@@ -88,9 +79,9 @@ impl Doc {
                 let mut under: Vec<&AnnotView> = all.iter().filter(|b| b.id != a.id && thread.contains(&b.id)).collect();
                 under.sort_by(|a, b| a.date.cmp(&b.date));
                 let status = under.iter().rfind(|b| !b.state.is_empty() && b.state != "None").map(|b| b.state.clone()).unwrap_or_default();
-                let answers = under.iter().filter(|b| b.state.is_empty()).map(|b| Answer { author: b.author.clone(), date: day(&b.date), text: b.contents.clone() }).collect();
+                let answers = under.iter().filter(|b| b.state.is_empty()).map(|b| Answer { author: b.author.clone(), date: b.date.clone(), text: b.contents.clone() }).collect();
                 let part = all.iter().find(|b| b.variant == "part" && b.reply_to == Some(a.id) && b.kind == "strikeout");
-                Ok(Remark { page, kind: title(a).into(), author: a.author.clone(), date: day(&a.date), text: a.contents.replace('\r', "\n"), marked: self.marked(page, part.unwrap_or(a))?, status, answers })
+                Ok(Remark { page, kind: title(a).into(), author: a.author.clone(), date: a.date.clone(), text: a.contents.replace('\r', "\n"), marked: self.marked(page, part.unwrap_or(a))?, status, answers })
             })
             .collect()
     }
