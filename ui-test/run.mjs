@@ -97,6 +97,8 @@ const pages = await Promise.all(Array.from({ length: parts }, async (_, k) => {
   await send('Runtime.addBinding', { name: 'robot' }, sessionId);
   await send('Emulation.setFocusEmulationEnabled', { enabled: true }, sessionId);
   await send('Emulation.setTimezoneOverride', { timezoneId: 'Europe/Berlin' }, sessionId);
+  // Some machines ask for less motion, and the app then leaves out the page changes that are tested here.
+  await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] }, sessionId);
   for (let n = 0; ; n++) { try { await fetch(`http://127.0.0.1:${FIRST + k}/`); break; } catch (e) { if (n > 50) throw e; await new Promise((r) => { setTimeout(r, 100); }); } }
   await open(sessionId, k);
   return sessionId;

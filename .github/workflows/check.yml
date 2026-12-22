@@ -28,6 +28,8 @@ jobs:
         with:
           node-version: 24
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-on-failure: true
       - name: Get PDFium
         run: node scripts/get-pdfium.mjs
       # The tests check the saved files with poppler, a PDF reader that shares no code with Quillfold.
@@ -61,6 +63,8 @@ jobs:
         with:
           node-version: 24
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-on-failure: true
       - name: Get PDFium
         run: node scripts/get-pdfium.mjs
       # The tests check the saved files with poppler, a PDF reader that shares no code with Quillfold.
@@ -83,11 +87,19 @@ jobs:
       - name: Get LibreOffice (Mac)
         if: runner.os == 'macOS' && contains(matrix.sets, 'convert')
         run: brew install --cask libreoffice && brew install openssl@3
-      - name: Click through the window
-        run: |
-          (cd app && cargo build --profile checks --locked --features devserver --bin devserver)
-          node ui-test/run.mjs --parts=3 ${{ matrix.sets }}
+      - name: Build what the tests press
+        working-directory: app
+        run: cargo build --profile checks --locked --features devserver --bin devserver
+      - name: Which programs are used (bash)
+        if: runner.os == 'Windows'
         shell: bash
+        run: which -a pdftotext pdftoppm openssl; pdftotext -v
+      - name: Which programs are used
+        if: runner.os == 'Windows'
+        run: Get-Command -All pdftotext, pdftoppm, openssl | Format-List Source; pdftotext -v
+      # Not in bash: on Windows that puts an old pdftotext of its own first.
+      - name: Click through the window
+        run: node ui-test/run.mjs --parts=3 ${{ matrix.sets }}
         env:
           PYTHONUTF8: 1
       - name: Keep the results if something failed
@@ -95,5 +107,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ui-test-${{ matrix.os }}-${{ strategy.job-index }}
-          path: ui-test/out/results-*.json
+          path: |
+            ui-test/out/results-*.json
+            ui-test/out/files-*/**
           if-no-files-found: ignore

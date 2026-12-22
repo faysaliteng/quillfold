@@ -131,7 +131,7 @@ def signatures(path):
         with tempfile.TemporaryDirectory() as t:
             open(t + "/s", "wb").write(der); open(t + "/d", "wb").write(data)
             if v["/SubFilter"] == "/ETSI.RFC3161": ok, why = openssl("ts", "-verify", "-token_in", "-in", t + "/s", "-data", t + "/d", "-CAfile", D / "house.pem")
-            else: ok, why = openssl("cms", "-verify", "-inform", "DER", "-in", t + "/s", "-content", t + "/d", "-binary", "-noverify", "-out", "/dev/null")
+            else: ok, why = openssl("cms", "-verify", "-inform", "DER", "-in", t + "/s", "-content", t + "/d", "-binary", "-noverify", "-out", os.devnull)
             _, tree = openssl("asn1parse", "-inform", "DER", "-in", t + "/s")
         places = [(i, [round(float(x)) for x in a["/Rect"]], a) for i, p in enumerate(r.pages) for a in (x.get_object() for x in p.get("/Annots") or []) if a.get("/T") == f.get("/T") and a.get("/FT") == "/Sig"]
         out.append({"field": f["/T"], "ok": ok, "why": why[:200], "to": br[2] + br[3], "all": br[2] + br[3] == len(b), "kind": v["/SubFilter"], "tree": tree, "who": [c.subject.rfc4514_string() for c in pkcs7.load_der_pkcs7_certificates(der)], "at": places, "level": next((x["/TransformParams"]["/P"] for x in v.get("/Reference", [])), None),
