@@ -1,0 +1,92 @@
+"""Ways of looking at a document, the page grid, the keyboard, the search field and the help."""
+from common import *
+S0 = str(OUT / "sample.pdf")
+def see(o, k=-1): return o["see"][k]
+def V(name, steps, check, **more):
+    """A case that must leave the document alone."""
+    case(name, steps, lambda o, p: (must(not o["changed"], "changed the document"), check(o)), **more)
+z = lambda o, k=-1: see(o, k)["zoom"]
+
+# ---- Zoom
+V("zoom in and out", [["press", "zoom-100"], ["see"], ["hitit", "Zoom in"], ["see"], ["hitit", "Zoom out"], ["hitit", "Zoom out"], ["see"]], lambda o: must(near(z(o, 0), 100, .1) and near(z(o, 1), 125, .1) and near(z(o), 80, .1), [z(o, k) for k in range(3)]))
+V("zoom actual size", [["press", "zoom-100"], ["see"]], lambda o: must(near(see(o)["box"][2], 612 * 96 / 72, 1) and see(o)["status"][-1] == "100%", see(o)["box"]))
+V("zoom fit width", [["hitit", "Zoom in"], ["press", "fit-width"], ["see"]], lambda o: must(see(o)["room"][0] * .85 < 792 * z(o) / 75 <= see(o)["room"][0], (see(o)["room"], z(o))))
+V("zoom fit page", [["press", "fit-page"], ["see"]], lambda o: must(see(o)["room"][1] * .85 < see(o)["box"][3] <= see(o)["room"][1], (see(o)["box"], see(o)["room"])))
+for p in (50, 75, 100, 125, 150, 200, 400, 800): V(f"zoom menu {p}", [["menu", "zoom", f"{p}%"], ["see"]], lambda o, p=p: must(near(z(o), p, .1) and see(o)["status"][-1] == f"{p}%", z(o)))
+for t, i in (("Fit width", "w"), ("Fit page", "p")): V(f"zoom menu {t}", [["press", "zoom-100"], ["menu", "zoom", t], ["see"]], lambda o: must(not near(z(o), 100, .5), z(o)))
+V("zoom slider", [["slide", 100], ["see"], ["slide", 0], ["see"], ["slide", 50], ["see"]], lambda o: must(near(z(o, 0), 1000, 1) and near(z(o, 1), 10, .1) and near(z(o), 100, .1), [z(o, k) for k in range(3)]))
+V("zoom with the wheel", [["press", "zoom-100"], ["wheel", -100, True], ["see"], ["wheel", 100, True], ["see"]], lambda o: must(z(o, 0) > 105 and near(z(o), 100, .5), [z(o, 0), z(o)]))
+V("zoom to an area", [["press", "marquee"], ["drag", 0, [200, 330], [400, 460]], ["see"]], lambda o: must(z(o) > 200 and see(o)["box"][0] + 200 * z(o) / 75 > 0 and see(o)["page"] == 0, (z(o), see(o)["box"])))
+V("zoom limits", [["slide", 100], ["hitit", "Zoom in"], ["see"]], lambda o: must(z(o) <= 6401, z(o)))
+
+# ---- Getting around
+V("turn by the status buttons", [["hitit", "Last page"], ["see"], ["hitit", "Previous page"], ["see"], ["hitit", "First page"], ["see"], ["hitit", "Next page"], ["see"]], lambda o: must([see(o, k)["page"] for k in range(4)] == [7, 6, 0, 1], [see(o, k)["page"] for k in range(4)]))
+V("turn by page number", [["hitit", ".page-number"], ["write", "5"], ["key", "Enter"], ["key", "Tab"], ["see"]], lambda o: must(see(o)["page"] == 4 and see(o)["status"][0] == "5", (see(o)["page"], see(o)["status"])))
+V("turn by a page number too high", [["hitit", ".page-number"], ["write", "99"], ["key", "Tab"], ["see"]], lambda o: must(see(o)["page"] == 7 and see(o)["status"][0] == "8", see(o)["status"]))
+V("turn by no number", [["hitit", ".page-number"], ["write", "abc"], ["key", "Tab"], ["see"]], lambda o: must(see(o)["page"] == 0 and see(o)["status"][0] == "1", see(o)["status"]))
+V("turn by a thumbnail", [["hitit", "#side .thumb", 3], ["see"]], lambda o: must(see(o)["page"] == 3, see(o)["page"]))
+V("hand", [["press", "zoom-100"], ["press", "hand"], ["see"], ["drag", 0, [300, 500], [300, 300]], ["see"]], lambda o: must(see(o)["scroll"][1] > see(o, 0)["scroll"][1] + 100, (see(o, 0)["scroll"], see(o)["scroll"])))
+V("hand by the space bar", [["press", "zoom-100"], ["press", "mark-pen"], ["see"], ["spacedrag", 0, [300, 500], [300, 300]], ["see"]], lambda o: must(see(o)["scroll"][1] > see(o, 0)["scroll"][1] + 100 and see(o)["tool"] == "comment", (see(o, 0)["scroll"], see(o)["scroll"])))
+
+# ---- Layout
+def beside(o): return [i for i in see(o)["shown"]]
+V("layout one at a time", [["press", "one-page"], ["see"], ["hitit", "Next page"], ["see"]], lambda o: must(see(o, 0)["shown"] == [0] and see(o)["shown"] == [1], (see(o, 0)["shown"], see(o)["shown"])))
+V("layout one at a time by wheel", [["press", "one-page"], ["press", "fit-page"], ["wheel", 100], ["see"], ["pause", 300], ["wheel", -100], ["see"]], lambda o: must([see(o, 0)["page"], see(o)["page"]] == [1, 0], [see(o, 0)["page"], see(o)["page"]]))
+V("layout one at a time by arrow keys", [["press", "one-page"], ["press", "fit-page"], ["focusview"], ["key", "ArrowRight", [], 2], ["see"], ["key", "PageUp"], ["see"]], lambda o: must([see(o, 0)["page"], see(o)["page"]] == [2, 1], [see(o, 0)["page"], see(o)["page"]]))
+V("layout scrolling again", [["press", "one-page"], ["press", "scrolled"], ["see"]], lambda o: must(len(see(o)["shown"]) > 1, see(o)["shown"]))
+V("layout two pages", [["press", "two-pages"], ["rows"], ["press", "two-pages"], ["rows"]], lambda o: must(o["rows"][0] == [[0, 1], [2, 3], [4, 5], [6, 7]] and o["rows"][1] == [[i] for i in range(8)], o["rows"]))
+V("layout book", [["press", "cover"], ["rows"]], lambda o: must(o["rows"][0] == [[0], [1, 2], [3, 4], [5, 6], [7]], o["rows"]))
+V("layout by the status bar", [["hitit", "#status [aria-label='Two pages']"], ["rows"]], lambda o: must(len(o["rows"][0]) == 4, o["rows"]))
+V("layout two pages one at a time", [["press", "two-pages"], ["press", "one-page"], ["hitit", "Next page"], ["see"]], lambda o: must(see(o)["shown"] == [2, 3], see(o)["shown"]))
+
+# ---- Look
+for t, v in (("Cream", "cream"), ("Soft green", "green"), ("Grey", "grey"), ("Night", "night"), ("As it is", "")): V(f"paper {t}", [["menu", "shade", t], ["see"], ["paperpixel"]], lambda o, v=v: must(see(o)["paper"] == v and (o["filter"] != "none") == bool(v), (see(o)["paper"], o["filter"])))
+for t, v in (("Light", "light"), ("Dark", "dark"), ("Like the computer", "")): V(f"theme {t}", [["menu", "theme", t], ["see"]], lambda o, v=v: must(see(o)["scheme"] == v and (v != "dark" or sum(map(int, re.findall(r"\d+", see(o)["back"])[:3])) < 200) and (v != "light" or sum(map(int, re.findall(r"\d+", see(o)["back"])[:3])) > 600), (see(o)["scheme"], see(o)["back"])))
+V("ruler", [["press", "ruler"], ["see"], ["press", "ruler"], ["see"]], lambda o: must(see(o, 0)["rulers"] == 2 and see(o)["rulers"] == 0))
+V("grid", [["press", "gridlines"], ["see"], ["press", "gridlines"], ["see"]], lambda o: must("gridded" in see(o, 0)["body"] and "gridded" not in see(o)["body"]))
+V("magnifier", [["press", "loupe"], ["hover", 0, [100, 258]], ["see"], ["press", "loupe"], ["see"]], lambda o: must(see(o, 0)["glass"] and not see(o)["glass"]))
+V("snapshot", [["press", "snapshot"], ["drag", 0, [210, 340], [390, 450]], ["rest"], ["clip"], ["see"]], lambda o: must(near(o["clip"][0] / o["clip"][1], 180 / 110, .03) and o["clip"][2] == [217, 217, 217, 255] and "Copied as a picture" in see(o)["toast"], (o["clip"], see(o)["toast"])))
+V("slow scrolling", [["press", "autoscroll"], ["see"], ["pause", 900], ["press", "autoscroll"], ["see"], ["pause", 300], ["see"]], lambda o: must(see(o, 1)["scroll"][1] > see(o, 0)["scroll"][1] + 15 and near(see(o, 1)["scroll"][1], see(o)["scroll"][1], 3), [s["scroll"] for s in o["see"]]))
+V("full screen", [["present"], ["see"], ["key", "ArrowRight"], ["see"], ["key", " "], ["key", "ArrowUp"], ["see"], ["key", "Escape"], ["pause", 200], ["see"]], lambda o: must([s["page"] for s in o["see"]][:3] == [0, 1, 1] and "present" in see(o, 0)["body"] and "present" not in see(o)["body"], [(s["page"], s["body"]) for s in o["see"]]))
+V("full screen turned by the mouse", [["present"], ["hitit", ".view"], ["see"], ["hitit", ".view", 0, {"button": "right"}], ["see"], ["key", "Escape"], ["pause", 200]], lambda o: must([s["page"] for s in o["see"]] == [1, 0], [s["page"] for s in o["see"]]))
+V("sidebar", [["press", "sidebar"], ["see"], ["press", "sidebar"], ["see"]], lambda o: must((see(o, 0)["side"] is None) != (see(o)["side"] is None)))
+V("format panel", [["press", "mark-pen"], ["see"], ["press", "format"], ["see"], ["press", "format"], ["see"]], lambda o: must(["Line width" in s["labels"] for s in o["see"]] == [True, False, True], [s["labels"] for s in o["see"]]))
+
+# ---- The page grid
+G = [["press", "pages"], ["rest"]]
+def chosen(o, k=-1): return see(o, k)["chosen"]
+V("pages chosen by clicks", G + [["hitit", "#grid .thumb", 1], ["see"], ["hitit", "#grid .thumb", 4, {"held": ["Shift"]}], ["see"], ["hitit", "#grid .thumb", 2, {"held": ["Mod"]}], ["see"], ["key", "a", ["Mod"]], ["see"]], lambda o: must([chosen(o, k) for k in range(4)] == [[2], [2, 3, 4, 5], [2, 4, 5], list(range(1, 9))], [chosen(o, k) for k in range(4)]))
+V("pages opened by a double click", G + [["hitit", "#grid .thumb", 5, {"clicks": 2}], ["see"]], lambda o: must(see(o)["tool"] == "select" and see(o)["page"] == 5, (see(o)["tool"], see(o)["page"])))
+case("pages dragged", G + [["pullit", "#grid .thumb", 0, 2, 1]], lambda o, p: must(sheets(p) == [2, 3, 1, 4, 5, 6, 7, 8], sheets(p)))
+case("pages dragged forward", G + [["pullit", "#grid .thumb", 3, 0, 0]], lambda o, p: must(sheets(p) == [4, 1, 2, 3, 5, 6, 7, 8], sheets(p)))
+case("pages dragged together", G + [["hitit", "#grid .thumb", 0], ["hitit", "#grid .thumb", 2, {"held": ["Mod"]}], ["pullit", "#grid .thumb", 0, 4, 1]], lambda o, p: must(sheets(p) == [2, 4, 5, 1, 3, 6, 7, 8], sheets(p)))
+case("pages moved by key", G + [["hitit", "#grid .thumb", 2], ["key", "ArrowLeft", ["Alt"]]], lambda o, p: must(sheets(p) == [1, 3, 2, 4, 5, 6, 7, 8], sheets(p)))
+case("pages deleted by key", G + [["hitit", "#grid .thumb", 2], ["key", "Delete"]], lambda o, p: must(sheets(p) == [1, 2, 4, 5, 6, 7, 8], sheets(p)), toast="1 page deleted")
+V("pages all deleted is refused", G + [["key", "a", ["Mod"]], ["hitit", "#grid .thumb", 0], ["key", "a", ["Mod"]], ["key", "Delete"], ["see"]], lambda o: must(see(o)["toast"], "says nothing"))
+
+# ---- Keys
+def K(name, key, held, check, before=(), **more): V(f"key {name}", [*before, ["focusview"], ["key", key, held], ["see"]], check, **more)
+K("find", "f", ["Mod"], lambda o: must("Find and replace" in (see(o)["side"] or "")))
+K("zoom in", "=", ["Mod"], lambda o: must(near(z(o), 125, .2), z(o)), [["press", "zoom-100"]])
+K("zoom out", "-", ["Mod"], lambda o: must(near(z(o), 80, .2), z(o)), [["press", "zoom-100"]])
+K("actual size", "0", ["Mod"], lambda o: must(near(z(o), 100, .2), z(o)))
+K("fit width", "1", ["Mod"], lambda o: must(not near(z(o), 100, .2), z(o)), [["press", "zoom-100"]])
+K("fit page", "2", ["Mod"], lambda o: must(see(o)["box"][3] <= see(o)["room"][1], see(o)["box"]), [["press", "zoom-100"]])
+K("sidebar", "b", ["Mod"], lambda o: must((see(o, 0)["side"] is None) != (see(o)["side"] is None)), [["see"]])
+K("all tools", "a", ["Mod", "Shift"], lambda o: must("All tools" in see(o)["dialog"], see(o)["dialog"][:60]), keepsOpen=True)
+K("open", "o", ["Mod"], lambda o: must("Choose files" in see(o)["dialog"], see(o)["dialog"][:60]), keepsOpen=True)
+K("save as", "s", ["Mod", "Shift"], lambda o: must("Save as" in see(o)["dialog"], see(o)["dialog"][:60]), keepsOpen=True)
+K("escape ends a tool", "Escape", [], lambda o: must(see(o)["tool"] == "select", see(o)["tool"]), [["press", "mark-pen"]])
+V("key next tab", [["open", str(SAMPLES / "report.pdf")], ["key", "Tab", ["Mod"]], ["see"], ["key", "Tab", ["Mod", "Shift"]], ["see"]], lambda o: must([see(o, 0)["name"], see(o)["name"]] == ["sample.pdf", "report.pdf"], [see(o, 0)["name"], see(o)["name"]]))
+V("key close", [["key", "w", ["Mod"]], ["see"]], lambda o: must(see(o)["tabs"] == ["Start*"], see(o)["tabs"]))
+V("tabs by mouse", [["open", str(SAMPLES / "report.pdf")], ["hitit", "#tabs .tab", 1], ["see"], ["hitit", "#tabs .tab", 0], ["see"], ["hitit", "#tabs .tab", 2], ["hitit", "Close report.pdf"], ["see"]], lambda o: must([see(o, 0)["name"], see(o, 1).get("name"), see(o)["tabs"]] == ["sample.pdf", None, ["Start", "sample.pdf*"]], [s["tabs"] for s in o["see"]]))
+
+# ---- Search field and help
+SEEK = lambda t: [["hitit", "#seek input"], ["write", t]]
+V("search a tool", SEEK("watermark") + [["key", "Enter"], ["see"]], lambda o: must("Watermark" in see(o)["dialog"], see(o)["dialog"][:80]), keepsOpen=True)
+V("search with arrow keys", SEEK("rotate") + [["key", "ArrowDown"], ["key", "Escape"], ["see"]], lambda o: must(see(o)["dialog"] == ""))
+V("search words of the document", SEEK("Sheet 4") + [["hitit", "Find “Sheet 4” in the document"], ["pause", 300], ["see"]], lambda o: must("1 of 1" in see(o)["side"] and see(o)["page"] == 3, (see(o)["side"], see(o)["page"])))
+V("all tools", [["press", "tools"], ["dialog", "All tools"], ["write", "crop"], ["key", "Enter"], ["rest"], ["see"]], lambda o: must(see(o)["tool"] == "crop", see(o)["tool"]))
+V("shortcuts", [["press", "shortcuts"], ["dialog", "Keyboard shortcuts"], ["read"], ["shut"]], lambda o: must("Fit width" in o["read"][0]))
+V("about", [["press", "about"], ["dialog", "About Quillfold"], ["read"], ["shut"]], lambda o: must("open-source" in o["read"][0]))
+main()

@@ -1,0 +1,182 @@
+"""What all checks share: a sample document, and ways to look at a PDF that do not use Quillfold's own engine."""
+import functools, multiprocessing, io, json, os, re, shutil, subprocess, sys, time
+from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
+from PIL import Image, ImageChops, ImageDraw
+import logging, pypdf
+logging.getLogger("pypdf").setLevel(logging.CRITICAL)
+Image.MAX_IMAGE_PIXELS = None
+from pypdf.generic import ArrayObject, DecodedStreamObject, DictionaryObject, FloatObject, NameObject, NumberObject, TextStringObject
+
+HERE = Path(__file__).resolve().parent
+OUT = HERE / "out"
+SUITE = Path(sys.argv[0]).stem
+FILES = OUT / f"files-{SUITE}"
+MADE = OUT / f"made-{SUITE}"          # folders the window writes into
+SAMPLES = HERE.parent / "tests-pdf"
+MM = 72 / 25.4
+N = NameObject
+
+def run(*a):
+    return subprocess.run([str(x) for x in a], capture_output=True, text=True, timeout=60).stdout
+
+# ---- The sample: eight sheets, each different in some way that has gone wrong in one program or another
+
+def sample(path):
+    w = pypdf.PdfWriter()
+    font = w._add_object(DictionaryObject({N("/Type"): N("/Font"), N("/Subtype"): N("/Type1"), N("/BaseFont"): N("/Helvetica")}))
+    shapes = [((0, 0, 612, 792), 0), ((0, 0, 612, 792), 0), ((0, 0, 792, 612), 0), ((0, 0, 612, 792), 90), ((100, 100, 712, 892), 0), ((0, 0, 595.28, 841.89), 0), ((0, 0, 612, 792), 180), ((0, 0, 612, 792), 0)]
+    for k, (box, turn) in enumerate(shapes):
+        p = w.add_blank_page(box[2] - box[0], box[3] - box[1])
+        p[N("/MediaBox")] = ArrayObject([FloatObject(v) for v in box])
+        if turn:
+            p[N("/Rotate")] = NumberObject(turn)
+        x, y, h = box[0], box[1], box[3] - box[1]
+        body = f"q 0.85 g {x+200} {y+h/2-60:.2f} 200 120 re f Q BT /F1 20 Tf {x+72} {y+h*0.7:.2f} Td (Sheet {k+1}) Tj ET BT /F1 11 Tf {x+72} {y+h*0.7-24:.2f} Td (Plain words on this sheet stay as they are.) Tj ET"
+        if k == 7:
+            body = "2 0 0 2 0 0 cm 0.5 0 0 0.5 0 0 cm " + body + " 3 0 0 3 50 50 cm 1 0 0 rg"      # Leaves its settings behind.
+        s = DecodedStreamObject(); s.set_data(body.encode())
+        p[N("/Contents")] = w._add_object(s)
+        p[N("/Resources")] = DictionaryObject({N("/Font"): DictionaryObject({N("/F1"): font})})
+    a = w.add_outline_item("First part", 0); w.add_outline_item("Inside", 1, parent=a)
+    w.add_outline_item("Second part", 3); w.add_outline_item("Third: part/three", 6)
+    w.write(path)
+
+def pictures():
+    a = Image.new("RGBA", (200, 100), (0, 0, 0, 0)); ImageDraw.Draw(a).ellipse((0, 0, 199, 99), fill=(0, 0, 255, 255)); a.save(OUT / "oval.png")
+    Image.new("RGB", (100, 200), (0, 160, 0)).save(OUT / "green.jpg", quality=95)
+
+# ---- Looking at a file
+
+@functools.lru_cache(512)
+def shots(path, dpi=36, _t=0):
+    raw = subprocess.run(["pdftoppm", "-cropbox", "-r", str(dpi), path], capture_output=True, timeout=60).stdout
+    out, at = [], 0
+    while at < len(raw):
+        m = re.match(rb"P6\s(\d+) (\d+)\s255\s", raw[at:at + 40]); w, h = int(m[1]), int(m[2]); at += m.end()
+        out.append(Image.frombytes("RGB", (w, h), raw[at:at + w * h * 3])); at += w * h * 3
+    return out
+
+@functools.lru_cache(1024)
+def texts(path):
+    t = run("pdftotext", "-cropbox", "-layout", path, "-").split("\f")
+    return t[:-1]
+
+def sheets(path):
+    """Which sheets of the sample are in the file, in order. 0 for a page without one."""
+    return [int(m[1]) if (m := re.search(r"Sheet (\d+)", raw(path, i))) else 0 for i in range(len(reader(path).pages))]
+
+@functools.lru_cache(1024)
+def reader(path):
+    return pypdf.PdfReader(path)
+@functools.lru_cache(8192)
+def raw(path, i):
+    return reader(path).pages[i].extract_text()
+
+def size(path, i):
+    p = reader(path).pages[i]; b = p.cropbox; s = (float(b.width), float(b.height))
+    return s[::-1] if (p.rotation // 90) % 2 else s
+
+class Mark:
+    """What differs between two pictures of a page: where, in points from the top left, and in which colour."""
+    def __init__(self, a, b, dpi=36):
+        self.same_size = a.size == b.size
+        k = 72 / dpi
+        self.w, self.h = b.size[0] * k, b.size[1] * k
+        d = ImageChops.difference(a, b).convert("L").point(lambda v: 255 if v > 6 else 0) if self.same_size else None
+        box = d.getbbox() if d else (0, 0, *b.size)
+        self.box = box and tuple(v * k for v in box)
+        self.count = d.histogram()[255] if d else -1
+        self.color = None
+        if box and d:
+            px = [p for p, m in zip(b.getdata(), d.getdata()) if m]
+            self.color, self.pixels = max(set(px), key=px.count), px
+            self.strong = max(sum(abs(x - y) for x, y in zip(p, q)) for p, q in zip(b.getdata(), a.getdata()))
+    @property
+    def third(self):
+        x, y = (self.box[0] + self.box[2]) / 2 / self.w, (self.box[1] + self.box[3]) / 2 / self.h
+        return "tmb"[min(2, int(y * 3))] + "lcr"[min(2, int(x * 3))]
+
+def marks(a, b, dpi=36):
+    x, y = shots(a, dpi), shots(b, dpi)
+    assert len(x) == len(y), f"{len(y)} pages, not {len(x)}"
+    return [Mark(p, q, dpi) for p, q in zip(x, y)]
+
+# ---- Cases
+
+CASES, CHECKS = [], {}
+def case(name, steps, check=None, *, file="sample.pdf", refused=None, toast=None, undo=None, **more):
+    """`check(o, path)` looks at the file; it raises what is wrong."""
+    assert name not in CHECKS, name
+    assert "/" not in name
+    f = str(OUT / file) if (OUT / file).exists() else str(SAMPLES / file)
+    CASES.append({"name": name, "file": f, "steps": steps, **more})
+    CHECKS[name] = dict(check=check, refused=refused, toast=toast, undo=undo, file=f)
+
+def prepare():
+    for d in (FILES, MADE):
+        for f in d.glob("**/*"):
+            if f.is_file(): f.unlink()
+        d.mkdir(parents=True, exist_ok=True)
+    for f in OUT.glob(f"results-{SUITE}-*.json"): f.unlink()
+    (OUT / f"cases-{SUITE}.json").write_text(json.dumps({"id": time.time_ns() // 1000000, "out": str(FILES), "cases": CASES}))
+    print(len(CASES), "cases")
+
+def folder(name):
+    """An empty folder for a case that writes files. It is emptied before every run."""
+    d = MADE / name; d.mkdir(parents=True, exist_ok=True); return d
+
+def must(ok, say=""):
+    assert ok, say
+def near(a, b, by): return abs(a - b) <= by
+
+def same(a, b, what):
+    assert [i.size for i in shots(a)] == [i.size for i in shots(b)], f"{what}: other pages than before"
+    for i, (p, q) in enumerate(zip(shots(a), shots(b))):
+        assert ImageChops.difference(p, q).getbbox() is None, f"{what}: page {i+1} looks different"
+    assert texts(a) == texts(b), f"{what}: other text"
+
+def judge(o):
+    """Says what is wrong with a case, or None."""
+    c, how = CHECKS[o["name"]], CASES_BY[o["name"]]
+    path = str(FILES / f"{o['name']}.pdf")
+    try:
+        assert not o.get("error"), o["error"]
+        if c["refused"] is not None:
+            assert o.get("refused"), "was not refused"
+            assert re.search(c["refused"], o["refused"]), f"refused with: {o['refused']}"
+            assert not o["changed"], "changed the document all the same"
+        else:
+            assert not o.get("refused"), f"refused: {o.get('refused')}"
+            assert not o.get("preview"), f"preview says: {o.get('preview')}"
+            if o["changed"]:
+                if not (how.get("password") or how.get("free") or how.get("last")): assert "Error" not in run("pdfinfo", path) and len(reader(path).pages), "broken file"
+                if not how.get("before") and not (how.get("password") or how.get("free") or how.get("last")): same(c["file"], path[:-4] + ".undo.pdf", "undo")
+                if not (how.get("password") or how.get("free") or how.get("last")): same(path, path[:-4] + ".redo.pdf", "redo")
+            if c["check"]: c["check"](o, path)
+        if c["toast"]: assert re.search(c["toast"], o.get("toast") or ""), f"says: {o.get('toast')}"
+        if c["undo"]: assert o["undo"] == c["undo"], f"undo is called {o['undo']}"
+    except AssertionError as e: return str(e) or "check failed"
+    except Exception as e: return f"{type(e).__name__}: {e}"
+
+def verify():
+    want = json.loads((OUT / f"cases-{SUITE}.json").read_text())["id"]
+    parts = [json.loads(f.read_text()) for f in sorted(OUT.glob(f"results-{SUITE}-*.json"))]
+    assert parts and all(p["id"] == want for p in parts), "these results are of another run"
+    assert len(parts) == parts[0]["parts"], f"{len(parts)} of {parts[0]['parts']} parts have ended"
+    results = [o for p in parts for o in p["results"]]
+    with ProcessPoolExecutor(4, multiprocessing.get_context("fork")) as pool: said = list(pool.map(judge, results, chunksize=4))
+    bad = [(o["name"], w) for o, w in zip(results, said) if w]
+    print(f"{SUITE}: {len(results) - len(bad)} passed, {len(bad)} failed, {len(CASES) - len(results)} not run")
+    for n, w in bad: print(f"  {n}: {w[:240]}")
+    (OUT / f"passed-{SUITE}.txt").write_text("".join(o["name"] + "\n" for o, w in zip(results, said) if not w))
+    return bad
+
+CASES_BY = {}
+def main():
+    if __name__ == "__mp_main__" or sys.argv[1:] == ["none"]: return
+    CASES_BY.update({c["name"]: c for c in CASES})
+    if sys.argv[1:] == ["check"]:
+        try: sys.exit(1 if verify() else 0)
+        except AssertionError as e: sys.exit(f"{SUITE}: {e}")
+    prepare()

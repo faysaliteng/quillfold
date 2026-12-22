@@ -3,7 +3,7 @@
 use editor::{pdfium_path, Reply, Worker};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 
 const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; form-action 'none'; base-uri 'none'";
@@ -20,6 +20,11 @@ fn main() -> std::io::Result<()> {
         });
     }
     Ok(())
+}
+
+/// The checks that click through the window. See ui-test/README.md.
+fn tests() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../ui-test")
 }
 
 fn serve(stream: TcpStream, worker: &Worker, port: u16) -> std::io::Result<()> {
@@ -50,6 +55,10 @@ fn serve(stream: TcpStream, worker: &Worker, port: u16) -> std::io::Result<()> {
     if let ("POST", Some(cmd), true) = (method, url.strip_prefix("/api/"), json) {
         let mut body = vec![0; len.min(100 << 20)];
         r.read_exact(&mut body)?;
+        if let Some(name) = cmd.strip_prefix("test-results-").filter(|n| n.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')) {
+            std::fs::write(tests().join(format!("out/results-{name}.json")), &body)?;
+            return answer(stream, "200 OK", "application/json", b"null");
+        }
         let (tx, rx) = mpsc::channel();
         worker.send(cmd.into(), serde_json::from_slice(&body).unwrap_or_default(), move |v| drop(tx.send(v)));
         return match rx.recv() {
@@ -60,12 +69,16 @@ fn serve(stream: TcpStream, worker: &Worker, port: u16) -> std::io::Result<()> {
         };
     }
     let name = if url == "/" { "index.html" } else { &url[1..] };
-    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("ui").join(name);
+    let file = match name.strip_prefix("test/") {
+        Some(name) => tests().join(name),
+        None => Path::new(env!("CARGO_MANIFEST_DIR")).join("ui").join(name),
+    };
     let kind = match file.extension().and_then(|e| e.to_str()) {
         Some("html") => "text/html; charset=utf-8",
         Some("js") => "text/javascript; charset=utf-8",
         Some("css") => "text/css; charset=utf-8",
         Some("svg") => "image/svg+xml",
+        Some("json") => "application/json",
         _ => "application/octet-stream",
     };
     match std::fs::read(&file) {

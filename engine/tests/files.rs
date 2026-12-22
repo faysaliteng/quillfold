@@ -177,6 +177,17 @@ fn pages_become_pictures() {
 }
 
 #[test]
+fn a_letter_page_fits_at_the_finest_setting() {
+    let mut m = Mk::new();
+    m.page("1 0 0 rg 0 0 306 100 re f", helv(), dictionary! { "MediaBox" => ints(&[0, 0, 612, 792]) });
+    let mut d = open(&m.done());
+    let jpg = d.page_picture(0, 1200.0, Some(60)).unwrap();
+    let mut r = image::ImageReader::new(std::io::Cursor::new(&jpg)).with_guessed_format().unwrap();
+    r.no_limits();
+    assert_eq!(r.into_dimensions().unwrap(), (10200, 13200));
+}
+
+#[test]
 fn fields_are_not_tinted_in_pictures() {
     let field = dictionary! { "Type" => "Annot", "Subtype" => "Widget", "FT" => "Tx", "T" => Object::string_literal("name"), "F" => 4, "DA" => Object::string_literal("/F1 12 Tf 0 g"), "Rect" => ints(&[72, 500, 272, 520]) };
     let mut m = Mk::new();
