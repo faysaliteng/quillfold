@@ -1,0 +1,53 @@
+{
+  "productName": "Quillfold",
+  "version": "1.0.0",
+  "identifier": "io.github.faysaliteng.quillfold",
+  "build": {
+    "frontendDist": "ui"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "title": "Quillfold",
+        "width": 1280,
+        "height": 860,
+        "minWidth": 760,
+        "minHeight": 480
+      }
+    ],
+    "security": {
+      "csp": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self' ipc: http://ipc.localhost; form-action 'none'; base-uri 'none'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "category": "Productivity",
+    "icon": [
+      "icons/icon.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "fileAssociations": [
+      {
+        "ext": [
+          "pdf"
+        ],
+        "name": "PDF document",
+        "role": "Editor",
+        "mimeType": "application/pdf",
+        "rank": "Alternate"
+      }
+    ],
+    "publisher": "Quillfold contributors",
+    "homepage": "https://github.com/faysaliteng/quillfold",
+    "copyright": "MIT licence, Quillfold contributors",
+    "shortDescription": "Free, open-source PDF editor",
+    "longDescription": "Edit text, pictures, forms, pages and comments in PDF files, sign them and black out what others should not see. Everything stays on your computer.",
+    "licenseFile": "../LICENSE",
+    "resources": {
+      "../THIRD-PARTY-LICENSES.txt": "THIRD-PARTY-LICENSES.txt",
+      "../LICENSE": "LICENSE.txt"
+    }
+  }
+}

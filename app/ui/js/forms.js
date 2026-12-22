@@ -1,0 +1,69 @@
+// Real controls lie over the form fields. They show themselves only while in use; at rest the page picture is seen.
+import { S, addDecorator } from './tools.js';
+import { h, report } from './ui.js';
+
+addDecorator(async (pv, ok) => {
+  if (S.tool !== 'select' || !S.doc.info.has_form) return pv.form.replaceChildren();
+  const fields = await S.doc.get('fields', pv.i);
+  if (!ok()) return;
+  // Controls are kept between revisions, so that Tab and typing go on while the page is redrawn.
+  const old = new Map([...pv.form.children].map((el) => [el.dataset.key, el]));
+  for (const f of fields) {
+    if (f.kind === 'button' || f.kind === 'signature') continue;
+    const key = `${f.id} ${f.kind}`;
+    const el = old.get(key) ?? control(pv, f);
+    old.delete(key);
+    el.dataset.key = key;
+    Object.assign(el.style, { left: `${f.rect.x}px`, top: `${f.rect.y}px`, width: `${f.rect.w}px`, height: `${f.rect.h}px` });
+    if (el !== document.activeElement || f.kind === 'radio') show(el, f);
+    if (!el.isConnected) pv.form.append(el);
+  }
+  for (const el of old.values()) el.remove();
+});
+
+function show(el, f) {
+  el.field = f;
+  if (el.type === 'checkbox' || el.type === 'radio') el.checked = f.checked;
+  else el.value = f.value.replace(/\r\n?/g, '\n');
+}
+
+function control(pv, f) {
+  const props = { class: 'field-input', 'aria-label': f.hint || f.name, title: f.hint || null, disabled: f.readonly };
+  const size = Math.max(4, Math.min(12, f.rect.h * 0.7));
+  let el;
+  if (f.kind === 'checkbox' || f.kind === 'radio') {
+    el = h('input', { ...props, type: f.kind, name: `field ${f.name}` });
+  } else if ((f.kind === 'combo' && !f.custom) || f.kind === 'list') {
+    const options = f.options.includes(f.value) ? f.options : ['', ...f.options];
+    el = h('select', { ...props, size: f.kind === 'list' ? Math.max(2, f.options.length) : 0, style: { fontSize: `${size}px` } }, options.map((o) => h('option', { value: o }, o)));
+  } else {
+    if (f.max_len) props.maxLength = f.max_len;
+    el = h(f.multiline ? 'textarea' : 'input', { ...props, spellcheck: false, autocomplete: 'off', style: { fontSize: `${f.multiline ? Math.min(12, f.rect.h * 0.7) : size}px` } });
+  }
+  if (f.kind === 'combo' && f.custom) {
+    // Any text is allowed here; the options are only suggestions.
+    const list = h('datalist', { id: `options ${pv.i} ${f.id}`.replaceAll(' ', '-') }, f.options.map((o) => h('option', { value: o })));
+    el.setAttribute('list', list.id);
+    el.addEventListener('focus', () => document.body.append(list));
+    el.addEventListener('blur', () => list.remove());
+  }
+  const value = () => (el.type === 'checkbox' || el.type === 'radio' ? String(el.checked) : el.value);
+  const before = () => (el.type === 'checkbox' || el.type === 'radio' ? String(el.field.checked) : el.field.value.replace(/\r\n?/g, '\n'));
+  el.addEventListener('change', async () => {
+    if (value() === before()) return;
+    el.classList.add('busy');
+    try {
+      // The same field can appear on several pages, so all of them are drawn again.
+      await S.doc.run('set_field', { page: pv.i, id: el.field.id, value: value() });
+      await pv.painted();
+    } catch (e) {
+      show(el, el.field);
+      report(e);
+    } finally { el.classList.remove('busy'); }
+  });
+  el.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { show(el, el.field); el.blur(); }
+    if (e.key === 'Enter' && el.tagName === 'INPUT') el.blur();
+  });
+  return el;
+}

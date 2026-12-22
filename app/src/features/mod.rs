@@ -1,0 +1,28 @@
+//! Commands of the bigger tools, one file for each area. `Session::dispatch` hands over what it does not know itself.
+use anyhow::Result;
+use engine::{Doc, Engine};
+use serde_json::Value;
+
+pub mod convert;
+pub mod forms;
+pub mod marks;
+pub mod pages;
+pub mod secure;
+
+/// What a command did.
+pub enum Done {
+    /// It changed the document. The value holds more facts for the window: an object, or null.
+    Changed(Value),
+    /// It only looked, or wrote another file.
+    Told(Value),
+}
+
+/// Runs a command on an open document. None if no area knows it.
+pub fn run(engine: &Engine, d: &mut Doc, cmd: &str, a: &Value) -> Result<Option<Done>> {
+    for area in [pages::run, marks::run, forms::run, convert::run, secure::run] {
+        if let Some(done) = area(engine, d, cmd, a)? {
+            return Ok(Some(done));
+        }
+    }
+    Ok(None)
+}

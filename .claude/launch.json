@@ -1,0 +1,6 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "ui", "runtimeExecutable": "cargo", "runtimeArgs": ["run", "-p", "quillfold", "--features", "devserver", "--bin", "devserver"], "port": 4817, "url": "http://127.0.0.1:4817" }
+  ]
+}

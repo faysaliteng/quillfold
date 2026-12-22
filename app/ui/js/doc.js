@@ -1,0 +1,89 @@
+// An open document: page sizes, what is known about each page, and changes to it.
+import { call } from './host.js';
+import { CANCELLED, ask, dialog, emit, fileName } from './ui.js';
+
+/** Whether opening failed only for want of the right password. */
+export const needsPassword = (e) => e.message.endsWith('PASSWORD_REQUIRED');
+
+/** Runs `cmd`, asking for a password as long as the file needs one. */
+export async function withPassword(cmd, args) {
+  for (let tries = 0; ; tries++) {
+    try { return await call(cmd, args); } catch (e) {
+      if (!needsPassword(e)) throw e;
+      const name = fileName(args.path);
+      args = { ...args, password: await ask({ title: 'Password needed', type: 'password', label: 'Password', ok: 'Open', note: tries ? 'That password did not work. Try again.' : `“${name}” is protected with a password.` }) };
+    }
+  }
+}
+
+class Page {
+  constructor([w, h]) { this.ver = 0; this.size(w, h); }
+  size(w, h) { this.w = w; this.h = h; this.known = {}; }
+  /** Forgets what was read from the page and marks its picture as out of date. */
+  changed([w, h]) { this.ver++; this.size(w, h); }
+}
+
+export class Doc {
+  constructor(info) {
+    this.id = info.id;
+    this.info = info;
+    this.pages = info.pages.map((s) => new Page(s));
+    /** Which pages each revision changed, so that undo and redo refresh only those. */
+    this.touched = new Map();
+    this.last = Promise.resolve();
+  }
+
+  /** Reads blocks, annots, fields or objects of a page, once per revision. */
+  get(kind, i) {
+    const pg = this.pages[i];
+    return (pg.known[kind] ??= call(kind, { doc: this.id, page: i }).catch((e) => { delete pg.known[kind]; throw e; }));
+  }
+
+  /**
+   * Changes the document. `change` says what is affected: {pages: [index]}, or
+   * {order: [old index, or null for a new page]}, a function of the reply that returns one of
+   * these, or nothing if everything may be.
+   */
+  run(cmd, args = {}, change) {
+    const job = this.last.then(() => this.#run(cmd, args, change));
+    this.last = job.catch(() => {});
+    return job;
+  }
+  async #run(cmd, args, change) {
+    if (this.info.signed && !this.warned) {
+      const r = await dialog({ title: 'This PDF is digitally signed', body: 'Any change makes its signature invalid. The original file stays as it is until you save.', actions: [{ text: 'Cancel', value: '' }, { text: 'Change It Anyway', value: 'ok', primary: true }] });
+      if (!r) throw CANCELLED;
+      this.warned = true;
+    }
+    const from = this.info.rev;
+    const info = await (args.path ? withPassword : call)(cmd, { doc: this.id, ...args });
+    if (typeof change === 'function') change = change(info);
+    if (cmd === 'undo') change = this.touched.get(from);
+    else if (cmd === 'redo') change = this.touched.get(info.rev);
+    else if (info.rev !== from) this.touched.set(info.rev, change);
+    // An undone move of pages runs backwards, so everything is read again.
+    if ((cmd === 'undo' || cmd === 'redo') && change?.order) change = null;
+    if (info.rev !== from) this.#apply(info, change);
+    return this.#set(info);
+  }
+  #apply(info, change) {
+    if (change?.order) {
+      this.pages = change.order.map((old, i) => (old == null ? new Page(info.pages[i]) : this.pages[old]));
+      // A picture asked for during the change may show the page that used to be at that place.
+      for (const p of this.pages) p.ver++;
+    } else if (change?.pages) {
+      for (const i of change.pages) this.pages[i].changed(info.pages[i]);
+    } else {
+      this.pages = info.pages.map((s, i) => { const p = this.pages[i] ?? new Page(s); p.changed(s); return p; });
+    }
+  }
+  #set(info) {
+    this.info = info;
+    emit('changed', this);
+    return info;
+  }
+  async save(path) {
+    await this.last;
+    return this.#set(await call('save', { doc: this.id, path }));
+  }
+}

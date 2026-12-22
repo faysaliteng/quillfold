@@ -1,0 +1,232 @@
+//! Runs editor commands on the one thread that owns the PDF engine.
+//! Both front doors mod features;
+
+use it: the Tauri window (main.rs) and the test server (bin/devserver.rs).
+use anyhow::{anyhow, bail, Context, Result};
+use base64::{prelude::BASE64_STANDARD, Engine as _};
+use engine::{Doc, Engine, NewAnnot, Rect, Restyle};
+use serde::{de::DeserializeOwned, Serialize};
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, HashMap};
+use std::env::consts::{DLL_PREFIX, DLL_SUFFIX};
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+
+pub enum Reply {
+    Json(Value),
+    Bytes(Vec<u8>),
+}
+
+struct Job {
+    cmd: String,
+    args: Value,
+    done: Box<dyn FnOnce(Result<Reply, String>) + Send>,
+}
+
+/// A handle to the engine thread. Commands run one at a time, in the order they were sent.
+#[derive(Clone)]
+pub struct Worker(mpsc::Sender<Job>);
+
+impl Worker {
+    pub fn start(lib: PathBuf) -> Worker {
+        let (tx, rx) = mpsc::channel::<Job>();
+        std::thread::spawn(move || {
+            let mut session = Engine::new(&lib).map(Session::new).map_err(|e| format!("{e:#}"));
+            for job in rx {
+                (job.done)(match &mut session {
+                    Ok(s) => catch_unwind(AssertUnwindSafe(|| s.dispatch(&job.cmd, job.args)))
+                        .unwrap_or_else(|_| Err(anyhow!("Something went wrong inside the editor. Save a copy of your work and open the file again.")))
+                        .map_err(|e| format!("{e:#}")),
+                    Err(e) => Err(e.clone()),
+                });
+            }
+        });
+        Worker(tx)
+    }
+    pub fn send(&self, cmd: String, args: Value, done: impl FnOnce(Result<Reply, String>) + Send + 'static) {
+        // The engine thread only ends together with the app.
+        let _ = self.0.send(Job { cmd, args, done: Box::new(done) });
+    }
+}
+
+/// Finds PDFium next to the program, inside the app bundle, or in the source tree.
+pub fn pdfium_path() -> PathBuf {
+    // libpdfium.dylib, pdfium.dll or libpdfium.so
+    let name = &format!("{DLL_PREFIX}pdfium{DLL_SUFFIX}");
+    let exe = std::env::current_exe().unwrap_or_default();
+    let dir = exe.parent().unwrap_or(Path::new("."));
+    [dir.join(name), dir.join("../Frameworks").join(name)]
+        .into_iter()
+        .chain(dir.ancestors().map(|a| a.join("vendor").join(name)))
+        .find(|p| p.exists())
+        .unwrap_or_else(|| name.into())
+}
+
+/// Copies handed to another program for printing. Removed when the app quits.
+pub fn print_dir() -> PathBuf {
+    std::env::temp_dir().join(format!("pdf-print-{}", std::process::id()))
+}
+
+/// Shows a copy in the program that prints it: Preview on a Mac, Edge on Windows. The usual PDF viewer
+/// will not do, because that may be this very app.
+fn print_with_viewer(copy: &Path) -> std::io::Result<std::process::Child> {
+    let (program, args): (PathBuf, &[&str]) = if cfg!(target_os = "macos") {
+        ("open".into(), &["-a", "Preview"])
+    } else if cfg!(windows) {
+        let edge = ["ProgramFiles(x86)", "ProgramFiles"].iter().filter_map(std::env::var_os).map(|p| Path::new(&p).join("Microsoft/Edge/Application/msedge.exe")).find(|p| p.exists());
+        (edge.unwrap_or("explorer".into()), &[])
+    } else {
+        ("xdg-open".into(), &[])
+    };
+    std::process::Command::new(program).args(args).arg(copy).spawn()
+}
+
+pub(crate) fn arg<T: DeserializeOwned>(args: &Value, key: &str) -> Result<T> {
+    serde_json::from_value(args.get(key).cloned().unwrap_or(Value::Null)).with_context(|| format!("bad argument: {key}"))
+}
+
+fn json(v: impl Serialize) -> Result<Reply> {
+    Ok(Reply::Json(serde_json::to_value(v)?))
+}
+
+fn write(path: PathBuf, data: impl AsRef<[u8]>) -> Result<Reply> {
+    std::fs::write(&path, data).with_context(|| format!("Could not write {}", path.display()))?;
+    json(())
+}
+
+fn info(d: &mut Doc, extra: Value) -> Result<Reply> {
+    let mut v = serde_json::to_value(d.info())?;
+    if let (Some(v), Value::Object(extra)) = (v.as_object_mut(), extra) {
+        v.extend(extra);
+    }
+    json(v)
+}
+
+struct Session {
+    engine: Engine,
+    docs: HashMap<u32, Doc>,
+    next: u32,
+}
+
+impl Session {
+    fn new(engine: Engine) -> Session {
+        Session { engine, docs: HashMap::new(), next: 1 }
+    }
+
+    fn add(&mut self, mut d: Doc) -> Result<Reply> {
+        let id = self.next;
+        self.next += 1;
+        let reply = info(&mut d, json!({ "id": id }));
+        self.docs.insert(id, d);
+        reply
+    }
+
+    fn dispatch(&mut self, cmd: &str, a: Value) -> Result<Reply> {
+        let password = || arg::<Option<String>>(&a, "password");
+        match cmd {
+            "fonts" => return json(self.engine.fonts().families()),
+            "open" => {
+                let mut d = self.engine.open(&arg::<PathBuf>(&a, "path")?, password()?.as_deref())?;
+                // The start of a combined document must not be saved over its first part.
+                if arg::<Option<bool>>(&a, "untitled")? == Some(true) {
+                    d.path = None;
+                }
+                return self.add(d);
+            }
+            "from_images" => {
+                let files = arg::<Vec<PathBuf>>(&a, "paths")?.iter().map(|p| std::fs::read(p).with_context(|| format!("Could not read {}", p.display()))).collect::<Result<Vec<_>>>()?;
+                let d = self.engine.from_images(&files)?;
+                return self.add(d);
+            }
+            "picture_size" => return json(image::image_dimensions(arg::<PathBuf>(&a, "path")?).context("This picture could not be read. Use a PNG or JPEG file.")?),
+            "close" => {
+                self.docs.remove(&arg(&a, "doc")?);
+                return json(());
+            }
+            _ => {}
+        }
+
+        let d = self.docs.get_mut(&arg(&a, "doc")?).context("This document is no longer open.")?;
+        let page = || arg::<usize>(&a, "page");
+        let pages = || arg::<Vec<usize>>(&a, "pages");
+        let id = || arg::<usize>(&a, "id");
+        let path = || arg::<PathBuf>(&a, "path");
+        let text = || arg::<String>(&a, "text");
+        let mut extra = json!({});
+        match cmd {
+            "render" => {
+                let (w, h, mut px) = d.render(page()?, arg(&a, "scale")?, arg(&a, "clip")?)?;
+                // The size follows the pixels, so that they do not have to be moved.
+                px.extend(w.to_le_bytes());
+                px.extend(h.to_le_bytes());
+                return Ok(Reply::Bytes(px));
+            }
+            "blocks" => return json(d.blocks(page()?)?),
+            "annots" => return json(d.annots(page()?)?),
+            "fields" => return json(d.fields(page()?)?),
+            "objects" => return json(d.objects(page()?)?),
+            "search" => return json(d.search_in(arg(&a, "from")?..arg(&a, "to")?, &text()?)?),
+            "extract" => return write(path()?, d.extract(&pages()?)?),
+            "export_png" => return write(path()?, d.page_png(page()?, 200.0)?),
+            "export_text" => {
+                let all = (0..d.page_count()).map(|i| d.text(i)).collect::<Result<Vec<_>>>()?;
+                return write(path()?, all.join("\n\n\u{c}"));
+            }
+            "print" => {
+                std::fs::create_dir_all(print_dir())?;
+                let copy = print_dir().join(d.info().name);
+                std::fs::write(&copy, d.to_bytes()?)?;
+                print_with_viewer(&copy).context("The PDF viewer could not be opened.")?;
+                return json(());
+            }
+
+            "save" => {
+                let to = arg::<Option<PathBuf>>(&a, "path")?.or(d.path.clone()).context("Choose where to save this document.")?;
+                d.save(&to)?;
+            }
+            "undo" => drop(d.undo()?),
+            "redo" => drop(d.redo()?),
+            "edit_block" => d.edit_block(page()?, id()?, &text()?, &arg::<Restyle>(&a, "style")?)?,
+            "delete_block" => d.delete_block(page()?, id()?)?,
+            "move_block" => d.move_block(page()?, id()?, arg(&a, "dx")?, arg(&a, "dy")?)?,
+            "add_text" => d.add_text(page()?, arg(&a, "x")?, arg(&a, "y")?, None, &text()?, &arg::<Restyle>(&a, "style")?)?,
+            "replace_all" => {
+                extra = json!({ "count": d.replace_all(&text()?, &arg::<String>(&a, "with")?)? });
+            }
+            "add_annot" => d.add_annot(page()?, &arg::<NewAnnot>(&a, "annot")?)?,
+            "delete_annot" => d.delete_annot(page()?, id()?)?,
+            "move_annot" => d.move_annot(page()?, id()?, arg(&a, "to")?)?,
+            "set_note" => d.set_note(page()?, id()?, &text()?)?,
+            "set_field" => d.set_field(page()?, id()?, &arg::<String>(&a, "value")?)?,
+            "move_object" => d.move_object(page()?, id()?, arg(&a, "to")?)?,
+            "delete_object" => d.delete_object(page()?, id()?)?,
+            "add_image" => {
+                let data = match arg::<Option<String>>(&a, "data")? {
+                    Some(b64) => BASE64_STANDARD.decode(b64)?,
+                    None => std::fs::read(path()?).context("Could not read the picture")?,
+                };
+                d.add_image(page()?, &data, arg(&a, "at")?)?;
+            }
+            "set_password" => d.set_password(arg::<Option<String>>(&a, "password")?.as_deref())?,
+            "rotate_pages" => d.rotate_pages(&pages()?, arg(&a, "turns")?)?,
+            "delete_pages" => d.delete_pages(&pages()?)?,
+            "move_pages" => d.move_pages(&pages()?, arg(&a, "to")?)?,
+            "insert_blank" => d.insert_blank(arg(&a, "at")?)?,
+            "insert_doc" => {
+                let other = self.engine.open(&path()?, password()?.as_deref())?;
+                d.insert_doc(&other, arg(&a, "at")?)?;
+            }
+            "redact" => {
+                let marks = arg::<BTreeMap<usize, Vec<Rect>>>(&a, "marks")?;
+                d.redact_all(&marks.into_iter().collect::<Vec<_>>())?;
+            }
+            _ => match features::run(&self.engine, d, cmd, &a)? {
+                Some(features::Done::Told(v)) => return json(v),
+                Some(features::Done::Changed(v)) => extra = v,
+                None => bail!("unknown command: {cmd}"),
+            },
+        }
+        info(d, extra)
+    }
+}

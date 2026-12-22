@@ -1,0 +1,52 @@
+// The way to the engine and to the system: Tauri in the app, plain HTTP in the test server.
+import { ask, emit } from './ui.js';
+
+const tauri = window.__TAURI__;
+export const inApp = !!tauri;
+
+export async function call(cmd, args = {}) {
+  if (tauri) {
+    try { return await tauri.core.invoke('call', { cmd, args }); } catch (e) { throw new Error(e); }
+  }
+  const r = await fetch(`/api/${cmd}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(args) });
+  if (!r.ok) throw new Error(await r.text());
+  return r.headers.get('content-type') === 'application/json' ? r.json() : r.arrayBuffer();
+}
+
+const KINDS = {
+  pdf: { name: 'PDF', extensions: ['pdf'] },
+  picture: { name: 'Pictures', extensions: ['png', 'jpg', 'jpeg'] },
+  png: { name: 'PNG picture', extensions: ['png'] },
+  text: { name: 'Text', extensions: ['txt'] },
+};
+
+/** Lets the person choose files. Returns a list of paths, empty if they changed their mind. */
+export async function pickFiles(kind, multiple = false) {
+  if (tauri) return [await tauri.dialog.open({ multiple, filters: [KINDS[kind]] })].flat().filter(Boolean);
+  const typed = await ask({ title: 'Choose files', label: `Path of the ${KINDS[kind].name} (separate several with a comma)` });
+  return typed.split(',').map((s) => s.trim()).filter(Boolean);
+}
+
+/** Lets the person choose where to save. Returns a path, or null. */
+export function pickSave(kind, name) {
+  if (tauri) return tauri.dialog.save({ defaultPath: name, filters: [KINDS[kind]] });
+  return ask({ title: 'Save as', label: 'Path', value: name, ok: 'Save' });
+}
+
+export const quit = () => tauri?.core.invoke('quit');
+
+/** Passes on menu choices, dropped files and files opened from the desktop. */
+export async function connect() {
+  if (!tauri) return;
+  const { listen } = tauri.event;
+  const openPending = async () => emit('open-files', await tauri.core.invoke('pending'));
+  await listen('menu', (e) => emit('command', e.payload));
+  await listen('pending', openPending);
+  await listen('tauri://drag-enter', () => document.body.classList.add('dropping'));
+  await listen('tauri://drag-leave', () => document.body.classList.remove('dropping'));
+  await listen('tauri://drag-drop', (e) => {
+    document.body.classList.remove('dropping');
+    emit('open-files', e.payload.paths);
+  });
+  await openPending();
+}

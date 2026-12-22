@@ -1,0 +1,7 @@
+target/
+.DS_Store
+/dist/
+/tmp/
+/vendor/
+/app/gen/
+/.searchoclock/

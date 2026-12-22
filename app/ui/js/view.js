@@ -1,0 +1,325 @@
+// The scrolling page view. Only pages near the visible part exist, and pictures come from the engine by priority.
+import { call } from './host.js';
+import { clamp, emit, h } from './ui.js';
+
+const GAP = 14;
+const PAD = 24;
+/** Larger pages are drawn coarser, with a sharp picture of the visible part on top. */
+const MAX_PIXELS = 16e6;
+/** Browsers cannot lay out boxes much taller than this. */
+const MAX_HEIGHT = 3e7;
+export const FULL_SIZE = 96 / 72;
+
+// ---- Pictures of pages. Every free slot asks again what matters most, so nothing outdated is ever queued.
+
+const sources = [];
+let busy = 0;
+/** Adds a function that returns the next picture to make (as an async function), or nothing. */
+export const addSource = (next) => sources.push(next);
+export function pump() {
+  while (busy < 2) {
+    let job;
+    for (const next of sources) if ((job = next())) break;
+    if (!job) return;
+    busy++;
+    job().finally(() => { busy--; pump(); });
+  }
+}
+
+export async function picture(doc, page, scale, clip = null) {
+  const buf = await call('render', { doc: doc.id, page, scale, clip });
+  const n = buf.byteLength - 8;
+  const size = new DataView(buf, n);
+  return new ImageData(new Uint8ClampedArray(buf, 0, n), size.getUint32(0, true), size.getUint32(4, true));
+}
+export function paint(canvas, img) {
+  canvas.width = img.width;
+  canvas.height = img.height;
+  canvas.getContext('2d').putImageData(img, 0, 0);
+}
+
+// ---- One page on screen
+
+class PageView {
+  constructor(view, page) {
+    this.view = view;
+    this.page = page;
+    this.base = h('canvas', { class: 'base' });
+    this.sharp = h('canvas', { class: 'sharp', hidden: true });
+    // Everything in `pt` is laid out in points and scaled as a whole, so zooming only changes one number.
+    this.text = h('div', { class: 'text' });
+    this.marks = h('div', { class: 'marks' });
+    this.form = h('div', { class: 'form' });
+    this.over = h('div', { class: 'over' });
+    /** Things being worked on. They stay until whoever put them there takes them away. */
+    this.live = h('div', { class: 'live' });
+    this.pt = h('div', { class: 'pt' }, this.text, this.marks, this.form, this.over, this.live);
+    this.el = h('div', { class: 'page' }, this.base, this.sharp, this.pt);
+    this.waiting = [];
+    this.have = { ver: -1, scale: 0 };
+  }
+  get i() { return this.view.doc.pages.indexOf(this.page); }
+
+  place(left, top) {
+    const { w, h: hh } = this.page;
+    const s = this.view.scale;
+    Object.assign(this.el.style, { left: `${left}px`, top: `${top}px`, width: `${w * s}px`, height: `${hh * s}px` });
+    Object.assign(this.pt.style, { width: `${w}px`, height: `${hh}px` });
+  }
+  toPoint(clientX, clientY) {
+    const r = this.el.getBoundingClientRect();
+    return { x: (clientX - r.left) / this.view.scale, y: (clientY - r.top) / this.view.scale };
+  }
+  toRect(r) {
+    const a = this.toPoint(r.left, r.top);
+    return { x: a.x, y: a.y, w: r.width / this.view.scale, h: r.height / this.view.scale };
+  }
+
+  get fullScale() { return this.view.scale * (window.devicePixelRatio || 1); }
+  get wantScale() { return Math.min(this.fullScale, Math.sqrt(MAX_PIXELS / (this.page.w * this.page.h))); }
+  stale() {
+    if (this.loading || this.failed === this.page.ver) return false;
+    if (this.have.ver !== this.page.ver) return true;
+    return !this.view.zooming && Math.abs(this.have.scale / this.wantScale - 1) > 0.001;
+  }
+  async render() {
+    const { page } = this;
+    const { ver } = page;
+    const scale = this.wantScale;
+    this.loading = true;
+    try {
+      const img = await picture(this.view.doc, this.i, scale);
+      if (!this.el.isConnected || ver !== page.ver) return;
+      paint(this.base, img);
+      const changed = this.have.ver !== ver;
+      this.have = { ver, scale };
+      if (changed) {
+        this.sharp.hidden = true;
+        emit('decorate', this);
+        this.waiting.splice(0).forEach((f) => f());
+      }
+    } catch (e) {
+      this.failed = ver;
+      this.el.dataset.error = e.message;
+      this.waiting.splice(0).forEach((f) => f());
+    } finally {
+      this.loading = false;
+    }
+  }
+  /** Resolves once the page shows its latest revision (or is no longer on screen). */
+  painted() {
+    return this.have.ver === this.page.ver || !this.el.isConnected ? Promise.resolve() : new Promise((f) => this.waiting.push(f));
+  }
+
+  /** The visible part in pixels of the full-size page, if the whole page is too big to be drawn sharp. */
+  sharpClip() {
+    const s = this.fullScale;
+    if (s <= this.wantScale * 1.001) return null;
+    const v = this.view.el.getBoundingClientRect();
+    const r = this.el.getBoundingClientRect();
+    const k = s / this.view.scale;
+    const [x0, y0] = [Math.max(v.left, r.left) - r.left, Math.max(v.top, r.top) - r.top];
+    const [x1, y1] = [Math.min(v.right, r.right) - r.left, Math.min(v.bottom, r.bottom) - r.top];
+    return x1 > x0 && y1 > y0 ? [Math.floor(x0 * k), Math.floor(y0 * k), Math.ceil((x1 - x0) * k), Math.ceil((y1 - y0) * k)] : null;
+  }
+  blurry() {
+    const c = this.sharpClip();
+    if (!c) { this.sharp.hidden = true; return false; }
+    const b = this.sharpHave;
+    return !(b && !this.sharp.hidden && b.ver === this.page.ver && b.scale === this.fullScale && c[0] >= b.clip[0] && c[1] >= b.clip[1] && c[0] + c[2] <= b.clip[0] + b.clip[2] && c[1] + c[3] <= b.clip[1] + b.clip[3]);
+  }
+  async renderSharp() {
+    const { page } = this;
+    const { ver } = page;
+    const scale = this.fullScale;
+    const [x, y, w, hh] = this.sharpClip();
+    // Some room around it, so that small movements need no new picture.
+    const [mx, my] = [Math.round(w * 0.15), Math.round(hh * 0.15)];
+    const clip = [x - mx, y - my, w + 2 * mx, hh + 2 * my];
+    this.loading = true;
+    try {
+      const img = await picture(this.view.doc, this.i, scale, clip);
+      if (ver !== page.ver || scale !== this.fullScale) return;
+      paint(this.sharp, img);
+      const pc = (v, of) => `${(v / (of * scale)) * 100}%`;
+      Object.assign(this.sharp.style, { left: pc(clip[0], page.w), top: pc(clip[1], page.h), width: pc(clip[2], page.w), height: pc(clip[3], page.h) });
+      this.sharp.hidden = false;
+      this.sharpHave = { ver, scale, clip };
+    } catch (e) {
+      console.error(e);
+      this.failed = ver;
+    } finally {
+      this.loading = false;
+    }
+  }
+
+  /** The most common colour just outside `rect`. */
+  background(rect) {
+    const k = this.base.width / this.page.w;
+    const [x, y, w, hh] = [rect.x - 2, rect.y - 2, rect.w + 4, rect.h + 4].map((v) => Math.round(v * k));
+    const ctx = h('canvas', { width: w, height: hh }).getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(this.base, -x, -y);
+    const count = new Map();
+    for (const [a, b, c, d] of [[0, 0, w, 1], [0, hh - 1, w, 1], [0, 0, 1, hh], [w - 1, 0, 1, hh]]) {
+      const px = ctx.getImageData(a, b, c, d).data;
+      for (let i = 0; i < px.length; i += 4) {
+        if (!px[i + 3]) continue;
+        const c = `rgb(${px[i]}, ${px[i + 1]}, ${px[i + 2]})`;
+        count.set(c, (count.get(c) ?? 0) + 1);
+      }
+    }
+    return [...count].sort((a, b) => b[1] - a[1])[0]?.[0] ?? '#fff';
+  }
+  /** A copy of part of the page picture, to drag around. */
+  snapshot(r) {
+    const k = this.base.width / this.page.w;
+    const c = h('canvas', { class: 'snapshot', width: Math.max(1, Math.round(r.w * k)), height: Math.max(1, Math.round(r.h * k)) });
+    c.getContext('2d').drawImage(this.base, -Math.round(r.x * k), -Math.round(r.y * k));
+    return c;
+  }
+}
+
+// ---- The scrolling area of one document
+
+export class View {
+  constructor(doc) {
+    this.doc = doc;
+    this.scale = FULL_SIZE;
+    this.fit = 'width';
+    this.mounted = new Map();
+    this.body = h('div', { class: 'body' });
+    this.el = h('div', { class: 'view', tabIndex: 0, 'aria-label': 'Pages' }, this.body);
+    this.el.addEventListener('scroll', () => this.queue(), { passive: true });
+    this.el.addEventListener('wheel', (e) => this.#wheel(e), { passive: false });
+    // WebKit reports a trackpad pinch this way, other browsers as a wheel with ctrl.
+    this.el.addEventListener('gesturestart', (e) => { e.preventDefault(); this.pinch = this.scale; });
+    this.el.addEventListener('gesturechange', (e) => { e.preventDefault(); this.zoomTo(this.pinch * e.scale, e.clientX, e.clientY); });
+    this.el.addEventListener('gestureend', (e) => e.preventDefault());
+    new ResizeObserver(() => this.el.clientWidth && (this.fit ? this.applyFit() : this.layout())).observe(this.el);
+  }
+  #wheel(e) {
+    if (!e.ctrlKey) return;
+    e.preventDefault();
+    this.zoomTo(this.scale * Math.exp(-clamp(e.deltaY, -25, 25) * 0.01), e.clientX, e.clientY);
+  }
+
+  layout() {
+    const s = this.scale;
+    const { pages } = this.doc;
+    const width = Math.max(this.el.clientWidth, Math.max(...pages.map((p) => p.w)) * s + 2 * PAD);
+    let y = GAP;
+    this.tops = pages.map((p) => { const top = y; y += p.h * s + GAP; return top; });
+    this.lefts = pages.map((p) => (width - p.w * s) / 2);
+    Object.assign(this.body.style, { width: `${width}px`, height: `${y}px` });
+    this.el.style.setProperty('--s', s);
+    for (const [page, pv] of this.mounted) {
+      const i = pages.indexOf(page);
+      if (i < 0) this.#unmount(page, pv);
+      else pv.place(this.lefts[i], this.tops[i]);
+    }
+    this.queue();
+  }
+  #unmount(page, pv) {
+    pv.el.remove();
+    pv.waiting.splice(0).forEach((f) => f());
+    this.mounted.delete(page);
+  }
+  /** The last page that starts above `y`. */
+  pageAt(y) {
+    let [lo, hi] = [0, this.tops.length - 1];
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (this.tops[mid] <= y) lo = mid; else hi = mid - 1;
+    }
+    return lo;
+  }
+
+  queue() {
+    this.frame ??= requestAnimationFrame(() => { this.frame = null; this.update(); });
+  }
+  update() {
+    const { scrollTop: top, clientHeight: height } = this.el;
+    if (!height || !this.tops) return;
+    const { pages } = this.doc;
+    const [first, last] = [this.pageAt(top - height), this.pageAt(top + 2 * height)];
+    const sel = getSelection();
+    const inUse = (pv) => pv.live.childElementCount || pv.el.contains(document.activeElement) || (!sel.isCollapsed && sel.containsNode(pv.el, true));
+    for (const [page, pv] of this.mounted) {
+      const i = pages.indexOf(page);
+      if ((i < first || i > last) && !inUse(pv)) this.#unmount(page, pv);
+    }
+    for (let i = first; i <= last; i++) {
+      if (this.mounted.has(pages[i])) continue;
+      const pv = new PageView(this, pages[i]);
+      this.mounted.set(pages[i], pv);
+      pv.el.setAttribute('aria-label', `Page ${i + 1}`);
+      pv.place(this.lefts[i], this.tops[i]);
+      this.body.append(pv.el);
+    }
+    const now = this.pageAt(top + height / 3);
+    if (now !== this.current) { this.current = now; emit('page', this); }
+    emit('scrolled');
+    pump();
+  }
+  nextPicture() {
+    const mid = this.el.scrollTop + this.el.clientHeight / 2;
+    const far = (pv) => { const top = pv.el.offsetTop; return Math.max(top - mid, mid - top - pv.el.offsetHeight, 0); };
+    const near = [...this.mounted.values()].sort((a, b) => far(a) - far(b));
+    const stale = near.find((pv) => pv.stale());
+    if (stale) return () => stale.render();
+    const blurry = !this.zooming && near.find((pv) => !pv.loading && pv.failed !== pv.page.ver && pv.blurry());
+    return blurry && (() => blurry.renderSharp());
+  }
+
+  /** Zooms while keeping the point at (x, y) on screen where it is. */
+  zoomTo(scale, x, y, fit = null) {
+    const r = this.el.getBoundingClientRect();
+    x ??= r.left + r.width / 2;
+    y ??= r.top + r.height / 2;
+    const [ox, oy] = [x - r.left, y - r.top];
+    const total = this.doc.pages.reduce((n, p) => n + p.h, 0);
+    const old = this.scale;
+    const i = this.tops ? this.pageAt(this.el.scrollTop + oy) : 0;
+    const at = this.tops && { x: (this.el.scrollLeft + ox - this.lefts[i]) / old, y: (this.el.scrollTop + oy - this.tops[i]) / old };
+    this.fit = fit;
+    this.scale = clamp(scale, 0.1 * FULL_SIZE, Math.min(64 * FULL_SIZE, MAX_HEIGHT / total));
+    this.layout();
+    if (at) {
+      this.el.scrollLeft = this.lefts[i] + at.x * this.scale - ox;
+      this.el.scrollTop = this.tops[i] + at.y * this.scale - oy;
+    }
+    // Old pictures are stretched until the zooming stops.
+    clearTimeout(this.zooming);
+    this.zooming = setTimeout(() => { this.zooming = null; pump(); }, 140);
+    emit('zoom', this);
+  }
+  applyFit(fit = this.fit) {
+    const { pages } = this.doc;
+    const byWidth = (this.el.clientWidth - 2 * PAD) / Math.max(...pages.map((p) => p.w));
+    const p = pages[this.current ?? 0] ?? pages[0];
+    const scale = fit === 'width' ? Math.min(byWidth, 2.5 * FULL_SIZE) : Math.min((this.el.clientHeight - 2 * GAP) / p.h, (this.el.clientWidth - 2 * PAD) / p.w);
+    const top = this.tops && this.el.scrollTop < 2 * GAP;
+    this.zoomTo(scale, undefined, undefined, fit);
+    if (top) this.el.scrollTop = 0;
+    if (fit === 'page' && this.current != null) this.goTo(this.current);
+  }
+
+  /** Scrolls to the top of a page, or just far enough to show a part of it. */
+  goTo(i, rect) {
+    const s = this.scale;
+    const { el } = this;
+    if (!rect) { el.scrollTop = this.tops[i] - GAP; return this.update(); }
+    const [x, y] = [this.lefts[i] + rect.x * s, this.tops[i] + rect.y * s];
+    if (y < el.scrollTop + 60 || y + rect.h * s > el.scrollTop + el.clientHeight - 60) el.scrollTop = y - el.clientHeight / 3;
+    if (x < el.scrollLeft + 20 || x + rect.w * s > el.scrollLeft + el.clientWidth - 20) el.scrollLeft = x - el.clientWidth / 3;
+    this.update();
+  }
+  /** The page in the middle of the screen, and the point of it that is in the middle. */
+  middle() {
+    const r = this.el.getBoundingClientRect();
+    const i = this.pageAt(this.el.scrollTop + r.height / 2);
+    const pv = this.mounted.get(this.doc.pages[i]);
+    const { x, y } = pv.toPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return { pv, x: clamp(x, 0, pv.page.w), y: clamp(y, 0, pv.page.h) };
+  }
+}

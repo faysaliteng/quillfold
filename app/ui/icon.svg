@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" role="img" aria-label="Quillfold">
+  <defs>
+    <linearGradient id="ink" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1F7A7C"/><stop offset="1" stop-color="#0A313D"/></linearGradient>
+    <linearGradient id="nib" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFC06B"/><stop offset="1" stop-color="#F8733A"/></linearGradient>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#ink)"/>
+  <!-- A sheet with a folded corner, open in the middle: the bowl of the Q -->
+  <path fill="#FBF7EF" fill-rule="evenodd" d="M336 236H574L748 410V682Q748 752 678 752H336Q266 752 266 682V306Q266 236 336 236ZM398 344Q374 344 374 368V620Q374 644 398 644H616Q640 644 640 620V455L529 344Z"/>
+  <path d="M574 236L748 410H624Q574 410 574 360Z" fill="#9CCFC7"/>
+  <!-- A pen nib: the tail of the Q -->
+  <g transform="translate(560 564) rotate(-45)">
+    <path d="M-50 0H50Q62 0 66 14L92 118Q96 134 88 150L0 330L-88 150Q-96 134 -92 118L-66 14Q-62 0 -50 0Z" fill="url(#nib)" stroke="#0E414C" stroke-width="56" stroke-linejoin="round" paint-order="stroke"/>
+    <circle cy="128" r="25" fill="#0E414C"/>
+    <path d="M0 140V292" stroke="#0E414C" stroke-width="15" stroke-linecap="round"/>
+  </g>
+</svg>

@@ -1,0 +1,89 @@
+// What is active right now, and the frame that the tools plug into.
+import { $, clamp, emit, h, on } from './ui.js';
+
+/** The active document, its page view and the active tool. */
+export const S = { doc: null, view: null, tool: 'select' };
+
+/**
+ * Tools by id: {label, icon, title, bar(), text, enter(), leave(), press(pv, event, point)}.
+ * `bar` returns the controls for the options bar, `text` says whether page text can be selected.
+ */
+export const tools = {};
+
+/** Work in progress, such as an open text editor. Returns false if it could not be finished. */
+let unfinished = null;
+export const setUnfinished = (fn) => { unfinished = fn; };
+export const settle = async () => (unfinished ? unfinished() : true);
+
+export async function setTool(id) {
+  if (!S.doc || !(await settle())) return false;
+  if (id !== S.tool) {
+    tools[S.tool].leave?.();
+    for (const pv of S.view.mounted.values()) pv.over.replaceChildren();
+    S.tool = id;
+    tools[id].enter?.();
+  }
+  emit('tool');
+  redecorate();
+  return true;
+}
+
+// ---- Page layers. Each decorator fills its own layer and checks `ok` after every wait.
+
+const decorators = [];
+export const addDecorator = (fn) => decorators.push(fn);
+async function decorate(pv) {
+  const { tool } = S;
+  const { ver } = pv.page;
+  const ok = () => S.tool === tool && pv.page.ver === ver && pv.el.isConnected;
+  await Promise.all(decorators.map((d) => d(pv, ok)));
+}
+on('decorate', decorate);
+/** Fills the layers of all pages on screen again. */
+export function redecorate() {
+  for (const pv of S.view?.mounted.values() ?? []) if (pv.have.ver === pv.page.ver) decorate(pv);
+}
+
+// ---- The options bar
+
+export function refreshBar() {
+  $('options').replaceChildren(...(S.doc ? [tools[S.tool].bar?.() ?? []].flat() : []));
+}
+export const hint = (text) => h('span', { class: 'hint' }, text);
+export const separator = () => h('span', { class: 'sep' });
+
+export function swatch(label, value, change) {
+  return h('label', { class: 'swatch', title: label }, h('input', { type: 'color', 'aria-label': label, value: toHex(value), onchange: (e) => change(fromHex(e.target.value)) }));
+}
+const toHex = (c) => '#' + c.map((v) => v.toString(16).padStart(2, '0')).join('');
+const fromHex = (s) => [1, 3, 5].map((i) => parseInt(s.slice(i, i + 2), 16));
+export const css = (c) => `rgb(${c.join(' ')})`;
+
+export function numberBox(label, value, { min, max, step = 1 }, change) {
+  return h('input', { type: 'number', class: 'number', 'aria-label': label, title: label, value: +value.toFixed(1), min, max, step, onchange: (e) => { if (e.target.value) change(clamp(+e.target.value, min, max)); } });
+}
+
+// ---- Panels that float next to something on a page
+
+const floats = new Set();
+/** Shows `node` next to a place on a page. Returns a function that removes it. */
+export function floatAt(pv, rect, node, below = false) {
+  const f = { pv, rect, node, below };
+  floats.add(f);
+  $('floats').append(node);
+  position(f);
+  return () => { floats.delete(f); node.remove(); };
+}
+function position({ pv, rect, node, below }) {
+  const page = pv.el.getBoundingClientRect();
+  const stage = $('views').getBoundingClientRect();
+  const s = pv.view.scale;
+  const [top, bottom] = [page.top + rect.y * s, page.top + (rect.y + rect.h) * s];
+  const tall = node.offsetHeight;
+  const under = below ? bottom + 8 + tall < stage.bottom : top - 8 - tall < stage.top;
+  const y = under ? bottom + 8 : top - 8 - tall;
+  node.style.left = `${clamp(page.left + (rect.x + rect.w / 2) * s - node.offsetWidth / 2, stage.left + 8, stage.right - node.offsetWidth - 8)}px`;
+  node.style.top = `${clamp(y, stage.top + 8, stage.bottom - tall - 8)}px`;
+  node.hidden = bottom < stage.top || top > stage.bottom || !pv.el.isConnected;
+}
+on('scrolled', () => floats.forEach(position));

@@ -1,0 +1,12 @@
+//! Text recognition, and files of other kinds in and out.
+use super::Done;
+use anyhow::Result;
+use engine::{Doc, Engine};
+use serde_json::Value;
+
+pub fn run(_engine: &Engine, _d: &mut Doc, cmd: &str, _a: &Value) -> Result<Option<Done>> {
+    #[allow(clippy::match_single_binding)]
+    match cmd {
+        _ => Ok(None),
+    }
+}

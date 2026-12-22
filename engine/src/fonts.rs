@@ -1,0 +1,246 @@
+//! System fonts: matching a PDF font's name, shaping text and embedding subsets.
+use crate::ffi::*;
+use crate::P;
+use anyhow::{anyhow, bail, Result};
+use fontdb::{Database, Style, Weight, ID};
+use std::cell::{OnceCell, RefCell};
+use std::collections::HashMap;
+use std::ffi::CString;
+
+#[derive(Default)]
+pub struct FontStore {
+    db: OnceCell<Database>,
+    usable: RefCell<HashMap<ID, bool>>,
+    fallback: RefCell<HashMap<(char, bool, bool), Option<ID>>>,
+}
+
+/// What is known about a font from its name and flags.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Look {
+    pub family: String,
+    pub bold: bool,
+    pub italic: bool,
+    pub serif: bool,
+    pub mono: bool,
+}
+
+/// One shaped glyph, in units of the font size.
+#[derive(Clone, Debug)]
+pub struct Glyph {
+    pub gid: u16,
+    /// The text that this glyph stands for. Empty for the later glyphs of a cluster.
+    pub text: String,
+    pub adv: f32,
+    pub dx: f32,
+    pub dy: f32,
+}
+
+/// The font tables' names for scripts whose letters join or move. A font without rules for them draws them wrongly.
+fn joining(c: char) -> &'static [&'static [u8; 4]] {
+    match c as u32 {
+        0x964 | 0x965 => &[],
+        0x600..=0x6FF | 0x750..=0x77F | 0x8A0..=0x8FF => &[b"arab"],
+        0x700..=0x74F => &[b"syrc"],
+        0x900..=0x97F => &[b"dev3", b"dev2", b"deva"],
+        0x980..=0x9FF => &[b"bng3", b"bng2", b"beng"],
+        0xA00..=0xA7F => &[b"gur3", b"gur2", b"guru"],
+        0xA80..=0xAFF => &[b"gjr3", b"gjr2", b"gujr"],
+        0xB00..=0xB7F => &[b"ory3", b"ory2", b"orya"],
+        0xB80..=0xBFF => &[b"tml3", b"tml2", b"taml"],
+        0xC00..=0xC7F => &[b"tel3", b"tel2", b"telu"],
+        0xC80..=0xCFF => &[b"knd3", b"knd2", b"knda"],
+        0xD00..=0xD7F => &[b"mlm3", b"mlm2", b"mlym"],
+        0xD80..=0xDFF => &[b"sinh"],
+        0x1000..=0x109F => &[b"mym2", b"mymr"],
+        0x1780..=0x17FF => &[b"khmr"],
+        _ => &[],
+    }
+}
+
+fn squash(s: &str) -> String {
+    s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+}
+
+impl Look {
+    pub fn parse(name: &str, flags: i32) -> Look {
+        let name = match name.split_once('+') {
+            Some((tag, rest)) if tag.len() == 6 => rest,
+            _ => name,
+        };
+        let low = name.to_lowercase();
+        let has = |keys: &[&str]| keys.iter().any(|k| low.contains(k));
+        let flags = flags.max(0);
+        let bold = has(&["bold", "black", "heavy", "demi", "-bd", "medi", "blk", "cmb", "sfbx"]) || flags & (1 << 18) != 0;
+        let italic = has(&["italic", "oblique", "-it", "bdit", "ital", "cmti", "cmmi", "sfti"]) || flags & 64 != 0;
+        let mono = has(&["courier", "mono", "cmtt", "sftt", "consol", "menlo"]) || flags & 1 != 0;
+        let serif = !mono && (has(&["times", "nimbusrom", "roman no", "cmr", "sfrm", "lmroman", "georgia", "garamond", "serif", "cambria", "minion"]) && !has(&["sans"]) || flags & 2 != 0);
+        let base = name.split(['-', ',']).next().unwrap_or(name);
+        let family = if has(&["times", "nimbusrom"]) {
+            "Times New Roman".into()
+        } else if has(&["helvetica", "nimbussan"]) {
+            "Helvetica".into()
+        } else if has(&["arial", "liberationsans"]) {
+            "Arial".into()
+        } else if has(&["courier"]) {
+            "Courier New".into()
+        } else {
+            base.trim_end_matches("MT").trim_end_matches("PS").to_owned()
+        };
+        Look { family, bold, italic, serif, mono }
+    }
+}
+
+impl FontStore {
+    pub fn new() -> Self {
+        Self::default()
+    }
+    fn db(&self) -> &Database {
+        self.db.get_or_init(|| {
+            let mut db = Database::new();
+            db.load_system_fonts();
+            db
+        })
+    }
+    /// Only TrueType outlines can be embedded the way we do it, and a variable font would lose its weight.
+    fn usable(&self, id: ID) -> bool {
+        if let Some(&u) = self.usable.borrow().get(&id) {
+            return u;
+        }
+        let u = self
+            .db()
+            .with_face_data(id, |d, i| {
+                ttf_parser::Face::parse(d, i).is_ok_and(|f| f.tables().glyf.is_some() && !f.is_variable() && f.permissions() != Some(ttf_parser::Permissions::Restricted))
+            })
+            .unwrap_or(false);
+        self.usable.borrow_mut().insert(id, u);
+        u
+    }
+    pub fn families(&self) -> Vec<String> {
+        let mut v: Vec<(String, ID)> = self.db().faces().filter(|f| f.style == Style::Normal && f.weight == Weight::NORMAL).filter_map(|f| f.families.first().map(|n| (n.0.clone(), f.id))).filter(|(n, _)| !n.starts_with('.')).collect();
+        v.sort();
+        v.dedup_by(|a, b| a.0 == b.0);
+        v.into_iter().filter(|(_, id)| self.usable(*id)).map(|(n, _)| n).collect()
+    }
+    pub fn family_of(&self, id: ID) -> String {
+        self.db().face(id).and_then(|f| f.families.first().map(|n| n.0.clone())).unwrap_or_default()
+    }
+    pub fn pick(&self, l: &Look) -> Result<ID> {
+        let generic = if l.mono { "Courier New" } else if l.serif { "Times New Roman" } else { "Arial" };
+        for fam in [l.family.as_str(), generic, "Arial", "Helvetica", "DejaVu Sans"] {
+            let want = squash(fam);
+            let best = self
+                .db()
+                .faces()
+                .filter(|f| f.families.iter().any(|n| squash(&n.0) == want))
+                .filter(|f| self.usable(f.id))
+                .min_by_key(|f| (f.weight.0.abs_diff(if l.bold { 700 } else { 400 }), (f.style != Style::Normal) != l.italic, f.stretch != fontdb::Stretch::Normal));
+            if let Some(f) = best {
+                return Ok(f.id);
+            }
+        }
+        bail!("No usable font was found on this computer.")
+    }
+    fn covers(&self, id: ID, c: char) -> bool {
+        let rules = joining(c);
+        self.db()
+            .with_face_data(id, |d, i| {
+                ttf_parser::Face::parse(d, i).is_ok_and(|f| {
+                    let t = f.tables();
+                    f.glyph_index(c).is_some_and(|g| g.0 != 0) && (rules.is_empty() || t.morx.is_some() || t.gsub.is_some_and(|g| rules.iter().any(|r| g.scripts.index(ttf_parser::Tag::from_bytes(r)).is_some())))
+                })
+            })
+            .unwrap_or(false)
+    }
+    /// The first choice if it has the character, or else any font on the system that does.
+    pub fn for_char(&self, first: ID, c: char, l: &Look) -> Option<ID> {
+        if c.is_whitespace() || self.covers(first, c) {
+            return Some(first);
+        }
+        if let Some(&f) = self.fallback.borrow().get(&(c, l.bold, l.italic)) {
+            return f;
+        }
+        let mut faces: Vec<_> = self.db().faces().filter(|f| !f.families.iter().any(|n| n.0.starts_with('.') || n.0.contains("LastResort"))).collect();
+        faces.sort_by_key(|f| (f.weight.0.abs_diff(if l.bold { 700 } else { 400 }), f.post_script_name.contains("Bold") != l.bold, (f.style != Style::Normal) != l.italic, f.id));
+        let found = faces.iter().find(|f| self.covers(f.id, c) && self.usable(f.id)).map(|f| f.id);
+        self.fallback.borrow_mut().insert((c, l.bold, l.italic), found);
+        found
+    }
+    pub fn shape(&self, id: ID, text: &str) -> Result<Vec<Glyph>> {
+        self.db()
+            .with_face_data(id, |d, i| {
+                let face = rustybuzz::Face::from_slice(d, i)?;
+                let em = face.units_per_em() as f32;
+                let mut b = rustybuzz::UnicodeBuffer::new();
+                b.push_str(text);
+                // Signs that get a glyph of their own also keep their own text, so that other readers can search it.
+                b.set_cluster_level(rustybuzz::BufferClusterLevel::MonotoneCharacters);
+                b.guess_segment_properties();
+                let g = rustybuzz::shape(&face, &[], b);
+                let mut starts: Vec<usize> = g.glyph_infos().iter().map(|x| x.cluster as usize).collect();
+                starts.push(text.len());
+                starts.sort();
+                starts.dedup();
+                let mut seen = None;
+                Some(
+                    g.glyph_infos()
+                        .iter()
+                        .zip(g.glyph_positions())
+                        .map(|(n, p)| {
+                            let s = n.cluster as usize;
+                            let e = starts[starts.binary_search(&s).unwrap_or(0) + 1];
+                            let t = if seen == Some(s) { String::new() } else { text[s..e].to_owned() };
+                            seen = Some(s);
+                            Glyph { gid: n.glyph_id as u16, text: t, adv: p.x_advance as f32 / em, dx: p.x_offset as f32 / em, dy: p.y_offset as f32 / em }
+                        })
+                        .collect(),
+                )
+            })
+            .flatten()
+            .ok_or_else(|| anyhow!("A system font could not be read."))
+    }
+}
+
+/// Collects the glyphs used from one face, then embeds just those.
+#[derive(Default)]
+pub struct Subset {
+    cids: HashMap<(u16, String), u32>,
+    order: Vec<(u16, String)>,
+}
+
+impl Subset {
+    pub fn cid(&mut self, g: &Glyph) -> u32 {
+        let key = (g.gid, g.text.clone());
+        if let Some(&c) = self.cids.get(&key) {
+            return c;
+        }
+        self.order.push(key.clone());
+        let c = self.order.len() as u32;
+        self.cids.insert(key, c);
+        c
+    }
+    pub fn embed(&self, store: &FontStore, p: P, doc: FPDF_DOCUMENT, id: ID) -> Result<FPDF_FONT> {
+        let mut map = subsetter::GlyphRemapper::new();
+        let mut gids = vec![0u8, 0];
+        for (g, _) in &self.order {
+            gids.extend(map.remap(*g).to_be_bytes());
+        }
+        let data = store.db().with_face_data(id, |d, i| subsetter::subset(d, i, &map)).ok_or_else(|| anyhow!("A system font could not be read."))?.map_err(|e| anyhow!("The font could not be embedded: {e}"))?;
+        let mut cmap = String::from("/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n/CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n");
+        // Readers show the bare code of a glyph without text, so the later parts of a cluster get an invisible character.
+        let named: Vec<_> = self.order.iter().map(|(_, t)| if t.is_empty() { "\u{200b}" } else { t }).enumerate().collect();
+        for part in named.chunks(100) {
+            cmap += &format!("{} beginbfchar\n", part.len());
+            for (i, t) in part {
+                cmap += &format!("<{:04X}> <{}>\n", i + 1, t.encode_utf16().map(|u| format!("{u:04X}")).collect::<String>());
+            }
+            cmap += "endbfchar\n";
+        }
+        cmap += "endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend";
+        let cmap = CString::new(cmap)?;
+        let f = unsafe { p.FPDFText_LoadCidType2Font(doc, data.as_ptr(), data.len() as u32, cmap.as_ptr(), gids.as_ptr(), gids.len() as u32) };
+        if f.is_null() {
+            bail!("The font could not be embedded.");
+        }
+        Ok(f)
+    }
+}

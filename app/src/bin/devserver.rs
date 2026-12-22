@@ -1,0 +1,80 @@
+//! Serves the user interface to a browser on this computer, for testing only. Never shipped.
+//! Usage: devserver [PORT]
+use editor::{pdfium_path, Reply, Worker};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::Path;
+use std::sync::mpsc;
+
+const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; form-action 'none'; base-uri 'none'";
+
+fn main() -> std::io::Result<()> {
+    let port: u16 = std::env::args().nth(1).and_then(|p| p.parse().ok()).unwrap_or(4817);
+    let worker = Worker::start(pdfium_path());
+    let listener = TcpListener::bind(("127.0.0.1", port))?;
+    println!("http://127.0.0.1:{port}");
+    for stream in listener.incoming().flatten() {
+        let worker = worker.clone();
+        std::thread::spawn(move || {
+            let _ = serve(stream, &worker, port);
+        });
+    }
+    Ok(())
+}
+
+fn serve(stream: TcpStream, worker: &Worker, port: u16) -> std::io::Result<()> {
+    let mut r = BufReader::new(stream.try_clone()?);
+    let mut first = String::new();
+    r.read_line(&mut first)?;
+    let (mut host, mut json, mut len) = (String::new(), false, 0usize);
+    loop {
+        let mut line = String::new();
+        if r.read_line(&mut line)? == 0 || line.trim().is_empty() {
+            break;
+        }
+        let Some((k, v)) = line.split_once(':') else { continue };
+        match k.to_ascii_lowercase().as_str() {
+            "host" => host = v.trim().into(),
+            "content-type" => json = v.trim().starts_with("application/json"),
+            "content-length" => len = v.trim().parse().unwrap_or(0),
+            _ => {}
+        }
+    }
+    // Another web page must not be able to reach files through this server.
+    if host != format!("127.0.0.1:{port}") && host != format!("localhost:{port}") {
+        return answer(stream, "403 Forbidden", "text/plain", b"wrong host");
+    }
+    let mut words = first.split_whitespace();
+    let (method, url) = (words.next().unwrap_or(""), words.next().unwrap_or("/"));
+    let url = url.split('?').next().unwrap_or("/");
+    if let ("POST", Some(cmd), true) = (method, url.strip_prefix("/api/"), json) {
+        let mut body = vec![0; len.min(100 << 20)];
+        r.read_exact(&mut body)?;
+        let (tx, rx) = mpsc::channel();
+        worker.send(cmd.into(), serde_json::from_slice(&body).unwrap_or_default(), move |v| drop(tx.send(v)));
+        return match rx.recv() {
+            Ok(Ok(Reply::Bytes(b))) => answer(stream, "200 OK", "application/octet-stream", &b),
+            Ok(Ok(Reply::Json(v))) => answer(stream, "200 OK", "application/json", v.to_string().as_bytes()),
+            Ok(Err(e)) => answer(stream, "400 Bad Request", "text/plain; charset=utf-8", e.as_bytes()),
+            Err(_) => answer(stream, "500 Internal Server Error", "text/plain", b"no reply"),
+        };
+    }
+    let name = if url == "/" { "index.html" } else { &url[1..] };
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("ui").join(name);
+    let kind = match file.extension().and_then(|e| e.to_str()) {
+        Some("html") => "text/html; charset=utf-8",
+        Some("js") => "text/javascript; charset=utf-8",
+        Some("css") => "text/css; charset=utf-8",
+        Some("svg") => "image/svg+xml",
+        _ => "application/octet-stream",
+    };
+    match std::fs::read(&file) {
+        Ok(b) if method == "GET" && !name.contains("..") => answer(stream, "200 OK", kind, &b),
+        _ => answer(stream, "404 Not Found", "text/plain", b"not found"),
+    }
+}
+
+fn answer(mut s: TcpStream, status: &str, kind: &str, body: &[u8]) -> std::io::Result<()> {
+    write!(s, "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nContent-Security-Policy: {CSP}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n", body.len())?;
+    s.write_all(body)
+}
