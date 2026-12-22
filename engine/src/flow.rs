@@ -124,9 +124,7 @@ impl Doc {
                     bail!("There is no page there.");
                 }
                 let (w, h) = d.geo(at - 1)?.size();
-                for _ in 0..count.min(100) {
-                    d.new_page(at, w, h)?;
-                }
+                d.new_pages(at, count.min(100), w, h)?;
                 d.start = None;
             }
             // A page gives its letters away only after those that need them were written.

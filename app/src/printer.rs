@@ -3,7 +3,7 @@
 use anyhow::{bail, Context, Result};
 use engine::Flip;
 use serde::{Deserialize, Serialize};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct Printer {
@@ -82,6 +82,7 @@ fn read_options(said: &str) -> (Option<(f32, f32)>, Option<bool>) {
 pub mod play {
     //! Printers for the tests. Nothing here reaches a real one.
     use super::*;
+    use std::path::PathBuf;
     use std::sync::Mutex;
     static PRINTERS: Mutex<Option<Vec<Printer>>> = Mutex::new(None);
     pub fn printers() -> Vec<Printer> {

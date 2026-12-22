@@ -52,28 +52,38 @@ impl Doc {
             return Ok(());
         }
         let labels = self.labels_kept()?.map(|l| order.iter().map(|&i| l[i].clone()).collect());
+        let asked = self.asked()?.map(|a| order.iter().map(|&i| a[i]).collect());
         self.change("Move pages", crate::lock::ASSEMBLE, |d| {
             d.raw.drop_pages();
             let v: Vec<c_int> = pages.iter().map(|&p| p as c_int).collect();
             if unsafe { d.p.FPDF_MovePages(d.raw.doc, v.as_ptr(), v.len() as _, to as c_int) } == 0 {
                 bail!("The pages could not be moved.");
             }
-            d.put_labels(labels)
+            d.put_labels(labels)?;
+            d.put_asked(asked)
         })
     }
     pub fn insert_blank(&mut self, at: usize) -> Result<()> {
         let at = at.min(self.page_count());
         let near = at.saturating_sub(1).min(self.page_count() - 1);
         let (w, h) = self.geo(near)?.size();
-        let mut labels = self.labels_kept()?;
-        // The numbers of the others are printed on them, so the new page has none.
+        self.change("Insert page", crate::lock::ASSEMBLE, |d| d.new_pages(at, 1, w, h))
+    }
+    /// Empty pages between the others, which stay what they were for those who number or print them.
+    pub(crate) fn new_pages(&mut self, at: usize, count: usize, w: f32, h: f32) -> Result<()> {
+        let (mut labels, mut asked) = (self.labels_kept()?, self.asked()?);
+        // The numbers of the others are printed on them, so the new ones have none.
         if let Some(l) = &mut labels {
-            l.insert(at, crate::labels::Label::none());
+            l.splice(at..at, (0..count).map(|_| crate::labels::Label::none()));
         }
-        self.change("Insert page", crate::lock::ASSEMBLE, |d| {
-            d.new_page(at, w, h)?;
-            d.put_labels(labels)
-        })
+        if let Some(a) = &mut asked {
+            a.splice(at..at, vec![false; count]);
+        }
+        for _ in 0..count {
+            self.new_page(at, w, h)?;
+        }
+        self.put_labels(labels)?;
+        self.put_asked(asked)
     }
     pub(crate) fn new_page(&mut self, at: usize, w: f32, h: f32) -> Result<()> {
         self.raw.drop_pages();

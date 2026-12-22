@@ -5,7 +5,7 @@ import { withPassword } from '../doc.js';
 import { S } from '../tools.js';
 import { CANCELLED, ask, askForm, button, dialog, emit, fileName, h, icon, isMac, plural, prefs, progress, safely, toast } from '../ui.js';
 import { paint } from '../view.js';
-import { INCH, UNIT, complaint, pageFields, pagesOf, place, toPt, toUnit } from './pages.js';
+import { INCH, UNIT, complaint, pageFields, pagesOf, place, toPt, toUnit, writePages } from './pages.js';
 
 const bare = (name) => fileName(name).replace(/\.pdf$/i, '');
 const VIEWER = isMac ? 'Preview' : 'Microsoft Edge';
@@ -43,8 +43,15 @@ const wrong = (v) => {
   return null;
 };
 
-function fieldsOf(printers, at) {
-  const last = prefs.get('print', {});
+/** What a file asks for: the settings that follow from it, and the same in words. */
+function wishOf(press) {
+  const { actual, sides, copies, pages } = press.wish;
+  const set = { ...(actual && { size: 'actual' }), ...(sides && { sides }), ...(press.leftwards && { bound: 'right', order: 'across-left' }) };
+  const words = [actual && 'actual size', { one: 'one side', book: 'both sides', pad: 'both sides, turned over like a notepad' }[sides], copies && plural(copies, 'copy', 'copies'), pages.length && `pages ${writePages(pages)}`].filter(Boolean);
+  return { set, copies, pages, say: words.length ? `This file asks for: ${words.join(', ')}. You can change that here.` : '' };
+}
+function fieldsOf(printers, at, wish) {
+  const last = { ...prefs.get('print', {}), ...wish?.set };
   const usual = printers.find((p) => p.name === last.printer) ?? printers.find((p) => p.usual) ?? printers[0];
   const [w, hh] = usual?.paper ?? [];
   const has = w && Object.keys(PAPERS).find((k) => Math.abs(PAPERS[k][1] - w) < 2 && Math.abs(PAPERS[k][2] - hh) < 2);
@@ -53,8 +60,8 @@ function fieldsOf(printers, at) {
   const num = (id, label, value, o = {}) => ({ id, label, type: 'number', min: 1, step: 'any', value, ...o });
   return [
     { id: 'printer', label: 'Printer', type: 'select', options: [...printers.map((p) => [p.name, p.name.replace(/_/g, ' ')]), [FILE, 'Save the sheets as a PDF']], value: last.printer === FILE || !usual ? FILE : usual.name },
-    num('copies', 'Copies', 1, { max: 999, step: 1, when: real }),
-    ...pageFields(at),
+    num('copies', 'Copies', wish?.copies || 1, { max: 999, step: 1, when: real }),
+    ...pageFields(at, wish?.pages.length && !at.chosen.length ? { which: 'some', some: writePages(wish.pages) } : null),
     { id: 'paper', label: 'Paper', type: 'select', options: Object.entries(PAPERS).map(([k, [t]]) => [k, t]), value: last.paper ?? has ?? (INCH ? 'letter' : 'a4') },
     num('w', `Width of the paper (${UNIT})`, last.w ?? toUnit(420), { min: toUnit(72), max: toUnit(14400), when: (v) => v.paper === 'own' }),
     num('h', `Height of the paper (${UNIT})`, last.h ?? toUnit(595), { min: toUnit(72), max: toUnit(14400), when: (v) => v.paper === 'own' }),
@@ -177,14 +184,16 @@ async function askPrint(at, title, extra) {
     return planOf(v, pagesOf(v, at ?? { n: 1e5, loose: true }));
   };
   const view = at && sheetView(make);
+  const wish = press && wishOf(press);
   const notes = [
+    wish?.say,
     !printers.length && 'No printer is set up on this computer. The sheets can be saved as a PDF.',
     press?.coarse && 'The author of this PDF only allows printing it as a coarse picture.',
   ].filter(Boolean).join(' ');
   let [box, now] = [];
   let other = false;
   const v = await askForm({
-    title, ok: 'Print', wide: at ? 'previewed print' : 'wide print', fields: fieldsOf(printers, at),
+    title, ok: 'Print', wide: at ? 'previewed print' : 'wide print', fields: fieldsOf(printers, at, wish),
     extra: [view?.el, extra, presets(() => box, () => now), notes && h('p', { class: 'small' }, notes), at && h('div', { class: 'row' }, button({ class: 'plain', icon: 'print', text: `Print with ${VIEWER} instead…`, title: `Opens a copy in ${VIEWER}`, onclick: () => { other = true; box.close(); } }))].filter(Boolean),
     check: (x) => { try { make(x); } catch (e) { return e.message; } return null; },
     change(x, d) {
@@ -193,7 +202,12 @@ async function askPrint(at, title, extra) {
       view?.update(x);
     },
   }).catch((e) => { if (e === CANCELLED && other) return null; throw e; });
-  if (v) prefs.set('print', manner(v));
+  if (v) {
+    // What only this file asked for is no habit of the person.
+    const [habits, had] = [manner(v), prefs.get('print', {})];
+    for (const [k, x] of Object.entries(wish?.set ?? {})) if (habits[k] === x) habits[k] = had[k];
+    prefs.set('print', habits);
+  }
   return v;
 }
 

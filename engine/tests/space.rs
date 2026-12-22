@@ -123,3 +123,112 @@ fn pages_as_tiff_and_bmp() {
     assert_eq!((&b[38..42], &b[42..46]), (&5906u32.to_le_bytes()[..], &5906u32.to_le_bytes()[..]));
     assert!(d.page_bitmap(0, 5.0).is_err() && d.page_bitmap(2, 100.0).is_err());
 }
+
+/// A font that every Mac and every Windows computer has, as a whole.
+fn whole_font() -> Vec<u8> {
+    let places = ["/System/Library/Fonts/Supplemental/Arial.ttf", "C:/Windows/Fonts/arial.ttf"];
+    places.iter().find_map(|p| std::fs::read(p).ok()).expect("Arial is needed for this test")
+}
+/// Three pages with the font: by single bytes, by the numbers of its letters, and in a form that is drawn turned.
+fn lettered(typed: bool, xmp: &str, more: &str) -> Vec<u8> {
+    let data = whole_font();
+    let face = ttf_parser::Face::parse(&data, 0).unwrap();
+    let mut m = Mk::new();
+    let n = data.len() as i64;
+    let file = m.stream(dictionary! { "Length1" => n }, &data);
+    let about = m.d.add_object(dictionary! { "Type" => "FontDescriptor", "FontName" => "ArialMT", "Flags" => 32, "FontFile2" => file, "Ascent" => 905, "Descent" => -212, "CapHeight" => 716, "ItalicAngle" => 0, "StemV" => 80, "FontBBox" => ints(&[-665, -325, 2000, 1006]) });
+    let wide = |c: char| face.glyph_hor_advance(face.glyph_index(c).unwrap()).unwrap() as i64 * 1000 / face.units_per_em() as i64;
+    let widths: Vec<i64> = (32..127u8).map(|c| wide(c as char)).collect();
+    let enc = dictionary! { "Type" => "Encoding", "BaseEncoding" => "WinAnsiEncoding", "Differences" => vec![1.into(), "eacute".into(), "uni00DF".into(), "fi".into()] };
+    let f1 = m.d.add_object(dictionary! { "Type" => "Font", "Subtype" => "TrueType", "BaseFont" => "ArialMT", "Encoding" => enc, "FirstChar" => 32, "LastChar" => 126, "Widths" => ints(&widths), "FontDescriptor" => about });
+    let kid = m.d.add_object(dictionary! { "Type" => "Font", "Subtype" => "CIDFontType2", "BaseFont" => "ArialMT", "CIDSystemInfo" => dictionary! { "Registry" => Object::string_literal("Adobe"), "Ordering" => Object::string_literal("Identity"), "Supplement" => 0 }, "DW" => 600, "CIDToGIDMap" => "Identity", "FontDescriptor" => about });
+    let f2 = m.d.add_object(dictionary! { "Type" => "Font", "Subtype" => "Type0", "BaseFont" => "ArialMT", "Encoding" => "Identity-H", "DescendantFonts" => vec![kid.into()] });
+    let fonts = || dictionary! { "Font" => dictionary! { "F1" => f1, "F2" => f2 } };
+    let hex: String = "\u{c5}\u{17e}ur".chars().map(|c| format!("{:04X}", face.glyph_index(c).unwrap().0)).collect();
+    m.page(&format!("BT /F1 24 Tf 72 700 Td (Garden \\001\\002\\003 \\(tea\\)) Tj ET {more}"), fonts(), dictionary! {});
+    m.page(&format!("BT /F2 24 Tf 72 700 Td [<{hex}> -200 <{hex}>] TJ ET"), fonts(), dictionary! { "Rotate" => 90 });
+    // Without resources of its own, the form uses those of the page.
+    let form = m.form(dictionary! { "BBox" => ints(&[0, 0, 300, 60]), "Matrix" => ints(&[0, 1, -1, 0, 200, 200]) }, "BT /F1 20 Tf 5 20 Td (Hinge) Tj ET");
+    let mut r = fonts();
+    r.set("XObject", dictionary! { "X" => form });
+    m.page("q /X Do Q", r, dictionary! {});
+    let mut cat = dictionary! {};
+    if typed {
+        cat.set("AcroForm", dictionary! { "Fields" => Vec::<Object>::new(), "DR" => dictionary! { "Font" => dictionary! { "Helv" => f1 } } });
+    }
+    if !xmp.is_empty() {
+        let x = m.stream(dictionary! { "Type" => "Metadata", "Subtype" => "XML" }, xmp.as_bytes());
+        cat.set("Metadata", x);
+    }
+    m.done_with(cat, dictionary! {})
+}
+fn thinned(b: &[u8]) -> (Shrunk, Doc) {
+    let mut d = open(b);
+    let n = d.shrink_with(Level::Lossless, true).unwrap();
+    while d.shrink_step().unwrap() < n {}
+    let s = d.shrink_end().unwrap();
+    (s, d)
+}
+#[test]
+fn unused_letters_go_out_of_fonts() {
+    let b = lettered(false, "", "");
+    let (s, mut d) = thinned(&b);
+    let out = d.to_bytes().unwrap();
+    assert_eq!(s.fonts, 1);
+    assert!(out.len() * 4 < d_lossless(&b), "{} of {}", out.len(), d_lossless(&b));
+    // Poppler draws every page as before, and reads the same words.
+    for i in 0..3 {
+        assert!(poppler(&b, i).px == poppler(&out, i).px, "page {i}");
+        assert!(open(&b).render(i, 2.0, None).unwrap() == d.render(i, 2.0, None).unwrap());
+    }
+    assert_eq!(poppler_text(&b), poppler_text(&out));
+    assert!(poppler_text(&out).contains("Garden \u{e9}\u{df}"), "{}", poppler_text(&out));
+    // The name says that it is a part, everywhere the same.
+    let list = String::from_utf8(tool("pdffonts", &[], &out, &[])).unwrap();
+    let names: Vec<&str> = list.lines().skip(2).filter_map(|l| l.split_whitespace().next()).collect();
+    assert!(names.len() == 2 && names[0] == names[1] && names[0].ends_with("+ArialMT") && list.lines().skip(2).all(|l| l.contains("yes yes")), "{list}");
+    // Letters that are shown have their shape, others have none, and none has another number.
+    let f = load(&out);
+    let data = f.objects.values().filter_map(|o| o.as_stream().ok()).find(|s| s.dict.has(b"Length1")).unwrap().get_plain_content().unwrap();
+    let (old, whole) = (ttf_parser::Face::parse(&data, 0).unwrap(), whole_font());
+    let whole = ttf_parser::Face::parse(&whole, 0).unwrap();
+    assert_eq!((old.number_of_glyphs(), old.glyph_index('Q')), (whole.number_of_glyphs(), whole.glyph_index('Q')));
+    for c in "Gardenteahig\u{e9}\u{df}\u{c5}\u{17e}ur()".chars() {
+        let g = whole.glyph_index(c).unwrap();
+        assert_eq!(old.glyph_bounding_box(g), whole.glyph_bounding_box(g), "{c}");
+    }
+    assert!("QXZ".chars().all(|c| old.glyph_bounding_box(old.glyph_index(c).unwrap()).is_none()));
+    // Taken back in one step.
+    assert!(d.undo().unwrap() && !d.undo().unwrap());
+}
+fn d_lossless(b: &[u8]) -> usize {
+    let mut d = open(b);
+    let n = d.shrink_start(Level::Lossless).unwrap();
+    while d.shrink_step().unwrap() < n {}
+    d.shrink_end().unwrap().after
+}
+#[test]
+fn fonts_that_are_not_sure_stay_whole() {
+    let kept = |b: &[u8], why: &str| {
+        let (s, mut d) = thinned(b);
+        assert_eq!(s.fonts, 0, "{why}");
+        assert!(poppler(b, 0).px == poppler(&d.to_bytes().unwrap(), 0).px, "{why}");
+    };
+    kept(&lettered(true, "", ""), "a form types with it");
+    kept(&lettered(false, "<x:xmpmeta><rdf:RDF><rdf:Description pdfaid:part=\"2\"/></rdf:RDF></x:xmpmeta>", ""), "a file for archives");
+    kept(&lettered(false, "", "BT 72 600 Td (no font) Tj ET"), "text in a font that is not known");
+    kept(&lettered(false, "", "BT /F2 12 Tf 72 600 Td <001> Tj <00> Tj ET"), "half a letter");
+    kept(&lettered(false, "", "BT /F1 12 Tf 72 600 Td (\\005) Tj ET"), "a letter that leads nowhere");
+}
+#[test]
+fn new_letters_come_from_another_font() {
+    let (_, mut d) = thinned(&lettered(false, "", ""));
+    let ink = |d: &mut Doc| engine_pic(d, 0).count(r(60.0, 60.0, 200.0, 40.0), [0, 0, 0]);
+    let before = ink(&mut d);
+    let id = find(&mut d, 0, "Garden").id;
+    d.edit_block(0, id, "QXZ QXZ", &Restyle::default()).unwrap();
+    let mut d = open(&d.to_bytes().unwrap());
+    assert!(d.text(0).unwrap().contains("QXZ QXZ"));
+    // Seven letters full of ink, and not seven gaps.
+    assert!(ink(&mut d) * 3 > before, "{} {before}", ink(&mut d));
+}

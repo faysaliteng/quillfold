@@ -205,7 +205,7 @@ pub fn run(engine: &Engine, d: &mut Doc, cmd: &str, a: &Value) -> Result<Option<
             if Way::of(Path::new(&f.name)).is_none() {
                 return told(json!(null));
             }
-            let path = printer::folder()?.join(safe_name(&f.name, "File"));
+            let path = crate::passing::PRINT.fresh()?.join(safe_name(&f.name, "File"));
             std::fs::write(&path, d.attachment(f.id)?.0).with_context(|| format!("Could not write {}", f.name))?;
             told(json!(path))
         }
@@ -248,8 +248,8 @@ pub fn run(engine: &Engine, d: &mut Doc, cmd: &str, a: &Value) -> Result<Option<
             told(json!(null))
         }
         "print_press" => {
-            let wish = d.print_wish()?;
-            with_press(d, a, |p| told(json!({ "sizes": p.sizes, "coarse": p.coarse, "wish": wish })))
+            let (wish, leftwards) = d.print_wish()?;
+            with_press(d, a, |p| told(json!({ "sizes": p.sizes, "coarse": p.coarse, "wish": wish, "leftwards": leftwards })))
         }
         // What the sheets would hold, without making them.
         "print_sheets" => with_press(d, a, |p| {

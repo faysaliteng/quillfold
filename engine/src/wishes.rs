@@ -103,9 +103,32 @@ pub(crate) fn follow(f: &mut Document, before: &[ObjectId], now: &[ObjectId]) ->
 }
 
 impl Doc {
-    pub fn print_wish(&mut self) -> Result<PrintWish> {
+    /// Which pages the file asks to be printed. None if it does not say.
+    pub(crate) fn asked(&self) -> Result<Option<Vec<bool>>> {
+        if unsafe { self.p.FPDF_VIEWERREF_GetPrintPageRange(self.raw.doc) }.is_null() {
+            return Ok(None);
+        }
+        let f = self.parsed()?;
+        let mut on = vec![false; self.page_count()];
+        if let Some(look) = dict(&f, f.catalog()?, "ViewerPreferences") {
+            ranges(&f, look, on.len()).into_iter().for_each(|i| on[i] = true);
+        }
+        Ok(Some(on))
+    }
+    /// The same for the pages in their new places.
+    pub(crate) fn put_asked(&mut self, on: Option<Vec<bool>>) -> Result<()> {
+        let Some(on) = on else { return Ok(()) };
+        self.surgery(|f| {
+            let mut look = dict(f, f.catalog()?, "ViewerPreferences").cloned().unwrap_or_default();
+            set_ranges(&mut look, &(0..on.len()).filter(|i| on[*i]).collect::<Vec<_>>());
+            f.catalog_mut()?.set("ViewerPreferences", look);
+            Ok(())
+        })
+    }
+    /// The second value says whether the pages follow each other from right to left.
+    pub fn print_wish(&mut self) -> Result<(PrintWish, bool)> {
         let f = self.parsed()?;
         let look = dict(&f, f.catalog()?, "ViewerPreferences").cloned().unwrap_or_default();
-        Ok(read(&f, &look, self.page_count()))
+        Ok((read(&f, &look, self.page_count()), name(&f, &look, "Direction") == "R2L"))
     }
 }

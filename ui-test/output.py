@@ -115,6 +115,19 @@ for name, f, why in [("no page", {"which": "some", "some": "99"}, "does not fit"
     case(f"print {name}", [["press", "print"], ["dialog", "Print"], ["set", {"paper": "a4", **f}], ["ok"]], refused=why)
 case("print by shortcut", [["key", "p", ["Mod"]], ["dialog", "Print"], ["shut"]], None)
 
+# A file may say how it wants to be printed. The person sees that, and it does not become a habit.
+def asking(path, v, **more):
+    w = pypdf.PdfWriter(clone_from=S0); w._root_object[N("/ViewerPreferences")] = w._add_object(pypdf.generic.DictionaryObject({N(k): x for k, x in v.items()})); w.write(path)
+NUMS = lambda *n: pypdf.generic.ArrayObject([pypdf.generic.NumberObject(i) for i in n])
+if MAKE: asking(OUT / "asks.pdf", {"/PrintScaling": N("/None"), "/Duplex": N("/DuplexFlipLongEdge"), "/NumCopies": pypdf.generic.NumberObject(2), "/PrintPageRange": NUMS(1, 2, 5, 5)}); asking(OUT / "rtl.pdf", {"/Direction": N("/R2L")})
+KEYS = ("size", "sides", "copies", "which", "some")
+def as_asked(o, _):
+    b = [o["fields"][k] for k in KEYS]
+    assert b == ["fit", "one", "1", "all", ""], b; assert "This file asks for: actual size, both sides, 2 copies, pages 1-2, 5." in o["read"][0], o["read"][0]
+    told(o, "-n 2", "sides=two-sided-long-edge"); assert sheets(job("print as asked")) == [1, 2, 5], sheets(job("print as asked"))
+case("print as the file asks", [["press", "print"], ["dialog", "Print"], ["read"], ["set", {"paper": "a4"}], ["ok"], ["done"], ["sent", [job("print as asked")]], ["open2", S0, []], ["press", "print"], ["dialog", "Print"], ["fields"], ["shut"]], as_asked, file="asks.pdf")
+case("print from right to left", [["press", "print"], ["dialog", "Print"], ["set", {"way": "booklet"}], ["fields"], ["shut"]], lambda o, _: must(o["fields"]["bound"] == "right", o["fields"]), file="rtl.pdf")
+
 def lock(path, flags):
     w = pypdf.PdfWriter(clone_from=S0); w.encrypt("", "own-1", permissions_flag=flags, algorithm="AES-256"); w.write(path)
 R = pypdf.constants.UserAccessPermissions

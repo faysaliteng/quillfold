@@ -80,6 +80,7 @@ mod tagtree;
 mod talk;
 mod text;
 mod textbox;
+mod thin;
 mod trust;
 mod typeset;
 mod walk;

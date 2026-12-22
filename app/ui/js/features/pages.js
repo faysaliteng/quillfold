@@ -648,16 +648,17 @@ const ownKind = (id, title, v) => [
 const levelFields = (v) => [
   { id: 'level', label: 'Pictures', type: 'select', options: Object.entries(LEVELS).map(([k, [t]]) => [k, t]), value: v?.level ?? 'screen' },
   ...ownKind('color', 'colour pictures', v), ...ownKind('gray', 'grey pictures', v),
+  { id: 'fonts', label: 'Take unused letters out of fonts', type: 'check', value: v?.fonts ?? false },
 ];
 const levelCheck = (v) => (v.level === 'own' && ['color', 'gray'].some((k) => v[`${k}On`] && !v[`${k}Dpi`]) ? 'Type the dots per inch.' : null);
 /** What the engine is told: a level, or numbers for each kind of picture. */
 const levelArgs = (v) => {
   const kind = (k) => (v[`${k}On`] ? { dpi: v[`${k}Dpi`], quality: v[`${k}Quality`] } : null);
-  return v.level === 'own' ? { own: { color: kind('color'), gray: kind('gray') } } : { level: v.level };
+  return { fonts: !!v.fonts, ...(v.level === 'own' ? { own: { color: kind('color'), gray: kind('gray') } } : { level: v.level }) };
 };
 async function askLevel(first, ok, note) {
   const say = h('p', { class: 'small level', role: 'status' });
-  return askForm({ title: 'Make the file smaller', ok, note, fields: levelFields(first), extra: say, check: levelCheck, change: (x) => { [, say.textContent] = LEVELS[x.level]; } });
+  return askForm({ title: 'Make the file smaller', ok, note, fields: levelFields(first), extra: say, check: levelCheck, change: (x) => { say.textContent = `${LEVELS[x.level][1]}${x.fonts ? ' Every page is drawn to make sure that it looks the same without the unused letters. If you add other letters to such text later, they come from a similar font.' : ''}`; } });
 }
 /** Does the work up to the last step, which changes the document. Returns false if it was stopped. */
 async function shrinkWork(doc, v, step, stopped) {
@@ -673,7 +674,7 @@ async function smaller() {
   const { doc } = S;
   const v = await askLevel({ ...prefs.get('smaller', {}), level: null }, 'Make Smaller', 'Text and drawings stay exactly as they are. You see the result before you save.');
   // The numbers are remembered, but not the choice, as some choices cost quality.
-  if (v.level === 'own') prefs.set('smaller', v);
+  if (v.level === 'own') { const { fonts, ...numbers } = v; prefs.set('smaller', numbers); }
   const info = await progress('Making the file smaller', async (step, stopped) => {
     if (!(await shrinkWork(doc.id, v, (k, n) => step(k, n, `${Math.round((100 * k) / n)}% done`), stopped))) throw CANCELLED;
     step(1, 1, 'Putting it together…');
@@ -683,7 +684,7 @@ async function smaller() {
   const bar = (label, bytes) => h('div', { class: 'measure' }, h('span', {}, label), h('i', { style: { width: `${Math.max(1, (100 * bytes) / info.before)}%` } }), h('b', {}, size(bytes)));
   const keep = await dialog({
     title: `${Math.round(100 - (100 * info.after) / info.before)}% smaller`,
-    body: [h('div', { class: 'measures' }, bar('Before', info.before), bar('Now', info.after)), info.pictures ? `${plural(info.pictures, 'picture')} stored in a smaller way. Look through the pages before you save. Undo brings the old ones back.` : 'No picture was changed.'],
+    body: [h('div', { class: 'measures' }, bar('Before', info.before), bar('Now', info.after)), info.pictures ? `${plural(info.pictures, 'picture')} stored in a smaller way. Look through the pages before you save. Undo brings the old ones back.` : 'No picture was changed.', info.fonts ? `${plural(info.fonts, 'font')} without unused letters now. The pages look the same.` : v.fonts ? 'No font could be made smaller safely.' : ''].filter(Boolean),
     actions: [{ text: 'Undo', value: 'undo', apart: true }, { text: 'Keep', value: 'keep', primary: true }],
   });
   if (keep === 'undo') await doc.run('undo');
@@ -767,7 +768,7 @@ async function properties() {
       ['Fonts', f.fonts.length ? lines(f.fonts.map((x) => `${x.name} (${x.kind}${x.embedded ? ', in the file' : ', not in the file'})`)) : 'None'],
     ])),
   });
-  const props = { ...Object.fromEntries(['title', 'author', 'subject', 'keywords', 'language', 'panel', 'layout', 'zoom'].map((k) => [k, v[k]])), page: (v.page ?? 1) - 1, show_title: !!v.title_bar, ...Object.fromEntries(['full_screen', 'fit_window', 'center_window', 'hide_tools', 'hide_menu', 'hide_window', 'right_to_left'].map((k) => [k, !!v[k]])), custom: readMine(), print: { actual: !!v.print_size, sides: v.print_sides, copies: v.print_copies ?? 0, pages: asked(v) } };
+  const props = { ...Object.fromEntries(['title', 'author', 'subject', 'keywords', 'language', 'panel', 'layout', 'zoom'].map((k) => [k, v[k]])), page: (v.page ?? 1) - 1, show_title: !!v.title_bar, ...Object.fromEntries(['full_screen', 'fit_window', 'center_window', 'hide_tools', 'hide_menu', 'hide_window', 'right_to_left'].map((k) => [k, !!v[k]])), custom: readMine(), print: { ...f.print, actual: !!v.print_size, sides: v.print_sides, copies: v.print_copies ?? 0, pages: asked(v) } };
   if (Object.entries(props).every(([k, x]) => JSON.stringify(x) === JSON.stringify(f[k]))) return;
   await S.doc.run('set_props', { props }, { pages: [] });
   toast('Properties changed.');
@@ -887,7 +888,7 @@ const STEPS = {
     async run(d, v) { await call('clean', { doc: d.id, kinds: CLEAN.filter((k) => v[k]) }); },
   },
   shrink: {
-    title: 'Make smaller', say: (v) => LEVELS[v.level][0].toLowerCase(), ask: (v) => askLevel(v, 'OK'),
+    title: 'Make smaller', say: (v) => LEVELS[v.level][0].toLowerCase() + (v.fonts ? ', without unused letters' : ''), ask: (v) => askLevel(v, 'OK'),
     async run(d, v, step, stopped) {
       if (!(await shrinkWork(d.id, v, () => {}, stopped))) throw CANCELLED;
       const r = await call('shrink_end', { doc: d.id });

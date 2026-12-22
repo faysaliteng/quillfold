@@ -149,6 +149,13 @@ case("prop page 5", O({"page": 5}), lambda o, p: must(opens(p)[0] == 4, opens(p)
 for k, v in {"page": "/Fit", "width": "/FitH", "50": .5, "100": 1, "200": 2}.items(): case(f"prop zoom {k}", O({"zoom": k}), lambda o, p, v=v: must(opens(p)[1][0 if isinstance(v, str) else -1] == v, opens(p)))
 for n in [0, 9]: case(f"prop page {n}", O({"page": n}), refused="Opens at page")
 case("prop unchanged", O({}), lambda o, p: must(not o["changed"] and all(w in o["read"][0] for w in ["Page size", "Helvetica", "8"]), "changed")); case("prop facts", O({}), lambda o, p: must(all(w in o["read"][0] for w in ["279.4", "(A4)", "Letter, wide", "Helvetica"]), o["read"][0]))
+look = lambda p: root(p)["/ViewerPreferences"]
+def asks(want):
+    def f(o, p): v = look(p); assert {k: str(v[k]) for k in want} == want, v
+    return f
+case("prop asks for printing", O({"print_size": "actual", "print_sides": "book", "print_copies": 2, "print_pages": "1-3, 5", "right_to_left": True}), asks({"/PrintScaling": "/None", "/Duplex": "/DuplexFlipLongEdge", "/NumCopies": "2", "/PrintPageRange": "[1, 3, 5, 5]", "/Direction": "/R2L"}), undo="Change properties")
+for k, v in {"one": "/Simplex", "pad": "/DuplexFlipShortEdge"}.items(): case(f"prop asks for {k}", O({"print_sides": k}), asks({"/Duplex": v}))
+case("prop asks for no such page", O({"print_pages": "7-9"}), refused="8 pages"); case("prop asks for too many copies", O({"print_copies": 1000}), refused="Copies")
 # ---- Word count
 case("words", [["press", "word-count"], ["dialog", "Word count"], ["read"], ["shut"]], lambda o, p: must(re.search(r"Words\s+11\s+88", o["read"][0]), o["read"][0])); case("words chosen", [["choose", [0, 1]], ["press", "word-count"], ["dialog", "Word count"], ["read"], ["shut"]], lambda o, p: must(re.search(r"Words\s+22\s+88", o["read"][0]) and re.search(r"Pages\s+2\s+8", o["read"][0]), o["read"][0]))
 main()
