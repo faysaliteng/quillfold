@@ -194,7 +194,7 @@ pub(crate) fn append(f: &mut lopdf::Document, page: lopdf::ObjectId, ops: &str) 
     Ok(())
 }
 
-const UNREADABLE: &str = "This picture could not be read. Use a PNG or JPEG file.";
+const UNREADABLE: &str = "This picture could not be read. Use a PNG, JPEG, WebP, GIF, BMP or TIFF file.";
 
 /// A picture file, with its size as it should be shown.
 pub(crate) struct Picture<'a> {

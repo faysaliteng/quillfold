@@ -25,7 +25,6 @@ pulldown-cmark = { version = "0.13", default-features = false, features = ["html
 csv = "1"
 unicode-bidi = "0.3"
 unicode-linebreak = "0.1"
-tiff = "0.11"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"

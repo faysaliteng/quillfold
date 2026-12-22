@@ -139,12 +139,16 @@ impl Session {
                 let d = self.engine.from_images(&files)?;
                 return self.add(d);
             }
-            "picture_size" => return json(image::image_dimensions(arg::<PathBuf>(&a, "path")?).context("This picture could not be read. Use a PNG or JPEG file.")?),
+            "picture_size" => return json(image::image_dimensions(arg::<PathBuf>(&a, "path")?).context("This picture could not be read. Use a PNG, JPEG, WebP, GIF, BMP or TIFF file.")?),
             "close" => {
                 self.docs.remove(&arg(&a, "doc")?);
                 return json(());
             }
-            _ => {}
+            _ => match features::make(&self.engine, cmd, &a)? {
+                Some(features::Made::Doc(d)) => return self.add(d),
+                Some(features::Made::Told(v)) => return json(v),
+                None => {}
+            },
         }
 
         let d = self.docs.get_mut(&arg(&a, "doc")?).context("This document is no longer open.")?;

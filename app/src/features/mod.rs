@@ -17,6 +17,17 @@ pub enum Done {
     Told(Value),
 }
 
+/// What a command that needs no open document did.
+pub enum Made {
+    /// A new document, to be shown in a tab of its own.
+    Doc(Doc),
+    Told(Value),
+}
+
+/// Runs a command that needs no open document. None if it is not one of those.
+pub fn make(engine: &Engine, cmd: &str, a: &Value) -> Result<Option<Made>> {
+    convert::make(engine, cmd, a)
+}
 /// Runs a command on an open document. None if no area knows it.
 pub fn run(engine: &Engine, d: &mut Doc, cmd: &str, a: &Value) -> Result<Option<Done>> {
     for area in [pages::run, marks::run, forms::run, convert::run, secure::run] {

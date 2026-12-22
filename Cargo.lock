@@ -1067,7 +1067,6 @@ dependencies = [
  "serde_json",
  "similar",
  "subsetter",
- "tiff",
  "ttf-parser",
  "unicode-bidi",
  "unicode-linebreak",

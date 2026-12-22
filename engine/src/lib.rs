@@ -2,31 +2,39 @@
 #[allow(warnings, clippy::all)]
 mod ffi;
 mod annots;
+mod check;
 mod cut;
 mod export;
 mod file;
 mod fonts;
 mod forms;
 mod graphics;
+mod helper;
+mod incoming;
 mod layout;
 mod lock;
 mod objects;
-mod office;
 mod ocr;
+mod office;
 mod pages;
 mod recognise;
 mod redact;
 mod surgery;
 mod text;
+mod compose;
 
 pub use annots::*;
+pub use check::*;
 pub use export::*;
 pub use fonts::FontStore;
 pub use forms::*;
+pub use helper::Helper;
+pub use incoming::*;
 pub use layout::*;
 pub use objects::*;
 pub use ocr::*;
 pub use text::*;
+pub use compose::{read_text, Paper, Source};
 
 use anyhow::{anyhow, bail, Context, Result};
 use ffi::*;
@@ -160,6 +168,7 @@ impl Engine {
             fonts: self.fonts.clone(),
             raw,
             path: None,
+            name: None,
             lock,
             rights,
             undo: vec![],
@@ -353,6 +362,8 @@ pub struct Doc {
     fonts: Rc<FontStore>,
     raw: Raw,
     pub path: Option<PathBuf>,
+    /// What it is called until it is saved.
+    name: Option<String>,
     lock: Option<Rc<lock::Lock>>,
     /// What the author lets readers do.
     rights: u32,
@@ -409,7 +420,7 @@ impl Doc {
             undo: self.undo.last().map(|s| s.label.clone()),
             redo: self.redo.last().map(|s| s.label.clone()),
             path: self.path.as_ref().map(|p| p.display().to_string()),
-            name: self.path.as_ref().and_then(|p| p.file_name()).map_or("Untitled.pdf".into(), |s| s.to_string_lossy().into()),
+            name: self.path.as_ref().and_then(|p| p.file_name()).map_or(self.name.clone().unwrap_or("Untitled.pdf".into()), |s| s.to_string_lossy().into()),
             has_form: unsafe { self.p.FPDF_GetFormType(self.raw.doc) } != 0,
             signed: self.signed,
             password: self.lock.as_ref().is_some_and(|l| !l.password().is_empty()),

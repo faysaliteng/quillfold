@@ -66,7 +66,7 @@ impl Doc {
         let (w, h) = self.geo(near)?.size();
         self.change("Insert page", crate::lock::ASSEMBLE, |d| d.new_page(at, w, h))
     }
-    fn new_page(&mut self, at: usize, w: f32, h: f32) -> Result<()> {
+    pub(crate) fn new_page(&mut self, at: usize, w: f32, h: f32) -> Result<()> {
         self.raw.drop_pages();
         unsafe {
             let p = self.p.FPDFPage_New(self.raw.doc, at as c_int, w as f64, h as f64);
