@@ -257,7 +257,7 @@ async function cloud() {
     const copy = h('div', { class: 'cloud-copy row', hidden: true });
     show(a.id,
       h('div', { class: 'cloud-head' }, crumbs, button({ icon: 'more', label: `${s.name}: more`, onclick: (e) => popupMenu(e.currentTarget, [{ text: 'Look again', run: () => enter(a, path, found).catch(report) }, { text: 'Disconnect…', run: safely(() => disconnect(a, s)) }]) })),
-      h('div', { class: 'row find' }, search, button({ icon: 'find', label: 'Search', onclick: go }), s.id === 'google' && button({ text: 'Choose in Google Drive…', title: 'Opens Google’s own page in your browser. Quillfold sees only what you choose there.', onclick: safely(() => connect(s, true)) })), list, say, more, copy);
+      h('div', { class: 'row cloud-find' }, search, button({ icon: 'find', label: 'Search', onclick: go }), s.id === 'google' && button({ text: 'Choose in Google Drive…', title: 'Opens Google’s own page in your browser. Quillfold sees only what you choose there.', onclick: safely(() => connect(s, true)) })), list, say, more, copy);
     const mine = turn;
     place = { account: a.id, path };
     let others = 0;

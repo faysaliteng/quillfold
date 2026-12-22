@@ -1007,8 +1007,8 @@ dialog.cloud-ask { width: min(520px, 94vw); }
 .crumbs { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; color: var(--soft); }
 .crumbs button { min-width: 0; max-width: 100%; padding: 2px 6px; color: var(--ink); }
 .crumbs button span { overflow: hidden; text-overflow: ellipsis; }
-.cloud .find { margin-bottom: 8px; }
-.cloud .find input, .cloud-copy input { flex: 1; min-width: 0; }
+.cloud .cloud-find { flex-wrap: nowrap; }
+.cloud-find input, .cloud-copy input { flex: 1; min-width: 0; }
 .cloud-main > .cloud-list { flex: 1 1 auto; min-height: 60px; overflow: auto; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
 .cloud-row { display: flex; align-items: center; }
 .cloud-row > button:first-child { flex: 1; min-width: 0; min-height: 32px; justify-content: flex-start; }
@@ -1016,7 +1016,7 @@ dialog.cloud-ask { width: min(520px, 94vw); }
 .cloud-row small { margin-left: auto; padding-left: 12px; flex: none; }
 .cloud-main > .small { margin: 8px 0 0; }
 .cloud-main > .row { margin: 8px 0 0; }
-.cloud-main > .find.row { margin: 0 0 8px; }
+.cloud-main > .cloud-find.row { margin: 0 0 8px; }
 .steps { margin: 0 0 10px; padding-left: 20px; color: var(--soft); }
 .steps li { margin-bottom: 6px; }
 .steps code { display: block; margin-top: 2px; padding: 3px 7px; border-radius: 4px; background: var(--chrome-2); color: var(--ink); user-select: all; -webkit-user-select: all; white-space: pre-wrap; }
