@@ -13,7 +13,8 @@ from pypdf.generic import ByteStringObject, IndirectObject
 FRESH = sys.argv[1:] == []
 D = OUT / "secure"; D.mkdir(parents=True, exist_ok=True)
 SECRET = "test-only-2"
-PORT = 4889
+# Beside the ports of this run, so that runs in other folders keep to their own stamp server.
+PORT = int(os.environ.get("STAMP_PORT", 4889))
 # Apple's own openssl is an old one that knows neither newer names nor passwords with accents.
 OPENSSL = next((str(p) for p in map(Path, ("/opt/homebrew/opt/openssl@3/bin/openssl", "/usr/local/opt/openssl@3/bin/openssl")) if p.exists()), "openssl")
 STAMPS = f"http://127.0.0.1:{PORT}/"

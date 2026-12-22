@@ -6,7 +6,7 @@ import { call, pickFiles, pickFolder } from '../host.js';
 import { pagesToUse } from '../pages.js';
 import { selection } from '../text.js';
 import { S, addDecorator, hint, numberBox, redecorate, refreshBar, setTool, tools } from '../tools.js';
-import { CANCELLED, ask, askForm, button, clamp, dialog, fileName, h, icon, plural, prefs, progress, safely, toast } from '../ui.js';
+import { CANCELLED, ask, askForm, button, clamp, dialog, fileName, h, icon, plural, prefs, progress, safely, size, toast } from '../ui.js';
 
 const tell = (cmd, args) => call(cmd, { doc: S.doc.id, ...args });
 const all = (n) => Array.from({ length: n }, (_, i) => i);
@@ -24,7 +24,6 @@ export const toUnit = (pt) => +(pt / PER).toFixed(INCH ? 2 : 1);
 export const toPt = (v) => (v ?? 0) * PER;
 const STEP = INCH ? 0.05 : 1;
 
-const size = (bytes) => (bytes < 1000 ? `${bytes} bytes` : bytes < 1e6 ? `${(bytes / 1e3).toFixed(0)} KB` : `${(bytes / 1e6).toFixed(bytes < 1e7 ? 2 : 1)} MB`);
 
 // ---- Choosing pages
 

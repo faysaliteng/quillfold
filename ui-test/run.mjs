@@ -18,6 +18,7 @@ const python = process.platform === 'win32' ? 'python' : 'python3';
 const built = (p) => { try { return statSync(p).mtimeMs; } catch { return 0; } };
 const [server] = ['release', 'checks'].map((p) => join(process.env.CARGO_TARGET_DIR ?? join(root, 'target'), `${p}/devserver${process.platform === 'win32' ? '.exe' : ''}`)).sort((a, b) => built(b) - built(a));
 const FIRST = +option('port', 4840);
+process.env.STAMP_PORT = FIRST + 49;
 const SLOW = +option('slow', 1);
 const LATE = +option('late', 0);
 

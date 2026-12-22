@@ -281,6 +281,7 @@ export const emit = (name, detail) => bus.dispatchEvent(new CustomEvent(name, { 
 
 export const $ = (id) => document.getElementById(id);
 export const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+export const size = (bytes) => (bytes < 1000 ? `${bytes} bytes` : bytes < 1e6 ? `${(bytes / 1e3).toFixed(0)} KB` : `${(bytes / 1e6).toFixed(bytes < 1e7 ? 2 : 1)} MB`);
 export const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 
 export const APP = 'Quillfold';
@@ -309,6 +310,18 @@ export function toast(text, kind = '', act = null) {
   clearTimeout(hideToast);
   hideToast = setTimeout(() => (t.className = 'off'), kind === 'error' || act ? 9000 : 4500);
 }
+
+// Bars are drawn anew when something changes. A button that this happens to between pressing and letting go still counts as pressed.
+let pressed = null;
+const nameOf = (b) => [b.closest('[id]')?.id, b.dataset.id, b.ariaLabel ?? b.textContent].join('|');
+addEventListener('pointerdown', (e) => { const b = e.button === 0 && e.target.closest?.('button'); pressed = b ? { b, name: nameOf(b) } : null; }, true);
+addEventListener('pointerup', (e) => {
+  const was = pressed;
+  pressed = null;
+  if (!was || was.b.isConnected) return;
+  const now = document.elementFromPoint(e.clientX, e.clientY)?.closest('button');
+  if (now && nameOf(now) === was.name) now.click();
+}, true);
 
 /** Thrown when the person backs out of something. Not an error to show. */
 export const CANCELLED = new Error('cancelled');

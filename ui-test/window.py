@@ -223,6 +223,30 @@ FILES_ = [["press", "find-files"], ["field", "Where to look", "folder"], ["hitit
 GO = [["hitit", "#side >> Search"], ["pause", 500], ["see"], ["texts", "#side details .name"]]
 V("find in a folder", FILES_ + GO + [["hitit", "#side details .item", 1], ["pause", 300], ["see"], ["spot", ".hit.now"]], lambda o: must(sorted(text(o)) == ["a.pdf", "b.pdf"] and "3 places in 2 files" in see(o, 0)["side"] and "locked.pdf: It is protected." in see(o, 0)["side"] and "broken.pdf" in see(o, 0)["side"] and see(o)["name"] in ("a.pdf", "b.pdf") and o["spot"][0], (see(o, 0)["side"], see(o)["name"], o["spot"])), last=True)
 V("find in a folder without those inside", FILES_ + [["field", "Folders inside it, too", False], ["field", "Ignore accents", False]] + GO, lambda o: must(text(o) == [] and "Nothing found" in see(o)["side"], see(o)["side"]))
+ROWS = [["texts", "#side details .item"], ["texts", "#side .find > [role=status]"], ["texts", "#side .find + .list section"]]
+MAKE_ = [["hitit", "#side >> Make an index"], ["side", "The index is ready."], ["rest"]]
+SHOWN = [["hitit", "#side details .item", 1], ["pause", 300], ["see"], ["spot", ".hit.now"]]
+def same(o): must(o["texts"][:3] == o["texts"][3:6] and len(o["texts"][0]) == 3, o["texts"])
+V("index finds the same", FILES_ + GO[:2] + ROWS + MAKE_ + [["see"], ["asked"]] + GO[:2] + ROWS + [["asked"]], lambda o: (same(o), must("Index of 3 files" in see(o)["side"] and "Not in the index (2)" in see(o)["side"] and "locked.pdf: It is protected." in see(o)["side"], see(o)["side"]), must("find" not in o["asked"][1] and "open" not in o["asked"][1] and "index_find" in o["asked"][1], o["asked"][1])))
+V("index leads to the place", FILES_ + GO[:2] + SHOWN + [["press", "find-files"]] + MAKE_ + GO[:2] + SHOWN, lambda o: must(o["spot"][0] and o["spot"][0] == o["spot"][1] and see(o, 0)["name"] == see(o)["name"], (o["spot"], see(o, 0)["name"], see(o)["name"])), last=True)
+V("index after a new start", FILES_ + GO[:2] + ROWS + MAKE_ + [["restart", "window"], ["rest"], ["press", "find-files"], ["field", "Find in several files", "resume"], ["asked"]] + GO[:2] + ROWS + [["asked"]], lambda o: (same(o), must("find" not in o["asked"][-1], o["asked"][-1])), last=True)
+grown = folder("grown")
+case("index follows a changed and a new file", [["press", "find-files"], ["field", "Where to look", "folder"], ["hitit", "#side >> Choose…"], ["type", str(grown)], ["rest"], ["field", "Find in several files", "zebra"]] + MAKE_ + GO + [["press", "text"], ["tap", 0, [60, 60]], ["write", "Zebra"], ["key", "Enter", ["Mod"]], ["press", "select"], ["press", "save-as"], ["type", str(grown / "second.pdf")], ["rest"], ["close"], ["rest"], ["open", str(SAMPLES / "report.pdf")], ["press", "find-files"], ["field", "Find in several files", "zebra"]] + GO, lambda o, p: must(o["texts"][0] == [] and o["texts"][1] == ["second.pdf"] and "Index of 2 files" in see(o)["side"], (o["texts"], see(o)["side"])), last=True)
+V("index removed in the panel", FILES_ + MAKE_ + [["hitit", "#side >> Remove the index"], ["rest"], ["see"]] + GO, lambda o: must("Make an index" in see(o, 0)["side"] and "3 places in 2 files" in see(o)["side"], (see(o, 0)["side"], see(o)["side"])))
+V("index removed in the settings", FILES_ + MAKE_ + page("Privacy") + [["read"], ["click", "Remove"], ["pause", 300], ["read"]] + CLOSE + [["see"]], lambda o: must(str(many) in o["read"][0] and "3 files are kept" in o["read"][0] and str(many) not in o["read"][1] and "Make an index" in see(o)["side"], (o["read"], see(o)["side"])))
+
+def marked(path):
+    w = pypdf.PdfWriter(clone_from=S0); up = w.add_outline_item("Tea house", 0)
+    w.add_outline_item("The Café corner", 4, parent=up, fit=pypdf.generic.Fit.xyz(top=300)); w.add_outline_item("Cafe at the end", 7)
+    w.root_object["/Outlines"].get_object()["/Last"].get_object()[N("/Next")] = w._add_object(DictionaryObject({N("/Title"): TextStringObject("Cafe on the web"), N("/Parent"): w.root_object["/Outlines"].indirect_reference, N("/Prev"): w.root_object["/Outlines"].get_object().raw_get("/Last"), N("/A"): DictionaryObject({N("/S"): N("/URI"), N("/URI"): TextStringObject("https://cafe.example")})}))
+    w.root_object["/Outlines"].get_object()[N("/Last")] = w.root_object["/Outlines"].get_object()["/Last"].raw_get("/Next"); w.write(path)
+if NEW_RUN: marked(OUT / "marked.pdf"); accents(["Nothing"]).write(grown / "first.pdf")
+MARKS = [["press", "find"], ["field", "Find in document", "cafe"], ["key", "Enter"], ["pause", 400], ["texts", ".find .count"], ["hitit", "#side >> Bookmarks"], ["pause", 400], ["texts", ".find + .list .item"], ["see"]]
+OFF = [["hitit", ".find [data-option=bookmarks]"]]
+def in_marks(o): return [t.replace("\n", " ") for t in o["texts"][1]]
+V("find in bookmarks", MARKS + [["hitit", "é = e"], ["pause", 400], ["texts", ".find + .list .item"], ["see"], ["hitit", "é = e"]] + OFF, lambda o: must(o["texts"][0] == ["Nothing found"] and len(in_marks(o)) == 1 and "In a bookmark" in in_marks(o)[0] and see(o, 0)["page"] == 7 and len(o["texts"][2]) == 2, (o["texts"], see(o, 0)["page"], see(o)["page"])), file="marked.pdf")
+V("find goes to the place of a bookmark", [["hitit", "#strip >> Bookmarks"], ["hitit", "#side .leaf .name", 1], ["pause", 300], ["see"], ["goto", 0], ["press", "find"], ["field", "Find in document", "corner"], ["key", "Enter"], ["pause", 300], ["hitit", ".find [data-option=bookmarks]"], ["pause", 500], ["see"]] + OFF, lambda o: must(see(o, 0)["page"] == 4 and see(o, 0)["scroll"] == see(o)["scroll"] and see(o)["scroll"][1] > 0, (see(o, 0)["page"], see(o, 0)["scroll"], see(o)["scroll"])), file="marked.pdf")
+V("find does not replace in a bookmark", MARKS + [["hitit", "#side >> Replace"], ["pause", 200], ["see"]] + OFF, lambda o: must("Words in a bookmark" in see(o)["toast"], see(o)["toast"]), file="marked.pdf")
 def holder(path):
     w = pypdf.PdfWriter(clone_from=S0); b = io.BytesIO(); accents(["Tea", "The résumé inside"]).write(b); w.add_attachment("inside.pdf", b.getvalue()); w.add_attachment("words.txt", b"resume"); w.write(path)
 if NEW_RUN: holder(OUT / "holder.pdf")
