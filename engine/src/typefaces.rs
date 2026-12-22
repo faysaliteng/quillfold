@@ -138,12 +138,11 @@ fn embed(e: &Engine, f: &mut Document, id: ObjectId, t: &Font, codes: &Codes) ->
 
 #[allow(clippy::too_many_arguments)]
 fn built_in(f: &mut Document, id: ObjectId, x: &Dictionary, t: &Font, name: &str, data: Vec<u8>, p: &Named, drawn: &[u32], about: &Dictionary) -> Result<bool> {
-    let signs = matches!(name, "Symbol" | "ZapfDingbats");
-    let by: BTreeMap<u16, &String> = p.names.iter().map(|(n, g)| (*g, n)).collect();
+    let signs = crate::glyphs::signs(name);
     let names: Vec<(u8, String)> = (0..=255u8)
         .filter_map(|c| {
-            let own = || p.own.get(&c).and_then(|g| by.get(g)).map(|n| (*n).clone());
-            let n = if signs && !t.encoded { own()? } else { t.names[c as usize].clone().filter(|n| p.names.contains_key(n)).or_else(|| if signs { own() } else { None })? };
+            let held = |n: &String| p.names.contains_key(n);
+            let n = t.names[c as usize].clone().filter(held).or_else(|| signs?[c as usize].map(str::to_owned).filter(held))?;
             Some((c, n))
         })
         .collect();
@@ -163,7 +162,7 @@ fn built_in(f: &mut Document, id: ObjectId, x: &Dictionary, t: &Font, name: &str
         .collect();
     let file = packed(f, dictionary! { "Subtype" => "Type1C" }, data);
     let italic = name.contains("Oblique") || name.contains("Italic");
-    let flags = if signs { 4 } else { 32 } | name.starts_with("Courier") as i64 | (name.starts_with("Times") as i64) << 1 | (italic as i64) << 6;
+    let flags = if signs.is_some() { 4 } else { 32 } | name.starts_with("Courier") as i64 | (name.starts_with("Times") as i64) << 1 | (italic as i64) << 6;
     let base = Object::Name(if t.name.is_empty() { name } else { &t.name }.as_bytes().to_vec());
     let bold = name.contains("Bold");
     let mut d = dictionary! {
@@ -344,6 +343,19 @@ fn texts(f: &mut Document, id: ObjectId, t: &Font, codes: &Codes) -> Result<()> 
     Ok(())
 }
 
+/// A name for a font without the letters from U+0080 to U+00FF. The standard allows them, but veraPDF 1.30.4 takes such
+/// names for broken: it decodes them a second time (GFPDFont.getBaseFont).
+fn plain_letters(name: &str) -> String {
+    let mut out = String::new();
+    for c in name.chars().filter(|c| *c != '\u{FFFD}') {
+        match c {
+            'ß' => out += "ss",
+            '\u{80}'..='\u{FF}' => out.extend(crate::glyphs::name_of(c).filter(|_| c.is_alphabetic()).and_then(|n| n.chars().next())),
+            _ => out.push(c),
+        }
+    }
+    out
+}
 fn repair(f: &mut Document, id: ObjectId, t: &Font, codes: &Codes, level: Standard) -> Result<()> {
     let mut x = f.get_dictionary(id)?.clone();
     let at = list(f, &x, "DescendantFonts").first().cloned();
@@ -352,14 +364,13 @@ fn repair(f: &mut Document, id: ObjectId, t: &Font, codes: &Codes, level: Standa
         None => x.clone(),
     };
     let mut about = dict(f, &base, "FontDescriptor").cloned();
-    let wrong = |rule: &str| font_faults(f, &x, t, level).iter().any(|w| w.1 == rule) || codes.iter().any(|(c, u)| code_faults(t, *c, u.drawn, level).iter().any(|w| w.1 == rule));
+    let wrong = |rule: &str| font_faults(f, &x, t, codes, level).iter().any(|w| w.1 == rule) || codes.iter().any(|(c, u)| code_faults(t, *c, u.drawn, level).iter().any(|w| w.1 == rule));
     let anew = wrong("font codes") || wrong("letter missing") || wrong("letter width") || t.kind == Kind::TrueType && wrong("font");
     // A blank does not need a shape that is there, only one that is empty.
     let empty = |c: u32| t.text(c).is_some_and(|t| t.chars().all(char::is_whitespace));
-    let clean = |n: &str| -> String { n.chars().filter(|c| *c != '\u{FFFD}').collect() };
-    let mut title = clean(&name(f, &x, "BaseFont"));
-    if title.is_empty() {
-        title = "Font".into();
+    let mut title = plain_letters(&name(f, &x, "BaseFont"));
+    if title.is_empty() || title.ends_with('+') {
+        title += "Font";
     }
     if let (Some(a), Some(p)) = (&mut about, &t.program) {
         a.set("Type", "FontDescriptor");
@@ -478,7 +489,7 @@ fn repair(f: &mut Document, id: ObjectId, t: &Font, codes: &Codes, level: Standa
             }
             let now = Font::read(f, &probe);
             if now.wide() {
-                let all = held(&now);
+                let all = held(&now, codes);
                 let mut bits = vec![0u8; all.iter().max().map_or(1, |m| *m as usize / 8 + 1)];
                 bits[0] |= 0x80;
                 all.iter().for_each(|c| bits[*c as usize / 8] |= 0x80 >> (c % 8));
@@ -515,9 +526,16 @@ mod tests {
         assert_eq!(of("HelveticaNeue-Light"), None);
     }
     #[test]
+    fn names_that_every_program_reads() {
+        for (n, want) in [("ABCDEF+Grün", "ABCDEF+Grun"), ("Weiß-Bold", "Weiss-Bold"), ("宋体", "宋体"), ("Arial\u{FFFD}", "Arial"), ("ABCDEF+\u{A7}", "ABCDEF+")] {
+            assert_eq!(plain_letters(n), want);
+        }
+    }
+    #[test]
     fn the_usual_fonts_can_be_read() {
+        let _alone = crate::alone();
         let e = Engine::new(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../vendor").join(crate::LIBRARY)).unwrap();
-        for (n, code, shape, width) in [("Helvetica", b'A', "A", 667.0), ("Times-BoldItalic", b'a', "a", 500.0), ("Courier", b'i', "i", 600.0), ("Symbol", b'a', "alpha", 631.0), ("ZapfDingbats", b'4', "a20", 755.0)] {
+        for (n, code, shape, width) in [("Helvetica", b'A', "A", 667.0), ("Times-BoldItalic", b'a', "a", 500.0), ("Courier", b'i', "i", 600.0), ("Symbol", b'a', "alpha", 631.0), ("ZapfDingbats", b'4', "a20", 846.0)] {
             let data = e.usual_font(n).unwrap();
             let p = match Program::read(&data) {
                 Some(Program::Named(p)) => p,
@@ -531,8 +549,8 @@ mod tests {
             };
             let g = p.names.get(shape).unwrap_or_else(|| panic!("{n} has no {shape}: {:?}", p.names));
             assert!((p.widths[*g as usize].unwrap() - width).abs() < 1.5, "{n}: {:?}", p.widths[*g as usize]);
-            if n.starts_with(['S', 'Z']) {
-                assert_eq!(p.own.get(&code), Some(g), "{n}: {:?}", p.own);
+            if let Some(t) = crate::glyphs::signs(n) {
+                assert_eq!(t[code as usize], Some(shape), "{n}");
             }
         }
     }

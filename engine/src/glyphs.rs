@@ -54,6 +54,11 @@ fn pairs() -> &'static (HashMap<&'static str, char>, HashMap<char, &'static str>
             t.0.insert(n, c);
             t.1.entry(c).or_insert(n);
         }
+        for (names, texts) in [SYMBOL, DINGBATS] {
+            listed(names).zip(texts.chars()).for_each(|((_, n), c)| {
+                t.0.entry(n).or_insert(c);
+            });
+        }
         t
     })
 }
@@ -490,9 +495,58 @@ pub(crate) fn mac() -> &'static Names {
     })
 }
 
+/// What the codes of the two usual fonts of signs mean, as names, and as text in the same order. A number is the code
+/// of the name behind it. From the tables of Adobe that Unicode hands out (MAPPINGS/VENDORS/ADOBE).
+const SYMBOL: (&str, &str) = (
+    "32 space exclam universal numbersign existential percent ampersand suchthat parenleft parenright asteriskmath plus comma minus period slash zero one two three four five six seven eight nine colon semicolon less equal greater question congruent Alpha Beta Chi Delta Epsilon Phi Gamma Eta Iota theta1 Kappa Lambda Mu Nu Omicron Pi Theta Rho Sigma Tau Upsilon sigma1 Omega Xi Psi Zeta bracketleft therefore bracketright perpendicular underscore radicalex alpha beta chi delta epsilon phi gamma eta iota phi1 kappa lambda mu nu omicron pi theta rho sigma tau upsilon omega1 omega xi psi zeta braceleft bar braceright similar 160 Euro Upsilon1 minute lessequal fraction infinity florin club diamond heart spade arrowboth arrowleft arrowup arrowright arrowdown degree plusminus second greaterequal multiply proportional partialdiff bullet divide notequal equivalence approxequal ellipsis arrowvertex arrowhorizex carriagereturn aleph Ifraktur Rfraktur weierstrass circlemultiply circleplus emptyset intersection union propersuperset reflexsuperset notsubset propersubset reflexsubset element notelement angle gradient registerserif copyrightserif trademarkserif product radical dotmath logicalnot logicaland logicalor arrowdblboth arrowdblleft arrowdblup arrowdblright arrowdbldown lozenge angleleft registersans copyrightsans trademarksans summation parenlefttp parenleftex parenleftbt bracketlefttp bracketleftex bracketleftbt bracelefttp braceleftmid braceleftbt braceex 241 angleright integral integraltp integralex integralbt parenrighttp parenrightex parenrightbt bracketrighttp bracketrightex bracketrightbt bracerighttp bracerightmid bracerightbt",
+    " !∀#∃%&∋()∗+,−./0123456789:;<=>?≅ΑΒΧΔΕΦΓΗΙϑΚΛΜΝΟΠΘΡΣΤΥςΩΞΨΖ[∴]⊥_\u{F8E5}αβχδεφγηιϕκλµνοπθρστυϖωξψζ{|}∼€ϒ′≤⁄∞ƒ♣♦♥♠↔←↑→↓°±″≥×∝∂•÷≠≡≈…\u{F8E6}\u{F8E7}↵ℵℑℜ℘⊗⊕∅∩∪⊃⊇⊄⊂⊆∈∉∠∇\u{F6DA}\u{F6D9}\u{F6DB}∏√⋅¬∧∨⇔⇐⇑⇒⇓◊〈\u{F8E8}\u{F8E9}\u{F8EA}∑\u{F8EB}\u{F8EC}\u{F8ED}\u{F8EE}\u{F8EF}\u{F8F0}\u{F8F1}\u{F8F2}\u{F8F3}\u{F8F4}〉∫⌠\u{F8F5}⌡\u{F8F6}\u{F8F7}\u{F8F8}\u{F8F9}\u{F8FA}\u{F8FB}\u{F8FC}\u{F8FD}\u{F8FE}",
+);
+const DINGBATS: (&str, &str) = (
+    "32 space a1 a2 a202 a3 a4 a5 a119 a118 a117 a11 a12 a13 a14 a15 a16 a105 a17 a18 a19 a20 a21 a22 a23 a24 a25 a26 a27 a28 a6 a7 a8 a9 a10 a29 a30 a31 a32 a33 a34 a35 a36 a37 a38 a39 a40 a41 a42 a43 a44 a45 a46 a47 a48 a49 a50 a51 a52 a53 a54 a55 a56 a57 a58 a59 a60 a61 a62 a63 a64 a65 a66 a67 a68 a69 a70 a71 a72 a73 a74 a203 a75 a204 a76 a77 a78 a79 a81 a82 a83 a84 a97 a98 a99 a100 128 a89 a90 a93 a94 a91 a92 a205 a85 a206 a86 a87 a88 a95 a96 161 a101 a102 a103 a104 a106 a107 a108 a112 a111 a110 a109 a120 a121 a122 a123 a124 a125 a126 a127 a128 a129 a130 a131 a132 a133 a134 a135 a136 a137 a138 a139 a140 a141 a142 a143 a144 a145 a146 a147 a148 a149 a150 a151 a152 a153 a154 a155 a156 a157 a158 a159 a160 a161 a163 a164 a196 a165 a192 a166 a167 a168 a169 a170 a171 a172 a173 a162 a174 a175 a176 a177 a178 a179 a193 a180 a199 a181 a200 a182 241 a201 a183 a184 a197 a185 a194 a198 a186 a195 a187 a188 a189 a190 a191",
+    " ✁✂✃✄☎✆✇✈✉☛☞✌✍✎✏✐✑✒✓✔✕✖✗✘✙✚✛✜✝✞✟✠✡✢✣✤✥✦✧★✩✪✫✬✭✮✯✰✱✲✳✴✵✶✷✸✹✺✻✼✽✾✿❀❁❂❃❄❅❆❇❈❉❊❋●❍■❏❐❑❒▲▼◆❖◗❘❙❚❛❜❝❞\u{F8D7}\u{F8D8}\u{F8D9}\u{F8DA}\u{F8DB}\u{F8DC}\u{F8DD}\u{F8DE}\u{F8DF}\u{F8E0}\u{F8E1}\u{F8E2}\u{F8E3}\u{F8E4}❡❢❣❤❥❦❧♣♦♥♠①②③④⑤⑥⑦⑧⑨⑩❶❷❸❹❺❻❼❽❾❿➀➁➂➃➄➅➆➇➈➉➊➋➌➍➎➏➐➑➒➓➔→↔↕➘➙➚➛➜➝➞➟➠➡➢➣➤➥➦➧➨➩➪➫➬➭➮➯➱➲➳➴➵➶➷➸➹➺➻➼➽➾",
+);
+fn listed(t: &'static str) -> impl Iterator<Item = (usize, &'static str)> {
+    let mut next = 0;
+    t.split(' ').filter_map(move |w| {
+        if let Ok(n) = w.parse() {
+            next = n;
+            return None;
+        }
+        next += 1;
+        Some((next - 1, w))
+    })
+}
+/// The names for the codes of a usual font of signs. The font inside PDFium does not say them itself.
+pub(crate) fn signs(font: &str) -> Option<&'static Names> {
+    static T: OnceLock<[Names; 2]> = OnceLock::new();
+    let i = match font {
+        "Symbol" => 0,
+        "ZapfDingbats" => 1,
+        _ => return None,
+    };
+    let all = T.get_or_init(|| {
+        [SYMBOL, DINGBATS].map(|t| {
+            let mut out = [None; 256];
+            listed(t.0).for_each(|(c, n)| out[c] = Some(n));
+            out
+        })
+    });
+    Some(&all[i])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn signs_have_names_and_texts() {
+        let of = |f: &str, c: u8| signs(f).unwrap()[c as usize];
+        assert_eq!((of("Symbol", b'a'), of("Symbol", 0xA5), of("Symbol", 0xFE), of("Symbol", 0xF0)), (Some("alpha"), Some("infinity"), Some("bracerightbt"), None));
+        assert_eq!((of("ZapfDingbats", b'4'), of("ZapfDingbats", 0xFE), of("ZapfDingbats", 0xF0)), (Some("a20"), Some("a191"), None));
+        assert_eq!((text_of("alpha"), text_of("infinity"), text_of("a20"), text_of("a191")), (Some("α".into()), Some("∞".into()), Some("✔".into()), Some("➾".into())));
+        for t in [SYMBOL, DINGBATS] {
+            assert_eq!(listed(t.0).count(), t.1.chars().count());
+        }
+    }
     #[test]
     fn tables_and_names() {
         assert_eq!((win()[65], win()[0x80], win()[0xE4], win()[0x95]), (Some("A"), Some("Euro"), Some("adieresis"), Some("bullet")));

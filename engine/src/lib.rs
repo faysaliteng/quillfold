@@ -217,6 +217,13 @@ pub const LIBRARY: &str = if cfg!(windows) {
     "libpdfium.so"
 };
 
+/// The library works for one thread at a time. Tests that load it wait for each other here.
+#[cfg(test)]
+pub(crate) fn alone() -> std::sync::MutexGuard<'static, ()> {
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    ONE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 pub struct Engine {
     p: P,
     fonts: Rc<FontStore>,

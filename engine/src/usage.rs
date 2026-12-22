@@ -1,7 +1,7 @@
 //! Follows what the pages of a file draw, and with which fonts: every code that is shown, its shape and its width.
 use crate::cut::{parts, Part};
 use crate::file::*;
-use crate::glyphs::{mac, standard, text_of, win, Program};
+use crate::glyphs::{mac, signs, standard, text_of, win, Program};
 use crate::surgery::{page_bytes, resources, scan, sub, Op};
 use lopdf::{Dictionary, Document, Object, ObjectId, Stream};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -216,6 +216,7 @@ impl Font {
         let usual = |f: &Font| match (&f.program, f.symbolic && f.kind == Kind::TrueType) {
             (Some(Program::Named(_)), _) => (0..=255u8).map(|c| own.get(&c).cloned()).collect(),
             (_, true) => vec![None; 256],
+            (None, _) => set(signs(&f.name).unwrap_or(standard())),
             _ => set(standard()),
         };
         f.names = match get(d, x, "Encoding") {
@@ -549,9 +550,10 @@ pub(crate) fn tables(f: &Font) -> Vec<(u16, u16)> {
     };
     c.subtables.into_iter().map(|s| (kind(s.platform_id), s.encoding_id)).collect()
 }
-/// The numbers of all shapes in a font for many characters.
-pub(crate) fn held(f: &Font) -> Vec<u16> {
-    match &f.program {
+/// The numbers of all shapes in a font for many characters, and of the blanks that are used.
+pub(crate) fn held(f: &Font, codes: &BTreeMap<u32, Shown>) -> BTreeSet<u16> {
+    let mut all: BTreeSet<u16> = codes.keys().filter(|c| f.shape(**c).is_some()).map(|c| f.cid(*c) as u16).collect();
+    all.extend(match &f.program {
         Some(Program::Named(n)) => match &n.cids {
             Some(c) => c.keys().copied().collect(),
             None => (0..n.widths.len() as u16).collect(),
@@ -562,6 +564,16 @@ pub(crate) fn held(f: &Font) -> Vec<u16> {
             None => Face::parse(t, 0).map_or(vec![], |f| (0..f.number_of_glyphs()).filter(|g| f.glyph_bounding_box(GlyphId(*g)).is_some()).collect()),
         },
         None => vec![],
+    });
+    all
+}
+/// Every number that leads to a place in a font for many characters, also to an empty one.
+pub(crate) fn numbered(f: &Font) -> BTreeSet<u16> {
+    let Some(p) = &f.program else { return BTreeSet::new() };
+    match (p, &f.shapes) {
+        (Program::Named(crate::glyphs::Named { cids: Some(c), .. }), _) => c.keys().copied().collect(),
+        (Program::TrueType(_), Some(m)) => (0..(m.len() / 2) as u32).filter(|c| pair(m, *c).is_some_and(|g| (g as usize) < p.count())).map(|c| c as u16).collect(),
+        _ => (0..p.count() as u16).collect(),
     }
 }
 /// Reads a value as it is written in content.

@@ -925,6 +925,7 @@ mod tests {
         if recognise::languages().is_empty() {
             return;
         }
+        let _alone = crate::alone();
         let e = crate::Engine::new(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../vendor").join(format!("{}pdfium{}", std::env::consts::DLL_PREFIX, std::env::consts::DLL_SUFFIX))).unwrap();
         let mut d = e.open_bytes(include_bytes!("../../tests-pdf/garden.pdf").to_vec(), None).unwrap();
         let level = d.pixels(0, 2200).unwrap();

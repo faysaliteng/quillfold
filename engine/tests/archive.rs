@@ -22,6 +22,7 @@ fn archive(d: &mut Doc, level: Standard, pictures: bool) -> Result<(Vec<u8>, Arc
         if !pictures || more.is_empty() {
             return Err(format!("different: {differ:?}, broken: {:#?}", c.faults));
         }
+        println!("{more:?} become pictures: different {differ:?}, broken {:?}", c.faults.iter().filter(|f| f.help == Help::Picture).map(|f| (f.rule, &f.text, &f.pages)).collect::<Vec<_>>());
         turned.extend(more);
     }
 }
@@ -47,6 +48,7 @@ fn sound_here(before: &[u8], after: &[u8], what: &str) {
         let (large_a, large_b) = (mean_pic(&mut a, i), mean_pic(&mut b, i));
         let (b, other) = (engine_pic(&mut b, i), poppler(after, i));
         let off = other_dots(&large_a, &large_b);
+        println!("{what}: page {} has {off} other dots, {} are allowed", i + 1, b.w * b.h / 5000);
         assert!(off * 5000 <= b.w * b.h, "{what}: page {} differs in {off} dots", i + 1);
         // The other program draws the letters of the copy where we draw them.
         let off = apart(&b, &other);
@@ -406,7 +408,23 @@ fn faults_are_found() {
     ];
     assert!(rules(&old_names(), Standard::A2b).contains("name"));
     let (out, _) = kept(&old_names(), Standard::A2b);
-    assert!(String::from_utf8_lossy(&tool("pdffonts", &[], &out, &[])).contains("Gr"));
+    // veraPDF refuses letters like ü in the name of a font, although the standard allows them.
+    assert!(String::from_utf8_lossy(&tool("pdffonts", &[], &out, &[])).contains("ABCDEF+Grun "));
+    // At this level a list names what the font holds, and the blank between two words belongs to it.
+    let (out, _) = kept(&std::fs::read(root().join("tests-pdf/rtl.pdf")).unwrap(), Standard::A1b);
+    let mut l = load(&out);
+    let bold = |o: &Object| o.as_dict().is_ok_and(|x| x.has(b"CIDSet") && x.get(b"FontName").is_ok_and(|n| n.as_name().unwrap().ends_with(b"Arial-BoldMT")));
+    let list = l.objects.values().find(|o| bold(o)).unwrap().as_dict().unwrap().get(b"CIDSet").unwrap().as_reference().unwrap();
+    let bits = l.get_object(list).unwrap().as_stream().unwrap().get_plain_content().unwrap();
+    // The fourth shape of this font is the blank.
+    let blank = 4;
+    assert_eq!(bits[0] >> (7 - blank) & 1, 1, "{bits:?}");
+    let mut less = bits.clone();
+    less[0] &= !(0x80 >> blank);
+    l.objects.insert(list, Stream::new(Dictionary::new(), less).into());
+    let mut b = vec![];
+    l.save_to(&mut b).unwrap();
+    assert!(rules(&b, Standard::A1b).contains("font list"));
     for (name, b, both, first) in want {
         let (one, two) = (rules(&b, Standard::A1b), rules(&b, Standard::A2b));
         assert!(both.iter().all(|r| one.contains(r) && two.contains(r)), "{name}: {one:?} {two:?}");

@@ -4,7 +4,7 @@ use crate::append::each_field;
 use crate::drawn::string;
 use crate::file::*;
 use crate::surgery::{resources, Op};
-use crate::usage::{stream_data, word, Follow, Font, Kind, Seer, Uses};
+use crate::usage::{stream_data, word, Follow, Font, Kind, Seer, Shown, Uses};
 use crate::walk::is_image;
 use crate::{xmp, Doc};
 use anyhow::Result;
@@ -388,7 +388,7 @@ impl Judge {
     fn fonts(&mut self, uses: &Uses, fonts: &HashMap<ObjectId, Rc<Font>>, d: &Document) {
         for (id, codes) in uses {
             let (Some(f), Ok(x)) = (fonts.get(id), d.get_dictionary(*id)) else { continue };
-            for (help, rule, text, on) in font_faults(d, x, f, self.level) {
+            for (help, rule, text, on) in font_faults(d, x, f, codes, self.level) {
                 // What is wrong with the font as a whole matters where it is used.
                 for u in codes.values().filter(|u| u.drawn || !on) {
                     u.pages.iter().for_each(|p| self.out.add(help, rule, text.clone(), Some(*p)));
@@ -403,7 +403,7 @@ impl Judge {
     }
 }
 /// What is wrong with a font as a whole. The last value says that it only matters for text that is drawn.
-pub(crate) fn font_faults(d: &Document, x: &Dictionary, f: &Font, level: Standard) -> Vec<(Help, &'static str, String, bool)> {
+pub(crate) fn font_faults(d: &Document, x: &Dictionary, f: &Font, codes: &BTreeMap<u32, Shown>, level: Standard) -> Vec<(Help, &'static str, String, bool)> {
     let mut out = vec![];
     let n = if f.name.is_empty() { "without a name".to_owned() } else { format!("“{}”", f.name) };
     if f.kind == Kind::Type3 {
@@ -462,18 +462,24 @@ pub(crate) fn font_faults(d: &Document, x: &Dictionary, f: &Font, level: Standar
     let part = name(d, x, "BaseFont").contains('+');
     let lists = if f.wide() { "CIDSet" } else { "CharSet" };
     let has = about.is_some_and(|a| a.has(lists.as_bytes()));
-    if part && (level.first() && !has && matches!(f.kind, Kind::Type1 | Kind::WideCff | Kind::WideTrueType) || has && !full_list(d, about.unwrap(), f)) {
+    if part && (level.first() && !has && matches!(f.kind, Kind::Type1 | Kind::WideCff | Kind::WideTrueType) || has && !full_list(d, about.unwrap(), f, codes, level)) {
         out.push((ByCopy, "font list", format!("The list of the letters in the font {n} is missing or wrong."), false));
     }
     out
 }
 /// Does the list of the shapes that a font holds name all of them?
-fn full_list(d: &Document, about: &Dictionary, f: &Font) -> bool {
+fn full_list(d: &Document, about: &Dictionary, f: &Font, codes: &BTreeMap<u32, Shown>, level: Standard) -> bool {
     use crate::glyphs::Program;
     if f.wide() {
         let Some(bits) = stream_data(d, about, "CIDSet") else { return false };
         let set = |c: usize| bits.get(c / 8).is_some_and(|b| b >> (7 - c % 8) & 1 == 1);
-        return crate::usage::held(f).iter().all(|c| set(*c as usize));
+        // PDF/A-1 asks for what the text needs, and that means its blanks too. Later levels ask for every number that the
+        // font has a place for, and for no other.
+        if level.first() {
+            return crate::usage::held(f, codes).iter().all(|c| set(*c as usize));
+        }
+        let all = crate::usage::numbered(f);
+        return (1..(8 * bits.len()).max(65536)).all(|c| set(c) == u16::try_from(c).is_ok_and(|c| all.contains(&c)));
     }
     let Some(Program::Named(n)) = &f.program else { return true };
     let text = get(d, about, "CharSet").and_then(|o| o.as_str().ok()).map(|s| String::from_utf8_lossy(s).into_owned()).unwrap_or_default();
