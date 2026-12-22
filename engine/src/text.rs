@@ -92,6 +92,12 @@ struct Line {
     note: Option<Note>,
     /// The objects of the bullet or number in front of it.
     marks: Vec<usize>,
+    /// The paragraph runs from right to left.
+    rtl: bool,
+    /// Some letters stand in another order than they are read.
+    mixed: bool,
+    /// Its brackets are stored as they are read, not as they look.
+    turned: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -298,13 +304,17 @@ fn glyph_width(p: P, font: FPDF_FONT, u: char) -> Option<f32> {
 /// PDFium's box also holds what the letter draws, and an italic f draws far beyond its own width.
 unsafe fn advance(p: P, tp: FPDF_TEXTPAGE, k: i32, font: FPDF_FONT, u: char, x: f32, size: f32, loose: &FS_RECTF) -> f32 {
     let all = loose.right - loose.left;
-    let (mut l, mut r, mut b, mut t) = (0.0, 0.0, 0.0, 0.0);
-    if p.FPDFText_GetCharBox(tp, k, &mut l, &mut r, &mut b, &mut t) == 0 || r <= l || loose.right > r as f32 + 0.0005 * size {
+    // A glyph that stands for several letters is as wide as its box, of which each letter gets a part.
+    let me = k;
+    let shared = |k: i32| {
+        let (mut nx, mut ny) = (0.0, 0.0);
+        k >= 0 && p.FPDFText_IsGenerated(tp, k) != 1 && p.FPDFText_GetTextObject(tp, k) == p.FPDFText_GetTextObject(tp, me) && p.FPDFText_GetCharOrigin(tp, k, &mut nx, &mut ny) != 0 && (nx as f32 - x).abs() < 0.001
+    };
+    if shared(k - 1) || shared(k + 1) {
         return all;
     }
-    // A glyph that stands for several letters is as wide as its box.
-    let (mut nx, mut ny) = (0.0, 0.0);
-    if p.FPDFText_GetCharOrigin(tp, k + 1, &mut nx, &mut ny) != 0 && (nx as f32 - x).abs() < 0.001 {
+    let (mut l, mut r, mut b, mut t) = (0.0, 0.0, 0.0, 0.0);
+    if p.FPDFText_GetCharBox(tp, k, &mut l, &mut r, &mut b, &mut t) == 0 || r <= l || loose.right > r as f32 + 0.0005 * size {
         return all;
     }
     glyph_width(p, font, u).map(|w| w * size).filter(|w| *w <= all).unwrap_or(all)
@@ -423,6 +433,14 @@ impl Doc {
         for (i, o) in objs.iter_mut().enumerate() {
             // Several characters of one glyph share an origin. Spread them so that they keep an order.
             let mut k = 0;
+            if o.chars.iter().any(|c| crate::order::rtl(c.u)) {
+                // In a line that runs from right to left a space is often said to be at the letter before it. The gap
+                // between the letters shows where it really is.
+                let inside = |c: &Ch, l: &Ch| c.u == ' ' && l.u != ' ' && c.s > l.s - 0.2 && c.s < l.s + 0.5 * l.adv;
+                let stay: Vec<bool> = o.chars.iter().map(|c| !o.chars.iter().any(|l| inside(c, l))).collect();
+                let mut stay = stay.into_iter();
+                o.chars.retain(|_| stay.next().unwrap_or(true));
+            }
             while k < o.chars.len() {
                 let n = o.chars[k..].iter().take_while(|c| (c.s - o.chars[k].s).abs() < 0.001).count();
                 let more = parts.get(&(i, k + n)).copied().unwrap_or(0.0);
@@ -604,6 +622,7 @@ impl Doc {
             let style = Style { obj: 0, size, color: obj.color, look: look.clone(), rise: 0.0, face: Some(d.fonts.pick(&look)?), ..Style::of(0, &obj) };
             let mut base = t0 - size;
             for para in text.split('\n') {
+                w.right = crate::order::most(para.chars()) == Some(true);
                 let chars: Vec<NewCh> = para.chars().map(|u| NewCh { u, old: None, style: style.clone() }).collect();
                 let chars = w.resolve(d, chars)?;
                 for line in w.wrap(&chars, width.unwrap_or(f32::MAX), width.unwrap_or(f32::MAX))? {
@@ -640,6 +659,8 @@ impl Doc {
                     let u = if loose && u != ' ' && self.fonts.for_char(face, u, &look).is_none() { '?' } else { u };
                     new.push(NewCh { u, old: None, style: Style { obj: 0, size, color, look: look.clone(), rise: 0.0, face: Some(face), wide: 1.0, track: None, space: None, loose: (0.0, 0.0), under: None, strike: None } });
                 }
+                let right = crate::order::most(line.chars()) == Some(true);
+                pages[0].right = right;
                 let new = pages[0].resolve(self, new)?;
                 for r in pages[0].wrap_all(&new, para.width)? {
                     // A heading does not stay behind at the end of a page.
@@ -650,6 +671,7 @@ impl Doc {
                     }
                     let wide = pages[0].width(&new[r.clone()])?;
                     widest = widest.max(wide);
+                    pages.last_mut().unwrap().right = right;
                     pages.last_mut().unwrap().place(&new[r], if para.centred { para.x - wide / 2.0 } else { para.x }, ph - y - size, None)?;
                     y += size * 1.2;
                 }
@@ -781,11 +803,11 @@ impl Doc {
             let new = self.diff(&b, &t.objs, text, style)?;
             let mut w = Setter::new(self, t.objs.clone(), b.dir);
             for (i, l) in b.lines.iter().enumerate() {
-                w.gaps.extend(l.chars.windows(2).enumerate().map(|(k, c)| ((i, k), c[1].s - c[0].s)));
+                w.gaps(i, l);
             }
             w.learn(self, &new)?;
             let new = w.resolve(self, new)?;
-            let right = b.reflow(&mut w, &new, &mut keep, !style.is_empty(), geo_right(&geo, &b))?;
+            let right = b.reflow(&mut w, &new, &mut keep, !style.is_empty(), (geo_left(&geo, &b), geo_right(&geo, &b)))?;
             area = area.union(right.view(&geo, b.dir)).grow(b.lines[0].size * 0.4);
             made = w.finish()?;
         }
@@ -805,6 +827,11 @@ impl Doc {
     fn expect(&mut self, page: usize, mut want: HashMap<char, i32>) -> Result<()> {
         for (c, n) in self.page_text(page)?.count() {
             *want.entry(c).or_default() -= n;
+        }
+        // Programs do not agree which of the two brackets stands in a line that runs from right to left.
+        for (c, n) in want.clone().into_iter().filter(|(c, _)| crate::order::mirror(*c) < *c) {
+            want.remove(&c);
+            *want.entry(crate::order::mirror(c)).or_default() += n;
         }
         if let Some((c, _)) = want.iter().find(|(c, n)| **n != 0 && !c.is_whitespace()) {
             bail!("The character \u{201c}{c}\u{201d} would not come out right in this document, so nothing was changed.");
@@ -893,6 +920,13 @@ fn geo_right(g: &Geo, b: &Block) -> f32 {
     c.iter().map(|c| c.0 * b.dir.0 + c.1 * b.dir.1).fold(f32::MIN, f32::max) - 18.0
 }
 
+/// The same at the other side.
+fn geo_left(g: &Geo, b: &Block) -> f32 {
+    let (w, h) = g.size();
+    let c = [g.page(0.0, 0.0), g.page(w, h)];
+    c.iter().map(|c| c.0 * b.dir.0 + c.1 * b.dir.1).fold(f32::MAX, f32::min) + 18.0
+}
+
 /// A box along the writing direction.
 struct Span {
     s0: f32,
@@ -924,11 +958,18 @@ fn group(objs: &[Obj]) -> Vec<Block> {
     used.sort_by(|&a, &b| key(a).cmp(&key(b)).then(base(b).total_cmp(&base(a))).then(objs[a].chars[0].s.total_cmp(&objs[b].chars[0].s)));
     let mut rows: Vec<(i32, bool, f32, f32, Vec<usize>)> = vec![];
     let mut by_size = used.clone();
-    by_size.sort_by(|&a, &b| objs[b].eff().total_cmp(&objs[a].eff()));
+    // Signs that stand above or below a letter have no line of their own, so they come after all letters.
+    let signs = |o: usize| objs[o].chars.iter().all(|c| crate::order::sign(c.u) || c.u == ' ') && objs[o].chars.iter().any(|c| c.u != ' ');
+    let ends = |o: usize| objs[o].chars.iter().fold((f32::MAX, f32::MIN), |r, c| (r.0.min(c.s), r.1.max(c.s + c.adv)));
+    by_size.sort_by(|&a, &b| signs(a).cmp(&signs(b)).then(objs[b].eff().total_cmp(&objs[a].eff())));
     for o in by_size {
         let (k, t, e, hidden) = (key(o), base(o), objs[o].eff(), objs[o].mode == 3);
         let row = rows.iter_mut().filter(|r| r.0 == k && r.1 == hidden && place(r.4[0]) == place(o)).filter(|r| {
             let d = t - r.2;
+            if signs(o) {
+                let (l, q) = ends(o);
+                return d.abs() < r.3.max(e) && r.4.iter().map(|&x| ends(x)).any(|x| l < x.1 + 0.3 * e && q > x.0 - 0.3 * e);
+            }
             d.abs() < 0.12 * r.3 || e < 0.85 * r.3 && d > -0.3 * r.3 && d < 0.55 * r.3
         });
         match row.min_by(|a, b| (t - a.2).abs().total_cmp(&(t - b.2).abs())) {
@@ -973,9 +1014,9 @@ fn group(objs: &[Obj]) -> Vec<Block> {
             let gap = p.base - l.base;
             let same = ls.len() < 2 || (gap - (ls[ls.len() - 2].base - p.base)).abs() < 0.15 * l.size;
             let (left, right) = (ls.iter().map(|x| x.left).fold(f32::MAX, f32::min), ls.iter().map(|x| x.right).fold(f32::MIN, f32::max));
-            let aligned = (l.left - left).abs() < 0.6 * l.size || ls.len() == 1 && (l.left - left).abs() < 3.0 * l.size && l.right - l.left > 8.0 * l.size && right - left > 8.0 * l.size;
+            let aligned = (l.left - left).abs() < 0.6 * l.size || l.rtl && ls[0].rtl && (l.right - right).abs() < 0.6 * l.size || ls.len() == 1 && (l.left - left).abs() < 3.0 * l.size && l.right - l.left > 8.0 * l.size && right - left > 8.0 * l.size;
             let centred = ((l.left + l.right) - (left + right)).abs() < 0.8 * l.size;
-            let ended = p.right < right - 0.35 * (right - left) && ls.len() > 1 && l.left > p.left + 0.5 * l.size;
+            let ended = !l.rtl && p.right < right - 0.35 * (right - left) && ls.len() > 1 && l.left > p.left + 0.5 * l.size;
             gap > 0.5 * l.size && gap < 1.75 * l.size && same && (l.size / p.size - 1.0).abs() < 0.08 && l.look_bold(objs) == p.look_bold(objs) && (aligned || centred) && !ended
         };
         match open.iter_mut().filter(|b| b.0 == k && b.1 == hidden && fits(&b.2)).min_by(|a, b| (a.2[0].left - l.left).abs().total_cmp(&(b.2[0].left - l.left).abs())) {
@@ -990,7 +1031,42 @@ fn group(objs: &[Obj]) -> Vec<Block> {
             l.marks.push(o);
         }
     }
-    open.into_iter().map(|(_, _, lines)| Block { dir: objs[lines[0].objs[0]].dir(), lines }).collect()
+    let whole = |(_, _, mut lines): (i32, bool, Vec<Line>)| {
+        let right = lines.iter().find_map(|l| l.note.as_ref()?.rtl).or_else(|| crate::order::most(lines.iter().flat_map(|l| l.chars.iter().map(|c| c.u)))) == Some(true);
+        lines.iter_mut().for_each(|l| l.read(right));
+        pair(&mut lines);
+        Block { dir: objs[lines[0].objs[0]].dir(), lines }
+    };
+    open.into_iter().map(whole).collect()
+}
+
+/// Where text runs from right to left, some files store a bracket as it is read and others as it looks. A pair that
+/// closes before it opens is of the other kind.
+fn pair(lines: &mut [Line]) {
+    use crate::order::{levels, mirror};
+    let mut all = vec![];
+    for (i, l) in lines.iter().enumerate().filter(|(_, l)| l.mixed) {
+        let text: Vec<char> = l.chars.iter().map(|c| c.u).collect();
+        let Some(deep) = levels(&text, l.rtl) else { continue };
+        all.extend((0..text.len()).filter(|&k| deep[k].is_rtl() && "()[]{}".contains(text[k])).map(|k| (i, k, text[k])));
+    }
+    let mut open = vec![];
+    let mut n = 0;
+    while n < all.len() {
+        let (i, k, c) = all[n];
+        if "([{".contains(c) {
+            open.push(c);
+        } else if open.last() == Some(&mirror(c)) {
+            open.pop();
+        } else if let Some(&(j, m, d)) = all.get(n + 1).filter(|d| open.is_empty() && d.2 == mirror(c)) {
+            lines[i].chars[k].u = d;
+            lines[j].chars[m].u = c;
+            lines[i].turned = true;
+            lines[j].turned = true;
+            n += 1;
+        }
+        n += 1;
+    }
 }
 
 impl Line {
@@ -1010,10 +1086,16 @@ impl Line {
         };
         let mut chars: Vec<Ch> = vec![];
         for c in raw {
-            if let Some(p) = chars.last().copied() {
-                let g = c.s - (p.s + p.adv);
+            // A sign stands on a letter, or takes a part of its width.
+            let sign = crate::order::sign(c.u);
+            if let Some(n) = chars.iter().rposition(|p| sign || !crate::order::sign(p.u)) {
+                let p = chars[n];
+                let g = c.s - chars[n..].iter().map(|p| p.s + p.adv).fold(f32::MIN, f32::max);
                 let wide = 0.17 * objs[c.obj].eff().min(objs[p.obj].eff());
-                if g > wide + even && c.u != ' ' && p.u != ' ' && (c.apart || c.seq != p.seq + 1 || (objs[c.obj].eff() / objs[p.obj].eff() - 1.0).abs() > 0.3) {
+                // Letters that run from right to left are counted the other way.
+                let turn = crate::order::rtl(c.u) != crate::order::rtl(p.u);
+                let apart = turn || if c.seq == p.seq - 1 { p.apart } else { c.apart || c.seq != p.seq + 1 };
+                if g > wide + even && !sign && c.u != ' ' && p.u != ' ' && (apart || (objs[c.obj].eff() / objs[p.obj].eff() - 1.0).abs() > 0.3) {
                     chars.push(Ch { u: ' ', s: p.s + p.adv, t: p.t, adv: g, obj: p.obj, gap: true, seq: 0, apart: false, ink: None });
                 }
             } else if c.u == ' ' {
@@ -1022,7 +1104,56 @@ impl Line {
             chars.push(c);
         }
         let (left, right) = (chars.first()?.s, chars.iter().map(|c| c.s + c.adv).fold(f32::MIN, f32::max));
-        Some(Line { objs: os, chars, left, right, base, size, note, marks: vec![] })
+        let rtl = crate::order::most(chars.iter().map(|c| c.u)) == Some(true);
+        Some(Line { objs: os, chars, left, right, base, size, note, marks: vec![], rtl, mixed: false, turned: false })
+    }
+    /// Puts the characters, which are in the order of their places, into the order in which they are read.
+    fn read(&mut self, right: bool) {
+        use crate::order;
+        self.rtl = right;
+        if !self.chars.iter().any(|c| order::rtl(c.u)) && !right {
+            return;
+        }
+        let (signs, letters): (Vec<Ch>, Vec<Ch>) = self.chars.iter().partition(|c| order::sign(c.u));
+        let seen: Vec<char> = letters.iter().map(|c| c.u).collect();
+        let Some(at) = order::read(&seen, right).filter(|_| !seen.is_empty()) else { return };
+        // A sign follows the letter that it stands on.
+        let mut on: HashMap<usize, Vec<Ch>> = HashMap::new();
+        for s in signs {
+            let mid = |c: &Ch| (c.s + c.adv / 2.0 - s.s - s.adv / 2.0).abs();
+            let near = |c: &Ch| s.s + s.adv > c.s - 0.3 * self.size && s.s < c.s + c.adv + 0.3 * self.size;
+            // Mostly the one that comes before it in the file.
+            let same = |k: &usize| letters[*k].u != ' ' && letters[*k].obj == s.obj;
+            let before = (0..letters.len()).filter(|k| same(k) && letters[*k].seq < s.seq).max_by_key(|&k| letters[k].seq);
+            let after = (0..letters.len()).filter(|k| same(k) && letters[*k].seq > s.seq).min_by_key(|&k| letters[k].seq);
+            // A glyph that stands for a letter with its signs is cut into even parts. Where these run on to a letter
+            // on the right, the file names them from left to right, and the letter comes last.
+            let part = |k: usize| {
+                let n = (letters[k].s - s.s) / s.adv.max(1e-3);
+                order::rtl(letters[k].u) && (letters[k].adv - s.adv).abs() < 0.01 * self.size && n > 0.5 && n < 6.5 && (n - n.round()).abs() < 0.05
+            };
+            let before = after.filter(|&k| part(k)).or(before).or(after).filter(|&k| near(&letters[k]) || part(k));
+            let k = before.or_else(|| (0..letters.len()).filter(|&k| letters[k].u != ' ').min_by(|&a, &b| mid(&letters[a]).total_cmp(&mid(&letters[b])))).unwrap_or(0);
+            // How high it stands comes from the font; it is not raised text.
+            on.entry(k).or_default().push(Ch { t: letters.get(k).map_or(s.t, |l| l.t), ..s });
+        }
+        on.values_mut().for_each(|v| v.sort_by_key(|c| c.seq));
+        self.chars = at.iter().flat_map(|k| std::iter::once(letters[*k]).chain(on.remove(k).unwrap_or_default())).collect();
+        self.mixed = true;
+    }
+    /// The bullet or number in front of the line.
+    fn mark(&self, objs: &[Obj]) -> Option<Line> {
+        let mut l = Line::new(objs, self.marks.clone())?;
+        l.read(self.rtl);
+        Some(l)
+    }
+    /// The distance from the start of each character to the start of the one on its right.
+    fn steps(&self) -> Vec<f32> {
+        if !self.mixed {
+            return self.chars.windows(2).map(|c| c[1].s - c[0].s).chain(self.chars.last().map(|c| self.right - c.s)).collect();
+        }
+        let next = |c: &Ch| self.chars.iter().filter(|n| n.s > c.s + 0.001 && !crate::order::sign(n.u)).map(|n| n.s).fold(self.right, f32::min);
+        self.chars.iter().map(|c| if crate::order::sign(c.u) { c.adv } else { next(c) - c.s }).collect()
     }
     fn text(&self) -> String {
         self.chars.iter().map(|c| c.u).collect()
@@ -1090,12 +1221,13 @@ impl Block {
     }
     fn align(&self) -> Align {
         let n = self.lines.len();
+        let rtl = self.lines[0].rtl;
         if n < 2 {
-            return Align::Left;
+            return if rtl { Align::Right } else { Align::Left };
         }
         let tol = 0.12 * self.lines[0].size;
         let spread = |v: Vec<f32>| v.iter().copied().fold(f32::MIN, f32::max) - v.iter().copied().fold(f32::MAX, f32::min);
-        let lefts = spread(self.lines[1..].iter().map(|l| l.left).collect());
+        let lefts = spread(self.lines[if rtl { 0..n - 1 } else { 1..n }].iter().map(|l| l.left).collect());
         let rights = spread(self.lines.iter().map(|l| l.right).collect());
         // Punctuation may hang over the edge, so a few lines can differ.
         let edge = self.flush_right();
@@ -1106,7 +1238,7 @@ impl Block {
             Align::Both
         } else if all_left > tol && mids < 2.0 * tol {
             Align::Center
-        } else if all_left > tol && rights < tol {
+        } else if (all_left > tol || rtl) && rights < tol {
             Align::Right
         } else {
             Align::Left
@@ -1118,8 +1250,10 @@ impl Block {
         let gaps: Vec<f32> = self.lines[..self.lines.len() - 1]
             .iter()
             .filter_map(|l| {
-                let gaps: Vec<f32> = l.chars.windows(2).enumerate().filter(|(_, w)| w[1].u == ' ' && w[0].u != ' ').filter_map(|(i, w)| {
-                    let next = l.chars[i + 1..].iter().find(|c| c.u != ' ')?;
+                let mut chars = l.chars.clone();
+                chars.sort_by(|a, b| a.s.total_cmp(&b.s));
+                let gaps: Vec<f32> = chars.windows(2).enumerate().filter(|(_, w)| w[1].u == ' ' && w[0].u != ' ').filter_map(|(i, w)| {
+                    let next = chars[i + 1..].iter().find(|c| c.u != ' ')?;
                     Some((next.s - w[0].s - w[0].adv) / l.size)
                 }).collect();
                 (!gaps.is_empty()).then(|| median(gaps))
@@ -1136,14 +1270,21 @@ impl Block {
         let Some(n) = self.lines.get(i + 1) else { return false };
         let word: f32 = n.chars.iter().take_while(|c| c.u != ' ').map(|c| c.adv).sum();
         let l = &self.lines[i];
+        if l.rtl {
+            return l.left - word - 0.2 * l.size < self.left();
+        }
         l.right + word + 0.2 * l.size > right
     }
 
-    fn reflow(&self, w: &mut Setter, new: &[NewCh], keep: &mut [bool], restyled: bool, page_right: f32) -> Result<Span> {
+    fn reflow(&self, w: &mut Setter, new: &[NewCh], keep: &mut [bool], restyled: bool, page: (f32, f32)) -> Result<Span> {
         let align = self.align();
+        let rtl = self.lines[0].rtl;
+        w.right = rtl;
         let (left, right) = (self.left(), if align == Align::Both { self.flush_right() } else { self.right() });
         let n = self.lines.len();
-        let edge = if n == 1 { page_right.max(right) } else { right };
+        let edge = if n == 1 && !rtl { page.1.max(right) } else { right };
+        // Text that runs to the left has its room there.
+        let more = if n == 1 && rtl { left - page.0.min(left) } else { 0.0 };
         let lead = if n > 1 { median(self.lines.windows(2).map(|p| p[0].base - p[1].base).collect()) } else { self.lines[0].size * 1.2 };
         let scale = if restyled { new.iter().map(|c| c.style.size).fold(0.0, f32::max) / self.lines.iter().map(|l| l.size).fold(0.0, f32::max) } else { 1.0 };
         let lead = if scale > 1.02 || scale < 0.98 { lead * scale } else { lead };
@@ -1177,7 +1318,7 @@ impl Block {
             let indent = start.filter(|&i| align == Align::Left || align == Align::Both || i == 0).map_or(left, |i| self.lines[i].left);
             let indent = if align == Align::Center || align == Align::Right { left } else { indent };
             let body = if n > 1 && start.is_some_and(|i| i + 1 < n && self.soft(i, right)) && align != Align::Center && align != Align::Right { self.lines[start.unwrap() + 1].left } else { left.max(indent.min(left + 0.01)) };
-            let lines = w.wrap(para, edge - indent, edge - body)?;
+            let lines = w.wrap(para, edge - indent + more, edge - body + more)?;
             let count = lines.len();
             for (j, r) in lines.into_iter().enumerate() {
                 if row > 0 {
@@ -1199,6 +1340,7 @@ impl Block {
                         Align::Center => ((self.lines[0].left + self.lines[0].right - width) / 2.0, None),
                         Align::Right => (right - width, None),
                         Align::Both if j + 1 < count => (s, Some(right - s)),
+                        Align::Both if rtl => (right - width, None),
                         Align::Both => (s, None),
                     };
                     w.place(part, s, base, fill)?;
@@ -1237,7 +1379,7 @@ struct Setter {
     known: HashMap<(usize, char), f32>,
     codes: HashMap<(usize, char), Code>,
     subsets: HashMap<ID, Subset>,
-    shaped: HashMap<(ID, String), Vec<Glyph>>,
+    shaped: HashMap<(ID, String, Option<bool>), Vec<Glyph>>,
     /// Exact distance from each old character to the next, by line and index.
     gaps: HashMap<(usize, usize), f32>,
     runs: Vec<Run>,
@@ -1249,6 +1391,10 @@ struct Setter {
     even: bool,
     /// The next letter begins a new object.
     fresh: bool,
+    /// The paragraph runs from right to left.
+    right: bool,
+    /// The document's own font cannot be asked for brackets there, see `pair`.
+    turned: bool,
     /// What to note about the text that is placed next.
     note: Option<Note>,
     /// A last change to everything: turning and moving on the page.
@@ -1262,7 +1408,7 @@ enum Unit {
 
 impl Setter {
     fn new(d: &Doc, objs: Vec<Obj>, dir: (f32, f32)) -> Self {
-        Setter { p: d.p, doc: d.raw.doc, fonts: d.fonts.clone(), objs, dir, known: HashMap::new(), codes: HashMap::new(), subsets: HashMap::new(), shaped: HashMap::new(), gaps: HashMap::new(), runs: vec![], rules: vec![], blank: HashMap::new(), even: false, fresh: false, note: None, after: None }
+        Setter { p: d.p, doc: d.raw.doc, fonts: d.fonts.clone(), objs, dir, known: HashMap::new(), codes: HashMap::new(), subsets: HashMap::new(), shaped: HashMap::new(), gaps: HashMap::new(), runs: vec![], rules: vec![], blank: HashMap::new(), even: false, fresh: false, right: false, turned: false, note: None, after: None }
     }
 
     /// Finds out which characters the document's own fonts can draw, and how wide those are.
@@ -1271,8 +1417,13 @@ impl Setter {
             return Ok(());
         }
         let mut want: HashMap<usize, HashSet<char>> = HashMap::new();
+        let turns = new.iter().any(|c| crate::order::rtl(c.u));
         for c in new.iter().filter(|c| c.style.face.is_none() && c.u != '\n' && !self.objs[c.style.obj].type3) {
-            want.entry(self.objs[c.style.obj].font as usize).or_default().insert(c.u);
+            let w = want.entry(self.objs[c.style.obj].font as usize).or_default();
+            w.insert(c.u);
+            if self.right || turns {
+                w.insert(crate::order::mirror(c.u));
+            }
         }
         for (f, chars) in want {
             // What the page shows of this font.
@@ -1405,12 +1556,17 @@ impl Setter {
 
     /// Gives a system font to every character that the document's own font cannot draw.
     fn resolve(&self, d: &Doc, mut new: Vec<NewCh>) -> Result<Vec<NewCh>> {
+        use crate::order;
+        let levels = order::levels(&new.iter().map(|c| c.u).collect::<Vec<_>>(), self.right);
+        // The document's own font draws letters one by one. Those that join or carry signs need a real font.
+        let hard = |i: usize, new: &[NewCh]| levels.is_some() && (self.turned && levels.as_ref().is_some_and(|l| l[i].is_rtl()) && order::mirror(new[i].u) != new[i].u || order::joins(new[i].u) || order::sign(new[i].u) || new.get(i + 1).is_some_and(|n| order::sign(n.u)));
         for i in 0..new.len() {
             let c = &new[i];
             if c.u == '\n' {
                 continue;
             }
-            let own = c.style.face.is_none() && (self.known.contains_key(&(self.objs[c.style.obj].font as usize, c.u)) || c.u == ' ' && !self.objs[c.style.obj].type3);
+            let drawn = if levels.as_ref().is_some_and(|l| l[i].is_rtl()) { order::mirror(c.u) } else { c.u };
+            let own = c.style.face.is_none() && !hard(i, &new) && (self.known.contains_key(&(self.objs[c.style.obj].font as usize, drawn)) || c.u == ' ' && !self.objs[c.style.obj].type3);
             if own {
                 continue;
             }
@@ -1436,6 +1592,8 @@ impl Setter {
     /// Splits a word into characters of the document's fonts and shaped pieces of system fonts.
     fn units(&mut self, part: &[NewCh]) -> Result<Vec<Unit>> {
         let mut out = vec![];
+        let levels = self.levels(part);
+        let level = |i: usize| levels.as_ref().map(|l| l[i]);
         let mut i = 0;
         while i < part.len() {
             let c = &part[i];
@@ -1443,7 +1601,7 @@ impl Setter {
                 let o = &self.objs[c.style.obj];
                 let k = c.style.size / (o.size * o.m[2].hypot(o.m[3]));
                 let plain = self.known.get(&(o.font as usize, c.u)).or_else(|| self.blank.get(&(o.font as usize))).map_or(0.25, |w| *w) * c.style.size * c.style.wide;
-                let k = if (c.style.wide / o.wide().max(1e-6) - 1.0).abs() < 1e-3 { k } else { 0.0 };
+                let k = if levels.is_none() && (c.style.wide / o.wide().max(1e-6) - 1.0).abs() < 1e-3 { k } else { 0.0 };
                 // Neighbours that stay neighbours keep their exact distance, and so their kerning.
                 let adv = match (c.old, part.get(i + 1).and_then(|n| n.old)) {
                     (Some((l, a)), Some((m, b))) if l == m && a != usize::MAX && b == a + 1 && k > 0.0 && c.style.track.is_none() && !(c.u == ' ' && (self.even || c.style.space.is_some())) => self.gaps.get(&(l, a)).map_or(plain, |g| g * k),
@@ -1454,15 +1612,16 @@ impl Setter {
                 continue;
             };
             let mut j = i + 1;
-            while j < part.len() && part[j].style == c.style && (part[j].u == ' ') == (c.u == ' ') {
+            while j < part.len() && part[j].style == c.style && (part[j].u == ' ') == (c.u == ' ') && level(j) == level(i) {
                 j += 1;
             }
             let word: String = part[i..j].iter().map(|c| c.u).collect();
-            let g = match self.shaped.get(&(face, word.clone())) {
+            let right = level(i).map(|l| l.is_rtl());
+            let g = match self.shaped.get(&(face, word.clone(), right)) {
                 Some(g) => g.clone(),
                 None => {
-                    let g = self.fonts.shape(face, &word)?;
-                    self.shaped.insert((face, word), g.clone());
+                    let g = self.fonts.shape(face, &word, right)?;
+                    self.shaped.insert((face, word, right), g.clone());
                     g
                 }
             };
@@ -1471,6 +1630,17 @@ impl Setter {
             i = j;
         }
         Ok(out)
+    }
+
+    fn levels(&self, part: &[NewCh]) -> Option<Vec<unicode_bidi::Level>> {
+        crate::order::levels(&part.iter().map(|c| c.u).collect::<Vec<_>>(), self.right)
+    }
+    /// Remembers how far the letters of a line are apart.
+    fn gaps(&mut self, i: usize, l: &Line) {
+        self.turned |= l.turned;
+        if !l.mixed {
+            self.gaps.extend(l.chars.windows(2).enumerate().map(|(k, c)| ((i, k), c[1].s - c[0].s)));
+        }
     }
 
     /// The room after a letter beyond its own width.
@@ -1564,13 +1734,22 @@ impl Setter {
             _ => 0.0,
         };
         let mut at = s;
-        for u in self.units(part)? {
-            let (from, first) = (at, match &u { Unit::Own(i, _) => *i, Unit::Sys(r, _) => r.start });
+        let head = |u: &Unit| match u { Unit::Own(i, _) => *i, Unit::Sys(r, _) => r.start };
+        let levels = self.levels(part);
+        let mut units: Vec<Option<Unit>> = self.units(part)?.into_iter().map(Some).collect();
+        let order: Vec<usize> = match &levels {
+            Some(l) => crate::order::shown(&units.iter().flatten().map(|u| l[head(u)]).collect::<Vec<_>>()),
+            None => (0..units.len()).collect(),
+        };
+        for u in order {
+            let Some(u) = units[u].take() else { continue };
+            let (from, first) = (at, head(&u));
             match u {
                 Unit::Own(i, adv) => {
                     let c = &part[i];
-                    if let Some(&code) = self.codes.get(&(self.objs[c.style.obj].font as usize, c.u)) {
-                        self.push(&c.style, base + c.style.rise, (code, c.u, at));
+                    let u = if levels.as_ref().is_some_and(|l| l[i].is_rtl()) { crate::order::mirror(c.u) } else { c.u };
+                    if let Some(&code) = self.codes.get(&(self.objs[c.style.obj].font as usize, u)) {
+                        self.push(&c.style, base + c.style.rise, (code, u, at));
                     }
                     at += adv + if c.u == ' ' { extra } else { 0.0 };
                 }
@@ -1579,7 +1758,8 @@ impl Setter {
                     let face = c.style.face.unwrap();
                     // Where one letter is drawn in several parts, as in Bengali, the word says its text as a whole.
                     // Otherwise other programs find something between its letters.
-                    let word = (glyphs.iter().any(|g| g.text.is_empty()) && glyphs.windows(2).all(|g| g[0].dy == g[1].dy)).then(|| part[r.clone()].iter().map(|c| c.u).collect::<String>());
+                    let back = levels.as_ref().is_some_and(|l| l[r.start].is_rtl());
+                    let word = (!back && glyphs.iter().any(|g| g.text.is_empty()) && glyphs.windows(2).all(|g| g[0].dy == g[1].dy)).then(|| part[r.clone()].iter().map(|c| c.u).collect::<String>());
                     let before = self.runs.len();
                     self.fresh = word.is_some();
                     for g in glyphs {

@@ -209,7 +209,8 @@ impl FontStore {
     pub fn advance(&self, id: ID, gid: u16) -> f32 {
         self.db().with_face_data(id, |d, i| ttf_parser::Face::parse(d, i).ok().map(|f| f.glyph_hor_advance(ttf_parser::GlyphId(gid)).unwrap_or(0) as f32 / f.units_per_em() as f32)).flatten().unwrap_or(0.0)
     }
-    pub fn shape(&self, id: ID, text: &str) -> Result<Vec<Glyph>> {
+    /// The glyphs of a text from left to right. `right` says which way it runs, if that is known.
+    pub fn shape(&self, id: ID, text: &str, right: Option<bool>) -> Result<Vec<Glyph>> {
         self.db()
             .with_face_data(id, |d, i| {
                 let face = rustybuzz::Face::from_slice(d, i)?;
@@ -219,21 +220,33 @@ impl FontStore {
                 // Signs that get a glyph of their own also keep their own text, so that other readers can search it.
                 b.set_cluster_level(rustybuzz::BufferClusterLevel::MonotoneCharacters);
                 b.guess_segment_properties();
+                if let Some(r) = right {
+                    b.set_direction(if r { rustybuzz::Direction::RightToLeft } else { rustybuzz::Direction::LeftToRight });
+                }
                 let g = rustybuzz::shape(&face, &[], b);
                 let mut starts: Vec<usize> = g.glyph_infos().iter().map(|x| x.cluster as usize).collect();
                 starts.push(text.len());
                 starts.sort();
                 starts.dedup();
-                let mut seen = None;
+                // Letters that share glyphs are told by the first of them, or by the widest where signs may stand first.
+                let mut teller: HashMap<u32, (usize, i32)> = HashMap::new();
+                for (k, (n, p)) in g.glyph_infos().iter().zip(g.glyph_positions()).enumerate() {
+                    let t = teller.entry(n.cluster).or_insert((k, p.x_advance));
+                    if right == Some(true) && p.x_advance > t.1 {
+                        *t = (k, p.x_advance);
+                    }
+                }
                 Some(
                     g.glyph_infos()
                         .iter()
                         .zip(g.glyph_positions())
-                        .map(|(n, p)| {
+                        .enumerate()
+                        .map(|(k, (n, p))| {
                             let s = n.cluster as usize;
                             let e = starts[starts.binary_search(&s).unwrap_or(0) + 1];
-                            let t = if seen == Some(s) { String::new() } else { text[s..e].to_owned() };
-                            seen = Some(s);
+                            let t = if teller[&n.cluster].0 == k { text[s..e].to_owned() } else { String::new() };
+                            // A bracket is turned around there, and other readers expect the text to say what is drawn.
+                            let t = if right == Some(true) { t.chars().map(crate::order::mirror).collect() } else { t };
                             Glyph { gid: n.glyph_id as u16, text: t, adv: p.x_advance as f32 / em, dx: p.x_offset as f32 / em, dy: p.y_offset as f32 / em }
                         })
                         .collect(),

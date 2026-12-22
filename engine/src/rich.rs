@@ -14,6 +14,8 @@ pub(super) struct Note {
     pub line: Option<u32>,
     /// Its letters were set wide, so that not every gap is a space.
     pub wide: bool,
+    /// Which way the paragraph runs, if that was chosen: from right to left or not.
+    pub rtl: Option<bool>,
     pub text: String,
 }
 
@@ -28,12 +30,13 @@ impl Note {
             i: Option<u32>,
             #[serde(default)]
             t: u8,
+            d: Option<char>,
         }
         if !text.is_ascii() || text.contains(['(', ')', '\\']) || text.len() > 2000 {
             bail!("The note about a paragraph is not valid.");
         }
-        let Id { b, i, t } = serde_json::from_str(text)?;
-        Ok(Note { id: b, mark, line: i, wide: t == 1, text: text.into() })
+        let Id { b, i, t, d } = serde_json::from_str(text)?;
+        Ok(Note { id: b, mark, line: i, wide: t == 1, rtl: d.map(|d| d == 'r'), text: text.into() })
     }
     pub fn of(p: P, o: FPDF_PAGEOBJECT) -> Option<Note> {
         unsafe {
@@ -77,6 +80,8 @@ pub struct Sheet {
     /// Where lines end, and how far they could go on this page.
     pub right: f32,
     pub room: f32,
+    /// Where lines that run from right to left could begin, if that is further out than the left edge.
+    pub left: f32,
     pub lines: Vec<SheetLine>,
     /// TrueType fonts with the letters of the document's own fonts, by name, as Base64.
     pub fonts: Vec<(String, String)>,
@@ -89,6 +94,8 @@ pub struct SheetLine {
     pub w: f32,
     /// The line only ends because the next word had no room.
     pub soft: bool,
+    /// Runs from right to left.
+    pub rtl: bool,
     pub note: Option<String>,
     pub runs: Vec<RunView>,
     /// The bullet or number in front of it.
@@ -142,6 +149,10 @@ pub struct NewLine {
     pub fill: Option<f32>,
     /// The line should not get longer than this.
     pub max: Option<f32>,
+    /// The line ends here, instead of starting at `x`.
+    pub end: Option<f32>,
+    /// Runs from right to left. If this is not said, its letters decide.
+    pub rtl: Option<bool>,
     pub note: Option<String>,
     pub pieces: Vec<Piece>,
     /// A bullet or number, and its place.
@@ -219,6 +230,11 @@ fn name_of(font: &[u8]) -> String {
 fn alone(c: char) -> bool {
     !(0x590..0x1D00).contains(&(c as u32))
 }
+/// Whether the font of a paragraph has this sign the way the window expects it. Where the file says what a bracket
+/// means and not how it looks, its font holds the turned one, and the window would turn it once more.
+fn upright(b: &Block, c: char) -> bool {
+    crate::order::mirror(c) == c || !b.lines.iter().any(|l| l.turned)
+}
 
 impl Doc {
     /// Everything about one paragraph, or about several as if they were one. Fonts that the window already has are only named.
@@ -241,7 +257,7 @@ impl Doc {
                 let style = Style::of(o, ob);
                 let mut chars: HashSet<char> = t.objs.iter().filter(|x| x.font == ob.font).flat_map(|x| x.chars.iter().map(|c| c.u)).collect();
                 chars.extend(latin());
-                let all: Vec<NewCh> = chars.into_iter().filter(|c| alone(*c)).map(|u| NewCh { u, old: Some((i, 0)), style: style.clone() }).collect();
+                let all: Vec<NewCh> = chars.into_iter().filter(|c| alone(*c) && upright(&b, *c)).map(|u| NewCh { u, old: Some((i, 0)), style: style.clone() }).collect();
                 w.learn(self, &all)?;
                 let made = w.web_font(ob, ob.wide());
                 if let Some(data) = made {
@@ -257,7 +273,9 @@ impl Doc {
         let align = b.align();
         let right = if align == Align::Both { b.flush_right() } else { b.right() };
         let room = geo_right(&geo, &b).max(right);
-        let edge = if b.lines.len() == 1 { room } else { right };
+        let rtl = b.lines[0].rtl;
+        let edge = if b.lines.len() == 1 && !rtl { room } else { right };
+        let first = if b.lines.len() == 1 && rtl { geo_left(&geo, &b).min(left) } else { left };
         let lines = b
             .lines
             .iter()
@@ -267,9 +285,10 @@ impl Doc {
                 y: base - l.base,
                 w: l.right - l.left,
                 soft: b.soft(i, right),
+                rtl: l.rtl,
                 note: l.note.as_ref().map(|n| n.text.clone()),
                 runs: w.runs_of(i, l, &rules, &names, left),
-                mark: l.marks.iter().filter_map(|&o| Line::new(&t.objs, vec![o])).flat_map(|m| w.runs_of(i, &m, &Rules::new(), &names, left)).collect(),
+                mark: l.mark(&t.objs).into_iter().flat_map(|m| w.runs_of(i, &m, &Rules::new(), &names, left)).collect(),
             })
             .collect();
         let v = b.view(ids[0], &t.objs, &geo);
@@ -287,6 +306,7 @@ impl Doc {
             .into(),
             right: edge - left,
             room: room - left,
+            left: first - left,
             lines,
             fonts,
         })
@@ -304,7 +324,7 @@ impl Doc {
             let mut w = Setter::new(self, t.objs.clone(), b.dir);
             w.blanks(&b);
             let chars: HashSet<char> = t.objs.iter().filter(|x| x.font == t.objs[o].font).flat_map(|x| x.chars.iter().map(|c| c.u)).chain(latin()).collect();
-            let all: Vec<NewCh> = chars.into_iter().filter(|c| alone(*c)).map(|u| NewCh { u, old: Some((line, 0)), style: Style::of(o, &t.objs[o]) }).collect();
+            let all: Vec<NewCh> = chars.into_iter().filter(|c| alone(*c) && upright(&b, *c)).map(|u| NewCh { u, old: Some((line, 0)), style: Style::of(o, &t.objs[o]) }).collect();
             w.learn(self, &all)?;
             own = w.web_font(&t.objs[o], wide);
         }
@@ -373,9 +393,9 @@ impl Doc {
                     k += p.text.chars().count();
                     ok
                 }) && k == old.chars.len();
-                let mark: String = old.marks.iter().flat_map(|&o| t.objs[o].chars.iter().map(|c| c.u)).collect();
+                let mark = old.mark(&t.objs).map_or(String::new(), |m| m.text());
                 let place = (old.left - left - l.x).abs() < 0.02 && (base - old.base - l.y).abs() < 0.02 && l.fill.is_none_or(|f| (f - (old.right - old.left)).abs() < 0.6);
-                if whole && place && old.note.as_ref().map(|n| &n.text) == l.note.as_ref() && mark == l.mark.iter().map(|p| p.text.as_str()).collect::<String>() {
+                if whole && place && l.rtl.is_none_or(|r| r == old.rtl) && old.note.as_ref().map(|n| &n.text) == l.note.as_ref() && mark == l.mark.iter().map(|p| p.text.as_str()).collect::<String>() {
                     (keep[row], same[n]) = (true, true);
                 }
             }
@@ -417,7 +437,7 @@ impl Doc {
         if let Some(b) = &b {
             w.blanks(b);
             for (i, l) in b.lines.iter().enumerate() {
-                w.gaps.extend(l.chars.windows(2).enumerate().map(|(k, c)| ((i, k), c[1].s - c[0].s)));
+                w.gaps(i, l);
             }
             let all: Vec<NewCh> = b.lines.iter().enumerate().flat_map(|(i, l)| l.chars.iter().map(move |c| (i, c))).map(|(i, c)| NewCh { u: c.u, old: Some((i, 0)), style: Style::of(c.obj, &w.objs[c.obj]) }).collect();
             w.learn(self, &all)?;
@@ -469,6 +489,7 @@ impl Doc {
         for (n, parts) in todo {
             let l = &new.lines[n];
             let [text, mark] = parts;
+            w.right = l.rtl.unwrap_or_else(|| crate::order::most(text.iter().map(|c| c.u)) == Some(true));
             let base = base - l.y;
             for (part, bullet) in [(text, false), (mark, true)] {
                 if part.is_empty() {
@@ -498,6 +519,10 @@ impl Doc {
                         wide = max;
                     }
                 }
+                let s = match l.end.filter(|_| !bullet) {
+                    Some(e) => left + e - fill.unwrap_or(wide),
+                    None => s,
+                };
                 w.place(&part, s, base, fill)?;
                 w.even = false;
                 let big = part.iter().map(|c| c.style.size + c.style.rise.abs()).fold(0.0, f32::max);
@@ -664,8 +689,13 @@ impl Doc {
                             let inside = |c: &Ch| (s.0..=s.1).contains(&(c.s + c.adv / 2.0));
                             let from = l.chars.iter().position(inside)?;
                             let to = l.chars.iter().rposition(inside)? + 1;
+                            let on = &l.chars[from..to];
+                            if !on.iter().all(inside) {
+                                return None;
+                            }
+                            let reach = on.iter().fold((f32::MAX, f32::MIN), |a, c| (a.0.min(c.s), a.1.max(c.s + c.adv)));
                             // The ends have to be the ends of letters. A line of a table seldom does that.
-                            let ends = (l.chars[from].s - s.0).abs() < 0.3 * e && (l.chars[to - 1].s + l.chars[to - 1].adv - s.1).abs() < 0.3 * e;
+                            let ends = (reach.0 - s.0).abs() < 0.3 * e && (reach.1 - s.1).abs() < 0.3 * e;
                             ends.then_some((i, from..to, under, off, e))
                         });
                         let Some((line, chars, under, off, e)) = hit else { continue };
@@ -750,7 +780,7 @@ impl Setter {
         let mut all: HashMap<usize, Vec<f32>> = HashMap::new();
         for l in &b.lines {
             // Letters that are set wide make the gaps wider too, once before and once after.
-            let room: Vec<f32> = l.chars.windows(2).filter(|c| !c[0].gap && !c[1].gap && c[0].u != ' ' && c[1].u != ' ').map(|c| c[1].s - c[0].s - c[0].adv).collect();
+            let room: Vec<f32> = l.chars.windows(2).filter(|c| !l.mixed && !c[0].gap && !c[1].gap && c[0].u != ' ' && c[1].u != ' ').map(|c| c[1].s - c[0].s - c[0].adv).collect();
             let track = if room.is_empty() { 0.0 } else { median(room) };
             for c in l.chars.iter().filter(|c| c.gap) {
                 let o = &self.objs[c.obj];
@@ -782,8 +812,8 @@ impl Setter {
             (o.font as usize, (o.eff() * 50.0).round(), (o.wide() * 100.0).round() as i32, o.color, (rise * 50.0).round(), under, strike)
         };
         // How much further than its own width each character reaches.
-        let ends: Vec<f32> = (0..l.chars.len()).map(|k| l.chars.get(k + 1).map_or(l.right, |n| n.s)).collect();
-        let over: Vec<f32> = l.chars.iter().zip(&ends).map(|(c, e)| e - c.s - self.natural(c)).collect();
+        let steps = l.steps();
+        let over: Vec<f32> = l.chars.iter().zip(&steps).map(|(c, s)| s - self.natural(c)).collect();
         let mut out = vec![];
         let mut from = 0;
         while from < l.chars.len() {
@@ -811,9 +841,13 @@ impl Setter {
             let letters: Vec<f32> = (from..to).filter(|&k| l.chars[k].u != ' ' && k + 1 < to && l.chars[k + 1].u != ' ').map(|k| over[k]).collect();
             let joined = part.iter().any(|c| !alone(c.u));
             let mut ls = if joined || letters.is_empty() { 0.0 } else { median(letters) };
-            let width = ends[to - 1] - part[0].s;
+            let width = steps[from..to].iter().sum::<f32>();
             let rest = width - part.iter().map(|c| self.natural(c)).sum::<f32>() - n * ls;
-            let ws = if spaces > 0.0 { rest / spaces } else { 0.0 };
+            let ws = match spaces > 0.0 {
+                true if l.mixed => median((from..to).filter(|&k| l.chars[k].u == ' ').map(|k| over[k]).collect()) - ls,
+                true => rest / spaces,
+                false => 0.0,
+            };
             if spaces == 0.0 && !joined {
                 ls += rest / n;
             }
@@ -821,7 +855,7 @@ impl Setter {
             out.push(RunView {
                 text: part.iter().map(|c| c.u).collect(),
                 at: (i, from),
-                x: part[0].s - left,
+                x: part.iter().map(|c| c.s).fold(f32::MAX, f32::min) - left,
                 w: width,
                 ls,
                 ws,

@@ -37,6 +37,7 @@ mod layout;
 mod lock;
 mod media;
 mod objects;
+mod order;
 mod outlines;
 mod ocr;
 mod office;
