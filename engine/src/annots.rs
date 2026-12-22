@@ -144,6 +144,7 @@ impl Doc {
                 let part = p.FPDFAnnot_HasKey(a.1, c"IRT".as_ptr()) != 0 && !answers;
                 let variant = match (t as u32, said(c"IT").as_str()) {
                     _ if part => "part",
+                    (FPDF_ANNOT_STAMP, _) if p.FPDFAnnot_HasKey(a.1, crate::tape::KEPT.as_ptr()) != 0 => "tape",
                     (FPDF_ANNOT_POLYLINE, "PolyLineDimension") => "path",
                     (FPDF_ANNOT_POLYLINE, _) => "polyline",
                     (_, "LineDimension") => "distance",

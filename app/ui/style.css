@@ -866,3 +866,21 @@ dialog.table-box { width: min(760px, 94vw); }
 .samples { display: grid; gap: 2px; margin: 0; padding-left: 22px; }
 .samples li > span { display: inline-block; min-width: 0; max-width: 75%; margin-right: 6px; vertical-align: middle; }
 .samples li button { padding: 2px 5px; }
+
+/* The calculator and its tape. */
+dialog.tape { width: 620px; }
+dialog.tape .row { display: flex; align-items: center; gap: 6px; }
+dialog.tape .row > input { flex: 1; min-width: 0; }
+dialog.tape .row label { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+dialog.tape .row select { width: auto; }
+dialog.tape small { color: var(--soft); }
+.tape-rows { display: grid; align-content: start; gap: 3px; height: min(38vh, 300px); overflow-y: auto; margin-bottom: 10px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); }
+.tape-row { display: grid; grid-template-columns: minmax(0, 1fr) 118px 130px 104px 28px; align-items: center; gap: 6px; }
+.tape-row input, .tape-row select { width: 100%; min-width: 0; }
+.tape-value, .tape-now, .tape-sum { text-align: right; font-variant-numeric: tabular-nums; }
+.tape-now { overflow: hidden; text-overflow: ellipsis; color: var(--soft); }
+.tape-row:is(.subtotal, .total) .tape-value { border-color: transparent; border-top: 1px solid var(--ink); border-radius: 0; background: none; font-weight: 600; }
+.tape-row.total .tape-value { border-bottom: 3px double var(--ink); }
+.tape-row.wrong .tape-value { border-color: #c8362b; box-shadow: 0 0 0 1px #c8362b; }
+.tape-act { min-width: 34px; border-color: var(--line); background: var(--raised); }
+.tape-sum { min-width: 130px; font-size: 18px; font-weight: 600; overflow-wrap: anywhere; }

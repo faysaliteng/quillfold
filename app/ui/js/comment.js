@@ -18,7 +18,7 @@ const KINDS = {
   circle: ['Ellipse', 'Drag to draw an ellipse.'],
 };
 export const KIND_NAMES = { ...Object.fromEntries(Object.entries(KINDS).map(([k, [name]]) => [k, name])), ink: 'Drawing', freetext: 'Text box', polygon: 'Polygon', stamp: 'Stamp', caret: 'Insert', file: 'Attached file' };
-const VARIANTS = { callout: 'Callout', cloud: 'Cloud', polyline: 'Open shape', distance: 'Distance', path: 'Path length', area: 'Area', replace: 'Replace' };
+const VARIANTS = { callout: 'Callout', cloud: 'Cloud', polyline: 'Open shape', distance: 'Distance', path: 'Path length', area: 'Area', replace: 'Replace', tape: 'Calculator tape' };
 /** What a comment is called. */
 export const nameOf = (a) => VARIANTS[a.variant] ?? KIND_NAMES[a.kind];
 const MARKUP = ['highlight', 'underline', 'strikeout', 'squiggly'];
@@ -269,7 +269,7 @@ export function pick(pv, which, write = true) {
     title: group ? `Group of ${plural(list.length, 'comment')}` : many ? plural(list.length, 'comment') : nameOf(a), by: talk && byLine(a), text: a.contents,
     actions: [button({ icon: 'trash', text: 'Delete', onclick: remove }), ...(many ? [] : cardActions.map((f) => f(pv, a)).filter(Boolean)).map((o) => button({ icon: o.icon, text: o.text, onclick: safely(o.run) }))],
     // The words of a text box are changed in their place, and those of a measurement are its value.
-    submit: !!talk && a.kind !== 'freetext' && !['distance', 'path', 'area'].includes(a.variant) && ((text) => run('set_note', { text })),
+    submit: !!talk && a.kind !== 'freetext' && !['distance', 'path', 'area', 'tape'].includes(a.variant) && ((text) => run('set_note', { text })),
     more: [talk, ...parts],
     // An answer that was typed but not sent is kept as well.
     first: !talk ? null : (async () => { const said = talk.querySelector('input')?.value.trim(); if (said) await run('add_reply', { text: said }); return !!said; }),

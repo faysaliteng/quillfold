@@ -64,6 +64,7 @@ mod sums;
 mod surgery;
 mod tags;
 mod talk;
+mod tape;
 mod text;
 mod textbox;
 mod trust;
@@ -115,6 +116,7 @@ pub use split::*;
 pub use stamps::*;
 pub use sums::{Calc, FieldFormat};
 pub use tags::*;
+pub use tape::*;
 pub use text::*;
 pub use textbox::*;
 

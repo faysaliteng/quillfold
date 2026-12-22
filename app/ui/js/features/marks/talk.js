@@ -19,7 +19,7 @@ export const askName = safely(async () => {
 // ---- The list
 
 const ICONS = { highlight: 'highlight', underline: 'underline', strikeout: 'strikeout', squiggly: 'squiggly', note: 'note', ink: 'pen', line: 'line', square: 'square', circle: 'circle', freetext: 'textbox', polygon: 'polygon', stamp: 'stamp', caret: 'caret', file: 'pin' };
-const MORE_ICONS = { callout: 'callout', cloud: 'cloud', polyline: 'polyline', distance: 'distance', path: 'pathlength', area: 'surface', replace: 'replace' };
+const MORE_ICONS = { callout: 'callout', cloud: 'cloud', polyline: 'polyline', distance: 'distance', path: 'pathlength', area: 'surface', replace: 'replace', tape: 'calculator' };
 let order = prefs.get('comment-order', 'page');
 let [words, person, status, sort, color] = ['', '', '', '', ''];
 const rows = h('div', { class: 'list', 'aria-label': 'Comments' });

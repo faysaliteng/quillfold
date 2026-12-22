@@ -54,6 +54,7 @@ fn title(a: &AnnotView) -> &'static str {
         ("square", _) => "Rectangle",
         ("circle", _) => "Ellipse",
         ("polygon", _) => "Polygon",
+        ("stamp", "tape") => "Calculator tape",
         ("stamp", _) => "Stamp",
         ("file", _) => "Attached file",
         _ => "Drawing",

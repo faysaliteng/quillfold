@@ -844,4 +844,24 @@ case("key h marks what is selected", [SELECT, ["dragtext", 0, "gravel", "gravel"
 case("key v goes back", [["press", "mark-square"], ["focusview"], ["key", "v"], ["see"]], lambda o, p: must(see(o)["tool"] == "select" and not o["changed"], see(o)["tool"]))
 case("keys while writing are letters", [["press", "mark-note"], ["tap", 1, [300, 300]], ["write", "h"], ["key", "r"], ["hitit", ".card .primary"]], lambda o, p: must(one(o, p, "/Text")["/Contents"].startswith("h")))
 case("keys switched off", [["press", "single-keys"], ["dialog", "Keys for comment tools"], ["field", "Use single keys", False], ["click", "Save"], SELECT, ["focusview"], ["key", "r"], ["see"]], lambda o, p: must(see(o)["tool"] == "select" and not o["changed"], see(o)["tool"]))
+# ---- The calculator and its tape
+CALC = [["press", "calculator"], ["dialog", "Calculator"]]
+def typed(*l): return [x for v in l for x in ([["key", v]] if v in ("+", "-", "*", "/", "=", "Enter") else [["write", v]])]
+def tape(o, p, i=0): a = one(o, p, "/Stamp", i); must(a["/Subj"] == "Calculator tape" and "/QuillfoldTape" in a); return a["/Contents"].replace("\r", "\n").split("\n")
+PUTTAPE = [["click", "Put on the Page"], ["rest"]]
+def calc(name, steps, want, **more): case(f"calculator {name}", CALC + steps + PUTTAPE, lambda o, p: must(tape(o, p) == want, annots(p)[0]["/Contents"]), **more)
+calc("adds up exactly", typed("0.1", "+", "0.2", "="), ["+ 0.10", "+ 0.20", "= 0.30  Subtotal"])
+calc("with all keys", typed("100", "-", "10%", "*", "3", "/", "4", "=") + [["hitit", "dialog >> Total"]], ["+ 100.00", "- 10%", "× 3.00", "÷ 4.00", "= 67.50  Subtotal", "= 67.50  Total"])
+calc("with buttons, a title and notes", typed("1200") + [["field", "Note in line 1", "Wood"], ["hitit", "dialog >> Minus"], *typed("200"), ["hitit", "dialog >> Total"], ["field", "Title of the tape", "Shed"]], ["Shed", "+ 1,200.00  Wood", "- 200.00", "= 1,000.00  Total"])
+calc("with an earlier line corrected", typed("1200", "+", "80.5", "=") + [["field", "Number in line 1", "1000"]], ["+ 1,000.00", "+ 80.50", "= 1,080.50  Subtotal"])
+calc("with a line taken out", typed("1", "+", "2", "+", "3", "=") + [["hitit", "dialog >> Remove line 2"]], ["+ 1.00", "+ 3.00", "= 4.00  Subtotal"])
+calc("with other decimal places", typed("2", "/", "3", "=") + [["field", "Decimal places", "4"]], ["+ 2.0000", "÷ 3.0000", "= 0.6667  Subtotal"])
+case("calculator says what is wrong", CALC + typed("5", "+", "abc") + [["rest"], ["pause", 150], ["count", "dialog .complaint"], *PUTTAPE, ["count", "dialog .complaint"], ["shut"]], lambda o, p: must(all(n == 1 and "Line 2" in t and "abc" in t for n, t in o["count"]) and not o["changed"], o["count"]))
+case("calculator keeps what was not used", CALC + typed("5", "+", "6") + [["click", "Close"], ["press", "calculator"], ["dialog", "Calculator"], *PUTTAPE], lambda o, p: must(tape(o, p) == ["+ 5.00", "+ 6.00"]))
+case("calculator cleared", CALC + typed("5", "+", "6") + [["hitit", "dialog >> Clear"], *typed("7"), *PUTTAPE], lambda o, p: must(tape(o, p) == ["+ 7.00"]))
+SHED = CALC + typed("1200", "+", "80.5", "=") + PUTTAPE
+case("tape moved", [["shift", ".picked", [40, 30]]], lambda o, p: must(len(tape(o, p)) == 3), before=SHED)
+case("tape changed", [["hitit", ".card >> Change the tape"], ["dialog", "Calculator"], ["field", "Number in line 2", "100"], ["click", "Change the Tape"], ["rest"]], lambda o, p: must(tape(o, p) == ["+ 1,200.00", "+ 100.00", "= 1,300.00  Subtotal"], annots(p)[0]["/Contents"]), before=SHED)
+case("tape taken back in one step", SHED + [["key", "z", ["Mod"]]], nothing)
+
 main()
