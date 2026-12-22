@@ -1,7 +1,7 @@
 // Page thumbnails: a column in the sidebar, and the Pages view for arranging pages.
 import { pickFiles, pickSave, call } from './host.js';
-import { S, hint, refreshBar, separator, setTool, tools } from './tools.js';
-import { $, button, clamp, fileName, h, mod, on, plural, safely, toast } from './ui.js';
+import { S, hint, refreshBar, setTool, settle, tools } from './tools.js';
+import { $, clamp, emit, fileName, h, mod, on, plural, safely, toast } from './ui.js';
 import { addSource, paint, picture, pump } from './view.js';
 
 class Thumbs {
@@ -171,18 +171,20 @@ const movePages = safely(async (pages, to) => {
   if (order.every((v, i) => v === i)) return;
   await S.doc.run('move_pages', { pages, to }, { order });
 });
+/** The pages a page tool works on: the chosen ones in the Pages view, elsewhere the current page. */
+export const pagesToUse = () => (S.tool === 'pages' ? grid.indexes() : [S.view.current ?? 0]);
 const deletePages = safely(async () => {
-  const pages = grid.indexes();
+  const pages = pagesToUse();
   if (!pages.length) return;
   await S.doc.run('delete_pages', { pages }, { order: range(S.doc.pages.length).filter((i) => !pages.includes(i)) });
   toast(`${plural(pages.length, 'page')} deleted. Undo brings ${pages.length === 1 ? 'it' : 'them'} back.`);
 });
 const rotate = (turns) => safely(async () => {
-  const pages = grid.indexes();
+  const pages = pagesToUse();
   await S.doc.run('rotate_pages', { pages, turns }, { pages });
 });
 /** New pages go after the last chosen page, or to the end. */
-const insertAt = () => (grid.indexes().at(-1) ?? S.doc.pages.length - 1) + 1;
+const insertAt = () => (pagesToUse().at(-1) ?? S.doc.pages.length - 1) + 1;
 const inserted = (at) => (info) => {
   const old = S.doc.pages.length;
   const order = range(old);
@@ -196,7 +198,7 @@ const insertPdf = safely(async () => {
   if (path) await S.doc.run('insert_doc', { path, at }, inserted(at));
 });
 const extract = safely(async () => {
-  const pages = grid.indexes();
+  const pages = pagesToUse();
   const path = await pickSave('pdf', S.doc.info.name.replace(/\.pdf$/i, '') + ' pages.pdf');
   if (!path) return;
   await call('extract', { doc: S.doc.id, pages, path });
@@ -211,21 +213,20 @@ tools.pages = {
   label: 'Pages', icon: 'pages', title: 'Arrange, rotate, insert and delete pages',
   enter: () => { $('views').classList.add('arranging'); grid.sync(S.doc); },
   leave: () => $('views').classList.remove('arranging'),
+  quiet: true,
   bar: () => {
     const n = grid.indexes().length;
-    const disabled = !n;
-    return [
-      button({ icon: 'left', text: 'Rotate left', disabled, onclick: rotate(-1) }),
-      button({ icon: 'right', text: 'Rotate right', disabled, onclick: rotate(1) }),
-      button({ icon: 'trash', text: 'Delete', disabled, onclick: deletePages }),
-      button({ icon: 'extract', text: 'Extract…', disabled, onclick: extract }),
-      separator(),
-      button({ icon: 'blank', text: 'Insert blank', onclick: insertBlank }),
-      button({ icon: 'insert', text: 'Insert PDF…', onclick: insertPdf }),
-      hint(n ? `${plural(n, 'page')} selected` : 'Click pages to select them, drag to reorder.'),
-    ];
+    emit('view');
+    return hint(n ? `${plural(n, 'page')} selected` : 'Click pages to select them, drag to reorder.');
   },
 };
+/** The page tools as buttons for the ribbon. */
+export const pageButtons = Object.fromEntries([
+  ['rotate-left', 'left', 'Rotate left', '', rotate(-1), true], ['rotate-right', 'right', 'Rotate right', '', rotate(1), true],
+  ['delete-pages', 'trash', 'Delete', 'Deletes the chosen pages, or this page', deletePages, true],
+  ['extract-pages', 'extract', 'Extract', 'Saves the chosen pages, or this page, as a new PDF', extract, true],
+  ['insert-blank', 'blank', 'Blank page', 'Adds an empty page after this one', insertBlank], ['insert-pdf', 'insert', 'Insert PDF', 'Adds the pages of another PDF after this page', insertPdf],
+].map(([id, icon, label, title, run, need]) => [id, { icon, label, title: title || label, run: safely(async () => { if (await settle()) await run(); }), off: () => !S.doc || (need && !pagesToUse().length) }]));
 
 function refresh() {
   if (!S.doc) return;

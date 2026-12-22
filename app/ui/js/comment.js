@@ -1,7 +1,7 @@
 // Comments and drawings: making them, and opening, moving and deleting the ones that are there.
 import { makeBox } from './box.js';
 import { clearSelection, selectedAreas, selectionActions } from './text.js';
-import { S, css, floatAt, hint, numberBox, refreshBar, separator, setTool, setUnfinished, swatch, tools } from './tools.js';
+import { S, css, floatAt, hint, numberBox, refreshBar, setTool, setUnfinished, swatch, tools } from './tools.js';
 import { button, h, mod, on, prefs, report, safely, svg } from './ui.js';
 
 const KINDS = {
@@ -170,20 +170,29 @@ function clickToPick(pv, e, point) {
   }, { once: true });
 }
 
+/** The kinds of comments as buttons for the ribbon: a click takes up the tool, or marks the text that is selected. */
+export const kindButtons = Object.fromEntries(Object.entries(KINDS).map(([k, [label, text]]) => [`mark-${k}`, {
+  icon: k, label, title: text, on: () => !!S.doc && S.tool === 'comment' && kind === k,
+  run: safely(async () => {
+    if (MARKUP.includes(k) && selectedAreas().length) return markSelection(k);
+    kind = k;
+    await setTool('comment');
+  }),
+}]));
+
 tools.select = {
+  quiet: true,
   label: 'Select', icon: 'select', title: 'Select text, open comments and fill in forms', text: true,
   bar: () => hint('Select text to copy or mark it. Click a comment to open it.'),
   press: clickToPick,
 };
 
 tools.comment = {
-  label: 'Comment', icon: 'comment', title: 'Highlight, draw and add notes',
+  get label() { return S.tool === 'comment' ? KINDS[kind][0] : 'Comment'; }, icon: 'comment', title: 'Highlight, draw and add notes',
   get text() { return MARKUP.includes(kind); },
   get cursor() { return this.text ? 'text' : 'crosshair'; },
   selected: safely(() => markSelection(kind)),
   bar: () => [
-    h('div', { class: 'group', role: 'group', 'aria-label': 'Kind of comment' }, Object.entries(KINDS).map(([k, [label]]) => button({ icon: k, label, pressed: k === kind, onclick: () => { kind = k; setTool('comment'); } }))),
-    separator(),
     swatch('Colour', colorOf(kind), (c) => { colors[kind] = c; prefs.set('comment-colors', colors); }),
     !MARKUP.includes(kind) && kind !== 'note' && numberBox('Line width', width, { min: 0.5, max: 30, step: 0.5 }, (w) => { width = w; prefs.set('pen-width', w); }),
     hint(KINDS[kind][1]),
