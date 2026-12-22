@@ -116,7 +116,14 @@ function position({ pv, rect, node, below }) {
   const tall = node.offsetHeight;
   const under = below ? bottom + 8 + tall < stage.bottom : top - 8 - tall < stage.top;
   const y = under ? bottom + 8 : top - 8 - tall;
-  node.style.left = `${clamp(page.left + (rect.x + rect.w / 2) * s - node.offsetWidth / 2, stage.left + 8, stage.right - node.offsetWidth - 8)}px`;
+  const wide = node.offsetWidth;
+  let x = page.left + (rect.x + rect.w / 2) * s - wide / 2;
+  // What fits neither above nor below stands beside it, so that it does not cover what it is about.
+  if (below && !under && y < stage.top) {
+    const [left, right] = [page.left + rect.x * s - 16 - wide, page.left + (rect.x + rect.w) * s + 16];
+    if (right + wide + 8 < stage.right) x = right; else if (left > stage.left + 8) x = left;
+  }
+  node.style.left = `${clamp(x, stage.left + 8, stage.right - wide - 8)}px`;
   node.style.top = `${clamp(y, stage.top + 8, stage.bottom - tall - 8)}px`;
   node.hidden = bottom < stage.top || top > stage.bottom || !pv.el.isConnected;
 }

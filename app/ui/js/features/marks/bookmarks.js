@@ -254,10 +254,10 @@ const findHere = safely(async () => {
   showSide('bookmarks');
   await load();
   search.value = words = '';
-  // What begins in the upper half of the window counts as reached.
+  // What begins in the uppermost part of the window counts as reached.
   const { page, y } = place();
-  const half = S.view.turned ? 0 : (S.view.el.clientHeight / S.view.scale) * 0.5;
-  const reach = (y ?? 0) + half;
+  const slack = S.view.turned ? 0 : (S.view.el.clientHeight / S.view.scale) * 0.2;
+  const reach = (y ?? 0) + slack;
   let best = null;
   const walk = async (marks, up) => {
     for (const [i, b] of marks.entries()) {

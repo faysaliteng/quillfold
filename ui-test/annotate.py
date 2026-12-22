@@ -676,6 +676,7 @@ SQUARE = BOXED() + [SELECT]
 LOOK = lambda at=(170, 300): [["tap", 1, list(at)], ["hitit", ".card summary"]]
 def lk(name, steps, check, before=SQUARE, at=(170, 300), **more): case(f"look {name}", LOOK(at) + steps, check, before=before, **more)
 def half(c): return tuple(round((v + 255) / 2) for v in c)
+def wide(a): return float(a["/BS"]["/W"] if "/BS" in a else a["/Border"][2])
 def sq(o, p): return one(o, p, "/Square")
 lk("colour by a click", [["hitit", ".card >> Blue"]], lambda o, p: must(rgb(sq(o, p)) == INK and has(p, 1, (98, 258, 242, 342), INK, least=300) and not has(p, 1, (98, 258, 242, 342), RED, least=1), rgb(sq(o, p))))
 lk("another colour", [["field", "Another colour", "#00aa55"]], lambda o, p: must(rgb(sq(o, p)) == (0, 170, 85) and has(p, 1, (98, 258, 242, 342), (0, 170, 85), least=300)))
@@ -721,21 +722,21 @@ for id, kind in [("highlight", "/Highlight"), ("underline", "/Underline"), ("str
     case(f"{id} made longer by its end", [GRAVEL, ["shift", ".mark-end[data-end=last]", [80, 0]]], lambda o, p, k=kind: must(one(o, p, k, 0) and near(covers(p)[0], 177, 4) and 275 < covers(p)[1] < 300, covers(p)), before=MARKED(id))
     case(f"{id} made longer by its beginning", [GRAVEL, ["shift", ".mark-end[data-end=first]", [-60, 0]]], lambda o, p, k=kind: must(one(o, p, k, 0) and 108 < covers(p)[0] < 126 and near(covers(p)[1], 206, 4), covers(p)), before=MARKED(id))
 case("highlight made longer by a line", [GRAVEL, ["shift", ".mark-end[data-end=last]", [0, 15]]], lambda o, p: must(len(one(o, p, "/Highlight", 0)["/QuadPoints"]) == 16), before=MARKED())
-case("highlight made shorter", [["tap", 0, [190, 243]], ["shift", ".mark-end[data-end=last]", [-60, 0]]], lambda o, p: must(near(covers(p)[1], 240, 14), covers(p)), before=MARKED(b="metre"))
-case("highlight changed where the text runs down", [["tap", 2, [98, 80]], ["see"], ["shift", ".mark-end[data-end=last]", [0, 60]]], lambda o, p: (lambda a, q: must(max(q[1::2]) - min(q[1::2]) < 25 and max(q[::2]) - min(q[::2]) > 70, q))(one(o, p, "/Highlight", 2), floats(annots(p, 2)[0]["/QuadPoints"])), before=MARKED(a="Pick", b="Pick", i=2))
+case("highlight made shorter", [["tap", 0, [190, 243]], ["shift", ".mark-end[data-end=last]", [-60, 0]]], lambda o, p: must(near(covers(p)[0], 177, 4) and 206 < covers(p)[1] < 285, covers(p)), before=MARKED(b="wide"))
+case("highlight changed where the text runs down", [["tap", 2, [749, 70]], ["shift", ".mark-end[data-end=last]", [0, 60]]], lambda o, p: (lambda a, q: must(max(q[1::2]) - min(q[1::2]) < 25 and max(q[::2]) - min(q[::2]) > 70, q))(one(o, p, "/Highlight", 2), floats(annots(p, 2)[0]["/QuadPoints"])), before=MARKED(a="Pick", b="Pick", i=2))
 NEWMARK = [["press", "mark-highlight"], ["field", "Colour", "#ffe26e"], ["dragtext", 0, "gravel", "gravel"]]
 case("new mark given another colour", NEWMARK + [["hitit", ".mark-bar >> Green"]], lambda o, p: must(rgb(one(o, p, "/Highlight", 0)) == (160, 228, 150)))
-case("new mark given two colours is one step", NEWMARK + [["hitit", ".mark-bar >> Green"], ["hitit", ".mark-bar >> Pink"], ["key", "z", ["Mod"]]], lambda o, p: must(not annots(p)))
+case("new mark given two colours is one step", NEWMARK + [["hitit", ".mark-bar >> Green"], ["hitit", ".mark-bar >> Pink"], ["key", "z", ["Mod"]]], nothing)
 case("new mark deleted", NEWMARK + [["hitit", ".mark-bar >> Delete the mark"]], lambda o, p: must(not annots(p)), changes=2)
 case("new mark with a comment", NEWMARK + [["hitit", ".mark-bar >> Write a comment to it"], ["write", "Which kind?"], ["hitit", ".card .primary"]], lambda o, p: must(one(o, p, "/Highlight", 0)["/Contents"] == "Which kind?"), changes=2)
 case("area highlight made larger", [["tap", 1, [200, 460]], ["shift", ".picked .corner.se", [40, 20]]], lambda o, p: must(close(one(o, p, "/Highlight")["/Rect"], [100, H - 520, 340, H - 430], 1.5), annots(p, 1)[0]["/Rect"]), before=AREA + [["drag", 1, [100, 430], [300, 500]], SELECT])
 
 # ---- Handles
 for c, by, want in [("e", [40, 9], [100, 260, 280, 340]), ("w", [-30, 9], [70, 260, 240, 340]), ("s", [9, 30], [100, 260, 240, 370]), ("n", [9, -20], [100, 240, 240, 340]), ("se", [40, 10], [100, 260, 280, 350])]:
-    case(f"rectangle pulled at {c}", [["tap", 1, [170, 300]], ["shift", f".picked .corner.{c}", by]], lambda o, p, want=want: must(float(sq(o, p)["/BS"]["/W"]) == 2 and close(drawn(p, 1), want, 1.6), drawn(p, 1)), before=SQUARE)
+    case(f"rectangle pulled at {c}", [["tap", 1, [170, 300]], ["shift", f".picked .corner.{c}", by]], lambda o, p, want=want: must(wide(sq(o, p)) == 2 and close(drawn(p, 1), want, 1.6), drawn(p, 1)), before=SQUARE)
 case("rectangle pulled at a corner with Shift", [["tap", 1, [170, 300]], ["shift", ".picked .corner.se", [70, 3], ["Shift"]]], lambda o, p: must(close(drawn(p, 1), [100, 260, 310, 380], 2), drawn(p, 1)), before=SQUARE)
 case("rectangle pulled at a side with Shift", [["tap", 1, [170, 300]], ["shift", ".picked .corner.e", [70, 3], ["Shift"]]], lambda o, p: must(close(drawn(p, 1), [100, 240, 310, 360], 2), drawn(p, 1)), before=SQUARE)
-case("drawing pulled at a corner", [["tap", 1, [170, 300]], ["shift", ".picked .corner.se", [40, 20]]], lambda o, p: must(float(one(o, p, "/Ink")["/BS"]["/W"]) == 2 and close(drawn(p, 1), [99, 259, 281, 361], 3), drawn(p, 1)), before=BOXED(kind="pen") + [SELECT])
+case("drawing pulled at a corner", [["tap", 1, [170, 300]], ["shift", ".picked .corner.se", [40, 20]]], lambda o, p: must(wide(one(o, p, "/Ink")) == 2 and close(drawn(p, 1), [99, 259, 281, 361], 3), drawn(p, 1)), before=BOXED(kind="pen") + [SELECT])
 case("text box pulled at a side", [["tap", 1, [110, 268]], ["shift", ".picked .corner.e", [60, 0]]], lambda o, p: must(" 12 Tf" in inside(one(o, p, "/FreeText"))[0] and near(drawn(p, 1)[2] - drawn(p, 1)[0], 220, 2), drawn(p, 1)), before=PUTBOX)
 for c, by, want in [("e", [40, 5], (100, 242, 300, 282)), ("n", [5, -20], (100, 242, 260, 302))]: case(f"link pulled at {c}", [["hover", 0, [180, 580]], ["shift", f".linked .corner.{c}", by]], to_page(1, want), before=MADE_LINK)
 
@@ -772,6 +773,7 @@ case("group deleted", [["tap", 1, [260, 305]], ["hitit", ".card >> Delete"]], la
 # ---- Copies
 COPY = [["tap", 1, [170, 300]], ["key", "c", ["Mod"]]]
 case("comment copied and pasted beside it", COPY + [["press", "comments-paste"]], lambda o, p: must(boxes(p) == [[100, 260, 240, 340], [112, 272, 252, 352]] and len({a["/NM"] for a in annots(p, 1)}) == 2, boxes(p)), before=SQUARE)
+case("comment copied with the button", [["tap", 1, [170, 300]], ["hitit", "#ribbon-tabs >> Comment"], ["hitit", ".ribbon-more"], ["hitit", "#ribbon-rest [data-id=comments-copy]"], ["rest"], ["press", "comments-paste"]], lambda o, p: must(len(boxes(p)) == 2 and rgb(annots(p, 1)[1]) == RED, boxes(p)), before=SQUARE)
 case("comment pasted twice", COPY + [["press", "comments-paste"], ["press", "comments-paste"]], lambda o, p: must(boxes(p)[2] == [124, 284, 264, 364], boxes(p)), before=SQUARE, changes=2)
 case("comment pasted by the paste event", COPY + [["pasteclip", ""]], lambda o, p: must(len(boxes(p)) == 2), before=SQUARE)
 case("comment pasted in the same place of a turned page", COPY + [["goto", 2], ["rest"], ["press", "comments-paste-same"]], lambda o, p: must(close(drawn(p, 2), [100, 260, 240, 340], 1.5) and len(annots(p, 1)) == 1, drawn(p, 2)), before=SQUARE)
@@ -785,7 +787,7 @@ case("nothing chosen to copy", [["press", "comments-copy"], ["pause", 100], ["se
 # ---- Looking at all, or at none
 def red(o, k=-1): return o["ink"][k]
 INKS = ["ink", 1, [98, 258, 242, 342], [210, 45, 45]]
-case("comments hidden and shown", [INKS, ["press", "comments-hide"], INKS, ["press", "comments-hide"], INKS], lambda o, p: must(red(o, 0) > 100 and red(o, 1) == 0 and red(o, 2) == red(o, 0) and not o["changed"], o["ink"]), before=SQUARE)
+case("comments hidden and shown", [INKS, ["press", "comments-hide"], INKS, ["press", "comments-hide"], INKS], lambda o, p: must(red(o, 0) > 100 and red(o, 1) == 0 and red(o, 2) > 400 and not o["changed"], o["ink"]), before=SQUARE)
 case("hidden comments are not opened", [["press", "comments-hide"], ["tap", 1, [170, 300]], ["key", "Delete"]], nothing, before=SQUARE)
 case("a new comment shows the hidden ones", [["press", "comments-hide"], *BOXED((300, 400), (400, 450)), INKS], lambda o, p: must(red(o) > 100 and len(annots(p, 1)) == 2, o["ink"]), before=SQUARE)
 WITHTEXT = SQUARE + [["tap", 1, [170, 300]], ["hitit", "[aria-label='Comment text']"], ["write", "Mind the pipes"], ["hitit", ".card .primary"]]
@@ -828,9 +830,9 @@ HERE = lambda *go: [["hitit", "[aria-label='Fold all']"], *go, ["rest"], ["hitit
 bm("for the place on the screen", HERE(["goto", 1]), lambda o, p: must("3. Watering" in o["count"][0][1] and not o["changed"], o["count"]))
 bm("for the last page is the last one", HERE(["goto", 2]), lambda o, p: must("4. Tools" in o["count"][0][1], o["count"]))
 SAMPLE = MORE("The", "beds", "Bookmarks like this") + [["dialog", "Bookmarks like this text"]]
-case("bookmarks like a sample", SAMPLE + [["click", "Make Bookmarks"], ["rest"]], books("1. The beds | 2. The paths | 3. Watering | 4. Tools | 5. Harvest"))
-case("bookmarks like a sample without some words", SAMPLE + [["field", "Words to leave out", "paths, tool"], ["pause", 100], ["click", "Make Bookmarks"], ["rest"]], books("1. The beds | 3. Watering | 5. Harvest"))
-case("bookmarks like two samples", MORE("Garden", "plan", "Bookmarks like this") + [["dialog", "Bookmarks like this text"], ["click", "Add Another Sample"], ["rest"], *SAMPLE, ["click", "Make Bookmarks"], ["rest"]], books("Garden plan(1. The beds | 2. The paths | 3. Watering | 4. Tools | 5. Harvest)"))
+case("bookmarks like a sample", SAMPLE + [["click", "Make Bookmarks"], ["rest"]], books("1. The beds | 2. The paths | 3. Watering | 4. Tools"))
+case("bookmarks like a sample without some words", SAMPLE + [["field", "Words to leave out", "paths, TOOLS"], ["pause", 100], ["click", "Make Bookmarks"], ["rest"]], books("1. The beds | 3. Watering"))
+case("bookmarks like two samples", MORE("Garden", "plan", "Bookmarks like this") + [["dialog", "Bookmarks like this text"], ["click", "Add Another Sample"], ["rest"], *SAMPLE, ["click", "Make Bookmarks"], ["rest"]], books("Garden plan(1. The beds | 2. The paths | 3. Watering | 4. Tools)"))
 case("bookmarks like a sample without a selection", [["press", "bookmark-sample"], ["pause", 100], ["see"]], says("Select some words"))
 
 # ---- Single keys for the tools

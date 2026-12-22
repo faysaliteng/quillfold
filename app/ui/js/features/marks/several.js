@@ -66,7 +66,10 @@ document.addEventListener('keydown', safely(async (e) => {
 
 /** Where the last copies came from, and how often they were pasted there. */
 let copied = null;
-const copy = async (cut = false) => {
+/** Copying that is still going on. */
+let busy = null;
+const copy = (cut) => (busy = (async () => { try { await copyNow(cut); } finally { busy = null; } })());
+const copyNow = async (cut = false) => {
   const now = picked();
   if (!now) return toast('Click the comment that should be copied first. With Shift held, clicks choose several.');
   const { pv, list } = now;
@@ -79,6 +82,7 @@ const copy = async (cut = false) => {
   toast(`${plural(copied.count, 'comment')} ${cut ? 'cut' : 'copied'}.`);
 };
 async function paste(same) {
+  await busy?.catch(() => {});
   if (!S.doc || !(await settle())) return;
   const { count, area } = await call('copied_annots', { doc: S.doc.id });
   if (!count) return toast('Nothing was copied yet. Choose a comment and copy it first.');
@@ -94,7 +98,7 @@ async function paste(same) {
   const all = await S.doc.get('annots', pv.i);
   if (pv.el.isConnected) pick(pv, ids.map((i) => all.find((a) => a.id === i)).filter((a) => a && (a.reply_to == null || a.variant === 'part')), false);
 }
-on('copy-comments', safely(copy));
+on('copy-comments', safely(() => copy()));
 
 /** Whether the keys for copying mean comments now, and not words. */
 const ours = (e) => S.doc && ['select', 'comment'].includes(S.tool) && getSelection().isCollapsed && !e.target.closest?.('input, textarea, [contenteditable]') && !document.querySelector('dialog[open], :popover-open');
@@ -157,7 +161,7 @@ const showAll = safely(async () => {
 on('notes-shown', () => emit('tool'));
 
 const group = 'Comment and mark';
-feature({ id: 'comments-copy', group, title: 'Copy comments', text: 'Copies the chosen comments. With Shift held, clicks choose several.', icon: 'copy', run: () => copy() });
+feature({ id: 'comments-copy', group, title: 'Copy comments', text: 'Copies the chosen comments. With Shift held, clicks choose several.', icon: 'copy', keeps: true, run: () => copy() });
 feature({ id: 'comments-paste', group, title: 'Paste comments', text: 'Puts copied comments next to the original, or in the middle of another page.', icon: 'pasteon', run: () => paste(false) });
 feature({ id: 'comments-paste-same', group, title: 'Paste in the same place', text: 'Puts copied comments where they were, on the page that is on the screen.', icon: 'pastesame', run: () => paste(true) });
 feature({ id: 'comments-hide', group, title: 'Hide comments', text: 'Shows the pages without comments, until they are shown again.', icon: 'hidenotes', on: () => !!S.view?.bare, run: showAll });

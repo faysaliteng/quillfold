@@ -332,7 +332,7 @@ const STEPS = {
     const d = base.getContext('2d').getImageData(Math.round(x0 * k), Math.round(y0 * k), Math.round((x1 - x0) * k), Math.round((y1 - y0) * k)).data;
     let n = 0;
     for (let q = 0; q < d.length; q += 4) if (Math.abs(d[q] - r) + Math.abs(d[q + 1] - g) + Math.abs(d[q + 2] - b) < 12) n++;
-    (o.ink ??= []).push(n);
+    (o.ink ??= []).push(Math.round(n / k / k));
   },
   view: async (o, zoom) => { S.view.zoomTo(zoom); await rest(); },
   /** Presses twice at a place. */

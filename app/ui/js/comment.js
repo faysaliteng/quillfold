@@ -147,7 +147,7 @@ const adding = (e) => e.shiftKey || mod(e);
 on('tool', unpick);
 on('changed', unpick);
 document.addEventListener('pointerdown', (e) => {
-  if (!closeCard || e.target.closest('.card, .picked, .mark-end, .menu, dialog') || (chosen && adding(e) && tools[S.tool].text && e.target.closest('.page'))) return;
+  if (!closeCard || e.target.closest('.card, .picked, .mark-end, .menu, dialog, #ribbon-tabs, .ribbon-more, [data-id=comments-copy]') || (chosen && adding(e) && tools[S.tool].text && e.target.closest('.page'))) return;
   leave();
 }, true);
 
@@ -256,7 +256,7 @@ export function pick(pv, which, write = true) {
     class: 'picked', label: many ? `${nameOf(b)}, one of ${list.length} chosen. Delete removes them all.` : `${nameOf(a)}. Delete removes it.`, ghost: true, remove,
     move: (area || b.movable) && move,
     // The others come along.
-    follow: many && ((r) => boxes.forEach((el, i) => { if (list[i] !== b && list[i].movable) Object.assign(el.style, { left: `${list[i].rect.x + r.x - b.rect.x}px`, top: `${list[i].rect.y + r.y - b.rect.y}px` }); })),
+    follow: !many ? null : ((r) => boxes.forEach((el, i) => { if (list[i] !== b && list[i].movable) Object.assign(el.style, { left: `${list[i].rect.x + r.x - b.rect.x}px`, top: `${list[i].rect.y + r.y - b.rect.y}px` }); })),
     resize: !many && (area || (a.movable && a.kind in resizers && !FIXED.includes(a.variant))), sides: true,
     // Stamps are pictures, which look wrong when they are pulled out of shape by accident.
     free: a.kind !== 'stamp',
@@ -269,10 +269,10 @@ export function pick(pv, which, write = true) {
     title: group ? `Group of ${plural(list.length, 'comment')}` : many ? plural(list.length, 'comment') : nameOf(a), by: talk && byLine(a), text: a.contents,
     actions: [button({ icon: 'trash', text: 'Delete', onclick: remove }), ...(many ? [] : cardActions.map((f) => f(pv, a)).filter(Boolean)).map((o) => button({ icon: o.icon, text: o.text, onclick: safely(o.run) }))],
     // The words of a text box are changed in their place, and those of a measurement are its value.
-    submit: talk && a.kind !== 'freetext' && !['distance', 'path', 'area'].includes(a.variant) && ((text) => run('set_note', { text })),
+    submit: !!talk && a.kind !== 'freetext' && !['distance', 'path', 'area'].includes(a.variant) && ((text) => run('set_note', { text })),
     more: [talk, ...parts],
     // An answer that was typed but not sent is kept as well.
-    first: talk && (async () => { const said = talk.querySelector('input')?.value.trim(); if (said) await run('add_reply', { text: said }); return !!said; }),
+    first: !talk ? null : (async () => { const said = talk.querySelector('input')?.value.trim(); if (said) await run('add_reply', { text: said }); return !!said; }),
   });
   const ends = !many && !area && MARKUP.includes(a.kind) ? endsOf(pv, a) : null;
   closeCard = () => { boxes.forEach((b) => b.remove()); ends?.(); c.close(); };
