@@ -4,32 +4,18 @@ use crate::file::{self, dict, get, list, name, own, refs, Ids};
 use crate::lock::MODIFY;
 use crate::paint::{self, Type};
 use crate::surgery::num;
-use crate::{formdata, sums, Calc, Doc, Engine, FieldFormat, Geo, Rect};
+use crate::{actions, barcode, formdata, sums, Action, Allowed, Barcode, Calc, Doc, Engine, FieldFormat, Geo, Rect};
 use anyhow::{bail, Context, Result};
 use lopdf::{dictionary, text_string, Dictionary, Document, Object, ObjectId};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-/// What a push button does.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
-#[serde(tag = "kind", rename_all = "lowercase")]
-pub enum Action {
-    #[default]
-    None,
-    /// Empties the form.
-    Reset,
-    /// Opens a web address.
-    Web { url: String },
-    /// Something else that another program put there. It stays as it is.
-    Other,
-}
-
 /// Everything that can be set for a field.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
 pub struct Spec {
-    /// text, check, radio, combo, list, button, picture or signature
+    /// text, check, radio, combo, list, button, picture, barcode or signature
     pub kind: String,
     pub name: String,
     pub tip: String,
@@ -63,18 +49,27 @@ pub struct Spec {
     pub fill: Option<[u8; 3]>,
     pub border: Option<[u8; 3]>,
     pub width: f32,
-    pub dashed: bool,
+    /// solid, dashed, raised, sunken or underline
+    pub line: String,
+    /// How far it is turned against the clock, as seen on the page: 0, 90, 180 or 270.
+    pub turn: i64,
+    /// visible, hidden, screen (it is not printed) or print (it is only printed)
+    pub seen: String,
+    /// It cannot be moved, changed or deleted before this is taken back. It can still be filled in.
+    pub locked: bool,
     /// 0 left, 1 centred, 2 right
     pub align: i64,
     pub format: FieldFormat,
+    pub allowed: Option<Allowed>,
     pub calc: Option<Calc>,
+    pub barcode: Option<Barcode>,
 }
 impl Default for Spec {
     fn default() -> Spec {
         Spec {
             kind: "text".into(), name: String::new(), tip: String::new(), required: false, readonly: false, value: String::new(), max_len: None, comb: false, multiline: false, password: false,
             options: vec![], custom: false, several: false, export: String::new(), mark: String::new(), caption: String::new(), action: Action::None, font: "Helvetica".into(), size: 0.0, color: [0; 3],
-            fill: None, border: None, width: 1.0, dashed: false, align: 0, format: FieldFormat::None, calc: None,
+            fill: None, border: None, width: 1.0, line: "solid".into(), turn: 0, seen: "visible".into(), locked: false, align: 0, format: FieldFormat::None, allowed: None, calc: None, barcode: None,
         }
     }
 }
@@ -117,6 +112,20 @@ fn split_option(s: &str) -> (String, String) {
     (a.trim().into(), b.trim().into())
 }
 
+/// How a frame is drawn, by the name that the file has for it.
+const LINES: [(&str, &str); 5] = [("solid", "S"), ("dashed", "D"), ("raised", "B"), ("sunken", "I"), ("underline", "U")];
+/// Where a field is seen, by the bits of /F that say so.
+const SEEN: [(&str, i64); 4] = [("visible", PRINTS), ("hidden", HIDDEN | PRINTS), ("screen", 0), ("print", PRINTS | NO_VIEW)];
+fn seen(f: i64) -> &'static str {
+    if f & HIDDEN != 0 { "hidden" } else { SEEN.iter().find(|s| s.1 == f & (PRINTS | NO_VIEW)).map_or("hidden", |s| s.0) }
+}
+/// How far the page of a field is turned.
+fn page_turn(d: &Document, w: ObjectId) -> i64 {
+    let named = node(d, w).and_then(|w| w.get(b"P").and_then(Object::as_reference).ok()).filter(|p| node(d, *p).is_some());
+    let page = named.or_else(|| d.page_iter().find(|p| node(d, *p).is_some_and(|p| refs(d, p, "Annots").contains(&w))));
+    page.and_then(|p| inherited(d, p, "Rotate")).and_then(|r| r.as_i64().ok()).unwrap_or(0).rem_euclid(360)
+}
+
 /// Reads how a field is set up.
 fn spec_of(d: &Document, all: &[Node], n: &Node, widget: ObjectId) -> Spec {
     let empty = Dictionary::new();
@@ -145,7 +154,7 @@ fn spec_of(d: &Document, all: &[Node], n: &Node, widget: ObjectId) -> Spec {
         value: match what {
             "check" | "radio" => if !on.is_empty() && start == on { "true".into() } else { String::new() },
             "combo" | "list" => options.iter().find(|o| o.0 == start).map_or(start, |o| o.1.clone()),
-            "button" | "picture" | "signature" => String::new(),
+            "button" | "picture" | "signature" | "barcode" => String::new(),
             _ => start,
         },
         max_len: inherited(d, n.id, "MaxLen").and_then(|m| usize::try_from(m.as_i64().ok()?).ok()).filter(|m| *m > 0),
@@ -158,21 +167,28 @@ fn spec_of(d: &Document, all: &[Node], n: &Node, widget: ObjectId) -> Spec {
         export: if ticks { on } else { String::new() },
         mark: if ticks { MARKS.iter().find(|m| m.1 == ca).map_or(if what == "radio" { "circle" } else { "check" }, |m| m.0).into() } else { String::new() },
         caption: if what == "button" { ca } else { String::new() },
-        action: match dict(d, w, "A") {
-            None => Action::None,
-            Some(a) if name(d, a, "S") == "ResetForm" && !a.has(b"Fields") => Action::Reset,
-            Some(a) => sums::web(d, a).map_or(Action::Other, |url| Action::Web { url }),
-        },
+        action: if matches!(what, "button" | "check" | "radio") { actions::click(d, w) } else { Action::None },
         font: FONTS.iter().find(|f| base.starts_with(f.0)).map_or("Helvetica", |f| f.0).into(),
         size,
         color: bytes(color),
         fill: frame.fill.map(bytes),
         border: frame.border.map(bytes),
         width: frame.width,
-        dashed: frame.dashed,
+        line: LINES.iter().find(|l| l.1 == frame.line).map_or("solid", |l| l.0).into(),
+        turn: (int(d, mk, "R") - page_turn(d, widget)).rem_euclid(360) / 90 * 90,
+        seen: seen(int(d, w, "F")).into(),
+        locked: int(d, w, "F") & LOCKED != 0,
         align: inherited(d, widget, "Q").and_then(|q| q.as_i64().ok()).unwrap_or(0).clamp(0, 2),
-        format: sums::format(d, n.id),
-        calc: sums::calc(d, all, n.id),
+        format: if what == "barcode" { FieldFormat::None } else { sums::format(d, n.id) },
+        allowed: sums::allowed(d, n.id),
+        calc: if what == "barcode" { None } else { sums::calc(d, all, n.id) },
+        barcode: barcode::read(d, n.id).map(|b| {
+            let [l, b0, r, t] = rect(d, w).unwrap_or_default();
+            let turned = int(d, mk, "R").rem_euclid(180) == 90;
+            let size = if turned { (t - b0, r - l) } else { (r - l, t - b0) };
+            let light = crate::access::contrast(bytes(color), frame.fill.map_or([255; 3], bytes)) >= 3.0 && color.iter().sum::<f32>() < frame.fill.map_or(3.0, |f| f.iter().sum());
+            Barcode { problem: barcode::problem(d, n.id, size, light), ..b }
+        }),
     }
 }
 
@@ -261,7 +277,11 @@ fn write(d: &mut Document, field: ObjectId, widget: ObjectId, s: &Spec, keys: &H
     if has("format") && what == "text" {
         sums::set_format(d, field, &s.format)?;
     }
+    if has("allowed") && what == "text" {
+        sums::set_allowed(d, field, s.allowed)?;
+    }
     // ---- What belongs to the place
+    let page = page_turn(d, widget);
     let mut w = d.get_dictionary(widget)?.clone();
     if has("font") || has("size") || has("color") {
         if !(0.0..=300.0).contains(&s.size) {
@@ -292,30 +312,43 @@ fn write(d: &mut Document, field: ObjectId, widget: ObjectId, s: &Spec, keys: &H
     if has("caption") && what == "button" {
         mk.set("CA", text_string(&s.caption));
     }
-    if has("width") || has("dashed") {
+    if has("turn") {
+        if s.turn.rem_euclid(90) != 0 {
+            bail!("A field can only be turned by a quarter, a half or three quarters.");
+        }
+        let r = (page + s.turn).rem_euclid(360);
+        if r == 0 { drop(mk.remove(b"R")) } else { mk.set("R", r) }
+    }
+    if has("seen") || has("locked") {
+        let mut f = int(d, &w, "F");
+        if has("seen") {
+            f = f & !(HIDDEN | PRINTS | NO_VIEW) | SEEN.iter().find(|v| v.0 == s.seen).context("This setting cannot be used.")?.1;
+        }
+        if has("locked") {
+            f = if s.locked { f | LOCKED } else { f & !LOCKED };
+        }
+        w.set("F", f);
+    }
+    if has("width") || has("line") {
         if !(0.0..=12.0).contains(&s.width) {
             bail!("The width of the frame is out of range.");
         }
-        let mut bs = dictionary! { "Type" => "Border", "W" => Object::Real(s.width.into()), "S" => if s.dashed { "D" } else { "S" } };
-        if s.dashed {
+        let mut bs = dictionary! { "Type" => "Border", "W" => Object::Real(s.width.into()), "S" => LINES.iter().find(|l| l.0 == s.line).context("This frame is not known.")?.1 };
+        if s.line == "dashed" {
             bs.set("D", vec![3.into(), 2.into()]);
         }
         w.set("BS", bs);
         w.remove(b"Border");
     }
-    if has("action") && what == "button" {
-        match &s.action {
-            Action::Other => {}
-            Action::None => drop(w.remove(b"A")),
-            Action::Reset => w.set("A", dictionary! { "Type" => "Action", "S" => "ResetForm" }),
-            Action::Web { url } => {
-                let url = url.trim();
-                let fine = ["http://", "https://", "mailto:"].iter().any(|p| url.to_lowercase().starts_with(p) && url.len() > p.len());
-                if !fine || !url.chars().all(|c| c.is_ascii_graphic()) {
-                    bail!("Give a whole web address, for example https://example.com.");
-                }
-                w.set("A", dictionary! { "Type" => "Action", "S" => "URI", "URI" => Object::string_literal(url) });
-            }
+    if has("action") && matches!(what, "button" | "check" | "radio") && s.action != Action::Other {
+        match actions::write(d, &s.action)? {
+            Some(a) => w.set("A", a),
+            None => drop(w.remove(b"A")),
+        }
+        // The other place for what a click does.
+        if let Some(mut aa) = dict(d, &w, "AA").cloned() {
+            aa.remove(b"U");
+            if aa.is_empty() { drop(w.remove(b"AA")) } else { w.set("AA", aa) }
         }
     }
     d.objects.insert(widget, w.into());
@@ -416,9 +449,9 @@ fn defaults(s: &mut Spec) {
         s.export = "Yes".into();
     }
 }
-const ALL: [&str; 25] = [
-    "tip", "required", "readonly", "value", "max_len", "comb", "multiline", "password", "options", "custom", "several", "export", "mark", "caption", "action", "font", "size", "color", "fill", "border", "width", "dashed", "align",
-    "format", "calc",
+const ALL: [&str; 30] = [
+    "tip", "required", "readonly", "value", "max_len", "comb", "multiline", "password", "options", "custom", "several", "export", "mark", "caption", "action", "font", "size", "color", "fill", "border", "width", "line", "turn", "seen", "locked", "align",
+    "format", "allowed", "calc", "barcode",
 ];
 
 /// Makes a place on a page for a field, which `write` then fills in.
@@ -447,9 +480,16 @@ fn fit(at: Rect, geo: &Geo) -> Result<Rect> {
 fn pick(all: &[Node], at: At) -> Result<(Node, Place)> {
     all.iter().find_map(|n| n.places.iter().find(|p| (p.page, p.at) == at).map(|p| (n.clone(), *p))).context("That form field is no longer there.")
 }
+fn unlocked(d: &Document, n: &Node, p: &Place) -> Result<()> {
+    if node(d, p.id).is_some_and(|w| int(d, w, "F") & LOCKED != 0) {
+        bail!("The field “{}” is locked. Unlock it first.", n.name);
+    }
+    Ok(())
+}
 /// Works out the calculations, and draws again whatever changed.
 pub(crate) fn settle(d: &mut Document, e: &Engine, mut redraw: BTreeSet<ObjectId>) -> Result<()> {
     redraw.extend(sums::recount(d)?);
+    redraw.extend(barcode::refresh(d)?);
     for n in nodes(d).iter().filter(|n| redraw.contains(&n.id)) {
         if helper(d, n.id) {
             continue;
@@ -506,7 +546,7 @@ impl Doc {
         self.reform(if new.len() == 1 { "Add field" } else { "Add fields" }, MODIFY, |d, e| {
             ensure_form(d)?;
             let mut taken: HashMap<String, ObjectId> = nodes(d).into_iter().map(|n| (n.name, n.id)).collect();
-            let mut made = vec![];
+            let (mut made, mut codes) = (vec![], vec![]);
             let mut redraw = BTreeSet::new();
             for n in new {
                 let mut s = n.spec.clone();
@@ -520,6 +560,8 @@ impl Doc {
                         let x = d.get_dictionary_mut(w)?;
                         let (ft, ff) = match s.kind.as_str() {
                             "text" => ("Tx", 0),
+                            // Nobody types into it, and the content can have several lines.
+                            "barcode" => ("Tx", READONLY | MULTILINE),
                             "check" => ("Btn", 0),
                             "radio" => ("Btn", RADIO | KEEP_ONE),
                             "button" => ("Btn", PUSH),
@@ -531,6 +573,10 @@ impl Doc {
                         };
                         x.set("FT", ft);
                         x.set("Ff", ff);
+                        if s.kind == "barcode" {
+                            s.readonly = true;
+                            x.set(barcode::KEY, Dictionary::new());
+                        }
                         if ft == "Btn" {
                             x.set("H", "P");
                         }
@@ -566,9 +612,18 @@ impl Doc {
                     }
                 }
                 write(d, field, w, &s, &keys)?;
-                paint::draw(d, e, field, w)?;
                 redraw.insert(field);
                 made.push((w, field, s.calc.clone()));
+                if s.kind == "barcode" {
+                    // It may show fields that come later in the list.
+                    codes.push((field, s.barcode.clone().unwrap_or_default()));
+                } else {
+                    paint::draw(d, e, field, w)?;
+                }
+            }
+            let all = nodes(d);
+            for (field, b) in &codes {
+                barcode::write(d, &all, *field, b)?;
             }
             for (_, field, calc) in made.iter().filter(|m| m.2.is_some()) {
                 sums::set_calc(d, *field, calc.as_ref())?;
@@ -594,6 +649,9 @@ impl Doc {
                     v[*k] = set[*k].clone();
                 }
                 let s: Spec = serde_json::from_value(v).ok().context("This setting cannot be used.")?;
+                if was.locked && s.locked {
+                    bail!("The field “{}” is locked. Unlock it first.", n.name);
+                }
                 write(d, n.id, p.id, &s, &keys)?;
                 if keys.contains("format") && s.format != was.format {
                     // The values take on the new form, or go if they do not fit.
@@ -608,6 +666,9 @@ impl Doc {
                 }
                 if keys.contains("calc") {
                     sums::set_calc(d, n.id, s.calc.as_ref())?;
+                }
+                if let Some(b) = s.barcode.as_ref().filter(|_| keys.contains("barcode") && s.kind == "barcode") {
+                    barcode::write(d, &all, n.id, b)?;
                 }
                 let mut field = n.id;
                 if let Some(want) = set.get("name").and_then(Value::as_str).map(str::trim).filter(|w| *w != n.name) {
@@ -628,6 +689,8 @@ impl Doc {
                 redraw.insert(field);
             }
             sums::renamed(d, &names)?;
+            barcode::renamed(d, &names)?;
+            actions::renamed(d, &names)?;
             settle(d, e, redraw)
         })
     }
@@ -639,6 +702,7 @@ impl Doc {
             let all = nodes(d);
             for &(page, id, at) in to {
                 let (n, p) = pick(&all, (page, id))?;
+                unlocked(d, &n, &p)?;
                 let geo = &geos[&page];
                 let (l, b, r, t) = geo.page_rect(fit(at, geo)?);
                 let was = rect(d, d.get_dictionary(p.id)?).unwrap_or_default();
@@ -662,7 +726,9 @@ impl Doc {
             let mut names = HashMap::new();
             let mut ids = Ids::new();
             for &a in at {
-                ids.insert(pick(&all, a)?.1.id);
+                let (n, p) = pick(&all, a)?;
+                unlocked(d, &n, &p)?;
+                ids.insert(p.id);
             }
             let mut extra = vec![];
             for n in all.iter().filter(|n| !n.places.is_empty() && n.places.iter().all(|p| ids.contains(&p.id))) {
@@ -671,6 +737,8 @@ impl Doc {
             }
             sums::drop_fields(d, &extra)?;
             sums::renamed(d, &names)?;
+            barcode::renamed(d, &names)?;
+            actions::renamed(d, &names)?;
             for p in d.page_iter().collect::<Vec<_>>() {
                 let here = list(d, d.get_dictionary(p)?, "Annots");
                 let hit = |i: usize| here[i].as_reference().is_ok_and(|r| ids.contains(&r));
@@ -773,6 +841,11 @@ pub(crate) fn copy(d: &mut Document, e: &Engine, at: &[At], page: usize, same: b
                 y.set(key, v.clone());
             }
         }
+        // What the mouse does belongs to the place, and the scripts for the value belong to the field.
+        let mouse: Vec<_> = dict(d, &x, "AA").map(|a| a.iter().filter(|(k, _)| !matches!(k.as_slice(), b"K" | b"F" | b"V" | b"C")).map(|(k, v)| (k.clone(), v.clone())).collect()).unwrap_or_default();
+        if !mouse.is_empty() {
+            y.set("AA", mouse.iter().cloned().collect::<Dictionary>());
+        }
         for key in ["DA", "Q"] {
             if let Some(v) = inherited(d, p.id, key) {
                 y.set(key, v);
@@ -783,6 +856,12 @@ pub(crate) fn copy(d: &mut Document, e: &Engine, at: &[At], page: usize, same: b
             Some(r) => mk.set("R", r),
             None => drop(mk.remove(b"R")),
         }
+        // A copy is turned like the original, as seen on the page, and can be moved.
+        let own_turn = (int(d, dict(d, &x, "MK").unwrap_or(&Dictionary::new()), "R") - page_turn(d, p.id)).rem_euclid(360);
+        let r = (int(d, mk, "R") + own_turn).rem_euclid(360);
+        if r == 0 { drop(mk.remove(b"R")) } else { mk.set("R", r) }
+        let f = int(d, &y, "F") & !LOCKED;
+        y.set("F", f);
         let what = kind(d, n.id);
         match on {
             Some(on) => {
@@ -805,8 +884,11 @@ pub(crate) fn copy(d: &mut Document, e: &Engine, at: &[At], page: usize, same: b
             add_kid(d, *f, w)?;
             *f
         } else {
-            for key in ["FT", "Ff", "V", "DV", "MaxLen", "Opt", "TU", "AA"] {
-                if let Some(v) = inherited(d, n.id, key) {
+            for key in ["FT", "Ff", "V", "DV", "MaxLen", "Opt", "TU", "AA", "PMD", barcode::KEY] {
+                if let Some(mut v) = inherited(d, n.id, key) {
+                    if let (true, Ok(a)) = (key == "AA", v.as_dict_mut()) {
+                        mouse.iter().for_each(|(k, o)| a.set(k.clone(), o.clone()));
+                    }
                     d.get_dictionary_mut(w)?.set(key, v);
                 }
             }
@@ -827,6 +909,14 @@ pub(crate) fn copy(d: &mut Document, e: &Engine, at: &[At], page: usize, same: b
     for (w, mut c) in sums {
         c.of.iter_mut().for_each(|o| if let Some((n, _)) = new.get(o) { *o = n.clone() });
         sums::set_calc(d, w, Some(&c))?;
+    }
+    if !same {
+        // Copied barcodes and buttons go with the copies of their fields, where there are any.
+        let to = |o: &str| Some(new.get(o).map_or(o.to_owned(), |n| n.0.clone()));
+        for &w in &made {
+            barcode::rename(d, w, &to)?;
+            actions::rename(d, w, &to)?;
+        }
     }
     settle(d, e, redraw)?;
     Ok(made)

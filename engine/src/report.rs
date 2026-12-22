@@ -192,6 +192,38 @@ fn marks_of(r: &Remark) -> Vec<String> {
     v
 }
 
+/// What the accessibility check found: the groups in order, each with its title and text for every finding.
+pub fn access_report(e: &Engine, name: &str, sum: &str, groups: &[(String, Vec<(String, String)>)], format: Format) -> Result<Vec<u8>> {
+    let mut s = String::new();
+    match format {
+        Format::Csv => {
+            s += "\u{feff}Result,Rule,Details\r\n";
+            for (g, all) in groups {
+                all.iter().for_each(|(t, x)| s += &format!("{},{},{}\r\n", cell(g), cell(t), cell(x)));
+            }
+        }
+        Format::Markdown => {
+            s += &format!("# Accessibility of {}\n\n{}\n", md(name), md(sum));
+            for (g, all) in groups.iter().filter(|g| !g.1.is_empty()) {
+                s += &format!("\n## {}\n\n", md(g));
+                all.iter().for_each(|(t, x)| s += &format!("- **{}**{}\n", md(t), if x.is_empty() { String::new() } else { format!("  \n  {}", md(x)) }));
+            }
+        }
+        Format::Text => {
+            s += &format!("Accessibility of {name}\n{sum}\n");
+            for (g, all) in groups.iter().filter(|g| !g.1.is_empty()) {
+                s += &format!("\n{}\n", g.to_uppercase());
+                all.iter().for_each(|(t, x)| s += &format!("\n{t}\n{}", if x.is_empty() { String::new() } else { format!("  {}\n", x.replace('\n', "\n  ")) }));
+            }
+        }
+        Format::Pdf => {
+            let items: Vec<(String, String)> = groups.iter().flat_map(|(g, all)| all.iter().map(move |(t, x)| (format!("{g}: {t}"), x.clone()))).collect();
+            return paper(e, &format!("Accessibility of {name}"), sum, &items);
+        }
+    }
+    Ok(s.into_bytes())
+}
+
 /// What two documents differ in. `looks` are the pages of the second one, with how many areas look different.
 pub fn comparison_report(e: &Engine, names: (&str, &str), c: &Comparison, looks: &[(usize, usize)], format: Format) -> Result<Vec<u8>> {
     let n = |k: Kind| c.differences.iter().filter(|d| d.kind == k).count();

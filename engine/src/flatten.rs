@@ -62,10 +62,7 @@ impl Doc {
     }
     /// Draws a page without the tint that shows where fields are.
     pub(crate) fn render_untinted(&mut self, page: usize, scale: f32) -> Result<(u32, u32, Vec<u8>)> {
-        unsafe { self.p.FPDF_SetFormFieldHighlightAlpha(self.raw.form, 0) };
-        let shown = self.render(page, scale, None);
-        unsafe { self.p.FPDF_SetFormFieldHighlightAlpha(self.raw.form, 90) };
-        shown
+        self.draw(page, scale, None, false)
     }
 }
 
