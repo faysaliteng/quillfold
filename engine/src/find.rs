@@ -118,12 +118,19 @@ impl Doc {
                     let chars: Vec<_> = at.iter().filter(|a| m.contains(&a.0) && a.2 != usize::MAX).collect();
                     let mut rects = vec![];
                     for (i, l) in b.lines.iter().enumerate() {
-                        let mut on = chars.iter().filter(|a| a.1 == i).map(|a| &l.chars[a.2]);
-                        let Some(first) = on.next() else { continue };
-                        let last = on.last().unwrap_or(first);
-                        let (s0, s1, t0, t1) = (first.s, last.s + last.adv, l.base - 0.25 * l.size, l.base + 0.85 * l.size);
+                        // Words of two scripts that are read one after the other may stand apart.
+                        let mut on: Vec<_> = chars.iter().filter(|a| a.1 == i).map(|a| (l.chars[a.2].s, l.chars[a.2].s + l.chars[a.2].adv)).collect();
+                        on.sort_by(|a, b| a.0.total_cmp(&b.0));
+                        let mut parts: Vec<(f32, f32)> = vec![];
+                        for c in on {
+                            match parts.last_mut() {
+                                Some(p) if !l.mixed || c.0 - p.1 < 0.2 * l.size => p.1 = if l.mixed { p.1.max(c.1) } else { c.1 },
+                                _ => parts.push(c),
+                            }
+                        }
+                        let (t0, t1) = (l.base - 0.25 * l.size, l.base + 0.85 * l.size);
                         let p = |s: f32, t: f32| geo.view(s * b.dir.0 - t * b.dir.1, s * b.dir.1 + t * b.dir.0);
-                        rects.push(Rect::from_corners(p(s0, t0), p(s1, t1)).union(Rect::from_corners(p(s1, t0), p(s0, t1))));
+                        rects.extend(parts.into_iter().map(|(s0, s1)| Rect::from_corners(p(s0, t0), p(s1, t1)).union(Rect::from_corners(p(s1, t0), p(s0, t1)))));
                     }
                     out.push(Found { page, block, nth, rects, before: around(&text[..m.start], true), hit: text[m.clone()].replace('\n', " "), after: around(&text[m.end..], false), editable: b.editable(&t.objs) });
                 }
@@ -213,7 +220,8 @@ impl Doc {
             .iter()
             .map(|l| {
                 let mark = l.mark.iter().map(|m| Piece { text: m.text.clone(), like: Some(m.at), ..Piece::default() }).collect();
-                NewLine { x: l.x, y: l.y, note: l.note.clone(), mark, mark_x: l.mark.first().map_or(0.0, |m| m.x), ..NewLine::default() }
+                let end = l.rtl.then_some(l.x + l.w).filter(|_| s.align != "left" && s.align != "center");
+                NewLine { x: l.x, y: l.y, end, rtl: Some(l.rtl), note: l.note.clone(), mark, mark_x: l.mark.first().map_or(0.0, |m| m.x), ..NewLine::default() }
             })
             .collect();
         for &(i, line, k) in at {

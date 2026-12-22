@@ -56,7 +56,7 @@ impl<'a> Typeset<'a> {
         }
         let (mut runs, mut at) = (vec![], 0.0);
         for (face, blank, part) in parts {
-            let glyphs = self.fonts.shape(face, &part)?;
+            let glyphs = self.fonts.shape(face, &part, None)?;
             let (subset, _) = self.used.entry(face).or_insert_with(|| (Subset::default(), f.new_object_id()));
             let mut run = Run { face, x: at, items: vec![] };
             let mut x = 0.0;

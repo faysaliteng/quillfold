@@ -822,7 +822,7 @@ impl Press<'_> {
         if let Some(g) = self.shaped.get(&key) {
             return Ok(g.clone());
         }
-        let g = Rc::new(self.fonts.shape(face, text)?);
+        let g = Rc::new(self.fonts.shape(face, text, None)?);
         if text.len() < 64 {
             self.shaped.insert(key, g.clone());
         }

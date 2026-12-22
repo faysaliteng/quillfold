@@ -34,6 +34,12 @@ function baseline(pv, big) {
   return bases.get(big);
 }
 const px = (v) => `${+v.toFixed(3)}px`;
+/** Blanks at the end of a line that runs from right to left push it to the right. */
+const tail = (r) => {
+  if (!r.par.rtl) return 0;
+  const end = r.line.chars.slice(trimmed(r.line.chars).length);
+  return r.spread == null ? width(end) : width(end, true) + r.spread * end.length;
+};
 const colour = (c, a = 255) => (a === 255 ? `rgb(${c.slice(0, 3).join(' ')})` : `rgb(${c.slice(0, 3).join(' ')} / ${a / 255})`);
 
 /** Everything that has to be there before a paragraph can be opened: its lines, its letters and the page without it. */
@@ -96,7 +102,9 @@ export class Editor {
     if (this.quiet) return;
     const rows = (this.rows = this.layout.place());
     while (this.divs.length > rows.length) this.divs.pop().remove();
-    const x0 = Math.min(this.layout.x, ...rows.map((r) => r.x));
+    // A single line that runs to the left has room there, which is not part of the box yet.
+    const open = this.layout.loose;
+    const x0 = Math.min(open ? Infinity : this.layout.x, ...rows.map((r) => r.x));
     const left = Math.floor(x0);
     let bottom = null;
     rows.forEach((r, i) => {
@@ -107,7 +115,7 @@ export class Editor {
       const tall = tallness(r.big);
       if (bottom === null) { bottom = Math.round(top); this.top = top; Object.assign(this.ed.style, { left: `${left}px`, top: `${bottom}px` }); }
       const gap = Math.round(top - bottom);
-      const css = `font-size:${px(r.big)};height:${tall}px;line-height:${tall}px;margin-top:${gap}px;transform:translate(${px(r.x - left)}, ${px(top - bottom - gap)});`;
+      const css = `font-size:${px(r.big)};height:${tall}px;line-height:${tall}px;margin-top:${gap}px;transform:translate(${px(r.x - left - tail(r))}, ${px(top - bottom - gap)});${r.par.rtl ? 'direction:rtl;' : ''}`;
       if (div.css !== css) { div.style.cssText = css; div.css = css; }
       const parts = this.#parts(r);
       if (!this.#shows(div, parts)) {
@@ -116,7 +124,7 @@ export class Editor {
       bottom += gap + tall;
       this.bottom = top + tall;
     });
-    this.marks.replaceChildren(...rows.filter((r) => r.mark).map((r) => h('span', { style: { ...this.#style(r.mark.s, r.mark.s.ws), lineHeight: `${tallness(r.mark.s.size)}px`, transform: `translate(${px(r.mark.x)}, ${px(r.y - baseline(this.pv, r.mark.s.size))})` } }, r.mark.text)));
+    this.marks.replaceChildren(...rows.filter((r) => r.mark).map((r) => h('span', { style: { ...this.#style(r.mark.s, r.mark.s.ws), lineHeight: `${tallness(r.mark.s.size)}px`, direction: r.par.rtl ? 'rtl' : 'ltr', transform: `translate(${px(r.mark.x)}, ${px(r.y - baseline(this.pv, r.mark.s.size))})` } }, r.mark.text)));
     // Text that wraps has a box as wide as its lines may get, so that the frame keeps still while typing.
     const wraps = this.layout.fixed || this.layout.pars.some((p) => p.lines.length > 1);
     const right = Math.max(wraps ? this.layout.x + this.layout.w : 0, ...rows.map((r) => r.x + (r.fill ?? width(trimmed(r.line.chars)))), x0 + 14);
@@ -243,6 +251,12 @@ export class Editor {
     const far = (r) => Math.abs(r.y + r.h / 2 - y);
     const i = rects.reduce((best, r, k) => (far(r) < far(rects[best]) ? k : best), 0);
     const row = this.layout.rows()[i];
+    if (row.par.rtl) {
+      const range = document.createRange();
+      range.selectNodeContents(this.divs[i]);
+      const text = this.pv.toRect(range.getBoundingClientRect());
+      return x > text.x + text.w / 2 ? row.start : row.start + (row.last ? row.line.chars.length : trimmed(row.line.chars).length);
+    }
     return x < rects[i].x + 2 / this.pv.view.scale ? row.start : row.start + (row.last ? row.line.chars.length : Math.max(0, trimmed(row.line.chars).length));
   }
 
@@ -459,7 +473,7 @@ export class Editor {
       family: get('family'), size: one(list, (l) => +l.size.toFixed(1)), color: get('color'), bold: list.every((l) => l.bold), italic: list.every((l) => l.italic),
       under: list.every((l) => l.under), strike: list.every((l) => l.strike), raised: list.every((l) => l.rise > 0.1), lowered: list.every((l) => l.rise < -0.05),
       wide: one(list, (l) => Math.round(l.wide * 100)), track: one(list, (l) => +l.ls.toFixed(1)), space: one(list, (l) => +l.ws.toFixed(1)), textSize: size,
-      align: one(pars, (p) => p.align), list: one(pars, (p) => p.list), k: one(pars, (p) => +p.k.toFixed(2)), before: one(pars, (p) => +p.before.toFixed(1)), left: one(pars, (p) => +p.left.toFixed(1)), first: one(pars, (p) => +p.first.toFixed(1)),
+      align: one(pars, (p) => p.align), rtl: one(pars, (p) => !!p.rtl), list: one(pars, (p) => p.list), k: one(pars, (p) => +p.k.toFixed(2)), before: one(pars, (p) => +p.before.toFixed(1)), left: one(pars, (p) => +p.left.toFixed(1)), first: one(pars, (p) => +p.first.toFixed(1)),
     };
   }
   /** Raised and lowered text is smaller, and gets its old size back. */
@@ -575,14 +589,15 @@ export class Editor {
     if (!how || e.button) return;
     e.preventDefault();
     e.stopPropagation();
-    const start = { shift: { ...this.shift }, turn: this.turn, w: this.layout.fixed ? this.layout.w : this.edge.x1 - this.layout.x };
+    const { loose } = this.layout;
+    const start = { shift: { ...this.shift }, turn: this.turn, w: this.layout.fixed ? this.layout.w : this.edge.x1 - (loose ? this.edge.x0 : this.layout.x) };
     const rad = ((this.angle + this.turn) * Math.PI) / 180;
     let moved = false;
     if (how === 'turn') { if (!this.turn) this.about = null; this.#pivot(); }
     const move = (m) => {
       const [dx, dy] = this.pv.way(e, m);
       if (!moved && Math.hypot(m.clientX - e.clientX, m.clientY - e.clientY) < 3) return;
-      if (!moved) { this.#step(); moved = true; }
+      if (!moved) { this.#step(); moved = true; if (loose && /east|west/.test(how)) this.layout.x = this.edge.x0; }
       if (how === 'move') { this.shift = { x: start.shift.x + dx, y: start.shift.y + dy }; this.#place(); } else if (how === 'turn') {
         const p = this.pv.toPoint(m.clientX, m.clientY);
         const mid = { x: this.about.x + this.shift.x, y: this.about.y + this.shift.y };

@@ -199,6 +199,8 @@ const PATHS = {
   aligncenter: 'M3 4h14M3 12h14|M5.500 8h9M5.500 16h9',
   alignright: 'M3 4h14M3 12h14|M8 8h9M8 16h9',
   alignboth: 'M3 4h14M3 12h14|M3 8h14M3 16h14',
+  ltr: 'M3 4h14M3 8h9|M3 14h13M13 11l3 3-3 3',
+  rtl: 'M3 4h14M8 8h9|M17 14H4M7 11l-3 3 3 3',
   bullets: 'M8 5h9M8 10h9M8 15h9|M4 5h.1M4 10h.1M4 15h.1',
   numbers: 'M8 5h9M8 10h9M8 15h9|M3.300 4l1.200-.8v3.600M3 9h2l-2 2.800h2M3 13.500h2l-1 1.300c1.500 0 1.200 2-.1 2-.5 0-.9-.2-1-.5',
   indent: 'M3 4h14M10 8h7M10 12h7M3 16h14|M3 7.500l3.500 2.500L3 12.500z',

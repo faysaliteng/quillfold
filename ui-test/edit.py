@@ -251,4 +251,45 @@ def scaled(v):
 for v in (30, 80, 150, 300): each(f"letter width {v}", [field("Letter width", v), ["pause", 200]], scaled(v / 100))
 each("letter width 1 becomes 30", [field("Letter width", 1), ["pause", 200], ["values"]], shows("Letter width", 30), files=FLAT); each("letter width 999 becomes 300", [field("Letter width", 999), ["pause", 200], ["values"]], shows("Letter width", 300), files=FLAT)
 
+# ---- The direction of text
+# Programs do not agree on what a bracket in right-to-left text says: what it means or how it looks. Quartz writes the second, as we do,
+# browsers the first. Poppler reads the samples of both in different ways, so brackets are compared without their side.
+def level(t): return t.replace(")", "(")
+def told(p): return level(" ".join("".join(c for c in run("pdftotext", "-l", 1, p, "-") if not "\u200e" <= c <= "\u202e").split()))
+def inside(path, area): return [w for w in places(path, 0) if within(w, area) and w[4] - w[2] >= 0.5]
+def line(r): return level("".join(w[0] for w in r).replace("fi", "").replace("\ufb01", ""))        # Poppler cannot place this joined letter in one of the samples.
+def as_it_was(o, p, area, by=0.6):
+    if not o["changed"]: return         # Nothing at all to save.
+    others(o, p, area, loose=True); a, b = rows(inside(base(o["name"]), area)), rows(inside(p, area))
+    must([line(r) for r in a] == [line(r) for r in b], ([line(r) for r in a], [line(r) for r in b]))
+    for k in (0, 1): must(all(near(x, y, by) for x, y in zip(edges(a)[k], edges(b)[k])), (edges(a), edges(b)))
+def to_right(o, p, file, at, words, area, big):
+    ls = mine(o, p, area); l, r = edges(ls); must(o["values"][0]["Right to left"] == "true" and o["values"][0]["Left to right"] == "false", o["values"])
+    old = rows(inside(base(o["name"]), area)); ol, or_ = edges(old); must(len(ls) == len(old), (len(ls), len(old)))
+    if file == "latex.pdf": must(all(near(a + b, c + d, 2) for a, b, c, d in zip(l, r, ol, or_)), "its lines are not centred any more")
+    # A first line that begins further out on the left does so on the right now.
+    else: must(max(r[1:]) - min(r[1:]) < 1.5 and near(r[0] - r[1], ol[1] - ol[0], 1.5), (l, r))
+    # Words of a left-to-right language keep their order. Only the signs at the end go to the other side, the last one outermost.
+    was = line(old[-1]); end = was[len(was.rstrip(".(")):]; must(end and line(ls[-1]) == end[::-1] + was[:-len(end)], (line(ls[-1]), was))
+each("right to left", [button("Right to left"), ["values"]], to_right, all_=True)
+each("right to left and back", [button("Right to left"), button("Left to right")], lambda o, p, f, at, w, area, big: as_it_was(o, p, area), all_=True)
+each("right to left stays when the text is opened again", [button("Right to left"), *APPLY, ["pause", 200], ["edtap", 0, None], ["values"]], lambda o, p, *a: must(o["values"][0]["Right to left"] == "true", o["values"]), files=["report.pdf", "quartz.pdf"], all_=True)
+for c_ in CASES:        # The place of the paragraph of each file.
+    if "opened again" in c_["name"]: c_["steps"] = [["edtap", 0, FILES_[Path(c_["file"]).name][0]] if q[0] == "edtap" else q for q in c_["steps"]]
+RTL = {     # file: (page place that opens the paragraph, its area)
+    "rtl.pdf": ([400, 130], (64, 121, 484, 55)), "rtl-web.pdf": ([400, 124], (64, 114, 484, 36)), "rtl-quartz.pdf": ([400, 140], (64, 130, 484, 36)),
+}
+for f_, (at_, area_) in RTL.items():
+    n_ = f_[:-4]; open_ = EDIT + [["edtap", 0, at_]]; whole = [["key", "a", ["Mod"]]]
+    def shown_(o, p, area=area_):
+        # pypdf leaves out words of the Quartz sample after a change that poppler and PDFium read, so poppler counts the letters.
+        count = lambda f: Counter(c for c in told(f) if c.isalnum()); must(count(p) == count(base(o["name"])), "letters are gone")
+        ls = mine(o, p, area, text=False); l, r = edges(ls); must(o["values"][0]["Right to left"] == "true" and o["values"][1]["Left to right"] == "true", o["values"])
+        must(max(l) - min(l) < 1.5 and near(min(l), min(edges(rows(inside(base(o["name"]), area)))[0]), 1.5), (l, r)); must("שלום עולם" in told(p) and "1,250" in told(p) and "Quillfold" in told(p), told(p)[:200])
+    case(f"left to right in a right-to-left text [{n_}]", open_ + whole + [["values"], button("Left to right"), ["values"]] + APPLY, shown_, file=f_)
+    case(f"left to right and back in a right-to-left text [{n_}]", open_ + whole + [button("Left to right"), button("Right to left")] + APPLY, lambda o, p, area=area_: as_it_was(o, p, area, 1.0), file=f_)
+    def typed_(o, p, area=area_):
+        ls = mine(o, p, area, text=False); must("שלישי (בדיקה( עם מספר 1,250" in told(p) and "ראשון" not in told(p), told(p)[:300]); must(near(max(edges(ls)[1]), 540, 1.5), edges(ls))
+    case(f"typing in a right-to-left text [{n_}]", open_ + [["edmark", "ראשון"], ["write", "שלישי"]] + APPLY, typed_, file=f_)
+
 if __name__ == "__main__": main()

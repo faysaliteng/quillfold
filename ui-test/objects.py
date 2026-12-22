@@ -1,7 +1,7 @@
 """Text boxes, pictures, drawings, new shapes, white-out, spelling and finding: every button and field once, on files of different programs."""
 import edit as E
 from common import *
-from edit import EDIT, APPLY, FRESH, FILES_, button, field, find, grown, look, places, rows, runs, spaceless, within
+from edit import EDIT, APPLY, FRESH, FILES_, button, field, find, grown, level, look, places, rows, runs, spaceless, within
 for x in (CASES, CHECKS): x.clear()
 B = lambda n: CHECKS[n]["file"]
 _case = case
@@ -131,6 +131,15 @@ new("in a frame", [["write", "This text is long enough to need several lines in 
 new("empty", [], lambda o, p, f, at: must(not o["changed"]))
 new("in Bengali", [["write", "বাংলা ভাষায়"]], lambda o, p, f, at: must("বাংলা" in raw(p, 0), raw(p, 0)[-60:])); # Read with poppler, which knows the text that a word says as a whole. pypdf does not, and finds signs without width in it.
 new("mixed", [["write", "Total মোট 25 টাকা"]], lambda o, p, f, at: (lambda t: must("Total মোট 25 টাকা" in t, t[-80:]))(" ".join(run("pdftotext", "-l", 1, p, "-").split())))
+def leftwards(t):
+    """The words of a right-to-left text stand from right to left on one line, each with all its letters."""
+    def f(o, p, *a):
+        must(o["values"][0]["Right to left"] == "true", o["values"]); ws = places(p); at = []
+        for w in t.split():         # Poppler gives the letters of such words as they stand, from left to right.
+            hit = [x for x in ws if sorted(level(x[0])) == sorted(level(w)) and x[0].strip("()") in (w.strip("()")[::-1], w.strip("()"))]; must(hit, (w, [x[0] for x in ws[-8:]])); at.append(hit[-1])
+        must(all(a[1] >= b[3] and near(a[4], b[4], 4) for a, b in zip(at, at[1:])), at)
+    return f
+for k_, t_ in (("Hebrew", "שלום עולם (כן) 12"), ("Arabic", "مرحبا بالعالم")): new(f"in {k_}", [["write", t_], ["values"]], leftwards(t_))
 def sz(v): return lambda o, p, f, at: must(near(look(p, "Size")[0][6], v, 0.4), look(p, "Size"))
 for v, w in ((1, 1), (28, 28), (0, 1)): new(f"size {v}", [["write", "Size"]], sz(w), before=[field("Size", v)], files=["report.pdf", "quartz.pdf"])
 new("bold blue", [["write", "Heavy"]], lambda o, p, f, at: must(look(p, "Heavy")[0][8] and look(p, "Heavy")[0][7] == "#1f5fbf", look(p, "Heavy")), before=[button("Bold"), button("Colour: Blue")], files=["report.pdf"])

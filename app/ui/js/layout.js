@@ -113,6 +113,7 @@ function breaks(chars) {
   out.push(chars.length);
   return out;
 }
+const RTL = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]/;
 const biggest = (chars) => chars.reduce((m, c) => Math.max(m, c.s.size), 0);
 const median = (v) => v.slice().sort((a, b) => a - b)[v.length >> 1];
 
@@ -135,20 +136,21 @@ export class Layout {
     const same = (i) => (notes[i] && notes[i + 1] ? notes[i].b === notes[i + 1].b && notes[i].p === notes[i + 1].p : sheet.lines[i].soft && !notes[i + 1]);
     const noted = notes.find(Boolean);
     // Pieces that stand far apart would become several boxes without a note that they belong together.
-    me.noted = !!noted || sheet.lines.some((l) => l.runs.some((r) => r.ws > 0.4 * r.size));
+    // Which way a paragraph runs is noted too, as its letters do not always tell.
+    me.noted = !!noted || sheet.lines.some((l) => l.rtl) || sheet.lines.some((l) => l.runs.some((r) => r.ws > 0.4 * r.size));
     me.id = noted?.b ?? fresh();
     // The left edge of the box, which no line may touch, for example when all are centred.
-    const x0 = noted ? sheet.lines[notes.indexOf(noted)].x - noted.o : 0;
+    const x0 = noted ? sheet.lines[notes.indexOf(noted)].x - noted.o : sheet.left;
     me.x = x0;
     me.room = sheet.room - x0;
-    me.w = noted ? noted.w ?? me.room : sheet.right;
+    me.w = noted ? noted.w ?? noted.e ?? me.room : sheet.right - x0;
     me.fixed = !!noted?.w;
     let par = null;
     lines.forEach((l, i) => {
       if (!par) {
         const n = notes[i];
         const text = l.chars;
-        par = { align: n?.a ?? sheet.align, was: n?.a ?? sheet.align, left: n?.l ?? 0, first: n?.f ?? 0, list: n?.m ?? null, num: n?.n, k: n?.k, before: n?.s ?? 0, lines: [], note: !!n, mark: text[0]?.s };
+        par = { align: n?.a ?? sheet.align, was: n?.a ?? sheet.align, left: n?.l ?? 0, first: n?.f ?? 0, rtl: sheet.lines[i].rtl, list: n?.m ?? null, num: n?.n, k: n?.k, before: n?.s ?? 0, lines: [], note: !!n, mark: text[0]?.s };
         me.pars.push(par);
       }
       par.lines.push(l);
@@ -159,8 +161,9 @@ export class Layout {
     });
     let row = 0;
     for (const p of me.pars) {
-      const xs = p.lines.map((_, i) => me.old[row + i].x - x0);
-      if (!p.note && p.align !== 'center' && p.align !== 'right') {
+      // The indent is on the side where lines begin.
+      const xs = p.lines.map((_, i) => me.old[row + i]).map((o) => (p.rtl ? x0 + me.w - o.x - o.w : o.x - x0));
+      if (!p.note && p.align !== 'center' && p.align !== (p.rtl ? 'left' : 'right')) {
         p.left = Math.min(...(xs.length > 1 ? xs.slice(1) : xs));
         p.first = Math.abs(xs[0] - p.left) < 1.5 ? 0 : xs[0] - p.left;
       }
@@ -201,6 +204,8 @@ export class Layout {
     }));
     return out;
   }
+  /** One line that begins on the right and may still grow to the left. */
+  get loose() { return !this.fixed && this.pars.length > 0 && this.pars.every((p) => p.rtl && p.align === 'right' && p.lines.length === 1); }
   get length() { return this.pars.reduce((n, p) => n + p.lines.reduce((m, l) => m + l.chars.length, 1), -1); }
   /** The line with this place, and the place in it. */
   spot(pos, rows = this.rows()) {
@@ -232,6 +237,8 @@ export class Layout {
     const rows = this.rows();
     const [from, to] = [this.spot(a, rows), this.spot(b, rows)];
     const head = from.par;
+    // The first letter of a new box says which way it runs, until that is chosen.
+    if (!this.old.length && !head.told && !this.pars.some((p) => p.lines.some((l) => l.chars.length))) head.rtl = RTL.test(chars.find((c) => /\p{L}/u.test(c.c))?.c ?? '');
     const line = { ...from.line, chars: [...from.line.chars.slice(0, from.col), ...chars, ...to.line.chars.slice(to.col)] };
     if (!line.chars.length) head.mark = (from.line.chars[from.col] ?? from.line.chars[0])?.s ?? head.mark;
     if (from.par === to.par) head.lines.splice(from.i, to.i - from.i + 1, line);
@@ -277,7 +284,8 @@ export class Layout {
       if ('k' in c) p.lines.forEach((l, j) => { if (j || i) l.dy = null; });
       if ('before' in c && i) p.lines[0].dy = null;
       if ('left' in c || 'first' in c || 'list' in c) p.moved = true;
-      if (p.moved || 'align' in c) this.wrap(p);
+      if ('rtl' in c) p.told = true;
+      if (p.moved || 'align' in c || 'rtl' in c) this.wrap(p);
     }
   }
   /** Makes one paragraph of all. */
@@ -401,7 +409,7 @@ export class Layout {
         const big = biggest(l.chars) || p.mark?.size || l.big;
         if (pi || i) y += l.dy != null ? (l.dy * big) / l.big : p.k * big + (i ? 0 : p.before);
         const max = this.limit(p, i);
-        const start = this.x + p.left + (i ? 0 : p.first);
+        const start = this.x + (p.rtl ? 0 : p.left + (i ? 0 : p.first));
         const row = this.same(l);
         const text = trimmed(l.chars);
         const soft = i < p.lines.length - 1;
@@ -409,7 +417,7 @@ export class Layout {
         if (p.align === 'both' && soft && text.some((c) => c.c === ' ')) {
           at.fill = max;
           at.spread = (max - width(text, true)) / text.filter((c) => c.c === ' ').length;
-        } else if (p.align === 'center' || p.align === 'right') at.x += (max - width(text)) * (p.align === 'center' ? 0.5 : 1);
+        } else if (p.align === 'center' || p.align === 'right' || (p.rtl && p.align === 'both')) at.x += (max - width(text)) * (p.align === 'center' ? 0.5 : 1);
         if (row >= 0) {
           const was = this.old[row];
           // As it is on the page, if it still belongs there.
@@ -417,7 +425,10 @@ export class Layout {
           const fits = Math.abs(was.x - at.x) < off && (at.fill == null || Math.abs(was.w - at.fill) < 2 * off);
           if (fits) Object.assign(at, { x: was.x, fill: null, spread: null, max: null });
         } else if (l.chars[0]?.at && Math.abs(this.old[l.chars[0].at[0]].x - at.x) < 0.6 && at.fill == null) at.x = this.old[l.chars[0].at[0]].x;
-        if (p.list && !i) at.mark = { text: p.list === 'number' ? `${num}.` : '•', x: (p.align === 'center' || p.align === 'right' ? at.x : this.x + p.left) - STEP, s: look({ ...p.mark, under: null, strike: null, rise: 0, d: { ...p.mark.d, ...(p.mark.under && { under: false }), ...(p.mark.strike && { strike: false }) } }), like: l.chars[0]?.at ?? l.chars[0]?.like };
+        if (p.list && !i) {
+          at.mark = { text: p.list === 'number' ? `${num}.` : '•', x: (p.align === 'center' || p.align === 'right' ? at.x : this.x + p.left) - STEP, s: look({ ...p.mark, under: null, strike: null, rise: 0, d: { ...p.mark.d, ...(p.mark.under && { under: false }), ...(p.mark.strike && { strike: false }) } }), like: l.chars[0]?.at ?? l.chars[0]?.like };
+          if (p.rtl) at.mark.x = this.x + this.w - p.left + STEP - width([...at.mark.text].map((c) => ({ c, s: at.mark.s })));
+        }
         out.push(at);
       });
     });
@@ -437,8 +448,8 @@ export class Layout {
         else pieces.push({ text: c.c, at: c.at ?? null, like: c.like ?? null, ...c.s.d });
         last = c;
       }
-      const note = this.noted ? JSON.stringify({ b: p.box ?? this.id, p: nth.get(p), i: n, a: p.align, ...(this.fixed && { w: r(this.w) }), l: r(p.left), f: r(p.first), k: r(p.k), s: r(p.before), o: r(at.x - this.x), ...(p.list && { m: p.list }), ...(p.num && { n: p.num }), ...(at.line.chars.some((c) => c.s.ls > 0.1 * c.s.size) && { t: 1 }) }) : null;
-      return { x: at.x, y: at.y, fill: at.fill, max: at.max, note, pieces, mark: at.mark ? [{ text: at.mark.text, like: at.mark.like ?? null, ...at.mark.s.d }] : [], mark_x: at.mark?.x ?? 0 };
+      const note = this.noted ? JSON.stringify({ b: p.box ?? this.id, p: nth.get(p), i: n, a: p.align, ...(this.fixed && { w: r(this.w) }), ...(p.rtl ? { d: 'r' } : at.line.chars.some((c) => RTL.test(c.c)) && { d: 'l' }), ...(!this.fixed && this.pars.some((q) => q.rtl) && { e: r(this.w) }), l: r(p.left), f: r(p.first), k: r(p.k), s: r(p.before), o: r(at.x - this.x), ...(p.list && { m: p.list }), ...(p.num && { n: p.num }), ...(at.line.chars.some((c) => c.s.ls > 0.1 * c.s.size) && { t: 1 }) }) : null;
+      return { x: at.x, y: at.y, fill: at.fill, max: at.max, rtl: !!p.rtl, note, pieces, mark: at.mark ? [{ text: at.mark.text, like: at.mark.like ?? null, ...at.mark.s.d }] : [], mark_x: at.mark?.x ?? 0 };
     });
   }
 }

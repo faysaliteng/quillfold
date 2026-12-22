@@ -145,6 +145,8 @@ function fontSection(now, set, script) {
     colours('Colour', now.color ?? undefined, (color) => set({ color })),
   ]];
 }
+/** Text that begins at one side begins at the other one when it is turned around. */
+const turned = (rtl) => (p) => ({ rtl, align: !!p.rtl === rtl ? p.align : { left: 'right', right: 'left' }[p.align] ?? p.align });
 function liveText(now) {
   const set = (c) => change((e) => e.style(c));
   const format = (c) => change((e) => e.format(c));
@@ -154,6 +156,7 @@ function liveText(now) {
     fontSection(now, set, (up) => change((e) => e.script(up))),
     ['Paragraph', [
       row('Align', ALIGN.map(([k, name, label]) => tool(name, label, () => format({ align: k }), { pressed: now.align === k }))),
+      row('Direction', [[false, 'ltr', 'Left to right'], [true, 'rtl', 'Right to left']].map(([rtl, name, label]) => tool(name, label, () => format(turned(rtl)), { pressed: now.rtl === rtl }))),
       row('Lists', tool('bullets', 'Bullets', list('bullet'), { pressed: now.list === 'bullet' }), tool('numbers', 'Numbers', list('number'), { pressed: now.list === 'number' }),
         tool('outdent', 'Indent less', () => format((p) => ({ left: Math.max(0, p.left - 18) }))), tool('indent', 'Indent more', () => format((p) => ({ left: p.left + 18 })))),
       h('div', { class: 'pair' }, amount('Indent', now.left, { min: 0, max: 400, unit: 'pt' }, (left) => format({ left })), amount('First line', now.first, { min: -200, max: 400, unit: 'pt' }, (first) => format({ first }))),
@@ -456,7 +459,7 @@ tools.edit = {
     const items = chosen();
     if (filter.mode === 'join') return [joinSection(), said('Click text boxes to choose them, then join, link or split them on the right.')];
     if (!items.length) {
-      const now = { ...newStyle(), align: null, left: null, first: null, k: null, before: null, track: null, space: null, wide: null };
+      const now = { ...newStyle(), align: null, rtl: null, left: null, first: null, k: null, before: null, track: null, space: null, wide: null };
       return [chooser(), ...asleep([...(filter.mode === 'text' || filter.now === 'text' ? liveText(now) : []), ...(filter.mode === 'text' ? [] : arrangePanel(NOTHING))]), said(filter.mode === 'text' ? 'Click words to change them.' : 'Click words to change them, or a picture or drawing to choose it.')];
     }
     const list = [];
