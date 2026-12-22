@@ -462,7 +462,7 @@ case("template own size smallest", T_(OWN(12.7, 12.7), "Dotted paper"), lambda o
 for n in [1, 5, 1000]: case(f"template pages {n}", T_({"size": "a4", "pages": n}, "Dotted paper"), fresh(A4, n, "Dotted paper.pdf", False), last=True)
 for v in [0, 1001, ""]: REF(f"template pages wrong {v if v != '' else 'empty'}", {"pages": v}, "[Pp]ages", "new-template", "From template")
 case("template letter has no number of pages", [["press", "new-template"], ["dialog", "From template"], ["buttons"], ["click", "Letter"], ["buttons"], ["click", "Lined paper"], ["buttons"], ["click", "Cancel"]], lambda o, p: must(["pages" in b["fields"] for b in o["buttons"]] == [True, False, True], o["buttons"]))
-case("template letter can be edited", T_({"size": "a4"}, "Letter") + [["press", "edit"], ["rest"], ["see"]], lambda o, p: must(o["see"][-1]["tool"] == "edit"), last=True)
+case("template letter can be edited", T_({"size": "a4"}, "Letter") + [["press", "edit-all"], ["rest"], ["see"]], lambda o, p: must(o["see"][-1]["tool"] == "edit"), last=True)
 
 # ---- The clipboard
 CB = [["press", "from-clipboard"], ["dialog", "From clipboard"]]; PIC = {"file": "green.jpeg"}; TXT = {"text": "Copied words\n\tset in\nand a last line"}

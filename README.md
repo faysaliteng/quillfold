@@ -1,0 +1,138 @@
+<p align="center"><img src="brand/icon.svg" width="120" alt="Quillfold logo"></p>
+<h1 align="center">Quillfold</h1>
+<p align="center">A free, open source PDF editor for Mac and Windows.<br>
+Change the text, pictures and drawings of a PDF on the page itself. No account, no subscription, no watermark.</p>
+
+![Editing a paragraph on the page, with fonts, colours, lists and spacing on the right](docs/edit.png)
+
+Quillfold works on your own computer. Your documents are not uploaded, there are no ads, and nothing is counted or reported.
+It goes online only if you ask for it: when you open a web link, or have a signature time-stamped by a server you name.
+
+- [Install](#install)
+- [What it does](#what-it-does)
+- [What it does not do](#what-it-does-not-do)
+- [Build it yourself](#build-it-yourself)
+- [How it is tested](#how-it-is-tested)
+
+## Install
+
+Get the newest version from the [Releases](https://github.com/faysaliteng/quillfold/releases/latest) page.
+
+| System | File | Needs |
+| --- | --- | --- |
+| Mac, Apple silicon and Intel | `Quillfold_…_universal.dmg` | macOS 13 or newer |
+| Windows | `Quillfold_…_x64-setup.exe` | Windows 10 or 11, 64 bit |
+
+The installers are not signed with a paid developer certificate, so your system warns you the first time.
+
+**Mac:** open the `.dmg` and drag Quillfold to Applications. Open it once. When macOS says it cannot check the app, go to
+System Settings, Privacy & Security, scroll down and press **Open Anyway**.
+
+**Windows:** start the installer. If SmartScreen appears, press **More info**, then **Run anyway**.
+
+To be sure that a file was built here from this code, compare it with `SHA256SUMS.txt` on the release page, or run:
+
+```sh
+gh attestation verify <file> -R faysaliteng/quillfold
+```
+
+## What it does
+
+### Edit
+
+![A drawing chosen on the page, with arrange, align and effects on the right](docs/objects.png)
+
+- **Text:** click a paragraph and type; lines wrap again by themselves. Font, size, colour, bold, italic, underline, strike
+  through, raised and lowered letters, alignment, bullets, numbering, indents, and the spacing of lines, paragraphs, letters
+  and words. Join or split text boxes, turn them, check spelling, find and replace.
+- **Objects:** choose all things or only text, pictures, drawings or shadings. Move, size, turn, mirror, lean, align,
+  distribute, change the order, cut to a frame, make see-through, swap a picture, or open it in another app and take the
+  result back.
+- **Add:** text, pictures, eight shapes, article boxes, sound and video, attached files.
+- **Links and bookmarks:** links, web addresses found by themselves, cross references, and bookmarks made from headings.
+
+### Organise
+Insert, delete, extract, move, duplicate, replace, swap, split, combine and interleave pages. Rotate, crop and resize.
+Watermarks, backgrounds, headers and footers, Bates numbers. Make files smaller. Run the same steps on many files.
+
+### Convert
+Turn a PDF into Word, Excel, PowerPoint, a web page, Markdown, rich text, plain text or pictures. Make a PDF from text,
+Markdown, web pages, tables, pictures, the clipboard or a template, and from Office files if LibreOffice is installed.
+Recognise the text of scans with what your system offers, and correct doubtful words.
+
+### Comment
+Highlights, underlines, notes, text boxes, callouts, shapes, pencil, stamps (also your own) and tick marks. Measure lengths
+and areas. Answer comments, give them a state, print a summary, and exchange them as FDF or XFDF. Compare two versions.
+
+### Forms
+
+![Designing a form](docs/form.png)
+
+Fill in forms, or design them: text, tick boxes, radio buttons, lists, dates, pictures, buttons and signatures. Find fields
+by themselves, set the order, calculate, repeat pages, and bring data in or out as FDF, XFDF, CSV or JSON.
+
+### Protect
+Redaction that really removes what is underneath. Find private data, remove hidden information. Passwords and permissions
+with AES-256, encryption for certain people. Sign by hand or with a certificate, add a time stamp, check signatures.
+
+### Read
+Bookmarks, search, read aloud, magnifier, page grid, side by side, full screen, page colours, light and dark.
+Check a document for accessibility, tag it, set its reading order and describe its pictures.
+
+## What it does not do
+
+Better to know this before you rely on it:
+
+- It is a new program. Keep a copy of important documents.
+- **Text recognition** uses the system's own reader. Which languages work depends on your system; on a Mac, Bengali does not.
+- A **longer paragraph** can reach into the one below. Quillfold does not move the rest of the page.
+- **Accessibility:** the check finds common problems, but it is no certificate. There is no PDF/A or PDF/UA export.
+- **Signatures:** it does not look up whether a certificate was withdrawn, and does not use smart cards or the system's keychain.
+- **Permissions**, such as "no printing", are a request that other programs can ignore. Quillfold shows them but does not stop
+  you from copying or printing.
+- **Printing** goes through Preview on a Mac and Edge on Windows.
+- No 3D models, no barcode fields, no scanning, no shared online reviews, no cloud signing.
+- Form fields, links and media follow the PDF standard and were checked with other open source programs, but not with Adobe Acrobat.
+
+Found something wrong? Please [open an issue](https://github.com/faysaliteng/quillfold/issues) and say what you did, what
+happened and which system you use. Only attach a PDF if everyone may see it.
+
+## Build it yourself
+
+You need [Rust](https://rustup.rs) and Node 22 or newer. On Windows also the Visual Studio C++ build tools.
+
+```sh
+git clone https://github.com/faysaliteng/quillfold.git
+cd quillfold
+node scripts/get-pdfium.mjs          # downloads PDFium and checks its checksum
+cd app
+npx @tauri-apps/cli@2.13.1 dev       # starts the app
+npx @tauri-apps/cli@2.13.1 build     # makes the installer
+```
+
+| Folder | What is in it |
+| --- | --- |
+| `engine` | Everything that reads and writes PDF, in Rust |
+| `app/src` | The program around it, in Rust with [Tauri](https://tauri.app) |
+| `app/ui` | The window, in plain HTML, CSS and JavaScript without a framework |
+| `ui-test` | Tests that use the window like a person does |
+
+Edits are surgical: Quillfold changes only the parts of a page that you change, and leaves the rest of the file as it was.
+
+## How it is tested
+
+```sh
+cargo test --workspace               # needs poppler
+```
+
+On top of these, more than two thousand cases press the buttons of the real window, choose the options of the tools, save, and let
+*other* programs judge the file: poppler, pypdf, OpenSSL and LibreOffice. After each change, undo and redo are checked as well.
+See [ui-test/README.md](ui-test/README.md). Both run on macOS and Windows for every change.
+
+## Licence and thanks
+
+Quillfold is free software under the [MIT licence](LICENSE).
+
+It stands on the work of others, above all [PDFium](https://pdfium.googlesource.com/pdfium/) by the Chromium authors, built by
+[pdfium-binaries](https://github.com/bblanchon/pdfium-binaries), [lopdf](https://github.com/J-F-Liu/lopdf) and
+[Tauri](https://tauri.app). All parts and their licences are listed in [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt).
