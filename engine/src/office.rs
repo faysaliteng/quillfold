@@ -25,7 +25,7 @@ impl Package {
         let mut x = format!("{XML}<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">");
         for (i, (kind, to)) in links.iter().enumerate() {
             let kind = if kind.contains("://") { kind.to_string() } else { format!("{REL}/{kind}") };
-            let _ = write!(x, "<Relationship Id=\"rId{}\" Type=\"{kind}\" SaveAs=\"{}\"{}/>", i + 1, esc(to), if kind.ends_with("/hyperlink") { " TargetMode=\"External\"" } else { "" });
+            let _ = write!(x, "<Relationship Id=\"rId{}\" Type=\"{kind}\" Target=\"{}\"{}/>", i + 1, esc(to), if kind.ends_with("/hyperlink") { " TargetMode=\"External\"" } else { "" });
         }
         x.push_str("</Relationships>");
         self.parts.push((name.into(), x.into_bytes()));

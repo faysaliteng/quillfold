@@ -208,6 +208,8 @@ fn patterns_and_empty_pages() {
 fn a_page_becomes_a_word_document() {
     let mut d = set(Source::Markdown, MD);
     let p = parts(export(&mut d, "docx").unwrap().0);
+    let links = &p["word/_rels/document.xml.rels"];
+    assert!(links.matches(" Target=\"").count() == links.matches("<Relationship ").count() && links.contains("<Relationship "), "{links}");
     let x = &p["word/document.xml"];
     assert!(x.contains("w:val=\"Heading1\"") && x.contains("w:val=\"Heading2\""), "{x}");
     assert!(x.contains("<w:b/>") && x.contains("<w:i/>") && x.contains("<w:tbl>") && x.contains("<w:numPr>") && x.contains("<w:hyperlink"));
