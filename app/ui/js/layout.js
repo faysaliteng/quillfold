@@ -28,6 +28,8 @@ export function dress(l, change) {
   if ('size' in change) for (const [k, to] of [['ls', 'track'], ['ws', 'space']]) if (l.d[to] == null) n[k] = (n[k] * change.size) / l.size;
   if ('track' in change) n.ls = change.track;
   if ('space' in change) n.ws = change.space;
+  // Words that come closer than this could no longer be told apart. The engine has the same limit.
+  if (n.d.track != null || n.d.space != null) n.ws = Math.max(n.ws, -0.06 * n.size - 2 * Math.min(n.ls, 0));
   for (const k of ['under', 'strike']) {
     if (k in change) n[k] = change[k] ? l[k] ?? { ...RULES[k], color: [...n.color, 255] } : null;
     else if (n[k] && 'color' in change && String(n[k].color.slice(0, 3)) === String(l.color)) n[k] = { ...n[k], color: [...change.color, 255] };
@@ -127,7 +129,8 @@ export class Layout {
     });
     const same = (i) => (notes[i] && notes[i + 1] ? notes[i].b === notes[i + 1].b && notes[i].p === notes[i + 1].p : sheet.lines[i].soft && !notes[i + 1]);
     const noted = notes.find(Boolean);
-    me.noted = !!noted;
+    // Pieces that stand far apart would become several boxes without a note that they belong together.
+    me.noted = !!noted || sheet.lines.some((l) => l.runs.some((r) => r.ws > 0.4 * r.size));
     me.id = noted?.b ?? fresh();
     // The left edge of the box, which no line may touch, for example when all are centred.
     const x0 = noted ? sheet.lines[notes.indexOf(noted)].x - noted.o : 0;
@@ -159,6 +162,7 @@ export class Layout {
       row += xs.length;
     }
     const leads = me.pars.flatMap((p) => p.lines.slice(1).map((l) => l.dy / l.big));
+    me.tall = lines[0]?.big;
     const usual = leads.length ? median(leads) : 1.2;
     me.pars.forEach((p, i) => {
       const own = p.lines.slice(1).map((l) => l.dy / l.big);
@@ -267,7 +271,8 @@ export class Layout {
       if ('list' in c && c.list) p.first = 0;
       if ('k' in c) p.lines.forEach((l, j) => { if (j || i) l.dy = null; });
       if ('before' in c && i) p.lines[0].dy = null;
-      if ('left' in c || 'first' in c || 'list' in c || 'align' in c) this.wrap(p);
+      if ('left' in c || 'first' in c || 'list' in c) p.moved = true;
+      if (p.moved || 'align' in c) this.wrap(p);
     }
   }
   /** Makes one paragraph of all. */
@@ -314,7 +319,7 @@ export class Layout {
   }
   fits(p, i, chars) {
     const own = this.same({ chars });
-    if (own >= 0 && !this.fixed) return true;
+    if (own >= 0 && !this.fixed && !p.moved) return true;
     const t = trimmed(chars);
     // Stretched lines may also be pressed together a little.
     const less = p.align === 'both' ? t.reduce((n, c) => n + (c.c === ' ' ? 0.05 * c.s.size : 0), 0) : 0;
@@ -375,6 +380,9 @@ export class Layout {
   place() {
     const out = [];
     let y = this.y ?? this.old[0]?.y ?? 0;
+    // Where the text begins stays, also when its first line gets taller.
+    const top = this.pars[0]?.lines[0];
+    if (this.tall && top?.chars.length) y += 0.8 * (biggest(top.chars) - this.tall);
     let num = 0;
     this.pars.forEach((p, pi) => {
       num = p.list === 'number' ? (p.num ?? num + 1) : 0;
@@ -407,7 +415,7 @@ export class Layout {
   lines() {
     const r = (v) => Math.round(v * 100) / 100;
     const nth = new Map(this.pars.map((p, i) => [p, i]));
-    return this.place().map((at) => {
+    return this.place().map((at, n) => {
       const { par: p } = at;
       const pieces = [];
       let last;
@@ -417,7 +425,7 @@ export class Layout {
         else pieces.push({ text: c.c, at: c.at ?? null, like: c.like ?? null, ...c.s.d });
         last = c;
       }
-      const note = this.noted ? JSON.stringify({ b: p.box ?? this.id, p: nth.get(p), a: p.align, ...(this.fixed && { w: r(this.w) }), l: r(p.left), f: r(p.first), k: r(p.k), s: r(p.before), o: r(at.x - this.x), ...(p.list && { m: p.list }), ...(p.num && { n: p.num }) }) : null;
+      const note = this.noted ? JSON.stringify({ b: p.box ?? this.id, p: nth.get(p), i: n, a: p.align, ...(this.fixed && { w: r(this.w) }), l: r(p.left), f: r(p.first), k: r(p.k), s: r(p.before), o: r(at.x - this.x), ...(p.list && { m: p.list }), ...(p.num && { n: p.num }), ...(at.line.chars.some((c) => c.s.ls > 0.1 * c.s.size) && { t: 1 }) }) : null;
       return { x: at.x, y: at.y, fill: at.fill, max: at.max, note, pieces, mark: at.mark ? [{ text: at.mark.text, like: at.mark.like ?? null, ...at.mark.s.d }] : [], mark_x: at.mark?.x ?? 0 };
     });
   }

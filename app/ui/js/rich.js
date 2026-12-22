@@ -360,8 +360,10 @@ export class Editor {
     return false;
   }
 
-  /** Changes the look of the chosen words, of the word around the caret, or of what is typed next. */
-  async style(change) {
+  /** Changes the look, or what a function makes of the present look, of the chosen words, of the word around the caret, or of what is typed next. */
+  style(change) { return (this.styling = (this.styling ?? Promise.resolve()).then(() => this.#restyle(change))); }
+  async #restyle(change) {
+    if (typeof change === 'function') change = change(this.now);
     let { a, b, from, to } = this.range;
     if (a === b && !this.quiet) {
       const text = this.layout.text();
@@ -376,11 +378,13 @@ export class Editor {
       a = count(text.slice(0, w.index));
       b = a + count(w.segment);
     }
+    if (this.closed) return;
     // Letters of another width need a font of their own, which has to be there first.
     const made = new Map();
     for (const c of this.layout.between(a, b)) if (!made.has(c.s)) made.set(c.s, await widen(dress(c.s, change), this.pv.i, this.#from(c)));
     this.#step();
     this.layout.restyle(a, b, (s) => made.get(s) ?? dress(s, change));
+    if (change.track) this.layout.noted = true;
     if (!this.ids.length) this.#remember(change);
     this.#draw();
     this.select(from, to);
@@ -466,6 +470,11 @@ export class Editor {
 
   #listen() {
     const { ed } = this;
+    // Coming back from the panel or a menu, the caret is where it was.
+    let away = false;
+    ed.addEventListener('blur', () => { away = true; });
+    ed.addEventListener('mousedown', () => { away = false; });
+    ed.addEventListener('focus', () => { if (away && this.kept) this.select(this.kept.from, this.kept.to); away = false; });
     ed.addEventListener('beforeinput', (e) => this.#before(e));
     ed.addEventListener('input', () => { if (!this.composing) this.#read(); });
     ed.addEventListener('compositionstart', () => {
@@ -600,6 +609,8 @@ export class Editor {
     return (this.finishing ??= this.#finish().finally(() => { this.finishing = null; }));
   }
   async #finish() {
+    // A look that still waits for its font belongs to the text too.
+    await this.styling;
     const { pv, ids, layout } = this;
     if (this.composing) { this.composing = false; this.#read(); }
     const empty = !layout.text().trim();

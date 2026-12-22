@@ -133,11 +133,11 @@ const ALIGN = [['left', 'alignleft', 'Left'], ['center', 'aligncenter', 'Centre'
 const key = (k) => (isMac ? `⌘${k}` : `Ctrl+${k}`);
 function fontSection(now, set, script) {
   const fontName = now.family ?? 'Several fonts';
-  const toggle = (k, name, label) => tool(name, label, () => set({ [k]: !now[k] }), { pressed: !!now[k] });
+  const toggle = (k, name, label) => tool(name, label, () => set((n) => ({ [k]: !n[k] })), { pressed: !!now[k] });
   return ['Font', [
     h('button', { type: 'button', class: 'font-name', title: 'Font', 'aria-label': `Font: ${fontName}`, 'aria-haspopup': 'listbox', onclick: (e) => fontMenu(e.currentTarget, now.family, (family) => set({ family })) }, h('span', {}, fontName), icon('down')),
     h('div', { class: 'pair' }, amount('Size', now.size, { min: 1, max: 500, step: 0.5, unit: 'pt' }, (size) => set({ size })),
-      row('Size', tool('smallertext', 'Smaller', () => set({ size: Math.max(1, Math.round(now.size - (now.size > 24 ? 2 : 1))) }), { disabled: !now.size }), tool('largertext', 'Larger', () => set({ size: Math.min(500, Math.round(now.size + (now.size >= 24 ? 2 : 1))) }), { disabled: !now.size }))),
+      row('Size', tool('smallertext', 'Smaller', () => set(({ size }) => ({ size: Math.max(1, Math.round(size - (size > 24 ? 2 : 1))) })), { disabled: !now.size }), tool('largertext', 'Larger', () => set(({ size }) => ({ size: Math.min(500, Math.round(size + (size >= 24 ? 2 : 1))) })), { disabled: !now.size }))),
     row('Style', toggle('bold', 'bold', `Bold (${key('B')})`), toggle('italic', 'italic', `Italic (${key('I')})`), script && [
       toggle('under', 'underline', `Underline (${key('U')})`), toggle('strike', 'strikeout', 'Strike through'),
       tool('raised', 'Raised', () => script(true), { pressed: now.raised }), tool('lowered', 'Lowered', () => script(false), { pressed: now.lowered })]),
@@ -147,6 +147,7 @@ function fontSection(now, set, script) {
 function liveText(now) {
   const set = (c) => change((e) => e.style(c));
   const format = (c) => change((e) => e.format(c));
+  const tight = Math.round(now.textSize ?? 12) / 10;
   const list = (kind) => () => format({ list: now.list === kind ? null : kind, num: undefined });
   return [
     fontSection(now, set, (up) => change((e) => e.script(up))),
@@ -159,7 +160,7 @@ function liveText(now) {
     ['Spacing', [
       h('div', { class: 'pair' },
         amount('Lines', now.k, { min: 0.6, max: 5, step: 0.1, unit: '×', digits: 2 }, (k) => format({ k })), amount('Before paragraph', now.before, { min: -20, max: 200, unit: 'pt' }, (before) => format({ before })),
-        amount('Letters', now.track, { min: -5, max: 40, step: 0.1, unit: 'pt' }, (track) => set({ track })), amount('Words', now.space, { min: -10, max: 60, step: 0.5, unit: 'pt' }, (space) => set({ space })),
+        amount('Letters', now.track, { min: -tight, max: 40, step: 0.1, unit: 'pt' }, (track) => set({ track })), amount('Words', now.space, { min: Math.round(-6 * tight) / 10, max: 60, step: 0.5, unit: 'pt' }, (space) => set({ space })),
         amount('Letter width', now.wide, { min: 30, max: 300, step: 5, unit: '%', digits: 0 }, (v) => set({ wide: v / 100 }))),
     ]],
   ];

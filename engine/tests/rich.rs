@@ -235,3 +235,49 @@ fn fonts_can_be_made_wider_for_the_window() {
     let other = [1.0, 0.5].map(|w| width(&d.wide_font(0, None, &Restyle { family: Some("Arial".into()), ..Restyle::default() }, w).unwrap().1));
     assert!((own[1] / own[0] - 2.0).abs() < 0.01 && (other[1] / other[0] - 0.5).abs() < 0.01, "{own:?} {other:?}");
 }
+
+#[test]
+fn a_ragged_paragraph_is_not_taken_for_a_justified_one() {
+    let mut d = sample("report.pdf");
+    assert_eq!(sheet(&mut d, "important").align, "left");
+    assert_eq!(sheet(&mut d, "Justified").align, "both");
+}
+
+#[test]
+fn letters_set_wide_or_tight_stay_words() {
+    for (track, space, wide) in [(1.5, None, false), (12.0, None, true), (-1.2, None, false), (0.0, Some(-20.0), false)] {
+        let mut d = sample("report.pdf");
+        let s = sheet(&mut d, "important");
+        let mut l = back(&s);
+        for line in &mut l.lines {
+            line.note = Some(format!(r#"{{"b":7,"p":0{}}}"#, if wide { r#","t":1"# } else { "" }));
+            for p in &mut line.pieces {
+                (p.style.track, p.style.space) = (Some(track), space);
+            }
+        }
+        d.set_lines(0, &[s.id], &l).unwrap();
+        let mut d = round(&mut d);
+        let n = sheet(&mut d, "important");
+        assert_eq!(text(&n), text(&s), "{track} {space:?}");
+        let r = run(&n, "sentences");
+        assert!((r.ls - track).abs() < 0.1, "{track}: {r:?}");
+        if space.is_none() && track > 0.0 {
+            assert!(r.ws.abs() < 1.5, "{track}: {r:?}");
+        }
+    }
+}
+
+#[test]
+fn lines_written_close_together_stay_apart() {
+    let mut d = sample("form.pdf");
+    let s = sheet(&mut d, "entity/individual. An");
+    let mut l = back(&s);
+    restyle(&mut l, "entry", dress(|d| d.basic.size = Some(30.0)));
+    for (i, line) in l.lines.iter_mut().enumerate() {
+        line.note = Some(format!(r#"{{"b":7,"p":0,"i":{i}}}"#));
+    }
+    d.set_lines(0, &[s.id], &l).unwrap();
+    let mut d = round(&mut d);
+    let n = sheet(&mut d, "entity/individual. An");
+    assert_eq!(text(&n), text(&s));
+}

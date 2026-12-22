@@ -743,6 +743,8 @@ fn group(objs: &[Obj]) -> Vec<Block> {
         (d.1.atan2(d.0).to_degrees().round() as i32).rem_euclid(360)
     };
     let base = |o: usize| objs[o].chars[0].t;
+    // What was written here says which line it is in, however close the next one is.
+    let place = |o: usize| objs[o].note.as_ref().and_then(|n| Some((n.id, n.line?)));
     // Big text first, so that a small raised mark joins the line it belongs to.
     used.sort_by(|&a, &b| key(a).cmp(&key(b)).then(base(b).total_cmp(&base(a))).then(objs[a].chars[0].s.total_cmp(&objs[b].chars[0].s)));
     let mut rows: Vec<(i32, bool, f32, f32, Vec<usize>)> = vec![];
@@ -750,7 +752,7 @@ fn group(objs: &[Obj]) -> Vec<Block> {
     by_size.sort_by(|&a, &b| objs[b].eff().total_cmp(&objs[a].eff()));
     for o in by_size {
         let (k, t, e, hidden) = (key(o), base(o), objs[o].eff(), objs[o].mode == 3);
-        let row = rows.iter_mut().filter(|r| r.0 == k && r.1 == hidden).filter(|r| {
+        let row = rows.iter_mut().filter(|r| r.0 == k && r.1 == hidden && place(r.4[0]) == place(o)).filter(|r| {
             let d = t - r.2;
             d.abs() < 0.12 * r.3 || e < 0.85 * r.3 && d > -0.3 * r.3 && d < 0.55 * r.3
         });
@@ -825,12 +827,18 @@ impl Line {
         }
         let size = os.iter().max_by_key(|&&o| objs[o].chars.len() * 1000 + objs[o].eff() as usize).map(|&o| objs[o].eff())?;
         let base = median(raw.iter().filter(|c| objs[c.obj].eff() > 0.9 * size).map(|c| c.t).collect());
+        let note = os.iter().find_map(|&o| objs[o].note.clone());
+        // In a box that was written here with its letters set wide, not every gap is a space.
+        let even = match &note {
+            Some(n) if n.wide && raw.len() > 1 => median(raw.windows(2).map(|c| c[1].s - c[0].s - c[0].adv).collect()).max(0.0),
+            _ => 0.0,
+        };
         let mut chars: Vec<Ch> = vec![];
         for c in raw {
             if let Some(p) = chars.last().copied() {
                 let g = c.s - (p.s + p.adv);
                 let wide = 0.17 * objs[c.obj].eff().min(objs[p.obj].eff());
-                if g > wide && c.u != ' ' && p.u != ' ' && (c.apart || c.seq != p.seq + 1) {
+                if g > wide + even && c.u != ' ' && p.u != ' ' && (c.apart || c.seq != p.seq + 1 || (objs[c.obj].eff() / objs[p.obj].eff() - 1.0).abs() > 0.3) {
                     chars.push(Ch { u: ' ', s: p.s + p.adv, t: p.t, adv: g, obj: p.obj, gap: true, seq: 0, apart: false, ink: None });
                 }
             } else if c.u == ' ' {
@@ -839,7 +847,6 @@ impl Line {
             chars.push(c);
         }
         let (left, right) = (chars.first()?.s, chars.iter().map(|c| c.s + c.adv).fold(f32::MIN, f32::max));
-        let note = os.iter().find_map(|&o| objs[o].note.clone());
         Some(Line { objs: os, chars, left, right, base, size, note, marks: vec![] })
     }
     fn text(&self) -> String {
@@ -1287,7 +1294,12 @@ impl Setter {
     /// The room after a letter beyond its own width.
     fn extra(&self, c: &NewCh) -> f32 {
         let st = &c.style;
-        st.track.unwrap_or(st.loose.0) + if c.u == ' ' && !self.even { st.space.unwrap_or(st.loose.1) } else { 0.0 }
+        let (track, mut space) = (st.track.unwrap_or(st.loose.0), st.space.unwrap_or(st.loose.1));
+        if st.track.is_some() || st.space.is_some() {
+            // Words that come closer than this could no longer be told apart.
+            space = space.max(-0.06 * st.size - 2.0 * track.min(0.0));
+        }
+        track + if c.u == ' ' && !self.even { space } else { 0.0 }
     }
     /// Widens a glyph of a system font as its style asks. Letters that join must not be pulled apart.
     fn spaced(&self, mut g: Glyph, c: &NewCh) -> Glyph {

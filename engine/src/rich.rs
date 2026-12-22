@@ -10,6 +10,10 @@ use base64::{prelude::BASE64_STANDARD, Engine as _};
 pub(super) struct Note {
     pub id: u32,
     pub mark: bool,
+    /// Which line of its box it is in.
+    pub line: Option<u32>,
+    /// Its letters were set wide, so that not every gap is a space.
+    pub wide: bool,
     pub text: String,
 }
 
@@ -21,11 +25,15 @@ impl Note {
         #[derive(Deserialize)]
         struct Id {
             b: u32,
+            i: Option<u32>,
+            #[serde(default)]
+            t: u8,
         }
         if !text.is_ascii() || text.contains(['(', ')', '\\']) || text.len() > 2000 {
             bail!("The note about a paragraph is not valid.");
         }
-        Ok(Note { id: serde_json::from_str::<Id>(text)?.b, mark, text: text.into() })
+        let Id { b, i, t } = serde_json::from_str(text)?;
+        Ok(Note { id: b, mark, line: i, wide: t == 1, text: text.into() })
     }
     pub fn of(p: P, o: FPDF_PAGEOBJECT) -> Option<Note> {
         unsafe {
@@ -731,9 +739,14 @@ impl Setter {
     /// Fonts without a space get the one that the page seems to use.
     fn blanks(&mut self, b: &Block) {
         let mut all: HashMap<usize, Vec<f32>> = HashMap::new();
-        for c in b.lines.iter().flat_map(|l| &l.chars).filter(|c| c.gap) {
-            let o = &self.objs[c.obj];
-            all.entry(o.font as usize).or_default().push(c.adv / (o.size * o.xscale()).max(0.01));
+        for l in &b.lines {
+            // Letters that are set wide make the gaps wider too, once before and once after.
+            let room: Vec<f32> = l.chars.windows(2).filter(|c| !c[0].gap && !c[1].gap && c[0].u != ' ' && c[1].u != ' ').map(|c| c[1].s - c[0].s - c[0].adv).collect();
+            let track = if room.is_empty() { 0.0 } else { median(room) };
+            for c in l.chars.iter().filter(|c| c.gap) {
+                let o = &self.objs[c.obj];
+                all.entry(o.font as usize).or_default().push((c.adv - 2.0 * track) / (o.size * o.xscale()).max(0.01));
+            }
         }
         self.blank.extend(all.into_iter().map(|(f, v)| (f, median(v).clamp(0.2, 0.4))));
     }
@@ -783,7 +796,8 @@ impl Setter {
             }
             let part = &l.chars[from..to];
             let o = &self.objs[part[0].obj];
-            let n = part.len() as f32;
+            // The last letter of a line has nothing after it.
+            let n = (part.len() - usize::from(to == l.chars.len() && part.len() > 1)) as f32;
             let spaces = part.iter().filter(|c| c.u == ' ').count() as f32;
             let letters: Vec<f32> = (from..to).filter(|&k| l.chars[k].u != ' ' && k + 1 < to && l.chars[k + 1].u != ' ').map(|k| over[k]).collect();
             let joined = part.iter().any(|c| !alone(c.u));
