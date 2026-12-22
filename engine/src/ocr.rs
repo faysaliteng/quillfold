@@ -673,7 +673,7 @@ fn layer(f: &Document, page: ObjectId) -> Option<(Vec<u8>, ObjectId)> {
     marked.into_iter().find(|m| drawn.contains(&m.0.as_slice()))
 }
 
-fn lay_words(f: &mut Document, page: ObjectId, geo: &Geo, words: &[Word], font: ObjectId) -> Result<()> {
+pub(crate) fn lay_words(f: &mut Document, page: ObjectId, geo: &Geo, words: &[Word], font: ObjectId) -> Result<()> {
     let mut s = String::from("BT 3 Tr\n");
     for q in words.iter().filter(|q| !q.text.is_empty()) {
         let size = q.h / (LOW + HIGH);
@@ -805,7 +805,7 @@ fn entries(s: &[u8]) -> Vec<Entry> {
 }
 
 /// Finds or makes the font of the invisible words. The code of a letter is its number in Unicode.
-fn blank_font(f: &mut Document) -> Result<ObjectId> {
+pub(crate) fn blank_font(f: &mut Document) -> Result<ObjectId> {
     let is = |o: &Object| o.as_dict().is_ok_and(|x| x.get(b"BaseFont").is_ok_and(|n| n.as_name().is_ok_and(|n| n == FONT.as_bytes())) && x.has(b"ToUnicode"));
     if let Some((id, _)) = f.objects.iter().find(|(_, o)| is(o)) {
         return Ok(*id);
@@ -925,6 +925,7 @@ mod tests {
         if recognise::languages().is_empty() {
             return;
         }
+        let _alone = crate::alone();
         let e = crate::Engine::new(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../vendor").join(format!("{}pdfium{}", std::env::consts::DLL_PREFIX, std::env::consts::DLL_SUFFIX))).unwrap();
         let mut d = e.open_bytes(include_bytes!("../../tests-pdf/garden.pdf").to_vec(), None).unwrap();
         let level = d.pixels(0, 2200).unwrap();
