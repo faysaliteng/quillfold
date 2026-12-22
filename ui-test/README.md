@@ -11,7 +11,7 @@ which ends by itself after ten quiet minutes. All its certificates and passwords
 
 ```sh
 (cd app && cargo build --profile checks --features devserver --bin devserver)
-node ui-test/run.mjs marks order files batch core view secure annotate edit objects convert forms     # everything
+node ui-test/run.mjs marks order files batch core view secure annotate edit objects convert forms output     # everything
 node ui-test/run.mjs --only='^redact' core                 # only cases whose name fits
 ```
 
@@ -28,6 +28,7 @@ node ui-test/run.mjs --only='^redact' core                 # only cases whose na
 | `secure.py` | Digital IDs, certificate signatures, time stamps, permissions, encryption for people, private data, whole pages, safety check |
 | `annotate.py` | Text boxes, shapes, marks on text, stamps, measuring, answers, links, bookmarks, attached files, reports, comparing, articles, sound and video |
 | `convert.py` | Text recognition, saving as Word, Excel, PowerPoint, web page, Markdown, rich and plain text, files of other kinds to PDF, new documents, the clipboard, the file check. LibreOffice reads and makes the office files, and `openpyxl` is needed for the sheets |
+| `output.py` | Printing: the finished sheets and what the printer would be told, portfolios, the message with the file attached, pages of the web. Nothing is sent to a printer or a mail program. The web page comes from the test server itself |
 | `view.py` | Zoom, layouts, colours, magnifier, snapshot, full screen, the page grid, the keyboard, search and help |
 
 A case is a list of steps for `drive.js` and a check for the saved file. `run.mjs` starts the test servers and a Chrome

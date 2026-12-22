@@ -24,15 +24,27 @@ pub enum Level {
     /// 100 dots per inch, and visibly simpler.
     Email,
 }
-impl Level {
-    /// Dots per inch, and the quality of JPEGs.
-    fn limits(self) -> Option<(f32, u8)> {
-        match self {
-            Level::Lossless => None,
-            Level::Print => Some((220.0, 85)),
-            Level::Screen => Some((150.0, 74)),
-            Level::Email => Some((100.0, 58)),
-        }
+/// How finely pictures are kept: dots per inch, and the quality of JPEGs.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+pub struct Fine {
+    pub dpi: f32,
+    pub quality: u8,
+}
+/// The limits for each kind of picture. A kind without limits stays exactly as it is.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Default)]
+pub struct Limits {
+    pub color: Option<Fine>,
+    pub gray: Option<Fine>,
+}
+impl From<Level> for Limits {
+    fn from(l: Level) -> Limits {
+        let (dpi, quality) = match l {
+            Level::Lossless => return Limits::default(),
+            Level::Print => (220.0, 85),
+            Level::Screen => (150.0, 74),
+            Level::Email => (100.0, 58),
+        };
+        Limits { color: Some(Fine { dpi, quality }), gray: Some(Fine { dpi, quality }) }
     }
 }
 
@@ -48,7 +60,7 @@ pub struct Shrunk {
 /// Work in progress. It happens on a copy, so stopping halfway leaves the document alone.
 pub(crate) struct Job {
     rev: u64,
-    level: Level,
+    limits: Limits,
     f: Document,
     todo: Vec<ObjectId>,
     at: usize,
@@ -59,7 +71,11 @@ pub(crate) struct Job {
 
 impl Doc {
     /// Prepares the work. Returns how many steps it has.
-    pub fn shrink_start(&mut self, level: Level) -> Result<usize> {
+    pub fn shrink_start(&mut self, how: impl Into<Limits>) -> Result<usize> {
+        let limits = how.into();
+        if [limits.color, limits.gray].iter().flatten().any(|f| !(20.0..=2400.0).contains(&f.dpi) || !(10..=100).contains(&f.quality)) {
+            bail!("Choose from 20 to 2400 dots per inch, and a quality from 10 to 100.");
+        }
         if self.rights & lock::MODIFY == 0 {
             bail!(RESTRICTED);
         }
@@ -68,7 +84,7 @@ impl Doc {
         merge_doubles(&mut f);
         let pages = flat_pages(&mut f, self.page_count())?;
         let mut shown = HashMap::new();
-        if level != Level::Lossless {
+        if limits != Limits::default() {
             pages.iter().for_each(|&p| shown_sizes(&f, p, &mut shown));
         }
         let pictures: HashSet<ObjectId> = images(&f, &pages).into_iter().map(|i| i.0).collect();
@@ -79,7 +95,7 @@ impl Doc {
         f.prune_objects();
         let todo: Vec<ObjectId> = f.objects.iter().filter(|(_, o)| matches!(o, Object::Stream(_))).map(|(&id, _)| id).collect();
         let n = todo.len();
-        self.job = Some(Job { rev: self.rev, level, f, todo, at: 0, pictures, shown, changed: 0 });
+        self.job = Some(Job { rev: self.rev, limits, f, todo, at: 0, pictures, shown, changed: 0 });
         Ok(n)
     }
     /// Works for a moment. Returns how many steps are done.
@@ -89,8 +105,8 @@ impl Doc {
         while j.at < j.todo.len() && start.elapsed() < Duration::from_millis(200) {
             let id = j.todo[j.at];
             j.at += 1;
-            if let Some(limits) = j.level.limits().filter(|_| j.pictures.contains(&id)) {
-                j.changed += coarser(&mut j.f, id, j.shown.get(&id).copied(), limits) as usize;
+            if j.limits != Limits::default() && j.pictures.contains(&id) {
+                j.changed += coarser(&mut j.f, id, j.shown.get(&id).copied(), j.limits) as usize;
             }
             if let Ok(Object::Stream(s)) = j.f.get_object_mut(id) {
                 tighter(s);
@@ -243,7 +259,7 @@ fn put(x: &mut Dictionary, r: &Raster, jpeg: bool) {
 
 /// Stores a picture with fewer points if it has more than `dpi` where it is shown largest, and as a JPEG if that
 /// takes much less room. Returns whether it was changed.
-fn coarser(f: &mut Document, id: ObjectId, shown: Option<(f32, f32)>, (dpi, quality): (f32, u8)) -> bool {
+fn coarser(f: &mut Document, id: ObjectId, shown: Option<(f32, f32)>, limits: Limits) -> bool {
     let Ok(s) = f.get_object(id).and_then(Object::as_stream).cloned() else { return false };
     // Colours that stand for "nothing", and edges that are mixed with a colour, only work point by point.
     let mask = s.dict.get(b"SMask").and_then(Object::as_reference).ok();
@@ -251,6 +267,7 @@ fn coarser(f: &mut Document, id: ObjectId, shown: Option<(f32, f32)>, (dpi, qual
     if matte || matches!(get(f, &s.dict, "Mask"), Some(Object::Array(_))) || s.dict.has(b"SMaskInData") {
         return false;
     }
+    let Some(Fine { dpi, quality }) = channels(f, &s.dict).and_then(|n| if n == 1 { limits.gray } else { limits.color }) else { return false };
     let Some(r) = raster(f, &s) else { return false };
     if r.w.min(r.h) < 32 {
         return false;

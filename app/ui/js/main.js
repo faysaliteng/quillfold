@@ -10,6 +10,8 @@ import './features/outside.js';
 import './features/marks.js';
 import './features/forms.js';
 import { filesToPdf } from './features/convert.js';
+import './features/output.js';
+import './features/portfolio.js';
 import './features/secure.js';
 import { addCommands, checkIds, everything, find, refreshRibbon } from './ribbon.js';
 import { kindButtons } from './comment.js';
@@ -213,7 +215,7 @@ const DOC_COMMANDS = {
   'export-png': () => exportAs('png', 'export_png', ` page ${(S.view.current ?? 0) + 1}.png`),
   'export-text': () => runFeature('to-text'),
   password,
-  print: async () => { if (!(await settle())) return; await call('print', { doc: S.doc.id }); toast(`A copy opens in ${isMac ? 'Preview' : 'Microsoft Edge'}. Print it from there.`); },
+  print: () => runFeature('print'),
   undo: history('undo'), redo: history('redo'),
   find: () => showSide('find'),
   'find-next': () => step(1), 'find-prev': () => step(-1),
@@ -258,7 +260,6 @@ addCommands({
   save: { icon: 'save', label: 'Save', off: () => !S.doc || (!S.doc.info.dirty && !!S.doc.info.path) },
   'save-as': { icon: 'copy', label: 'Save as', title: 'Save under another name' },
   close: { icon: 'close', label: 'Close', title: 'Close this document' },
-  print: { icon: 'print', label: 'Print', title: `Opens a copy in ${isMac ? 'Preview' : 'Microsoft Edge'} to print it` },
   combine: { icon: 'combine', label: 'Combine PDFs', title: 'Make one PDF from several', off: () => false },
   pictures: { icon: 'pictures2pdf', label: 'Pictures to PDF', off: () => false },
   'export-png': { icon: 'pages2picture', label: 'Page as picture', title: 'Save this page as a PNG picture' },

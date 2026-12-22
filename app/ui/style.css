@@ -826,3 +826,36 @@ dialog.table-box { width: min(760px, 94vw); }
 .preview-box { display: grid; place-items: center; padding: 10px; margin-bottom: 10px; background: var(--desk); border-radius: var(--radius); }
 .figure { max-width: 100%; max-height: 300px; background: #fff; }
 .names-list { margin: 4px 0 10px; padding-left: 18px; max-height: 200px; overflow: auto; }
+
+/* Printing: the sheets on the left */
+.preview-paper.sheets canvas { background: #fff; box-shadow: 0 1px 5px #0005; }
+dialog.previewed.print { width: min(960px, 94vw); }
+.print .preview-say { min-height: 34px; color: var(--soft); }
+.print .preview-say.bad { color: var(--danger); }
+
+.presets { margin: 6px 0; }
+.presets select { flex: 1; min-width: 0; }
+.largest { margin: 4px 0; padding-inline-start: 24px; }
+
+/* Portfolios: the list of files in place of the pages */
+#folio { position: absolute; inset: 0; z-index: 4; display: flex; flex-direction: column; background: var(--desk); }
+#folio[hidden] { display: none; }
+#folio > header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+#folio h2 { margin: 0; font-size: 15px; }
+.folio-body { flex: 1; min-height: 0; display: flex; }
+.folio-files { flex: 1; min-width: 0; overflow: auto; }
+#folio table { width: 100%; border-collapse: collapse; }
+#folio :is(th, td) { padding: 6px 10px; text-align: start; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+#folio th { position: sticky; top: 0; background: var(--desk); color: var(--soft); font-weight: 500; }
+#folio tbody tr { cursor: pointer; }
+#folio tbody tr:hover { background: var(--hover, var(--tint)); }
+#folio tr[aria-selected=true] { background: var(--tint); }
+#folio td:first-child { display: flex; align-items: center; gap: 6px; }
+#folio td .name { padding: 2px 0; border: 0; background: none; text-align: start; overflow-wrap: anywhere; }
+#folio .acts { white-space: nowrap; width: 1%; }
+.peek { width: min(400px, 42%); overflow: auto; padding: 12px; border-inline-start: 1px solid var(--line); }
+.peek-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; overflow-wrap: anywhere; }
+.peek :is(canvas, img) { display: block; max-width: 100%; height: auto !important; margin: 0 auto; background: #fff; box-shadow: 0 1px 5px #0005; }
+.peek > .row { justify-content: center; margin-top: 10px; }
+.peek pre { margin: 0; font: 12px/1.5 ui-monospace, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.present #folio { display: none; }
