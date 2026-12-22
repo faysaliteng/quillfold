@@ -340,6 +340,13 @@ fn shadings_of_others_get_other_colours() {
         let half = Paint { fill: GREEN, fill2: Some(BLUE), more: vec![(0.5, [GREEN, BLUE].map(|c| c.map(|v| v / 2)).into_iter().reduce(|a, b| [a[0] + b[0], a[1] + b[1], a[2] + b[2]]).unwrap())], ..was.clone() };
         d.set_paint(0, 0, &half).unwrap();
         assert_eq!(d.objects(0).unwrap()[0].paint.as_ref().unwrap().more.len(), 1);
+        // One colour in all of it, and then two again on the same way.
+        d.set_paint(0, 0, &Paint { fill: BLUE, ..Paint::default() }).unwrap();
+        let one = d.objects(0).unwrap()[0].paint.clone().unwrap();
+        assert!(one.fill == BLUE && one.fill2.is_none() && one.radial == was.radial, "{one:?}");
+        assert!(both(&mut d).iter().all(|p| like(p.at(120., 342.), BLUE) && like(p.at(297., 342.), BLUE)));
+        d.set_paint(0, 0, &Paint { fill2: Some(GREEN), ..one }).unwrap();
+        assert!(both(&mut d).iter().all(|p| like(p.at(297., 342.), GREEN)));
         // The other way round is only possible for one that fills all of its area.
         let other = Paint { radial: !was.radial, ..was };
         assert_eq!(d.set_paint(0, 0, &other).is_ok(), extend, "{kind}");

@@ -193,13 +193,13 @@ pub(crate) struct Known {
 impl Known {
     /// One colour.
     pub fn plain(fill: Rgb) -> Known {
-        Known { paint: Paint { fill, ..Paint::default() }, way: (1.0, 0.0) }
+        Known { paint: Paint { fill, ..Paint::default() }, way: (0.0, 0.0) }
     }
     /// The same for one that is drawn with this matrix, as it is displayed.
     pub fn drawn(&self, ctm: Mat, geo: &Geo) -> Option<Paint> {
         let (m, (x, y)) = (mul(ctm, invert(to_page(geo))?), self.way);
         let deg = (x * m[1] + y * m[3]).atan2(x * m[0] + y * m[2]).to_degrees();
-        Some(Paint { angle: if self.paint.radial || self.paint.fill2.is_none() { 0.0 } else { (deg * 100.0).round() / 100.0 }, ..self.paint.clone() })
+        Some(Paint { angle: if self.paint.radial { 0.0 } else { (deg * 100.0).round() / 100.0 }, ..self.paint.clone() })
     }
 }
 pub(crate) fn read(d: &Document, x: &Dictionary) -> Option<Known> {
@@ -248,15 +248,17 @@ pub(crate) fn read(d: &Document, x: &Dictionary) -> Option<Known> {
         keep.push(worst.1);
         keep.sort();
     }
+    let one = keep.len() == 2 && all[0] == all[N];
     let more = keep[1..keep.len() - 1].iter().map(|&i| ((i as f32 / N as f32 * 100.0).round() / 100.0, all[i])).collect();
-    Some(Known { paint: Paint { fill: all[0], fill2: Some(all[N]), angle: 0.0, radial: kind == 3, more }, way: (to.0 - from.0, to.1 - from.1) })
+    Some(Known { paint: Paint { fill: all[0], fill2: (!one).then_some(all[N]), angle: 0.0, radial: kind == 3, more }, way: (to.0 - from.0, to.1 - from.1) })
 }
 
 /// What takes the place of the shading `x`: the same with other colours, or a new one for the area that shows it.
 pub(crate) fn instead(d: &Document, x: &Dictionary, g: &Paint, ctm: Mat, seen: Area, geo: &Geo) -> Result<(Dictionary, Mat)> {
     let v = to_page(geo);
     let was = read(d, x).and_then(|k| k.drawn(ctm, geo)).context("The colours of this shading are made in a way that cannot be changed here.")?;
-    if g.like(&was) {
+    // One colour needs no way, so the old one stays for the next time.
+    if g.fill2.is_none() || g.like(&was) {
         let mut new = x.clone();
         new.set("ColorSpace", "DeviceRGB");
         new.set("Function", g.function());

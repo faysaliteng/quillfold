@@ -458,10 +458,20 @@ shade("opacity 50", [["setit", "#props input[type=range]", 50]], lambda o, p: (o
 shade("clipped to a circle", [button("Clip to a shape: Circle"), ["pause", 60], ["drag", 0, [320, 420], [380, 480]], ["pause", 150]], lambda o, p: (outside(o, p, SH), must(near(rect(o)[2], 60, 1) and color(pages_(o, p)[1], 303, 415) == (255, 255, 255), rect(o))))
 
 # The colours of what other programs drew.
-def filled(name, steps, check, **more): case(f"fill of a drawing: {name}", EDIT + [["tap", 0, [180, 140]], ["chosen"], *steps, ["pause", 100], ["chosen"]], check, file="turned.pdf", **more)
+def filled(name, steps, check, **more): case(f"fill of a drawing: {name}", EDIT + [["tap", 0, [405, 80]], ["chosen"], *steps, ["pause", 100], ["chosen"]], check, file="turned.pdf", **more)
+TRI = (390, 50, 70, 60)         # Green, with its wide side on the left as the page is turned.
+def tri(o, p, *want):
+    outside(o, p, TRI); must(all(near(a, b, 1.5) for a, b in zip(rect(o), TRI)), rect(o))
+    for (x, y), c in want: must(close(color(pages_(o, p)[1], x, y), c, 40), ((x, y), color(pages_(o, p)[1], x, y), c))
+filled("another colour", [button("Fill: Red")], lambda o, p: tri(o, p, ((394, 80), RED), ((445, 80), RED)))
+filled("two colours", [button("Second colour: Blue")], lambda o, p: (tri(o, p, ((393, 80), (0, 153, 0)), ((453, 80), BLUE_)), must(o["chosen"][1][0][0] == "shading", o["chosen"])))
+filled("two colours, the other way round", [button("Second colour: Blue"), ["pause", 80], field("Direction", 180)], lambda o, p: tri(o, p, ((393, 80), BLUE_), ((453, 80), (0, 153, 0))), changes=2)
+filled("from the middle, with one between", [button("Second colour: Blue"), ["pause", 80], button("From the middle"), ["pause", 80], ["hitit", "#props >> Add a colour between"], ["pause", 80], BETWEEN(1, "#b3261e")], lambda o, p: tri(o, p, ((425, 80), (0, 153, 0)), ((393, 54), BLUE_)), changes=4)
+filled("two colours and back to one", [button("Fill: Red"), ["pause", 80], button("Second colour: Blue"), ["pause", 80], ["hitit", '#props [aria-label="One colour only"]']], lambda o, p: tri(o, p, ((394, 80), RED), ((445, 80), RED)), changes=3)
 def mid(o, p, x, y): return color(pages_(o, p)[1], x, y)
 shade("another colour at the end", [button("Second colour: Green")], lambda o, p: (outside(o, p, SH), must(close(mid(o, p, 303, 450), (255, 0, 0), 25) and close(mid(o, p, 417, 450), GREEN_, 25), (mid(o, p, 303, 450), mid(o, p, 417, 450)))))
 shade("a colour between", [["hitit", "#props >> Add a colour between"], ["pause", 80], BETWEEN(1, "#2e7d32")], lambda o, p: (outside(o, p, SH), must(close(mid(o, p, 360, 450), GREEN_, 25) and close(mid(o, p, 417, 450), (0, 0, 255), 25), mid(o, p, 360, 450))), changes=2)
+shade("one colour only", [["hitit", '#props [aria-label="One colour only"]']], lambda o, p: (outside(o, p, SH), must(close(mid(o, p, 303, 450), (255, 0, 0), 5) and close(mid(o, p, 417, 450), (255, 0, 0), 5), mid(o, p, 417, 450))))
 shade("from the middle is refused where it ends", [button("From the middle")], lambda o, p: must(not o["changed"]), toast="only its colours")
 
 # ---- The tools of the ribbon: what each one reaches

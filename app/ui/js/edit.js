@@ -373,7 +373,7 @@ function paintSection(one) {
     if (o) chooseLater(page, [{ kind: o.kind, id: o.id, rect: o.rect }]);
     await viewOf(page)?.painted();
   };
-  return ['Fill', [fillControls(now, set, { none: null, one: one.kind === 'path' ? 'One colour only' : null })]];
+  return ['Fill', [fillControls(now, set, { none: null, one: 'One colour only' })]];
 }
 
 const DASHES = [['solid', 'Solid'], ['dashed', 'Dashed'], ['dotted', 'Dotted']];
