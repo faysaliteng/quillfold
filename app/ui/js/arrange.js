@@ -3,7 +3,10 @@ import { S, addDecorator, redecorate, refreshBar, tools } from './tools.js';
 import { clamp, emit, h, mod, on, report, safely, svg, toast } from './ui.js';
 import { editor } from './rich.js';
 
-/** What is chosen: {page, items: [{kind: 'text' | 'image' | 'path' | 'shading', id, rect, ...}]}, or null. */
+/**
+ * What is chosen: {page, items: [{kind: 'text' | 'image' | 'path' | 'shading', id, rect, ...}]}, or null.
+ * While text boxes are linked, `far` holds those of other pages: [{page, items}].
+ */
 export let pick = null;
 /**
  * How the Edit tool works, and which things a click reaches (all, text, image, path or shading).
@@ -33,18 +36,30 @@ const key = (i) => `${i.kind} ${i.id}`;
 export const chosen = (kind) => (pick?.items ?? []).filter((i) => !kind || i.kind === kind);
 
 export function choose(pv, items, quiet) {
+  const old = pick?.far ?? [];
   pick = items.length ? { page: pv.page, items } : null;
   if (quiet) return;
-  frame(pv);
+  reframe([{ page: pv.page }, ...old]);
   told();
 }
+function reframe(list) { for (const { page } of list) { const pv = viewOf(page); if (pv) frame(pv); } }
 export function clearPick() {
   if (!pick) return;
-  const pv = viewOf(pick.page);
+  const old = [pick, ...(pick.far ?? [])];
   pick = null;
-  if (pv) frame(pv);
+  reframe(old);
   told();
 }
+/** Chooses text boxes of one page and keeps those of the others. */
+function chooseHere(pv, items) {
+  const all = [pick, ...(pick?.far ?? [])].filter((p) => p && p.page !== pv.page);
+  const now = [{ page: pv.page, items }, ...all].filter((p) => p.items.length);
+  pick = now.length ? { page: now[0].page, items: now[0].items, far: now.slice(1).map(({ page, items: its }) => ({ page, items: its })) } : null;
+  reframe([{ page: pv.page }, ...all]);
+  told();
+}
+/** What is chosen on a page. */
+const picked = (page) => (pick?.page === page ? pick.items : pick?.far?.find((f) => f.page === page)?.items) ?? [];
 /** Chooses things again by their places once the page has been drawn. */
 export const chooseLater = (page, list) => { wanted = { page, list, ver: page.ver }; };
 
@@ -92,9 +107,10 @@ addDecorator(async (pv, ok) => {
     if (items.length || pv.page.ver !== wanted.ver) wanted = null;
     pick = items.length ? { page: pv.page, items } : null;
     told();
-  } else if (pick?.page === pv.page) {
+  } else if (picked(pv.page).length) {
     // After undo, numbers may belong to something else.
-    const items = pick.items.map((p) => all.find((i) => key(i) === key(p) && Math.abs(i.rect.x - p.rect.x) + Math.abs(i.rect.y - p.rect.y) + Math.abs(i.rect.w - p.rect.w) < 3)).filter(Boolean);
+    const items = picked(pv.page).map((p) => all.find((i) => key(i) === key(p) && Math.abs(i.rect.x - p.rect.x) + Math.abs(i.rect.y - p.rect.y) + Math.abs(i.rect.w - p.rect.w) < 3)).filter(Boolean);
+    if (pick.far?.length) return chooseHere(pv, items);
     pick = items.length ? { page: pv.page, items } : null;
     told();
   }
@@ -105,7 +121,7 @@ addDecorator(async (pv, ok) => {
 function frame(pv) {
   if (S.tool !== 'edit' || !pv.things) return;
   const had = pv.over.contains(document.activeElement);
-  const mine = pick?.page === pv.page ? pick.items : [];
+  const mine = picked(pv.page);
   const spots = pv.things.filter((i) => !drawn(i) && reach(pv, i)).map((i) => {
     const start = i.block?.lines[0].text.slice(0, 60);
     const label = i.kind === 'image' ? 'Picture. Enter chooses it.' : i.locked ? 'Text that cannot be edited' : `Paragraph: ${start}. Enter edits it.`;
@@ -123,8 +139,9 @@ function frame(pv) {
   });
   const hover = h('div', { class: 'spot path hover', hidden: true });
   pv.hover = hover;
-  const parts = mine.length > 1 ? mine.map((i) => { const el = h('div', { class: 'part' }); place(el, i.rect); return el; }) : [];
-  const box = mine.length ? [handles(pv, mine)] : [];
+  const near = pick?.page === pv.page;
+  const parts = mine.length > 1 || !near ? mine.map((i) => { const el = h('div', { class: 'part' }); place(el, i.rect); return el; }) : [];
+  const box = near && mine.length ? [handles(pv, mine)] : [];
   pv.over.replaceChildren(...spots, hover, ...parts, ...box);
   if (box.length && (had || !document.activeElement?.closest('input, select, textarea, [contenteditable], #ribbon, #props'))) box[0].focus({ preventScroll: true });
 }
@@ -435,7 +452,7 @@ function rubber(pv, e, keep, click) {
   }, () => {
     el.remove();
     const inside = pv.things.filter((i) => reach(pv, i) && i.rect.x >= r.x && i.rect.y >= r.y && i.rect.x + i.rect.w <= r.x + r.w && i.rect.y + i.rect.h <= r.y + r.h);
-    choose(pv, [...keep, ...inside.filter((i) => !keep.some((k) => key(k) === key(i)))]);
+    (filter.mode === 'join' ? chooseHere : choose)(pv, [...keep, ...inside.filter((i) => !keep.some((k) => key(k) === key(i)))]);
   }, click ?? (() => { if (!keep.length) clearPick(); }));
 }
 
@@ -452,7 +469,7 @@ document.addEventListener('pointerdown', (e) => {
   const point = pv.toPoint(e.clientX, e.clientY);
   const item = hit(pv, point);
   const mine = pick?.page === pv.page ? pick.items : [];
-  if (filter.mode === 'join') return item ? follow(e, () => {}, () => {}, () => toggle(pv, item)) : rubber(pv, e, mine, () => clearPick());
+  if (filter.mode === 'join') return item ? follow(e, () => {}, () => {}, () => toggle(pv, item)) : rubber(pv, e, picked(pv.page), () => clearPick());
   const has = item && mine.some((i) => key(i) === key(item));
   if (e.shiftKey && item) {
     // A drag with Shift moves straight, a click with Shift takes away what was chosen.
@@ -483,9 +500,9 @@ document.addEventListener('pointerdown', (e) => {
 /** Adds a text box to what is chosen, or leaves it out. */
 function toggle(pv, item) {
   if (item.locked) return toast('This text cannot be edited.');
-  const mine = pick?.page === pv.page ? pick.items : [];
+  const mine = picked(pv.page);
   const has = mine.some((i) => key(i) === key(item));
-  choose(pv, has ? mine.filter((i) => key(i) !== key(item)) : [...mine, item]);
+  (filter.mode === 'join' ? chooseHere : choose)(pv, has ? mine.filter((i) => key(i) !== key(item)) : [...mine, item]);
 }
 /** A click next to an open text applies that, and then opens what was clicked. */
 async function after(pv, e) {

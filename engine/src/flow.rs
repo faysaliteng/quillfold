@@ -93,6 +93,29 @@ impl Doc {
         Ok(all)
     }
 
+    /// The numbers of the boxes that these paragraphs are, as far as they belong to a flow.
+    pub(crate) fn flow_ids(&mut self, page: usize, ids: &[usize]) -> Result<Vec<u32>> {
+        let t = self.page_text(page)?;
+        let own: Vec<u32> = ids.iter().filter_map(|&i| t.blocks.get(i)?.lines[0].box_id()).collect();
+        if own.is_empty() {
+            return Ok(own);
+        }
+        let d = self.parsed()?;
+        let Some(p) = d.page_iter().nth(page) else { return Ok(vec![]) };
+        Ok(noted(&d, p).iter().map(|b| b.id).filter(|b| own.contains(b)).collect())
+    }
+    /// Text no longer runs through boxes that someone has deleted.
+    pub(crate) fn leave_flows(&mut self, page: usize, gone: &[u32]) -> Result<()> {
+        if gone.is_empty() {
+            return Ok(());
+        }
+        self.surgery(|x| {
+            let p = x.page_iter().nth(page).ok_or_else(|| anyhow::anyhow!("There is no page there."))?;
+            let left: Vec<FlowBox> = noted(x, p).into_iter().filter(|b| !gone.contains(&b.id)).collect();
+            note(x, p, &left)
+        })
+    }
+
     /// Writes the lines of several boxes that belong together, as one step.
     pub fn flow_text(&mut self, f: &Flow) -> Result<()> {
         self.change("Edit text", crate::lock::MODIFY, |d| {

@@ -66,6 +66,11 @@ fn boxes_are_remembered_even_when_empty() {
     let b = d.flow_boxes(5).unwrap();
     assert_eq!(b.iter().map(|b| (b.id, b.page, b.ids.len())).collect::<Vec<_>>(), [(1, 0, 1), (2, 1, 1)]);
     assert!((b[1].x - 72.0).abs() < 0.2 && (b[1].y - 92.0).abs() < 0.2, "{b:?}");
+    // A box that is deleted is no longer part of it.
+    d.delete_things(1, &[], &b[1].ids).unwrap();
+    assert_eq!(d.flow_boxes(5).unwrap().iter().map(|b| b.id).collect::<Vec<_>>(), [1]);
+    d.undo().unwrap();
+    assert_eq!(d.flow_boxes(5).unwrap().len(), 2);
     // Everything comes back to the first page.
     let (one, two) = (d.sheet(0, &b[0].ids, &[]).unwrap(), d.sheet(1, &b[1].ids, &[]).unwrap());
     let lines = vec![line(1, 0, (0, 0), "One stands here"), line(1, 1, (1, 0), "Two stands below it"), line(1, 2, (2, 0), "Three is over there")];

@@ -6,7 +6,7 @@ import { S } from './tools.js';
 /** Lines of different boxes are told apart by their numbers: each box has this many for itself. */
 const EACH = 100000;
 /** Room that stays free at the lower end of a page. */
-const FOOT = 36;
+export const FOOT = 36;
 const number = () => crypto.getRandomValues(new Uint32Array(1))[0] >>> 1;
 
 async function sheetOf(page, ids) {
@@ -94,14 +94,18 @@ async function write(flow, boxes, more = {}) {
 /** Whether the text of the last box goes beyond the end of its page. */
 const over = (b) => !!b.layout?.pars.length && b.layout.place().at(-1).y > b.h + 1;
 
-/** Applies an open text and lets the boxes behind it follow. Returns whether the last one is too full. */
+/** Applies an open text and lets the boxes behind it follow. Returns where the last box was, if it has changed too. */
 export async function finishChain(e, { flow, boxes, me }) {
   boxes[me].sheet = e.sheet;
   await fill(boxes[me], me, e.layout);
+  // Without words there is not even an empty line.
+  if (!e.layout.text().trim()) boxes[me].layout.pars = [];
   Object.assign(boxes[me], { shift: e.shift, force: true, was: '' });
   await pour(boxes, Math.max(0, me - 1));
+  const last = boxes.at(-1);
+  const was = me < boxes.length - 1 && last.ids.length ? (await S.doc.get('blocks', last.page))[last.ids[0]]?.rect : null;
   const pages = await write(flow, boxes, { join: e.join });
-  return { over: over(boxes.at(-1)), pages };
+  return was && pages.includes(last.page) ? { i: last.page, was } : null;
 }
 
 /** Links boxes of different pages. What is in them stays where it is until something changes. */
@@ -132,13 +136,20 @@ export async function unlink(flow) {
 }
 
 const roomBelow = (page, y, least = 0) => Math.max(least, page.h - FOOT - y);
-/** Runs on over the end of the page: `ids` are the paragraphs of the last box, or of one that stood alone. `end` is where the page ends for them. */
-export async function carryOn({ page, ids, flow, end, top }) {
-  const boxes = flow ? await call('flow_boxes', { doc: S.doc.id, flow }) : [{ flow: number(), id: number(), page, ids }];
+/**
+ * Runs on over the end of a page, onto a new one. `texts` are the paragraphs, the first of them the last box of a flow or one that stood alone:
+ * {id, lines, dy}, with how far each has to move down for the one before it. `end` is where the last line may be, and `top` where the first one of the new page is.
+ */
+export async function carryOn({ page, texts, flow, end, top }) {
+  const boxes = flow ? await call('flow_boxes', { doc: S.doc.id, flow }) : [{ flow: number(), id: number(), page }];
   flow = boxes[0].flow;
   const n = boxes.length - 1;
-  boxes[n].ids = ids;
+  boxes[n].ids = texts.map((t) => t.id);
   const last = await fill(boxes[n], n);
+  let row = 0;
+  const starts = new Map(texts.map((t, i) => { const at = row; row += t.lines; return [at, t.dy - (texts[i - 1]?.dy ?? 0)]; }));
+  row = 0;
+  for (const p of last.layout.pars) { if (row && starts.has(row)) p.lines[0].dy += starts.get(row); row += p.lines.length; }
   last.force = true;
   last.h = Math.max(0, end - last.at.y);
   let added = 0;

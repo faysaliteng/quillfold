@@ -519,7 +519,9 @@ impl Doc {
         self.guarded("Delete", page, |d| {
             let mut area: Option<Rect> = None;
             if !texts.is_empty() {
+                let flows = d.flow_ids(page, texts)?;
                 area = Some(d.write_lines(page, texts, &crate::Lines::default(), &[])?);
+                d.leave_flows(page, &flows)?;
             }
             if !ids.is_empty() {
                 let r = d.areas(page, ids)?;

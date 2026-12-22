@@ -308,10 +308,10 @@ export class Editor {
     this.select(s.range?.from ?? 0, s.range?.to ?? 0);
     refreshBar();
   }
-  /** Remembers how it was. Letters typed in a row are taken back together. */
-  #step(kind) {
+  /** Remembers how it was. The letters of a word are taken back together: `word` tells that a new one begins. */
+  #step(kind, word) {
     const now = performance.now();
-    const again = kind && this.kind === kind && now - this.when < 1500;
+    const again = kind && this.kind === kind && !word && now - this.when < 1500;
     Object.assign(this, { kind, when: now });
     if (again) return;
     this.past.push(this.#state());
@@ -341,7 +341,7 @@ export class Editor {
   }
   /** Puts text in the place of what is selected. */
   insert(text, kind = null, range = this.range) {
-    this.#step(kind);
+    this.#step(kind, this.#newWord(text, range.a));
     text = text.replace(/\r\n?|[\u2028\u2029]/g, '\n').replace(/[\t\u00a0]/g, ' ').replace(/[\0-\x09\x0b-\x1f\x7f]/g, '');
     let { a, b } = range;
     const same = copied && copied.text === text && kind === 'paste' ? copied.chars : null;
@@ -358,7 +358,14 @@ export class Editor {
     this.next = null;
     this.#draw();
     this.select(a);
-    refreshBar();
+    this.#tell();
+  }
+  /** Whether a letter begins a word: it follows a blank and is none itself. */
+  #newWord(text, at) { return !!text.trim() && at > 0 && /\s/.test(this.layout.between(at - 1, at)[0]?.c ?? ' '); }
+  /** The panel follows once the typing pauses, so that no letter has to wait for it. */
+  #tell() {
+    clearTimeout(this.soon);
+    this.soon = setTimeout(() => { if (editor === this) refreshBar(); }, 90);
   }
   #erase(type) {
     let { a, b } = this.range;
@@ -390,7 +397,7 @@ export class Editor {
     this.layout.replace(a, b, []);
     this.#draw();
     this.select(a);
-    refreshBar();
+    this.#tell();
   }
   /** Reads what the browser itself has typed, and lays the lines out again. */
   #read() {
@@ -562,8 +569,7 @@ export class Editor {
       const { a, b } = this.range;
       if (was?.a === a && was?.b === b) return;
       if (!this.composing) { this.next = null; this.kind = this.kind === 'type' && a === b ? 'type' : null; }
-      cancelAnimationFrame(this.soon);
-      this.soon = requestAnimationFrame(refreshBar);
+      this.#tell();
     };
     document.addEventListener('selectionchange', this.watch);
     this.frame.addEventListener('pointerdown', (e) => this.#drag(e));
@@ -580,7 +586,7 @@ export class Editor {
     if (t === 'insertText') {
       const n = getSelection().focusNode;
       // Plain typing inside a word is left to the browser, which then also checks the spelling.
-      if (a === b && !this.next && n.nodeType === Node.TEXT_NODE && getSelection().focusOffset > 0 && !/\n/.test(e.data ?? '')) { this.#step('type'); return; }
+      if (a === b && !this.next && n.nodeType === Node.TEXT_NODE && getSelection().focusOffset > 0 && !/\n/.test(e.data ?? '')) { this.#step('type', this.#newWord(e.data ?? '', a)); return; }
     }
     e.preventDefault();
     if (t === 'insertText') this.insert(e.data ?? '', 'type');
@@ -679,7 +685,8 @@ export class Editor {
       const turned = this.turn ? { turn: this.turn, about: [this.about.x, this.about.y] } : {};
       const lines = { origin: [this.origin.x, this.origin.y], lines: empty ? [] : layout.lines(), shift: [this.shift.x, this.shift.y], ...turned };
       const linked = layout.flows && !this.turn && Math.abs(this.angle) < 1 ? await (this.quiet ? chain(this) : this.through) : null;
-      if (linked) this.flowed = { ...await finishChain(this, linked), last: linked.me === linked.boxes.length - 1, flow: linked.flow };
+      this.flow = linked?.flow;
+      if (linked) this.beyond = await finishChain(this, linked);
       else await S.doc.run('set_lines', { page, ids, lines, join: this.join }, { pages: [page] });
       await pv.painted();
       this.close();
