@@ -1003,6 +1003,7 @@ dependencies = [
  "libloading 0.8.9",
  "lopdf",
  "regex",
+ "roxmltree",
  "rustybuzz",
  "serde",
  "serde_json",

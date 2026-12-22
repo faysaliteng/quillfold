@@ -1,6 +1,6 @@
 // Selecting text on the page: an invisible copy of each line lies exactly over its picture.
 import { S, addDecorator, floatAt, tools } from './tools.js';
-import { button, h, on, report } from './ui.js';
+import { button, h, on, popupMenu, report } from './ui.js';
 
 const ctx = document.createElement('canvas').getContext('2d');
 /** The nearest fonts on this computer for a font of the document. */
@@ -55,7 +55,7 @@ addDecorator(async (pv, ok) => {
 // mouse, because browsers jump about when the mouse is over the empty space between lines.
 
 /** The text position nearest to a place on screen, as [node, offset]. */
-function nearest(clientX, clientY) {
+export function nearest(clientX, clientY) {
   let best = null;
   for (const pv of S.view.mounted.values()) {
     const { x, y } = pv.toPoint(clientX, clientY);
@@ -167,7 +167,7 @@ document.addEventListener('copy', (e) => {
 // ---- The bar that appears next to a selection
 
 let closeBar;
-/** Buttons for a selection: [{icon, label, run}]. Filled by the comment and redaction tools. */
+/** Buttons for a selection: [{icon, label, run, more}]. Filled by the tools. Those with `more` are in a menu at the end. */
 export const selectionActions = [{ icon: 'copy', label: 'Copy', run: () => document.execCommand('copy') }];
 function showBar() {
   closeBar?.();
@@ -176,11 +176,13 @@ function showBar() {
   if (!parts.length) return;
   if (tools[S.tool].selected) return tools[S.tool].selected();
   const bar = h('div', { class: 'selection-bar', role: 'toolbar', 'aria-label': 'Selected text', onpointerdown: (e) => e.preventDefault() },
-    selectionActions.map((a) => button({ icon: a.icon, label: a.label, text: a.label, onclick: async () => {
-      try { await a.run(); } catch (e) { report(e); }
-      hideBar();
-    } })));
+    selectionActions.filter((a) => !a.more).map((a) => button({ icon: a.icon, label: a.label, text: a.label, onclick: () => act(a) })),
+    button({ icon: 'more', label: 'More', onclick: (e) => popupMenu(e.currentTarget, selectionActions.filter((a) => a.more).map((a) => ({ text: a.label, run: () => act(a) }))) }));
   closeBar = floatAt(parts[0].pv, parts[0].rect, bar);
+}
+async function act(a) {
+  try { await a.run(); } catch (e) { report(e); }
+  hideBar();
 }
 function hideBar() { closeBar?.(); closeBar = null; }
 document.addEventListener('keyup', (e) => { if (e.shiftKey && e.key.startsWith('Arrow') && getSelection().anchorNode?.parentElement?.closest('.text')) showBar(); });

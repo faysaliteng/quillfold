@@ -13,6 +13,16 @@ pub struct AnnotView {
     pub color: [u8; 3],
     pub contents: String,
     pub movable: bool,
+    /// What exactly it is: callout, cloud, polyline, distance, path, area or replace. Mostly empty.
+    /// `part` is one that only belongs to another comment and is not listed by itself.
+    pub variant: String,
+    pub author: String,
+    /// When it was last changed, as written in the file.
+    pub date: String,
+    /// The comment that this one answers, or belongs to if it is a part.
+    pub reply_to: Option<usize>,
+    /// What a reviewer decided about the comment that this one answers, such as Accepted.
+    pub state: String,
 }
 
 #[derive(Deserialize, Debug, Clone)]
@@ -21,6 +31,7 @@ pub enum NewAnnot {
     Highlight { rects: Vec<Rect>, color: [u8; 3] },
     Underline { rects: Vec<Rect>, color: [u8; 3] },
     Strikeout { rects: Vec<Rect>, color: [u8; 3] },
+    Squiggly { rects: Vec<Rect>, color: [u8; 3] },
     Note { x: f32, y: f32, text: String, color: [u8; 3] },
     Square { rect: Rect, color: [u8; 3], width: f32 },
     Circle { rect: Rect, color: [u8; 3], width: f32 },
@@ -52,12 +63,14 @@ fn name(t: i32) -> Option<&'static str> {
         FPDF_ANNOT_STRIKEOUT => "strikeout",
         FPDF_ANNOT_STAMP => "stamp",
         FPDF_ANNOT_INK => "ink",
+        FPDF_ANNOT_CARET => "caret",
+        FPDF_ANNOT_FILEATTACHMENT => "file",
         _ => return None,
     })
 }
 
 /// Closes the annotation handle when dropped.
-struct A(crate::P, FPDF_ANNOTATION);
+pub(crate) struct A(crate::P, FPDF_ANNOTATION);
 impl Drop for A {
     fn drop(&mut self) {
         unsafe { self.0.FPDFPage_CloseAnnot(self.1) }
@@ -65,6 +78,20 @@ impl Drop for A {
 }
 
 impl A {
+    /// How many pieces of text it marks.
+    pub(crate) fn quads(&self) -> usize {
+        unsafe { self.0.FPDFAnnot_CountAttachmentPoints(self.1) }
+    }
+    /// The area of one of them in the file: left, bottom, right, top.
+    pub(crate) fn quad(&self, i: usize) -> Option<(f32, f32, f32, f32)> {
+        let mut q = FS_QUADPOINTSF { x1: 0.0, y1: 0.0, x2: 0.0, y2: 0.0, x3: 0.0, y3: 0.0, x4: 0.0, y4: 0.0 };
+        if unsafe { self.0.FPDFAnnot_GetAttachmentPoints(self.1, i, &mut q) } == 0 {
+            return None;
+        }
+        let (x, y) = ([q.x1, q.x2, q.x3, q.x4], [q.y1, q.y2, q.y3, q.y4]);
+        let (low, high) = (|v: [f32; 4]| v.into_iter().fold(f32::MAX, f32::min), |v: [f32; 4]| v.into_iter().fold(f32::MIN, f32::max));
+        Some((low(x), low(y), high(x), high(y)))
+    }
     /// PDFium tells the colour only of comments without an appearance, so otherwise it is taken from there.
     unsafe fn color(&self) -> [u8; 3] {
         let (p, a) = (self.0, self.1);
@@ -89,7 +116,7 @@ impl A {
 }
 
 impl Doc {
-    fn annot(&mut self, page: usize, id: usize) -> Result<A> {
+    pub(crate) fn annot(&mut self, page: usize, id: usize) -> Result<A> {
         let h = self.raw.page(page)?;
         let a = unsafe { self.p.FPDFPage_GetAnnot(h, id as c_int) };
         if a.is_null() {
@@ -104,12 +131,28 @@ impl Doc {
         let p = self.p;
         let mut out = vec![];
         for id in 0..unsafe { p.FPDFPage_GetAnnotCount(h) } as usize {
-            let a = self.annot(page, id)?;
+            // Damaged lists have entries that are no comments.
+            let Ok(a) = self.annot(page, id) else { continue };
             unsafe {
                 let t = p.FPDFAnnot_GetSubtype(a.1);
                 let Some(kind) = name(t) else { continue };
                 let mut r = FS_RECTF { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 };
                 p.FPDFAnnot_GetRect(a.1, &mut r);
+                let said = |key: &std::ffi::CStr| read_wide(|b, n| p.FPDFAnnot_GetStringValue(a.1, key.as_ptr(), b, n as _) as u64);
+                // Comments can also be tied together to act as one, which is not an answer.
+                let answers = p.FPDFAnnot_HasKey(a.1, c"IRT".as_ptr()) != 0 && said(c"RT") != "Group";
+                let part = p.FPDFAnnot_HasKey(a.1, c"IRT".as_ptr()) != 0 && !answers;
+                let variant = match (t as u32, said(c"IT").as_str()) {
+                    _ if part => "part",
+                    (FPDF_ANNOT_POLYLINE, "PolyLineDimension") => "path",
+                    (FPDF_ANNOT_POLYLINE, _) => "polyline",
+                    (_, "LineDimension") => "distance",
+                    (_, "PolygonDimension") => "area",
+                    (_, "PolygonCloud") => "cloud",
+                    (_, "FreeTextCallout") => "callout",
+                    (_, "Replace") => "replace",
+                    _ => "",
+                };
                 out.push(AnnotView {
                     id,
                     kind: kind.into(),
@@ -120,8 +163,18 @@ impl Doc {
                         geo.view_rect(r.left, r.bottom, r.right, r.top)
                     },
                     color: a.color(),
-                    contents: read_wide(|b, n| p.FPDFAnnot_GetStringValue(a.1, c"Contents".as_ptr(), b, n as _) as u64),
-                    movable: !matches!(kind, "highlight" | "underline" | "strikeout" | "squiggly"),
+                    contents: said(c"Contents"),
+                    movable: !matches!(kind, "highlight" | "underline" | "strikeout" | "squiggly" | "caret"),
+                    variant: variant.into(),
+                    author: said(c"T"),
+                    date: Some(said(c"M")).filter(|m| !m.is_empty()).unwrap_or_else(|| said(c"CreationDate")),
+                    reply_to: if answers || part {
+                        let to = A(p, p.FPDFAnnot_GetLinkedAnnot(a.1, c"IRT".as_ptr()));
+                        if to.1.is_null() { None } else { usize::try_from(p.FPDFPage_GetAnnotIndex(h, to.1)).ok() }
+                    } else {
+                        None
+                    },
+                    state: said(c"State"),
                 });
             }
         }
@@ -133,113 +186,137 @@ impl Doc {
             NewAnnot::Highlight { .. } => "Highlight",
             NewAnnot::Underline { .. } => "Underline",
             NewAnnot::Strikeout { .. } => "Strike out",
+            NewAnnot::Squiggly { .. } => "Squiggly line",
             NewAnnot::Note { .. } => "Add note",
             NewAnnot::Square { .. } | NewAnnot::Circle { .. } => "Add shape",
             NewAnnot::Ink { .. } => "Draw",
         };
-        self.change(label, crate::lock::COMMENT, |d| {
-            let mut own = None;
-            let geo = d.geo(page)?;
-            let h = d.raw.page(page)?;
-            let p = d.p;
-            let (kind, color) = match new {
-                NewAnnot::Highlight { color, .. } => (FPDF_ANNOT_HIGHLIGHT, color),
-                NewAnnot::Underline { color, .. } => (FPDF_ANNOT_UNDERLINE, color),
-                NewAnnot::Strikeout { color, .. } => (FPDF_ANNOT_STRIKEOUT, color),
-                NewAnnot::Note { color, .. } => (FPDF_ANNOT_TEXT, color),
-                NewAnnot::Square { color, .. } => (FPDF_ANNOT_SQUARE, color),
-                NewAnnot::Circle { color, .. } => (FPDF_ANNOT_CIRCLE, color),
-                NewAnnot::Ink { color, .. } => (FPDF_ANNOT_INK, color),
+        self.change(label, crate::lock::COMMENT, |d| d.put_annot(page, new))
+    }
+    /// Adds a comment as part of a larger change. It becomes the last one of the page.
+    pub(crate) fn put_annot(&mut self, page: usize, new: &NewAnnot) -> Result<()> {
+        let d = self;
+        let mut own = None;
+        let geo = d.geo(page)?;
+        // Lines go along the text, also where it is turned.
+        let ways = match new {
+            NewAnnot::Highlight { rects, .. } | NewAnnot::Underline { rects, .. } | NewAnnot::Strikeout { rects, .. } | NewAnnot::Squiggly { rects, .. } => rects.iter().map(|r| d.way(page, *r)).collect::<Result<Vec<_>>>()?,
+            _ => vec![],
+        };
+        d.raw.clean = false;
+        let h = d.raw.page(page)?;
+        let p = d.p;
+        let (kind, color) = match new {
+            NewAnnot::Highlight { color, .. } => (FPDF_ANNOT_HIGHLIGHT, color),
+            NewAnnot::Underline { color, .. } => (FPDF_ANNOT_UNDERLINE, color),
+            NewAnnot::Strikeout { color, .. } => (FPDF_ANNOT_STRIKEOUT, color),
+            NewAnnot::Squiggly { color, .. } => (FPDF_ANNOT_SQUIGGLY, color),
+            NewAnnot::Note { color, .. } => (FPDF_ANNOT_TEXT, color),
+            NewAnnot::Square { color, .. } => (FPDF_ANNOT_SQUARE, color),
+            NewAnnot::Circle { color, .. } => (FPDF_ANNOT_CIRCLE, color),
+            NewAnnot::Ink { color, .. } => (FPDF_ANNOT_INK, color),
+        };
+        unsafe {
+            let raw = p.FPDFPage_CreateAnnot(h, kind as i32);
+            if raw.is_null() {
+                bail!("The comment could not be added.");
+            }
+            let a = A(p, raw);
+            let set_rect = |r: (f32, f32, f32, f32)| {
+                let r = FS_RECTF { left: r.0, bottom: r.1, right: r.2, top: r.3 };
+                p.FPDFAnnot_SetRect(a.1, &r)
             };
-            unsafe {
-                let raw = p.FPDFPage_CreateAnnot(h, kind as i32);
-                if raw.is_null() {
-                    bail!("The comment could not be added.");
-                }
-                let a = A(p, raw);
-                let set_rect = |r: (f32, f32, f32, f32)| {
-                    let r = FS_RECTF { left: r.0, bottom: r.1, right: r.2, top: r.3 };
-                    p.FPDFAnnot_SetRect(a.1, &r)
-                };
-                let [r, g, b] = color.map(|c| c as u32);
-                p.FPDFAnnot_SetColor(a.1, FPDFANNOT_COLORTYPE_FPDFANNOT_COLORTYPE_Color, r, g, b, 255);
-                // 4 is the print flag.
-                p.FPDFAnnot_SetFlags(a.1, 4);
-                let f = |c: u32| c as f32 / 255.0;
-                let rgb = format!("{:.3} {:.3} {:.3}", f(r), f(g), f(b));
-                let mut ap = String::new();
-                match new {
-                    NewAnnot::Highlight { rects, .. } | NewAnnot::Underline { rects, .. } | NewAnnot::Strikeout { rects, .. } => {
-                        if rects.is_empty() {
-                            bail!("Select some text first.");
-                        }
-                        let all = rects.iter().copied().reduce(Rect::union).unwrap();
-                        set_rect(geo.page_rect(all));
-                        for q in rects {
-                            let c = [geo.page(q.x, q.y), geo.page(q.x + q.w, q.y), geo.page(q.x, q.y + q.h), geo.page(q.x + q.w, q.y + q.h)];
-                            let quad = FS_QUADPOINTSF { x1: c[0].0, y1: c[0].1, x2: c[1].0, y2: c[1].1, x3: c[2].0, y3: c[2].1, x4: c[3].0, y4: c[3].1 };
-                            p.FPDFAnnot_AppendAttachmentPoints(a.1, &quad);
-                            // PDFium draws highlights well, but gets lines wrong on turned pages.
-                            let at = match new {
-                                NewAnnot::Underline { .. } => 0.93,
-                                NewAnnot::Strikeout { .. } => 0.55,
-                                _ => continue,
-                            };
-                            let w = (q.h * 0.06).clamp(0.5, 3.0);
-                            ap += &format!("{rgb} RG {w:.2} w {} S ", line(&geo, (q.x, q.y + q.h * at), (q.x + q.w, q.y + q.h * at)));
-                        }
+            let [r, g, b] = color.map(|c| c as u32);
+            p.FPDFAnnot_SetColor(a.1, FPDFANNOT_COLORTYPE_FPDFANNOT_COLORTYPE_Color, r, g, b, 255);
+            // 4 is the print flag.
+            p.FPDFAnnot_SetFlags(a.1, 4);
+            let say = |key: &std::ffi::CStr, v: &str| p.FPDFAnnot_SetStringValue(a.1, key.as_ptr(), wide(v).as_ptr());
+            let now = crate::drawn::now();
+            say(c"M", &now);
+            say(c"CreationDate", &now);
+            say(c"NM", &crate::drawn::fresh_name());
+            if !d.author.is_empty() {
+                say(c"T", &d.author);
+            }
+            let f = |c: u32| c as f32 / 255.0;
+            let rgb = format!("{:.3} {:.3} {:.3}", f(r), f(g), f(b));
+            let mut ap = String::new();
+            match new {
+                NewAnnot::Highlight { rects, .. } | NewAnnot::Underline { rects, .. } | NewAnnot::Strikeout { rects, .. } | NewAnnot::Squiggly { rects, .. } => {
+                    if rects.is_empty() {
+                        bail!("Select some text first.");
                     }
-                    NewAnnot::Note { x, y, text, .. } => {
-                        let q = upright(&geo, Rect { x: *x, y: *y, w: 20.0, h: 20.0 });
-                        set_rect(q);
-                        p.FPDFAnnot_SetFlags(a.1, 4 | UPRIGHT);
-                        p.FPDFAnnot_SetStringValue(a.1, c"Contents".as_ptr(), wide(text).as_ptr());
-                        ap = format!("{rgb} rg 0.25 0.25 0.25 RG 0.8 w {:.2} {:.2} 18 15 re B 1 w ", q.0 + 1.0, q.1 + 4.0);
-                        for k in [8.0, 11.5, 15.0] {
-                            ap += &format!("{:.2} {:.2} m {:.2} {1:.2} l S ", q.0 + 4.0, q.1 + k, q.0 + 16.0);
-                        }
-                    }
-                    NewAnnot::Square { rect, width, .. } | NewAnnot::Circle { rect, width, .. } => {
-                        set_rect(geo.page_rect(*rect));
-                        p.FPDFAnnot_SetBorder(a.1, 0.0, 0.0, *width);
-                    }
-                    NewAnnot::Ink { strokes, width, .. } => {
-                        let mut all: Option<Rect> = None;
-                        ap = format!("{rgb} RG {width} w 1 J 1 j ");
-                        for s in strokes.iter().filter(|s| !s.is_empty()) {
-                            for &(x, y) in s {
-                                let r = Rect { x, y, w: 0.0, h: 0.0 };
-                                all = Some(all.map_or(r, |a| a.union(r)));
+                    let all = rects.iter().copied().reduce(Rect::union).unwrap();
+                    set_rect(geo.page_rect(all));
+                    for (q, way) in rects.iter().zip(&ways) {
+                        let c = [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)].map(|(u, v)| way.at(q, u, v)).map(|p| geo.page(p.0, p.1));
+                        let quad = FS_QUADPOINTSF { x1: c[0].0, y1: c[0].1, x2: c[1].0, y2: c[1].1, x3: c[2].0, y3: c[2].1, x4: c[3].0, y4: c[3].1 };
+                        p.FPDFAnnot_AppendAttachmentPoints(a.1, &quad);
+                        // PDFium draws highlights well, but gets lines wrong on turned pages.
+                        let at = match new {
+                            NewAnnot::Underline { .. } => 0.93,
+                            NewAnnot::Strikeout { .. } => 0.55,
+                            NewAnnot::Squiggly { .. } => {
+                                ap += &wave(&geo, q, *way, &rgb);
+                                continue;
                             }
-                            let pts: Vec<FS_POINTF> = s.iter().map(|&(x, y)| geo.page(x, y)).map(|(x, y)| FS_POINTF { x, y }).collect();
-                            p.FPDFAnnot_AddInkStroke(a.1, pts.as_ptr(), pts.len() as _);
-                            ap += &smooth(&pts);
-                        }
-                        let Some(all) = all else { bail!("Nothing was drawn.") };
-                        set_rect(geo.page_rect(all.grow(width / 2.0 + 1.0)));
-                        p.FPDFAnnot_SetBorder(a.1, 0.0, 0.0, *width);
+                            _ => continue,
+                        };
+                        let w = (way.size(q).1 * 0.06).clamp(0.5, 3.0);
+                        ap += &format!("{rgb} RG {w:.2} w {} S ", line(&geo, way.at(q, 0.0, at), way.at(q, 1.0, at)));
                     }
                 }
-                if !ap.is_empty() {
-                    // Written out so that every PDF viewer shows the same picture.
-                    p.FPDFAnnot_SetAP(a.1, FPDF_ANNOT_APPEARANCEMODE_NORMAL as i32, wide(&ap).as_ptr());
-                    own = usize::try_from(p.FPDFPage_GetAnnotCount(h) - 1).ok();
+                NewAnnot::Note { x, y, text, .. } => {
+                    let q = upright(&geo, Rect { x: *x, y: *y, w: 20.0, h: 20.0 });
+                    set_rect(q);
+                    p.FPDFAnnot_SetFlags(a.1, 4 | UPRIGHT);
+                    p.FPDFAnnot_SetStringValue(a.1, c"Contents".as_ptr(), wide(text).as_ptr());
+                    ap = format!("{rgb} rg 0.25 0.25 0.25 RG 0.8 w {:.2} {:.2} 18 15 re B 1 w ", q.0 + 1.0, q.1 + 4.0);
+                    for k in [8.0, 11.5, 15.0] {
+                        ap += &format!("{:.2} {:.2} m {:.2} {1:.2} l S ", q.0 + 4.0, q.1 + k, q.0 + 16.0);
+                    }
+                }
+                NewAnnot::Square { rect, width, .. } | NewAnnot::Circle { rect, width, .. } => {
+                    set_rect(geo.page_rect(*rect));
+                    p.FPDFAnnot_SetBorder(a.1, 0.0, 0.0, *width);
+                }
+                NewAnnot::Ink { strokes, width, .. } => {
+                    let mut all: Option<Rect> = None;
+                    ap = format!("{rgb} RG {width} w 1 J 1 j ");
+                    for s in strokes.iter().filter(|s| !s.is_empty()) {
+                        for &(x, y) in s {
+                            let r = Rect { x, y, w: 0.0, h: 0.0 };
+                            all = Some(all.map_or(r, |a| a.union(r)));
+                        }
+                        let pts: Vec<FS_POINTF> = s.iter().map(|&(x, y)| geo.page(x, y)).map(|(x, y)| FS_POINTF { x, y }).collect();
+                        p.FPDFAnnot_AddInkStroke(a.1, pts.as_ptr(), pts.len() as _);
+                        ap += &smooth(&pts);
+                    }
+                    let Some(all) = all else { bail!("Nothing was drawn.") };
+                    set_rect(geo.page_rect(all.grow(width / 2.0 + 1.0)));
+                    p.FPDFAnnot_SetBorder(a.1, 0.0, 0.0, *width);
                 }
             }
-            if let Some(id) = own {
-                // Apple's viewers draw everything in black if this entry is missing.
-                d.surgery(|f| {
-                    let ap = annot_dict(f, page, id)?.get(b"AP")?.as_dict()?.get(b"N")?.as_reference()?;
-                    f.get_object_mut(ap)?.as_stream_mut()?.dict.set("Resources", lopdf::Dictionary::new());
-                    Ok(())
-                })?;
+            if !ap.is_empty() {
+                // Written out so that every PDF viewer shows the same picture.
+                p.FPDFAnnot_SetAP(a.1, FPDF_ANNOT_APPEARANCEMODE_NORMAL as i32, wide(&ap).as_ptr());
+                own = usize::try_from(p.FPDFPage_GetAnnotCount(h) - 1).ok();
             }
-            d.draw_annots(page)
-        })
+        }
+        if let Some(id) = own {
+            // Apple's viewers draw everything in black if this entry is missing.
+            d.surgery(|f| {
+                let ap = annot_dict(f, page, id)?.get(b"AP")?.as_dict()?.get(b"N")?.as_reference()?;
+                f.get_object_mut(ap)?.as_stream_mut()?.dict.set("Resources", lopdf::Dictionary::new());
+                Ok(())
+            })?;
+        }
+        d.draw_annots(page)
     }
 
     /// Makes PDFium add the pictures of comments that have none, so that other viewers show them too.
-    fn draw_annots(&mut self, page: usize) -> Result<()> {
+    pub(crate) fn draw_annots(&mut self, page: usize) -> Result<()> {
+        self.raw.clean = false;
         self.raw.drop_pages();
         self.render(page, 0.05, None).map(|_| ())
     }
@@ -304,6 +381,7 @@ impl Doc {
                     a.remove(b"AP");
                     a.remove(b"PDFIUM_HasGeneratedAP");
                 }
+                a.set("M", Object::string_literal(crate::drawn::now()));
                 Ok(())
             })?;
             d.draw_annots(page)
@@ -318,6 +396,7 @@ impl Doc {
                     bail!("The text of this kind of comment cannot be changed.");
                 }
                 d.p.FPDFAnnot_SetStringValue(a.1, c"Contents".as_ptr(), wide(text).as_ptr());
+                d.p.FPDFAnnot_SetStringValue(a.1, c"M".as_ptr(), wide(&crate::drawn::now()).as_ptr());
                 let rich = d.p.FPDFAnnot_HasKey(a.1, c"RC".as_ptr()) != 0;
                 drop(a);
                 if rich {
@@ -362,8 +441,22 @@ fn line(geo: &Geo, a: (f32, f32), b: (f32, f32)) -> String {
     format!("{:.2} {:.2} m {:.2} {:.2} l", a.0, a.1, b.0, b.1)
 }
 
+/// A zigzag along the foot of the text in an area.
+fn wave(geo: &Geo, q: &Rect, way: crate::drawn::Way, rgb: &str) -> String {
+    let (long, tall) = way.size(q);
+    let up = (tall * 0.07).clamp(0.6, 3.0);
+    let n = ((long / (1.6 * up)).round() as usize).clamp(2, 4000);
+    let mut s = format!("{rgb} RG {:.2} w 1 j ", up * 0.6);
+    for i in 0..=n {
+        let p = way.at(q, i as f32 / n as f32, 1.0 - up / tall.max(0.1) * if i % 2 == 0 { 0.6 } else { 1.8 });
+        let (x, y) = geo.page(p.0, p.1);
+        s += &format!("{x:.2} {y:.2} {} ", if i == 0 { "m" } else { "l" });
+    }
+    s + "S "
+}
+
 /// A path through the points, with rounded joints for freehand strokes.
-fn smooth(p: &[FS_POINTF]) -> String {
+pub(crate) fn smooth(p: &[FS_POINTF]) -> String {
     let mut s = format!("{:.2} {:.2} m ", p[0].x, p[0].y);
     if p.len() < 5 {
         for q in if p.len() == 1 { p } else { &p[1..] } {

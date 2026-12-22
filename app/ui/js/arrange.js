@@ -321,7 +321,7 @@ function dragPick(pv, e, click) {
   const show = ghost(pv, items);
   let m = null;
   follow(e, (p) => {
-    let [dx, dy] = [(p.clientX - e.clientX) / pv.view.scale, (p.clientY - e.clientY) / pv.view.scale];
+    let [dx, dy] = pv.way(e, p);
     if (p.shiftKey) if (Math.abs(dx) > Math.abs(dy)) dy = 0; else dx = 0;
     const r = union(items.map((i) => i.rect));
     // Something always stays on the page, so that it can be dragged back.
