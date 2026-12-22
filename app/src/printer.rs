@@ -78,17 +78,6 @@ fn read_options(said: &str) -> (Option<(f32, f32)>, Option<bool>) {
     (paper, both)
 }
 
-/// A folder of its own for each job, that nobody else can read.
-pub fn folder() -> Result<PathBuf> {
-    let dir = crate::print_dir();
-    std::fs::create_dir_all(&dir).context("The sheets could not be written.")?;
-    #[cfg(unix)]
-    std::fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
-    let own = (1..).map(|n| dir.join(format!("sheets-{n}"))).find(|p| !p.exists()).unwrap();
-    std::fs::create_dir(&own).context("The sheets could not be written.")?;
-    Ok(own)
-}
-
 #[cfg(feature = "devserver")]
 pub mod play {
     //! Printers for the tests. Nothing here reaches a real one.
@@ -130,7 +119,7 @@ pub fn send(o: &Order, paper: (f32, f32), turn: Flip, gray: bool, pdf: &[u8]) ->
     if !play::printers().iter().any(|p| p.name == o.printer) {
         bail!("The printer “{}” is not there any more.", o.printer);
     }
-    let file = folder()?.join("sheets.pdf");
+    let file = crate::passing::PRINT.fresh()?.join("sheets.pdf");
     std::fs::write(&file, pdf)?;
     play::keep(lp_args(o, paper, turn, gray, Path::new("sheets.pdf")), file);
     Ok(())
@@ -156,7 +145,7 @@ mod cups {
         }).collect())
     }
     pub fn send(o: &Order, paper: (f32, f32), turn: Flip, gray: bool, pdf: &[u8]) -> Result<()> {
-        let dir = folder()?;
+        let dir = crate::passing::PRINT.fresh()?;
         let file = dir.join("sheets.pdf");
         std::fs::write(&file, pdf).context("The sheets could not be written.")?;
         let out = Command::new("lp").args(lp_args(o, paper, turn, gray, &file)).env("LC_ALL", "C").output();

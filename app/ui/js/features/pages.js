@@ -44,6 +44,12 @@ export function readPages(text, n, strict = true) {
   }
   return [...out].sort((a, b) => a - b);
 }
+/** The other way round: 1-3, 5. */
+export function writePages(list) {
+  const runs = [];
+  for (const i of list) if (runs.length && runs.at(-1)[1] === i - 1) runs.at(-1)[1] = i; else runs.push([i, i]);
+  return runs.map(([a, b]) => (a === b ? `${a + 1}` : `${a + 1}-${b + 1}`)).join(', ');
+}
 /** What the form for a choice of pages needs to know about the document. `many` is for several files. */
 export const place = () => ({ n: S.doc.pages.length, now: S.view.current ?? 0, chosen: S.tool === 'pages' ? pagesToUse() : [] });
 export function pageFields(at, first) {
@@ -728,6 +734,7 @@ async function properties() {
   const more = (list, n) => [...list.slice(0, n), ...(list.length > n ? [`and ${list.length - n} more`] : [])];
   const lines = (list) => list.map((t) => h('div', {}, t));
   const [mine, readMine] = ownFacts(f.custom);
+  const asked = (x) => (x.print_pages.trim() ? readPages(x.print_pages, S.doc.pages.length) : []);
   const v = await askForm({
     title: 'Properties', ok: 'Save Changes', wide: 'wide properties',
     fields: [
@@ -745,8 +752,13 @@ async function properties() {
       { id: 'hide_tools', label: 'Without the tools of the viewer', type: 'check', value: f.hide_tools },
       { id: 'hide_menu', label: 'Without its menus', type: 'check', value: f.hide_menu },
       { id: 'hide_window', label: 'Without its panels and bars', type: 'check', value: f.hide_window },
+      { id: 'right_to_left', label: 'Read from right to left', type: 'check', value: f.right_to_left },
+      { id: 'print_size', label: 'Asks to be printed', type: 'select', options: [['', 'In any size'], ['actual', 'In actual size']], value: f.print.actual ? 'actual' : '' },
+      { id: 'print_sides', label: 'On', type: 'select', options: [['', 'One or both sides'], ['one', 'One side'], ['book', 'Both sides, turned like a book'], ['pad', 'Both sides, turned like a notepad']], value: f.print.sides },
+      { id: 'print_copies', label: 'Copies (0: any number)', type: 'number', min: 0, max: 999, step: 1, value: f.print.copies },
+      { id: 'print_pages', label: 'Pages to print', value: writePages(f.print.pages), placeholder: 'All, or for example 1-3, 5' },
     ],
-    check: () => { const names = readMine().map(([k]) => k); return names.includes('') ? 'Each fact of your own needs a name.' : new Set(names).size < names.length && 'Two facts of your own have the same name.'; },
+    check: (x) => { try { asked(x); } catch (e) { return e.message; } const names = readMine().map(([k]) => k); return names.includes('') ? 'Each fact of your own needs a name.' : new Set(names).size < names.length && 'Two facts of your own have the same name.'; },
     extra: h('div', { class: 'about-file' }, mine, facts([
       ['File', S.doc.info.path ?? 'Not saved yet'], ['Size on disk', f.bytes != null && `${size(f.bytes)} (${f.bytes.toLocaleString()} bytes)`],
       ['Pages', String(S.doc.pages.length)], ['Page size', lines(more(f.sizes.map(paper), 5))],
@@ -755,7 +767,7 @@ async function properties() {
       ['Fonts', f.fonts.length ? lines(f.fonts.map((x) => `${x.name} (${x.kind}${x.embedded ? ', in the file' : ', not in the file'})`)) : 'None'],
     ])),
   });
-  const props = { ...Object.fromEntries(['title', 'author', 'subject', 'keywords', 'language', 'panel', 'layout', 'zoom'].map((k) => [k, v[k]])), page: (v.page ?? 1) - 1, show_title: !!v.title_bar, ...Object.fromEntries(['full_screen', 'fit_window', 'center_window', 'hide_tools', 'hide_menu', 'hide_window'].map((k) => [k, !!v[k]])), custom: readMine() };
+  const props = { ...Object.fromEntries(['title', 'author', 'subject', 'keywords', 'language', 'panel', 'layout', 'zoom'].map((k) => [k, v[k]])), page: (v.page ?? 1) - 1, show_title: !!v.title_bar, ...Object.fromEntries(['full_screen', 'fit_window', 'center_window', 'hide_tools', 'hide_menu', 'hide_window', 'right_to_left'].map((k) => [k, !!v[k]])), custom: readMine(), print: { actual: !!v.print_size, sides: v.print_sides, copies: v.print_copies ?? 0, pages: asked(v) } };
   if (Object.entries(props).every(([k, x]) => JSON.stringify(x) === JSON.stringify(f[k]))) return;
   await S.doc.run('set_props', { props }, { pages: [] });
   toast('Properties changed.');

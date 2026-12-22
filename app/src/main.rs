@@ -1,5 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-use editor::{pdfium_path, print_dir, webpage, Reply, Worker};
+use editor::{passing, pdfium_path, webpage, Reply, Worker};
 use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -210,6 +210,8 @@ fn main() {
         })
         .setup(|app| {
             let _ = editor::recovery::DATA.set(app.path().app_local_data_dir()?);
+            // Not on this thread, so that the window need not wait for it.
+            std::thread::spawn(passing::tidy);
             #[cfg(target_os = "macos")]
             guard_terminate(app.handle());
             Ok(())
@@ -222,7 +224,10 @@ fn main() {
                 app.state::<Pending>().0.lock().unwrap().extend(urls.iter().filter_map(|u| u.to_file_path().ok()));
                 let _ = app.emit("pending", ());
             }
-            RunEvent::Exit => [print_dir(), editor::outside::dir(), editor::mail::dir(), editor::webpage::dir()].iter().for_each(|d| drop(std::fs::remove_dir_all(d))),
+            RunEvent::Exit => {
+                passing::clear();
+                let _ = std::fs::remove_dir_all(editor::outside::dir());
+            }
             _ => {}
         });
 }

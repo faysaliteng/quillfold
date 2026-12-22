@@ -4,6 +4,7 @@ mod features;
 pub mod keys;
 pub mod mail;
 pub mod outside;
+pub mod passing;
 mod printer;
 pub mod recovery;
 mod spelling;
@@ -70,11 +71,6 @@ pub fn pdfium_path() -> PathBuf {
         .chain(dir.ancestors().map(|a| a.join("vendor").join(name)))
         .find(|p| p.exists())
         .unwrap_or_else(|| name.into())
-}
-
-/// Copies handed to another program for printing. Removed when the app quits.
-pub fn print_dir() -> PathBuf {
-    std::env::temp_dir().join(format!("pdf-print-{}", std::process::id()))
 }
 
 /// Shows a copy in the program that prints it: Preview on a Mac, Edge on Windows. The usual PDF viewer
@@ -259,8 +255,7 @@ impl Session {
                 return write(path()?, all.join("\n\n\u{c}"));
             }
             "print" => {
-                std::fs::create_dir_all(print_dir())?;
-                let copy = print_dir().join(d.info().name);
+                let copy = passing::PRINT.fresh()?.join(d.info().name);
                 std::fs::write(&copy, d.to_bytes()?)?;
                 print_with_viewer(&copy).context("The PDF viewer could not be opened.")?;
                 return json(());

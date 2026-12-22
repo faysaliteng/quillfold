@@ -84,6 +84,7 @@ mod trust;
 mod typeset;
 mod walk;
 mod webfont;
+mod wishes;
 mod withdrawn;
 
 pub use access::*;
@@ -137,6 +138,7 @@ pub use shapes::{Copied, Moved, Shape};
 pub use show::Turn;
 pub use shrink::{Fine, Level, Limits, Shrunk};
 pub use space::Space;
+pub use wishes::PrintWish;
 pub use sign::*;
 pub use split::*;
 pub use stamps::*;

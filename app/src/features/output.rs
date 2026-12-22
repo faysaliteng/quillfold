@@ -247,7 +247,10 @@ pub fn run(engine: &Engine, d: &mut Doc, cmd: &str, a: &Value) -> Result<Option<
             crate::mail::draft(&name, &pdf, &arg::<String>(a, "subject")?)?;
             told(json!(null))
         }
-        "print_press" => with_press(d, a, |p| told(json!({ "sizes": p.sizes, "coarse": p.coarse }))),
+        "print_press" => {
+            let wish = d.print_wish()?;
+            with_press(d, a, |p| told(json!({ "sizes": p.sizes, "coarse": p.coarse, "wish": wish })))
+        }
         // What the sheets would hold, without making them.
         "print_sheets" => with_press(d, a, |p| {
             let plan = plan()?;
