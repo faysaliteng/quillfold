@@ -38,6 +38,9 @@ pub struct Risk {
     pub detail: String,
 }
 
+/// What is said of the scripts that nearly every form with numbers or dates has.
+pub const COMMON: &str = "Runs a common script that checks, formats or calculates an entry";
+
 /// A way from an object to something inside of it.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Step {
@@ -128,7 +131,7 @@ impl Finder<'_> {
                 "JavaScript" => {
                     let s = self.script(&x);
                     let usual = s.trim().trim_end_matches(';').lines().count() <= 1 && ["AFNumber_", "AFPercent_", "AFDate_", "AFTime_", "AFSpecial_", "AFSimple_", "AFRange_"].iter().any(|k| s.trim_start().starts_with(k)) && !s.trim().trim_end_matches(';').contains(';');
-                    Some((RiskKind::Script, if usual { "Runs a common script that checks, formats or calculates an entry" } else { "Runs a script" }.into(), s))
+                    Some((RiskKind::Script, if usual { COMMON } else { "Runs a script" }.into(), s))
                 }
                 "Launch" => {
                     let win = dict(self.d, &x, "Win").map(|w| [self.target(w, "F"), self.target(w, "P")].join(" ")).unwrap_or_default();

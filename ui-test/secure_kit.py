@@ -116,6 +116,12 @@ def documents():
         b"<</Type/Annot/Subtype/Movie/Rect[72 400 160 460]/T(Film)/Movie<</F(film.mov)>>/A true>>", link % (630, 650) + b"<</S/ImportData/F(data.fdf)>>>>",
         b"<</Type/Annot/Subtype/FileAttachment/Rect[300 600 320 620]/FS 12 0 R/Contents(pinned)>>", b"<</Type/Filespec/F(tool.exe)/UF(tool.exe)/EF<</F 13 0 R>>>>", stream(b"/Type/EmbeddedFile/Params<</Size 9>>", b"PAYLOAD99"), stream(b"/Type/XObject/Subtype/Form/BBox[0 0 88 25]/Resources<<" + FONT + b">>", b"/Tx BMC BT /F1 12 Tf 36 8 Td (Go) Tj ET EMC")])
     Image.new("RGB", (120, 60), (200, 30, 30)).save(D / "red.png"); Image.new("RGB", (100, 80), (20, 120, 40)).save(D / "green.jpg", quality=95)
+    # The same active file in several places, whose names or ways could be mixed up.
+    for p in ("in", "in/deep", "in2", "out"):
+        (D / "places" / p).mkdir(parents=True, exist_ok=True); shutil.copy(D / "risky.pdf", D / "places" / p / "risky.pdf")
+    if os.name != "nt" and not (D / "places/in/link.pdf").exists(): (D / "places/in/link.pdf").symlink_to(D / "places/out/risky.pdf")
+    write("usual.pdf", [b"<</Type/Catalog/Pages 2 0 R/AcroForm<</Fields[5 0 R 6 0 R]/DR<<" + FONT + b">>/DA(/F1 0 Tf 0 g)>>>>", b"<</Type/Pages/Kids[3 0 R]/Count 1>>", page(b"/Annots[5 0 R 6 0 R]"), stream(b"", lines(["Usual form"])),
+        w + b"/FT/Tx/T(Sum)/Rect[72 600 300 625]/DA(/F1 12 Tf 0 g)/AA<</F " + js(b"AFNumber_Format(2, 0, 0, 0, \"\", true);") + b">>>>", w + b"/FT/Btn/Ff 65536/T(Site)/Rect[72 500 160 525]/MK<</CA(Site)>>/DA(/F1 12 Tf 0 g)/A<</S/URI/URI(https://example.org/site)>>>>"])
     # Signed with pypdf and the cryptography package.
     outside("three.pdf", "signed.pdf", "omar"); outside("three.pdf", "signed-house.pdf", "staff"); outside("form.pdf", "signed-form.pdf", "omar")
     for p in (1, 2, 3): outside("form.pdf", f"certified{p}.pdf", "omar", p)

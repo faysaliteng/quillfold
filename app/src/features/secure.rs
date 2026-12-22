@@ -143,6 +143,7 @@ pub fn run(_engine: &Engine, d: &mut Doc, cmd: &str, a: &Value) -> Result<Option
         }
         "find_private" => Done::Told(json!(d.find_private(arg(a, "page")?, &arg::<Wanted>(a, "wanted")?)?)),
         "risks" => Done::Told(json!(d.risks()?)),
+        "active" | "trusted_place" => return Ok(super::places::run(d, cmd, a)?.map(Done::Told)),
         "remove_risks" => {
             d.remove_risks(&arg::<Vec<String>>(a, "ids")?)?;
             Done::Changed(Value::Null)

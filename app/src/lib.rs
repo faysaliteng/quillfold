@@ -159,8 +159,10 @@ impl Session {
                 return json(());
             }
             _ => {
-                if let Some(v) = features::secure::alone(cmd, &a)? {
-                    return json(v);
+                for alone in [features::secure::alone, features::places::alone] {
+                    if let Some(v) = alone(cmd, &a)? {
+                        return json(v);
+                    }
                 }
                 match features::make(&self.engine, cmd, &a)? {
                     Some(features::Made::Doc(d)) => return self.add(d),

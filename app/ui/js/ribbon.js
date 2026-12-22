@@ -80,7 +80,7 @@ const TABS = [
     ['Remove', 'redact find-private whiteout clean-up', 'redact-pages safety-check flatten'],
     ['Lock', 'password permissions encrypt-people', 'saved-protection'],
     ['Sign', 'sign sign-certificate certify', 'time-stamp digital-ids signature-looks'],
-    ['Check', 'check-signatures lasting', ''],
+    ['Check', 'check-signatures lasting trusted-places', ''],
   ], 'Protect and sign'],
   ['check', 'Accessibility', [
     ['Check', 'access-check', ''],

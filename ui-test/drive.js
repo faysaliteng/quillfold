@@ -25,6 +25,9 @@ async function until(what, get, ms = 8000) {
 let [asked, last] = [0, 0];
 const ask = window.fetch.bind(window);
 window.fetch = async (...a) => { asked++; try { const r = await ask(...a); if (window.LATE) await sleep(Math.random() * window.LATE); return r; } finally { asked--; last = performance.now(); } };
+/** Pages that the browser would have opened. */
+const opened = [];
+window.open = (url) => { opened.push(url); return null; };
 /** Two pictures of the window: a panel that opens moves the page only in the second one. */
 const drawn = () => Promise.race([new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))), sleep(500)]);
 const rest = async () => { await drawn(); await sleep(20); await until('the window to come to rest', () => !asked && performance.now() - last > 45 && !document.querySelector('dialog:not([open])'), 60000); };
@@ -135,6 +138,7 @@ const state = () => {
     tabs: [...document.querySelectorAll('#tabs .tab')].map((t) => t.innerText.trim() + (t.dataset.active === 'true' ? '*' : '') + (t.querySelector('.dirty') ? '!' : '') + (t.querySelector('.locked-file') ? '#' : '')),
     side: document.getElementById('side').hidden ? null : document.getElementById('side').innerText, title: document.title, toast: document.getElementById('toast').textContent,
     body: document.body.className, paper: document.body.dataset.paper, scheme: document.documentElement.style.colorScheme, rulers: document.querySelectorAll('.ruler').length,
+    active: document.getElementById('active')?.hidden === false ? document.getElementById('active').innerText : '',
     notice: document.getElementById('notice').hidden ? '' : document.getElementById('notice').innerText, dialog: top()?.innerText ?? '', glass: !!document.querySelector('.glass:not([hidden])'),
     chosen: [...document.querySelectorAll('#grid .chosen')].map((t) => +t.innerText.trim()), selected: getSelection().toString(), full: !!document.fullscreenElement, back: getComputedStyle(document.body).backgroundColor,
     labels: [...document.querySelectorAll('#props:not([hidden]) [aria-label]')].map((e) => e.ariaLabel), status_hint: document.getElementById('hint').textContent, undo: S.doc?.info.undo, redo: S.doc?.info.redo, bar: document.querySelector('.selection-bar')?.innerText ?? '', props: document.getElementById('props')?.innerText ?? '',
@@ -280,6 +284,7 @@ const STEPS = {
   boxshift: async (o, cls, corner, by) => { const c = middle(document.querySelector(`.box.${cls} [data-corner=${corner}]`)); await pull(c, [c[0] + by[0] * S.view.scale, c[1] + by[1] * S.view.scale], ['Shift']); await rest(); },
   yes: async (o) => { const d = await until('the question', () => top()?.getAttribute('aria-label').startsWith('This PDF is digitally signed') && top()); await hit(d, main(d)); await rest(); },
   fields: async (o) => { await rest(); o.fields = Object.fromEntries([...top().querySelectorAll('[id^=f-]')].map((e) => [e.id.slice(2), e.type === 'checkbox' ? e.checked : e.value])); },
+  opened: async (o) => { await rest(); (o.opened ??= []).push(opened.splice(0)); },
   stored: async (o) => { o.stored = JSON.stringify(localStorage); },
   // For annotate.py. Fields are found by their name, wherever they are on the screen.
   field: async (o, label, value) => { put(await until(label, () => [...(top() ?? document).querySelectorAll('input, select, textarea')].find((e) => (e.ariaLabel === label || e.closest('label')?.innerText.trim() === label) && (e.closest('label') ?? e).getClientRects().length)), value); await sleep(30); await rest(); },

@@ -11,6 +11,7 @@ import './features/marks.js';
 import './features/forms.js';
 import { filesToPdf } from './features/convert.js';
 import './features/secure.js';
+import './features/places.js';
 import { addCommands, checkIds, everything, find, refreshRibbon } from './ribbon.js';
 import { kindButtons } from './comment.js';
 import { VIEW_COMMANDS, layoutButtons } from './viewtools.js';

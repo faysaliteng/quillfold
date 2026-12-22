@@ -2,6 +2,7 @@
 import { call, pickFiles, pickSave } from '../host.js';
 import { S, redecorate, setTool } from '../tools.js';
 import { askForm, button, dialog, fileName, h, on, plural, progress, report, safely, toast } from '../ui.js';
+import { openWeb } from './marks/links.js';
 import { KIND_LABELS, asideIs, fieldsOf, formPages, openAside } from './forms-kit.js';
 
 const hasForm = async () => {
@@ -164,8 +165,6 @@ on('push', safely(async ({ page, id }) => {
     const [path] = await pickFiles('picture');
     if (path) await S.doc.run('set_picture', { page, id, path }, await formPages(S.doc));
   } else if (f?.action?.kind === 'reset') await resetForm();
-  else if (f?.action?.kind === 'web') {
-    const ok = await dialog({ title: 'Open this address?', body: [h('p', {}, 'The button opens this in your web browser:'), h('p', { class: 'address' }, f.action.url)], actions: [{ text: 'Cancel', value: '' }, { text: 'Open', value: 'ok', primary: true }] });
-    if (ok) await call('open_web', { doc: S.doc.id, url: f.action.url });
-  } else toast(f?.action?.kind === 'other' ? 'Quillfold cannot do what this button asks for. It does not run scripts from documents.' : 'Nothing happens when this button is clicked. You can set that with the Form fields tool.');
+  else if (f?.action?.kind === 'web') await openWeb(f.action.url);
+  else toast(f?.action?.kind === 'other' ? 'Quillfold cannot do what this button asks for. It does not run scripts from documents.' : 'Nothing happens when this button is clicked. You can set that with the Form fields tool.');
 }));

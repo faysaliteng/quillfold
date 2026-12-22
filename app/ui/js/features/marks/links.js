@@ -7,6 +7,7 @@ import { clearSelection, selectedAreas, selectionActions } from '../../text.js';
 import { S, addDecorator, hint, setTool, tools } from '../../tools.js';
 import { askForm, dialog, h, plural, progress, safely, toast } from '../../ui.js';
 import '../../viewtools.js';
+import { isTrusted } from '../places.js';
 import { findHeadings } from './bookmarks.js';
 import { drag, goTo } from './parts.js';
 
@@ -16,13 +17,14 @@ const say = (to) => (to.kind === 'web' ? to.url : to.kind === 'page' ? `Page ${t
 
 // ---- Following
 
-/** Opens a web or mail address, after showing all of it. */
+/** Opens a web or mail address, after showing all of it. A trusted document opens it at once. */
 export async function openWeb(url) {
   let full;
   try { full = await call('web_address', { doc: S.doc.id, text: url }); } catch {
     await dialog({ title: 'This link is not opened', body: ['It leads to something other than a web page or a mail address. That could start a program, so it stays closed.', h('p', { class: 'address' }, url.slice(0, 500))], actions: [{ text: 'Close', value: '', primary: true }] });
     return;
   }
+  if (await isTrusted(S.doc)) return openLink(full);
   const mail = full.startsWith('mailto:');
   // The part that says whose page it is stands out, because the rest can be made to look like anything.
   const host = mail ? full.slice(7).split('?')[0] : new URL(full).host;
