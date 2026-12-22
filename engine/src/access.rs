@@ -267,7 +267,7 @@ impl Doc {
             let mut idea = String::new();
             if f.spec.tip.trim().is_empty() {
                 if look.as_ref().is_none_or(|(p, _)| *p != f.page) {
-                    look = Some((f.page, self.look(f.page)?));
+                    look = Some((f.page, self.page_look(f.page)?));
                 }
                 idea = if f.spec.kind == "button" { f.spec.caption.clone() } else { look.as_ref().unwrap().1.words_for(&f.rect, matches!(f.spec.kind.as_str(), "check" | "radio")) };
             }

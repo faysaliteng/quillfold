@@ -16,6 +16,7 @@ fn doc() -> Doc {
 fn finds_in_every_way() {
     let mut d = doc();
     assert_eq!(hits(&mut d, &q("cat")), ["cat", "cat", "Cat"]);
+    assert_eq!(hits(&mut d, &q(" cat")), [" cat", "\ncat"]); // Blanks at the edges count.
     assert_eq!(hits(&mut d, &Query { case: true, ..q("Cat") }), ["Cat"]);
     assert_eq!(hits(&mut d, &Query { words: true, ..q("cat") }), ["cat", "cat"]);
     assert_eq!(hits(&mut d, &Query { wild: true, ..q("c?t") }), ["cat", "cat", "Cat"]);

@@ -49,7 +49,7 @@ fn finds_places_and_nothing_else() {
             ("text", "Postcode"), ("text", "Street"), ("text", "City"), ("text", "Shirt"), ("text", "Cap"),
         ]);
         let f = |n: &str| v.iter().find(|f| f.spec.name == n).unwrap();
-        assert_eq!(f("Date of birth").spec.format, Format::Date { pattern: "dd/mm/yyyy".into() });
+        assert_eq!(f("Date of birth").spec.format, FieldFormat::Date { pattern: "dd/mm/yyyy".into() });
         assert!(f("E-mail").spec.required && !f("Place").spec.required);
         assert!(f("Postcode").spec.comb && f("Postcode").spec.max_len == Some(5) && close(f("Postcode").rect, r(120., 267., 80., 18.), 1.));
         assert!(close(f("I agree to the rules").rect, r(50., 232., 10., 10.), 1.));

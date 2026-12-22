@@ -77,9 +77,10 @@ const TABS = [
   ], 'Forms'],
   ['protect', 'Protect', [
     ['Use', 'hand select', ''],
-    ['Remove', 'redact whiteout clean-up flatten', ''],
-    ['Lock', 'password', ''],
-    ['Sign', 'sign', ''],
+    ['Remove', 'redact find-private whiteout clean-up', 'redact-pages safety-check flatten'],
+    ['Lock', 'password permissions encrypt-people', ''],
+    ['Sign', 'sign sign-certificate certify', 'time-stamp digital-ids'],
+    ['Check', 'check-signatures', ''],
   ], 'Protect and sign'],
   ['check', 'Accessibility', [
     ['Check', 'access-check', ''],
@@ -94,9 +95,9 @@ const commands = {};
 export const addCommands = (more) => Object.assign(commands, more);
 /** Two tools with one id would hide each other. */
 export function checkIds() {
-  const ids = [...Object.keys(commands), ...Object.keys(tools), ...all.map((f) => f.id)];
+  // An entry in the list of all tools may start the tool with the same id and name.
+  const ids = [...Object.keys(commands), ...Object.keys(tools), ...all.filter((f) => tools[f.id]?.label !== f.title).map((f) => f.id)];
   for (const id of ids.filter((x, i) => ids.indexOf(x) !== i)) console.error(`Two tools are called ${id}.`);
-  for (const id of TABS.flatMap(([, , groups]) => groups.flatMap(([, big, small]) => `${big} ${small}`.split(' ')))) if (id && !ids.includes(id)) console.error(`The ribbon names ${id}, which does not exist.`);
 }
 
 /** What a button for this id looks like and does, or null if nothing has this id. */

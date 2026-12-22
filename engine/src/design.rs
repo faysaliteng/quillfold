@@ -4,7 +4,7 @@ use crate::file::{self, dict, get, list, name, own, refs, Ids};
 use crate::lock::MODIFY;
 use crate::paint::{self, Type};
 use crate::surgery::num;
-use crate::{formdata, sums, Calc, Doc, Engine, Format, Geo, Rect};
+use crate::{formdata, sums, Calc, Doc, Engine, FieldFormat, Geo, Rect};
 use anyhow::{bail, Context, Result};
 use lopdf::{dictionary, text_string, Dictionary, Document, Object, ObjectId};
 use serde::{Deserialize, Serialize};
@@ -66,7 +66,7 @@ pub struct Spec {
     pub dashed: bool,
     /// 0 left, 1 centred, 2 right
     pub align: i64,
-    pub format: Format,
+    pub format: FieldFormat,
     pub calc: Option<Calc>,
 }
 impl Default for Spec {
@@ -74,7 +74,7 @@ impl Default for Spec {
         Spec {
             kind: "text".into(), name: String::new(), tip: String::new(), required: false, readonly: false, value: String::new(), max_len: None, comb: false, multiline: false, password: false,
             options: vec![], custom: false, several: false, export: String::new(), mark: String::new(), caption: String::new(), action: Action::None, font: "Helvetica".into(), size: 0.0, color: [0; 3],
-            fill: None, border: None, width: 1.0, dashed: false, align: 0, format: Format::None, calc: None,
+            fill: None, border: None, width: 1.0, dashed: false, align: 0, format: FieldFormat::None, calc: None,
         }
     }
 }

@@ -13,3 +13,10 @@ strip = false
 
 [profile.release.build-override]
 strip = false
+
+# For tests on a busy computer: quicker to build than a release.
+[profile.checks]
+inherits = "release"
+lto = "off"
+codegen-units = 16
+incremental = true

@@ -763,7 +763,7 @@ impl Doc {
         // ---- Tables with lines
         let mut taken: HashSet<usize> = HashSet::new();
         let own: Vec<usize> = (0..pieces.len()).filter(|&i| at.get(&pieces[i].h).is_some_and(|a| a.0.is_empty())).collect();
-        for t in tables(self.look(page)?.cells()) {
+        for t in tables(self.page_look(page)?.cells()) {
             let area = t.iter().flatten().copied().reduce(Rect::union).unwrap();
             let mid = |i: usize| { let r = view(&pieces[i]); (r.x + r.w / 2.0, r.y + r.h / 2.0) };
             let inside = |a: &Rect, i: usize| { let (x, y) = mid(i); x > a.x && x < a.x + a.w && y > a.y && y < a.y + a.h };

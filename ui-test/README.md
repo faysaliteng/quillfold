@@ -5,11 +5,12 @@ on the keyboard, in a real browser. Every option of every tool has a case of its
 programs (poppler, pypdf and Pillow), never by our own engine, and after each case undo and redo are checked as well.
 
 You need Node 22 or newer, Google Chrome, poppler (`pdftoppm`, `pdftotext`, `pdfinfo`), and Python 3 with `pypdf` and
-`pillow`.
+`pillow`. The set `secure` also needs `cryptography` and OpenSSL 3, and starts a small time stamp server on this computer only,
+which ends by itself after ten quiet minutes. All its certificates and passwords are made up and stay in files.
 
 ```sh
 (cd app && cargo build --release --features devserver --bin devserver)
-node ui-test/run.mjs marks order files batch core view forms     # everything
+node ui-test/run.mjs marks order files batch core view secure forms     # everything
 node ui-test/run.mjs --only='^redact' core                 # only cases whose name fits
 ```
 
@@ -21,6 +22,7 @@ node ui-test/run.mjs --only='^redact' core                 # only cases whose na
 | `batch.py` | The same steps for many files |
 | `core.py` | Opening, saving, passwords, combining, finding, redacting, forms, comments, signatures |
 | `forms.py` | Designing form fields, finding them, tab order, calculations, form data, repeated pages, the accessibility check, tags, reading order and descriptions |
+| `secure.py` | Digital IDs, certificate signatures, time stamps, permissions, encryption for people, private data, whole pages, safety check |
 | `view.py` | Zoom, layouts, colours, magnifier, snapshot, full screen, the page grid, the keyboard, search and help |
 
 A case is a list of steps for `drive.js` and a check for the saved file. `run.mjs` starts the test servers and a Chrome

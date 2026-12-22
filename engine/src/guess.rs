@@ -1,6 +1,6 @@
 //! Finds places on a page that look like fields to fill in: underscores, writing lines, empty boxes and small squares.
 use crate::design::{NewField, Spec};
-use crate::{ffi::*, Doc, Format, Geo, Rect};
+use crate::{ffi::*, Doc, FieldFormat, Geo, Rect};
 use anyhow::{bail, Result};
 
 /// Everything here is seen from the top left of the page, as on screen.
@@ -37,7 +37,7 @@ fn box_sign(c: char) -> bool {
 }
 
 impl Doc {
-    pub(crate) fn look(&mut self, page: usize) -> Result<Look> {
+    pub(crate) fn page_look(&mut self, page: usize) -> Result<Look> {
         let geo = self.geo(page)?;
         let h = self.raw.page(page)?;
         let p = self.p;
@@ -79,7 +79,7 @@ impl Doc {
 
     /// Proposes fields for one page. Nothing is changed. `date` is the pattern that date fields get.
     pub fn guess_fields(&mut self, page: usize, date: &str) -> Result<Vec<NewField>> {
-        let l = self.look(page)?;
+        let l = self.page_look(page)?;
         let (w, h) = self.geo(page)?.size();
         let there: Vec<Rect> = self.fields(page)?.into_iter().map(|f| f.rect).collect();
         Ok(l.guess(page, w, h, date, there))
@@ -297,7 +297,7 @@ impl Look {
             there.push(rect);
             let mut s = Spec { kind: kind.into(), ..Spec::default() };
             name(&mut s, label, date);
-            s.multiline = s.kind == "text" && rect.h >= 36.0 && s.format == Format::None;
+            s.multiline = s.kind == "text" && rect.h >= 36.0 && s.format == FieldFormat::None;
             if s.kind == "text" && !s.multiline {
                 s.size = (rect.h * 0.7).clamp(6.0, 11.0).round();
             } else if s.multiline {
@@ -342,7 +342,7 @@ impl Look {
                 let label = self.near(&at, &cells);
                 add(at, "text", &label, &|s| {
                     // A date in single boxes has no signs between its parts, so it is taken as plain text.
-                    s.format = Format::None;
+                    s.format = FieldFormat::None;
                     s.comb = true;
                     s.max_len = Some(n);
                 });
@@ -437,7 +437,7 @@ impl Look {
             let base = bottom(&r);
             let label = self.label(r.x, right(&r), base);
             let tall = self.room(&Rect { y: base - 18.0, h: 18.0, ..r }, base - r.h * 0.9).clamp(r.h.min(16.0), 18.0);
-            add(Rect { y: base - tall, h: tall, ..r }, "text", &label, &|s| if day { s.format = Format::Date { pattern: date.into() } });
+            add(Rect { y: base - tall, h: tall, ..r }, "text", &label, &|s| if day { s.format = FieldFormat::Date { pattern: date.into() } });
         }
         // ---- Lines to write on
         let edge = |l: &[f32; 3]| cells.iter().any(|c| ((c.y - l[0]).abs() < NEAR || (bottom(c) - l[0]).abs() < NEAR) && c.x < l[2] && right(c) > l[1]);
@@ -558,7 +558,7 @@ fn name(s: &mut Spec, label: &str, date: &str) {
         if word(&["signature", "signed", "unterschrift", "firma", "handtekening", "assinatura", "স্বাক্ষর"]) && !word(&["date", "datum", "fecha"]) {
             s.kind = "signature".into();
         } else if word(&["date", "dob", "datum", "geburtsdatum", "fecha", "data", "তারিখ"]) && !date.is_empty() {
-            s.format = Format::Date { pattern: date.into() };
+            s.format = FieldFormat::Date { pattern: date.into() };
         }
     }
 }

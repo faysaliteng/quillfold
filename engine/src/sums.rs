@@ -13,7 +13,7 @@ use std::collections::{HashMap, HashSet};
 /// How a value is shown, and what may be typed.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 #[serde(tag = "kind", rename_all = "lowercase")]
-pub enum Format {
+pub enum FieldFormat {
     #[default]
     None,
     /// `style`: 0 is 1,234.56, 1 is 1234.56, 2 is 1.234,56, 3 is 1234,56.
@@ -174,7 +174,7 @@ fn set_script(d: &mut Document, id: ObjectId, event: &str, js: Option<String>) -
 
 const DATES: [&str; 12] = ["m/d", "m/d/yy", "mm/dd/yy", "mm/yy", "d-mmm", "d-mmm-yy", "dd-mmm-yy", "yy-mm-dd", "mmm-yy", "mmmm-yy", "mmm d, yyyy", "mmmm d, yyyy"];
 
-/// What a format does with a value. Percentages are only read, so they are not a `Format`.
+/// What a format does with a value. Percentages are only read, so they are not a `FieldFormat`.
 enum Shape {
     Number { decimals: usize, style: u8, symbol: String, before: bool, brackets: bool },
     Percent { decimals: usize, style: u8 },
@@ -199,27 +199,27 @@ fn shape(d: &Document, id: ObjectId) -> Option<Shape> {
         _ => return None,
     })
 }
-pub(crate) fn format(d: &Document, id: ObjectId) -> Format {
+pub(crate) fn format(d: &Document, id: ObjectId) -> FieldFormat {
     if script(d, id, "F").is_none() && script(d, id, "K").is_none() {
-        return Format::None;
+        return FieldFormat::None;
     }
     match shape(d, id) {
-        Some(Shape::Number { decimals, style, symbol, before, brackets: false }) if style < 4 => Format::Number { decimals, style, symbol, before },
-        Some(Shape::Date(pattern)) => Format::Date { pattern },
-        _ => Format::Other,
+        Some(Shape::Number { decimals, style, symbol, before, brackets: false }) if style < 4 => FieldFormat::Number { decimals, style, symbol, before },
+        Some(Shape::Date(pattern)) => FieldFormat::Date { pattern },
+        _ => FieldFormat::Other,
     }
 }
-pub(crate) fn set_format(d: &mut Document, id: ObjectId, f: &Format) -> Result<()> {
+pub(crate) fn set_format(d: &mut Document, id: ObjectId, f: &FieldFormat) -> Result<()> {
     let js = match f {
-        Format::Other => return Ok(()),
-        Format::None => None,
-        Format::Number { decimals, style, symbol, before } => {
+        FieldFormat::Other => return Ok(()),
+        FieldFormat::None => None,
+        FieldFormat::Number { decimals, style, symbol, before } => {
             if *decimals > 10 || *style > 3 || symbol.chars().count() > 12 || symbol.chars().any(char::is_control) {
                 bail!("This number format cannot be used.");
             }
             Some(format!("AFNumber_Format({decimals}, {style}, 0, 0, {}, {before});", quote(symbol)))
         }
-        Format::Date { pattern } => {
+        FieldFormat::Date { pattern } => {
             parts(pattern).context("Write the date format with d, m and y, for example dd/mm/yyyy.")?;
             Some(format!("AFDate_FormatEx({});", quote(pattern)))
         }

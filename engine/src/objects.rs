@@ -119,7 +119,7 @@ impl Doc {
         let o = match pic.jpeg.as_ref().and_then(|j| self.new_jpeg(j)) {
             Some(o) => o,
             None => {
-                let i = image::load_from_memory(pic.data).context(UNREADABLE)?.to_rgba8();
+                let i = image::load_from_memory(pic.data).ok().context(UNREADABLE)?.to_rgba8();
                 self.new_image(h, i.width(), i.height(), i.as_raw())?
             }
         };
@@ -221,7 +221,7 @@ impl Picture<'_> {
     pub fn read(data: &[u8]) -> Result<Picture<'_>> {
         let r = ImageReader::new(Cursor::new(data)).with_guessed_format()?;
         let jpeg = if r.format() == Some(ImageFormat::Jpeg) { bare_jpeg(data) } else { None };
-        let mut i = r.into_decoder().context(UNREADABLE)?;
+        let mut i = r.into_decoder().ok().context(UNREADABLE)?;
         let turn = i.orientation().unwrap_or(Orientation::NoTransforms);
         let (w, h) = i.dimensions();
         if w == 0 || h == 0 || w as u64 * h as u64 > 400_000_000 {

@@ -5,10 +5,14 @@ import { CANCELLED, ask, dialog, emit, fileName } from './ui.js';
 /** Whether opening failed only for want of the right password. */
 export const needsPassword = (e) => e.message.endsWith('PASSWORD_REQUIRED');
 
-/** Runs `cmd`, asking for a password as long as the file needs one. */
+/** Whether a file opens only with somebody's digital ID. */
+const needsId = (e) => e.message.startsWith('This file is encrypted for chosen people. It opens only');
+
+/** Runs `cmd`, asking for a password or a digital ID as long as the file needs one. */
 export async function withPassword(cmd, args) {
   for (let tries = 0; ; tries++) {
     try { return await call(cmd, args); } catch (e) {
+      if (needsId(e)) return (await import('./features/secure.js')).withId(cmd, args);
       if (!needsPassword(e)) throw e;
       const name = fileName(args.path);
       args = { ...args, password: await ask({ title: 'Password needed', type: 'password', label: 'Password', ok: 'Open', note: tries ? 'That password did not work. Try again.' : `“${name}” is protected with a password.` }) };
@@ -51,7 +55,7 @@ export class Doc {
   }
   async #run(cmd, args, change) {
     if (this.info.signed && !this.warned) {
-      const r = await dialog({ title: 'This PDF is digitally signed', body: 'Any change makes its signature invalid. The original file stays as it is until you save.', actions: [{ text: 'Cancel', value: '' }, { text: 'Change It Anyway', value: 'ok', primary: true }] });
+      const r = await dialog({ title: 'This PDF is digitally signed', body: 'Comments and form entries are added behind the signed part, which the signer may have allowed or not. Any other change makes the signature invalid. The original file stays as it is until you save.', actions: [{ text: 'Cancel', value: '' }, { text: 'Change It Anyway', value: 'ok', primary: true }] });
       if (!r) throw CANCELLED;
       this.warned = true;
     }
@@ -81,6 +85,19 @@ export class Doc {
     this.info = info;
     emit('changed', this);
     return info;
+  }
+  /** Signs or stamps, and saves. This is the signed file afterwards, with nothing to undo. */
+  seal(cmd, args) {
+    const job = this.last.then(async () => {
+      const info = await call(cmd, { doc: this.id, ...args });
+      this.touched.clear();
+      this.warned = false;
+      this.#apply(info, null);
+      emit('saved-as', info.path);
+      return this.#set(info);
+    });
+    this.last = job.catch(() => {});
+    return job;
   }
   async save(path) {
     await this.last;

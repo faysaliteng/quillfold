@@ -37,7 +37,7 @@ impl Query {
             p += &self.text;
         } else {
             let mut blank = false;
-            for c in self.text.trim().chars() {
+            for c in self.text.chars() {
                 // Any blank in the search fits any number of them in the text, and a line end.
                 if c.is_whitespace() {
                     p += if blank { "" } else { r"\s+" };
