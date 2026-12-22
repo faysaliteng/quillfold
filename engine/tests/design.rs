@@ -155,13 +155,13 @@ fn change_every_setting() {
     let mut d = open(&one("", dictionary! {}));
     d.add_fields(&new(all())).unwrap();
     let a = at(&mut d, "one line");
-    set(&mut d, &[a], json!({ "name": "person.first", "tip": "নাম", "required": true, "readonly": true, "align": 2, "font": "Times", "size": 14, "color": [255, 0, 0], "fill": [255, 255, 0], "border": null, "width": 2, "dashed": true, "max_len": 30, "value": "Zoë" })).unwrap();
+    set(&mut d, &[a], json!({ "name": "person.first", "tip": "নাম", "required": true, "readonly": true, "align": 2, "font": "Times", "size": 14, "color": [255, 0, 0], "fill": [255, 255, 0], "border": null, "width": 2, "line": "dashed", "max_len": 30, "value": "Zoë" })).unwrap();
     let a = at(&mut d, "lines");
     set(&mut d, &[a], json!({ "name": "person.last" })).unwrap();
     let mut e = round(&mut d);
     let v = e.design().unwrap();
     let f = &by(&v, "person.first").spec;
-    assert!(f.tip == "নাম" && f.required && f.readonly && f.align == 2 && f.font == "Times" && f.size == 14.0 && f.color == RED && f.fill == Some([255, 255, 0]) && f.border.is_none() && f.dashed && f.max_len == Some(30) && f.value == "Zoë", "{f:?}");
+    assert!(f.tip == "নাম" && f.required && f.readonly && f.align == 2 && f.font == "Times" && f.size == 14.0 && f.color == RED && f.fill == Some([255, 255, 0]) && f.border.is_none() && f.line == "dashed" && f.max_len == Some(30) && f.value == "Zoë", "{f:?}");
     assert!(by(&v, "person.last").spec.multiline);
     assert_eq!(value(&mut e, "person.first"), "Zoë");
     let out = d.to_bytes().unwrap();

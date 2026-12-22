@@ -4,6 +4,7 @@ use crate::Result;
 use anyhow::{bail, Context};
 use lopdf::{decode_text_string, dictionary, text_string, Dictionary, Document, Object, ObjectId};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 /// Bits of a field's /Ff entry.
 pub(crate) const READONLY: i64 = 1;
@@ -17,6 +18,21 @@ pub(crate) const COMBO: i64 = 1 << 17;
 pub(crate) const EDIT: i64 = 1 << 18;
 pub(crate) const SEVERAL: i64 = 1 << 21;
 pub(crate) const COMB: i64 = 1 << 24;
+
+/// The colour that lies over fields on the screen, as blue, green and red. It is never part of the file.
+pub(crate) static TINT: AtomicU32 = AtomicU32::new(0xFFE6D9);
+pub(crate) const NO_TINT: u32 = u32::MAX;
+/// Chooses the colour that shows where fields are, or none.
+pub fn set_field_tint(color: Option<[u8; 3]>) {
+    TINT.store(color.map_or(NO_TINT, |[r, g, b]| u32::from_be_bytes([0, b, g, r])), Ordering::Relaxed);
+}
+
+/// Bits of the /F entry of a place, which say where it is seen.
+pub(crate) const HIDDEN: i64 = 1 << 1;
+pub(crate) const PRINTS: i64 = 1 << 2;
+pub(crate) const NO_VIEW: i64 = 1 << 5;
+/// It cannot be moved or deleted, and what is in it may still be changed.
+pub(crate) const LOCKED: i64 = 1 << 7;
 
 /// Marks the hidden fields that a difference needs, with the field that they belong to.
 pub(crate) const PART_OF: &str = "QuillfoldPartOf";
@@ -153,10 +169,11 @@ pub(crate) fn inherited(d: &Document, id: ObjectId, key: &str) -> Option<Object>
 pub(crate) fn flags(d: &Document, id: ObjectId) -> i64 {
     inherited(d, id, "Ff").and_then(|o| o.as_i64().ok()).unwrap_or(0)
 }
-/// text, check, radio, button, combo, list, signature, or nothing if it is not known.
+/// text, barcode, check, radio, button, picture, combo, list, signature, or nothing if it is not known.
 pub(crate) fn kind(d: &Document, id: ObjectId) -> &'static str {
     let f = flags(d, id);
     match inherited(d, id, "FT").as_ref().and_then(|o| o.as_name().ok()) {
+        Some(b"Tx") if crate::barcode::is(d, id) => "barcode",
         Some(b"Tx") => "text",
         Some(b"Btn") if f & PUSH != 0 => {
             // A button that shows only a picture is a place for one.

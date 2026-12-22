@@ -2,11 +2,13 @@
 #[allow(warnings, clippy::all)]
 mod ffi;
 mod access;
+mod actions;
 mod annots;
 mod append;
 mod arrange;
 mod articles;
 mod attach;
+mod barcode;
 mod bookmarks;
 mod check;
 mod filecheck;
@@ -24,6 +26,7 @@ mod file;
 mod flatten;
 mod fonts;
 mod formdata;
+mod formula;
 mod forms;
 mod frames;
 mod graphics;
@@ -61,6 +64,7 @@ mod stamps;
 mod sums;
 mod surgery;
 mod tags;
+mod tagtables;
 mod talk;
 mod text;
 mod textbox;
@@ -70,9 +74,11 @@ mod walk;
 mod webfont;
 
 pub use access::*;
+pub use actions::{send, Action, Letter, Unrun};
 pub use annots::*;
 pub use articles::*;
 pub use attach::*;
+pub use barcode::Barcode;
 pub use bookmarks::*;
 pub use check::*;
 pub use filecheck::*;
@@ -81,6 +87,7 @@ pub use compare::*;
 pub use design::*;
 pub use exchange::*;
 pub use fonts::FontStore;
+pub use fields::set_field_tint;
 pub use formdata::*;
 pub use forms::*;
 pub use frames::*;
@@ -109,8 +116,9 @@ pub use shrink::{Level, Shrunk};
 pub use sign::*;
 pub use split::*;
 pub use stamps::*;
-pub use sums::{Calc, FieldFormat};
+pub use sums::{Allowed, Calc, FieldFormat};
 pub use tags::*;
+pub use tagtables::{Faults, TagCell, TagTable};
 pub use text::*;
 pub use textbox::*;
 
@@ -351,8 +359,6 @@ impl Raw {
             i.FFI_ExecuteNamedAction = Some(cb_named);
             i.FFI_SetTextFieldFocus = Some(cb_focus);
             let form = p.FPDFDOC_InitFormFillEnvironment(doc, &mut info.info);
-            p.FPDF_SetFormFieldHighlightColor(form, 0, 0xFFE6D9); // Blue, green, red.
-            p.FPDF_SetFormFieldHighlightAlpha(form, 90);
             Ok(Raw { p, doc, form, pages, _info: info, data, clean: false })
         }
     }
@@ -557,6 +563,10 @@ impl Doc {
 
     /// Renders part of a page as RGBA. `clip` is in pixels of the page scaled by `scale`.
     pub fn render(&mut self, i: usize, scale: f32, clip: Option<(i32, i32, i32, i32)>) -> Result<(u32, u32, Vec<u8>)> {
+        self.draw(i, scale, clip, true)
+    }
+    /// `tinted` shows where fields are.
+    pub(crate) fn draw(&mut self, i: usize, scale: f32, clip: Option<(i32, i32, i32, i32)>, tinted: bool) -> Result<(u32, u32, Vec<u8>)> {
         let (pw, ph) = self.geo(i)?.size();
         let (fw, fh) = (((pw * scale).round() as i32).max(1), ((ph * scale).round() as i32).max(1));
         let (x, y, w, h) = clip.unwrap_or((0, 0, fw, fh));
@@ -570,6 +580,9 @@ impl Doc {
             let bmp = self.p.FPDFBitmap_CreateEx(w, h, FPDFBitmap_BGRA as i32, buf.as_mut_ptr() as _, w * 4);
             let flags = (FPDF_ANNOT | FPDF_REVERSE_BYTE_ORDER) as i32;
             self.p.FPDF_RenderPageBitmap(bmp, page, -x, -y, fw, fh, 0, flags);
+            let tint = if tinted { fields::TINT.load(std::sync::atomic::Ordering::Relaxed) } else { fields::NO_TINT };
+            self.p.FPDF_SetFormFieldHighlightColor(self.raw.form, 0, tint as _);
+            self.p.FPDF_SetFormFieldHighlightAlpha(self.raw.form, if tint == fields::NO_TINT { 0 } else { 90 });
             self.p.FPDF_FFLDraw(self.raw.form, bmp, page, -x, -y, fw, fh, 0, flags);
             self.p.FPDFBitmap_Destroy(bmp);
         }
