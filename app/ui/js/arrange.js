@@ -1,4 +1,5 @@
 // Choosing things on a page (paragraphs, pictures, drawings), and moving, sizing, turning and lining them up.
+import { snapArea, snapPoint } from './snap.js';
 import { S, addDecorator, redecorate, refreshBar, tools } from './tools.js';
 import { clamp, emit, h, mod, on, report, safely, svg, toast } from './ui.js';
 import { editor } from './rich.js';
@@ -367,6 +368,10 @@ function dragPick(pv, e, click) {
     // Something always stays on the page, so that it can be dragged back.
     dx = clamp(dx, 6 - r.x - r.w, pv.page.w - 6 - r.x);
     dy = clamp(dy, 6 - r.y - r.h, pv.page.h - 6 - r.y);
+    const [sx, sy] = snapArea(pv, { ...r, x: r.x + dx, y: r.y + dy }, p);
+    // Shift keeps to one direction.
+    if (!p.shiftKey || dx) dx += sx;
+    if (!p.shiftKey || dy) dy += sy;
     m = slide(dx, dy);
     show(m);
   }, async () => { try { await apply(() => m); } catch (err) { report(err); } finally { show.end(); } }, click);
@@ -386,6 +391,7 @@ function grab(pv, e, how) {
       if (p.shiftKey || Math.abs(Math.round(deg / step) * step - deg) < 2.5) deg = Math.round(deg / step) * step;
       m = about(rotation(deg), c);
     } else {
+      Object.assign(q, snapPoint(pv, q, p));
       const [left, up] = [how.includes('w'), how.includes('n')];
       const [across, down] = [/[ew]/.test(how), /[ns]/.test(how)];
       let sx = across && r.w > 0.1 ? Math.max(4, left ? r.x + r.w - q.x : q.x - r.x) / r.w : 1;
@@ -405,7 +411,7 @@ function grabPoint(pv, e, n) {
   const sheet = svg('svg', { class: 'sheet', viewBox: `0 0 ${pv.page.w} ${pv.page.h}` }, line);
   follow(e, (p) => {
     if (!sheet.isConnected) pv.live.append(sheet);
-    const q = pv.toPoint(p.clientX, p.clientY);
+    const q = snapPoint(pv, pv.toPoint(p.clientX, p.clientY), p);
     const o = points[n ? n - 1 : 1];
     if (p.shiftKey) if (Math.abs(q.x - o[0]) > Math.abs(q.y - o[1])) q.y = o[1]; else q.x = o[0];
     points[n] = [q.x, q.y];

@@ -1,6 +1,7 @@
 // Setting corners one after the other, for shapes and for measuring.
 import { setUnfinished } from '../../tools.js';
 import { clamp, on as listen, report, svg } from '../../ui.js';
+import { snapPoint } from '../../snap.js';
 import { pathOf, sheet, snap } from './parts.js';
 
 /** What is being drawn, if anything. */
@@ -13,7 +14,8 @@ listen('active', () => now?.stop());
  */
 export const corners = (o) => (pv, e, point) => {
   e.preventDefault();
-  const at = [point.x, point.y];
+  const first = snapPoint(pv, point, e);
+  const at = [first.x, first.y];
   if (now) {
     if (now.pv === pv) now.add(at, e);
     return;
@@ -35,7 +37,7 @@ export const corners = (o) => (pv, e, point) => {
     words.textContent = said ?? '';
     if (said) { words.setAttribute('font-size', 12 / pv.view.scale); words.setAttribute('x', to[0] + 10 / pv.view.scale); words.setAttribute('y', to[1] - 8 / pv.view.scale); words.setAttribute('stroke-width', 4 / pv.view.scale); }
   };
-  const on = (e) => { const p = pv.toPoint(e.clientX, e.clientY); return [clamp(p.x, 0, pv.page.w), clamp(p.y, 0, pv.page.h)]; };
+  const on = (e) => { const p = snapPoint(pv, pv.toPoint(e.clientX, e.clientY), e); return [clamp(p.x, 0, pv.page.w), clamp(p.y, 0, pv.page.h)]; };
   const move = (m) => { to = snap(points.at(-1), on(m), m.shiftKey); draw(); };
   // Clicks next to the page set corners at its edge.
   const beside = (m) => { if (!m.button && pv.view.el.contains(m.target) && !pv.el.contains(m.target)) { m.preventDefault(); m.stopPropagation(); add(on(m), m); } };
