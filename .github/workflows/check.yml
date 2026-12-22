@@ -54,7 +54,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-15, windows-2025]
-        sets: [marks order files batch core view, annotate edit, objects, forms secure convert]
+        sets: [marks order files batch core view, window, annotate edit, objects, forms secure convert]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:

@@ -169,6 +169,8 @@ for level in "123":
     for where in ("page", "none"):
         case_sign(f"certify {level} {where}", {"certify": level, "where": where}, lambda s, o, f, level=level, where=where: (field(s[0], level=int(level)), must("/DocMDP" in reader(f).trailer["/Root"]["/Perms"]), hidden(s, o, f) if where == "none" else visible(s, o, f, 0, "Omar Sample")), certify=True)
 case_sign("certify in a field with a time stamp", {"certify": "2", "where": "field:0", **SERVER(STAMPS)}, lambda s, o, f: field(s[0], level=2, field="Buyer"), file="form.pdf", certify=True, shown=False)
+secure("signatures panel", [["press", "panel-signatures"], ["rest"], ["see"], ["hitit", "#side >> Details…"], ["rest"], ["see"], ["shut"]], lambda o, p: must("Omar" in o["see"][0]["side"] and "Page" in o["see"][0]["side"] and "Omar" in o["see"][1]["dialog"], (o["see"][0]["side"], o["see"][1]["dialog"][:80])), file="signed.pdf")
+secure("signatures panel with empty fields", [["press", "panel-signatures"], ["rest"], ["see"]], lambda o, p: must("Waits for a signature. Page 1" in o["see"][0]["side"] and "Buyer" in o["see"][0]["side"], o["see"][0]["side"]), file="form.pdf")
 secure("certify what is signed", [["press", "certify"], ["rest"], ["see"]], lambda o, p: must(not last(o)["dialog"]), file="signed.pdf", toast="Only the first signature can certify")
 c1 = made("again1", "c.pdf")
 secure("sign after certify 1", sign(c1, {"certify": "1", "where": "none"}, certify=True) + [["press", "sign-certificate"], ["rest"], ["see"]], lambda o, p: must(not last(o)["dialog"]), toast="allows no more changes")
