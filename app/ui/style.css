@@ -210,6 +210,8 @@ button.primary .second, .welcome .second { stroke: currentColor; }
 .part { position: absolute; box-shadow: 0 0 0 var(--px) #14666b; background: #14666b12; pointer-events: none !important; }
 .pick { position: absolute; cursor: move; outline: none; --edge: calc(1.5 * var(--px)); box-shadow: 0 0 0 var(--edge) #14666b; }
 .pick .corner { display: block; }
+/* The corners of small things stand outside, so that there is room to drag the thing itself. */
+.pick.small .corner { --o: calc(-12 * var(--px)); }
 .corner.n { left: calc(50% - 5 * var(--px)); top: var(--o); cursor: ns-resize; }
 .corner.s { left: calc(50% - 5 * var(--px)); bottom: var(--o); cursor: ns-resize; }
 .corner.e { right: var(--o); top: calc(50% - 5 * var(--px)); cursor: ew-resize; }
@@ -229,7 +231,7 @@ button.primary .second, .welcome .second { stroke: currentColor; }
 .card { width: 250px; padding: 10px; display: grid; gap: 8px; }
 .card textarea { width: 100%; }
 .card footer { display: flex; justify-content: space-between; gap: 6px; }
-.menu { position: fixed; inset: auto; margin: 0; padding: 5px; color: inherit; min-width: 180px; }
+.menu { position: fixed; inset: auto; margin: 0; padding: 5px; color: inherit; min-width: 180px; max-height: calc(100vh - 12px); overflow-y: auto; }
 .menu:popover-open { display: grid; }
 .menu button { justify-content: flex-start; }
 .menu button[aria-checked=true] { background: var(--tint); font-weight: 600; }

@@ -423,6 +423,9 @@ export function popupMenu(anchor, items) {
   const r = anchor.getBoundingClientRect();
   m.showPopover();
   m.style.left = `${clamp(r.left, 6, innerWidth - m.offsetWidth - 6)}px`;
-  m.style.top = `${r.bottom + 4}px`;
+  // Below it, or above where the window ends too soon.
+  const [top, last] = [r.bottom + 4, innerHeight - m.offsetHeight - 6];
+  const above = (r.top ?? r.bottom + 4) - m.offsetHeight - 4;
+  m.style.top = `${top <= last ? top : above >= 6 ? above : Math.max(6, last)}px`;
   m.querySelector('button:enabled')?.focus();
 }

@@ -1,5 +1,5 @@
 // The Edit tool: opening paragraphs, the Format panel for text and objects, and the tools that add text and pictures.
-import { align, apply, choose, chooseLater, chosen, clearPick, copyPick, distribute, duplicate, filter, follow, hooks, pastePick, pick, reachAlso, removePick, reorder, rotation, setRect, setShape, slide, turnAll, union, viewOf } from './arrange.js';
+import { align, apply, choose, chooseLater, chosen, clearPick, copyPick, distribute, duplicate, filter, follow, hit, hooks, pastePick, pick, reachAlso, removePick, reorder, rotation, setRect, setShape, slide, turnAll, union, viewOf } from './arrange.js';
 import { makeBox } from './box.js';
 import { call, pickFiles, pickSave } from './host.js';
 import { addCommands } from './ribbon.js';
@@ -509,6 +509,11 @@ $('props').addEventListener('mousedown', (e) => { if (editor && e.target.closest
 document.addEventListener('contextmenu', (e) => {
   if (S.tool !== 'edit' || editor || crop || !e.target.closest?.('.page')) return;
   e.preventDefault();
+  // The menu is about what is under the pointer.
+  const pv = [...S.view.mounted.values()].find((p) => p.el === e.target.closest('.page'));
+  const item = pv?.things && hit(pv, pv.toPoint(e.clientX, e.clientY));
+  const inside = pick?.page === pv?.page && e.target.closest('.pick');
+  if (item && !inside && !chosen().some((i) => i.kind === item.kind && i.id === item.id)) choose(pv, [item]);
   const some = chosen().some((i) => i.kind !== 'text');
   const run = safely;
   popupMenu({ getBoundingClientRect: () => ({ left: e.clientX, bottom: e.clientY - 4 }), focus: () => document.querySelector('.pick')?.focus({ preventScroll: true }) }, [

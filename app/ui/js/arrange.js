@@ -58,8 +58,11 @@ async function things(pv) {
 }
 const around = (r, x, y, d) => x >= r.x - d && y >= r.y - d && x <= r.x + r.w + d && y <= r.y + r.h + d;
 /** The thing at a point: the smallest one, so that a frame does not hide what is in it. */
-function hit(pv, { x, y }) {
+export function hit(pv, { x, y }) {
   const d = 3 / pv.view.scale;
+  // Text under a white-out cannot be seen, so the white-out is meant.
+  const cover = (pv.things ?? []).findLast((i) => i.over && i.shape?.cover && i.alpha === 1 && reach(pv, i) && around(i.rect, x, y, 0));
+  if (cover) return cover;
   const size = (i) => (i.rect.w + 4) * (i.rect.h + 4) * (i.kind === 'text' ? 0.5 : 1);
   return (pv.things ?? []).filter((i) => reach(pv, i) && around(i.rect, x, y, d)).sort((a, b) => size(a) - size(b))[0];
 }
@@ -128,15 +131,17 @@ function frame(pv) {
 
 function handles(pv, items) {
   const texts = items.some((i) => i.kind === 'text');
-  const el = h('div', { class: 'pick', tabIndex: 0, role: 'group', 'aria-label': `${items.length === 1 ? 'Chosen object' : `${items.length} chosen objects`}. Arrow keys move, Delete removes.` });
   const r = union(items.map((i) => i.rect));
+  const long = (n) => n * pv.view.scale > 34;
+  const el = h('div', { class: `pick${long(Math.min(r.w, r.h)) ? '' : ' small'}`, tabIndex: 0, role: 'group', 'aria-label': `${items.length === 1 ? 'Chosen object' : `${items.length} chosen objects`}. Arrow keys move, Delete removes.` });
   // What reaches far beyond the page does not make the window scroll there.
   const { w, h: hh } = pv.page;
   const [x, y] = [clamp(r.x, -40, w + 20), clamp(r.y, -40, hh + 20)];
   place(el, { x, y, w: clamp(r.x + r.w, x + 1, w + 40) - x, h: clamp(r.y + r.h, y + 1, hh + 40) - y });
   const line = items.length === 1 && ['line', 'polyline', 'polygon'].includes(items[0].shape?.kind) && items[0].shape.points.length <= 40 && items[0].shape;
   if (!texts) {
-    if (!line || line.kind !== 'line') for (const c of ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w']) el.append(h('b', { class: `corner ${c}`, dataset: { grab: c } }));
+    // Between the corners of something small there is no room for more.
+    if (!line || line.kind !== 'line') for (const c of ['nw', long(r.w) && 'n', 'ne', long(r.h) && 'e', 'se', long(r.w) && 's', 'sw', long(r.h) && 'w'].filter(Boolean)) el.append(h('b', { class: `corner ${c}`, dataset: { grab: c } }));
     el.append(h('b', { class: 'corner turn', title: 'Drag to turn', dataset: { grab: 'turn' } }));
   }
   if (line) line.points.forEach(([px, py], i) => el.append(h('b', { class: 'corner point', title: 'Drag to move this point', dataset: { grab: `point ${i}` }, style: { left: `calc(${px - x}px - 5 * var(--px))`, top: `calc(${py - y}px - 5 * var(--px))` } })));
@@ -449,7 +454,11 @@ document.addEventListener('pointerdown', (e) => {
   const mine = pick?.page === pv.page ? pick.items : [];
   if (filter.mode === 'join') return item ? follow(e, () => {}, () => {}, () => toggle(pv, item)) : rubber(pv, e, mine, () => clearPick());
   const has = item && mine.some((i) => key(i) === key(item));
-  if (e.shiftKey && item) return choose(pv, has ? mine.filter((i) => key(i) !== key(item)) : [...mine, item]);
+  if (e.shiftKey && item) {
+    // A drag with Shift moves straight, a click with Shift takes away what was chosen.
+    if (!has) choose(pv, [...mine, item]);
+    return pick.items.some((i) => i.locked) ? follow(e, () => {}, () => {}, () => { if (has) toggle(pv, item); }) : dragPick(pv, e, () => { if (has) choose(pv, pick.items.filter((i) => key(i) !== key(item))); });
+  }
   // Inside what is chosen, a drag moves all of it.
   if (mine.length > 1 && has) return dragPick(pv, e, () => choose(pv, [item]));
   if (!item) return rubber(pv, e, e.shiftKey ? mine : []);

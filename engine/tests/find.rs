@@ -64,3 +64,24 @@ fn a_replacement_keeps_lines_under_words() {
     assert!(r.under.is_some() && r.text.trim() == "important", "{r:?}");
     assert!(d.text(0).unwrap().contains("important section about"));
 }
+
+#[test]
+fn replaces_in_every_column_of_a_table() {
+    let mut d = sample("report.pdf");
+    assert_eq!(d.replace(&Query { pattern: true, ..q(r"\$(\d+)\.(\d\d)") }, "$1,$2 euros", None).unwrap(), 4);
+    let all: String = d.blocks(0).unwrap().iter().flat_map(|b| b.lines.iter().map(|l| l.text.clone() + "|")).collect();
+    for t in ["12,50 euros", "125,00 euros", "40,00 euros", "80,00 euros"] {
+        assert!(all.contains(t), "{t} in {all}");
+    }
+}
+#[test]
+fn a_replaced_word_keeps_the_look_of_the_old_one() {
+    for new in ["crimson", "pink", "reddish", "infrared"] {
+        let mut d = sample("report.pdf");
+        assert_eq!(d.replace(&Query { words: true, ..q("red") }, new, None).unwrap(), 1);
+        let b = d.blocks(0).unwrap().into_iter().find(|b| b.lines.iter().any(|l| l.text.contains(new))).unwrap();
+        let s = d.sheet(0, &[b.id], &[]).unwrap();
+        let red: String = s.lines.iter().flat_map(|l| &l.runs).filter(|r| r.color[0] > 180 && r.color[2] < 100).map(|r| r.text.as_str()).collect();
+        assert_eq!(red.trim(), format!("{new} words"));
+    }
+}

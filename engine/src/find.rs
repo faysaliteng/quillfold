@@ -141,7 +141,7 @@ impl Doc {
         for page in pages {
             for (id, b) in self.page_text(page)?.blocks.iter().enumerate().rev() {
                 if only.is_none_or(|o| o.1 == id) && !q.all(&r, &flat(b).0).is_empty() {
-                    todo.push((page, id));
+                    todo.push((page, id, (b.lines[0].left, b.lines[0].base)));
                 }
             }
         }
@@ -150,9 +150,12 @@ impl Doc {
         }
         self.change(if only.is_some() { "Replace" } else { "Replace all" }, crate::lock::MODIFY, |d| {
             let mut n = 0;
-            // Going from the last paragraph to the first keeps the numbers of the rest valid.
-            for (page, id) in todo {
+            // Changed text is drawn last, which can give other numbers to the paragraphs that follow. Their places stay.
+            for (page, id, place) in todo {
                 let t = d.page_text(page)?;
+                let far = |b: &Block| (b.lines[0].left - place.0).hypot(b.lines[0].base - place.1);
+                let same = |(k, b): &(usize, &Block)| far(b) < 0.5 && (only.is_none() || *k == id) && !q.all(&r, &flat(b).0).is_empty();
+                let Some((id, _)) = t.blocks.iter().enumerate().filter(same).min_by(|a, b| far(a.1).total_cmp(&far(b.1))) else { continue };
                 let Some(b) = t.blocks.get(id) else { continue };
                 if !b.editable(&t.objs) {
                     if only.is_some() {

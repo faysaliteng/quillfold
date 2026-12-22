@@ -402,7 +402,7 @@ pub(crate) fn operate(pdf: &[u8], page: usize, acts: &HashMap<Addr, Act>, overla
     if let Some(sp) = spare {
         // Text settings of the page would carry over into the form.
         let mut content = b"0 Tc 0 Tw 100 Tz 0 Ts 0 Tr\n".to_vec();
-        content.extend(page_bytes(&p.d, sp));
+        content.extend(tell_inside(page_bytes(&p.d, sp)));
         let big: Vec<Object> = [-20000, -20000, 20000, 20000].map(Object::Integer).to_vec();
         let mut f = Stream::new(dictionary! { "Type" => "XObject", "Subtype" => "Form", "BBox" => big, "Resources" => resources(&p.d, sp) }, content);
         let _ = f.compress();
@@ -425,6 +425,37 @@ pub(crate) fn operate(pdf: &[u8], page: usize, acts: &HashMap<Addr, Act>, overla
     let mut out = Vec::with_capacity(pdf.len() + 4096);
     p.d.save_to(&mut out).context("The edited page could not be written.")?;
     Ok(out)
+}
+
+/// PDFium writes the marks that tell the text of glyphs around the whole piece, where the font is already forgotten at
+/// their end. Poppler then finds text without height, and takes it for a line of its own. So they move next to the text.
+pub(crate) fn tell_inside(s: Vec<u8>) -> Vec<u8> {
+    let ops = scan(&s);
+    let (mut out, mut copied) = (Vec::with_capacity(s.len()), 0);
+    for (i, op) in ops.iter().enumerate() {
+        let told = op.name == b"BDC" && s[op.all.clone()].windows(11).any(|w| w == b"/ActualText") && s[op.all.clone()].trim_ascii_start().starts_with(b"/Span");
+        let after = &ops[i + 1..];
+        // Only where nothing but a single piece of text stands between the marks.
+        let Some(end) = after.iter().position(|o| matches!(o.name.as_slice(), b"EMC" | b"BDC" | b"BMC")).filter(|&n| told && after[n].name == b"EMC") else { continue };
+        let find = |name: &[u8]| {
+            let mut all = after[..end].iter().filter(|o| o.name == name);
+            all.next().filter(|_| all.next().is_none())
+        };
+        let (Some(begin), Some(close)) = (find(b"BT"), find(b"ET")) else { continue };
+        if begin.all.end > close.all.start || op.all.start < copied {
+            continue;
+        }
+        out.extend(&s[copied..op.all.start]);
+        out.extend(&s[op.all.end..begin.all.end]);
+        out.push(b' ');
+        out.extend(&s[op.all.clone()]);
+        out.extend(&s[begin.all.end..close.all.start]);
+        out.extend(b" EMC ");
+        out.extend(&s[close.all.start..after[end].all.start]);
+        copied = after[end].all.end;
+    }
+    out.extend(&s[copied..]);
+    out
 }
 
 fn remove_page(d: &mut Document, id: ObjectId) -> Result<()> {
