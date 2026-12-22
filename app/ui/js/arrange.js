@@ -66,7 +66,7 @@ function hit(pv, { x, y }) {
 
 const large = (pv, i) => i.rect.w * i.rect.h > 0.8 * pv.page.w * pv.page.h;
 /** Whether a click can choose something. The paper itself is often a white rectangle, which is only reached when shapes are asked for. */
-const reach = (pv, i) => (reaches() === 'all' ? !drawn(i) || !large(pv, i) : reaches() === i.kind);
+const reach = (pv, i) => (!i.away && (reaches() === 'all' ? !drawn(i) || !large(pv, i) : reaches() === i.kind));
 
 // ---- Frames
 
@@ -77,8 +77,14 @@ addDecorator(async (pv, ok) => {
   if (!ok()) return;
   pv.things = all;
   if (wanted?.page === pv.page) {
-    const near = (a, b) => ['x', 'y', 'w', 'h'].every((k) => Math.abs(a[k] - b[k]) < 3);
-    const items = wanted.list.map((w) => all.findLast((i) => i.kind === w.kind && near(i.rect, w.rect))).filter(Boolean);
+    // A filled shape and its outline are often two things at almost the same place: the closest one is meant.
+    const off = (a, b) => Math.max(...['x', 'y', 'w', 'h'].map((k) => Math.abs(a[k] - b[k])));
+    const items = [];
+    for (const w of wanted.list) {
+      const close = all.filter((i) => i.kind === w.kind && off(i.rect, w.rect) < 3 && !items.includes(i));
+      const far = (i) => off(i.rect, w.rect) + (i.id === w.id ? 0 : 0.01);
+      if (close.length) items.push(close.reduce((a, b) => (far(b) <= far(a) ? b : a)));
+    }
     // The page may still be as it was before the change that brings them.
     if (items.length || pv.page.ver !== wanted.ver) wanted = null;
     pick = items.length ? { page: pv.page, items } : null;
@@ -124,13 +130,16 @@ function handles(pv, items) {
   const texts = items.some((i) => i.kind === 'text');
   const el = h('div', { class: 'pick', tabIndex: 0, role: 'group', 'aria-label': `${items.length === 1 ? 'Chosen object' : `${items.length} chosen objects`}. Arrow keys move, Delete removes.` });
   const r = union(items.map((i) => i.rect));
-  place(el, r);
+  // What reaches far beyond the page does not make the window scroll there.
+  const { w, h: hh } = pv.page;
+  const [x, y] = [clamp(r.x, -40, w + 20), clamp(r.y, -40, hh + 20)];
+  place(el, { x, y, w: clamp(r.x + r.w, x + 1, w + 40) - x, h: clamp(r.y + r.h, y + 1, hh + 40) - y });
   const line = items.length === 1 && ['line', 'polyline', 'polygon'].includes(items[0].shape?.kind) && items[0].shape.points.length <= 40 && items[0].shape;
   if (!texts) {
     if (!line || line.kind !== 'line') for (const c of ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w']) el.append(h('b', { class: `corner ${c}`, dataset: { grab: c } }));
     el.append(h('b', { class: 'corner turn', title: 'Drag to turn', dataset: { grab: 'turn' } }));
   }
-  if (line) line.points.forEach(([x, y], i) => el.append(h('b', { class: 'corner point', title: 'Drag to move this point', dataset: { grab: `point ${i}` }, style: { left: `calc(${x - r.x}px - 5 * var(--px))`, top: `calc(${y - r.y}px - 5 * var(--px))` } })));
+  if (line) line.points.forEach(([px, py], i) => el.append(h('b', { class: 'corner point', title: 'Drag to move this point', dataset: { grab: `point ${i}` }, style: { left: `calc(${px - x}px - 5 * var(--px))`, top: `calc(${py - y}px - 5 * var(--px))` } })));
   el.addEventListener('keydown', (e) => keys(pv, e));
   return el;
 }
@@ -151,7 +160,7 @@ export async function apply(matrix, more = {}) {
   const { items } = pick;
   const list = items.map((i) => ({ i, m: matrix(i) })).filter(({ m }) => m.some((v, k) => Math.abs(v - [1, 0, 0, 1, 0, 0][k]) > 1e-4));
   if (!list.length) return;
-  chooseLater(pick.page, items.map((i) => ({ kind: i.kind, rect: moved(list.find((l) => l.i === i)?.m ?? slide(0, 0), i.rect) })));
+  chooseLater(pick.page, items.map((i) => ({ kind: i.kind, id: i.id, rect: moved(list.find((l) => l.i === i)?.m ?? slide(0, 0), i.rect) })));
   const send = (texts) => list.filter(({ i }) => (i.kind === 'text') === texts).map(({ i, m }) => ({ id: i.id, m }));
   try {
     await S.doc.run('arrange', { page: pv.i, objects: send(false), moved_texts: send(true), ...more }, { pages: [pv.i] });
@@ -159,7 +168,7 @@ export async function apply(matrix, more = {}) {
   // The box around something that was turned is not known beforehand.
   if (list.some(({ m }) => Math.abs(m[1]) + Math.abs(m[2]) > 1e-4)) {
     const now = await S.doc.get('objects', pv.i);
-    chooseLater(pv.page, items.map((i) => ({ kind: i.kind, rect: now.find((o) => o.id === i.id)?.rect ?? i.rect })));
+    chooseLater(pv.page, items.map((i) => ({ kind: i.kind, id: i.id, rect: now.find((o) => o.id === i.id)?.rect ?? i.rect })));
   }
   await pv.painted();
 }
@@ -307,7 +316,10 @@ document.addEventListener('paste', (e) => {
 
 /** Shows a copy of things while they are dragged. Returns a function that takes the matrix. */
 function ghost(pv, items) {
-  const r = union(items.map((i) => i.rect));
+  // Only what is on the page has to be shown.
+  const all = union(items.map((i) => i.rect));
+  const [x, y] = [clamp(all.x, 0, pv.page.w - 1), clamp(all.y, 0, pv.page.h - 1)];
+  const r = { x, y, w: clamp(all.x + all.w, x + 1, pv.page.w) - x, h: clamp(all.y + all.h, y + 1, pv.page.h) - y };
   const el = pv.snapshot({ x: r.x, y: r.y, w: Math.max(r.w, 1), h: Math.max(r.h, 1) });
   place(el, { ...r, w: Math.max(r.w, 1), h: Math.max(r.h, 1) });
   el.style.transformOrigin = `${-r.x}px ${-r.y}px`;
@@ -401,7 +413,7 @@ export async function setShape(change, alpha) {
   const pv = viewOf(pick.page);
   await S.doc.run('set_shape', { page: pv.i, id: item.id, shape: { ...item.shape, ...change }, alpha: alpha ?? item.alpha }, { pages: [pv.i] });
   const now = (await S.doc.get('objects', pv.i)).find((o) => o.id === item.id);
-  if (now) chooseLater(pv.page, [{ kind: now.kind, rect: now.rect }]);
+  if (now) chooseLater(pv.page, [{ kind: now.kind, id: now.id, rect: now.rect }]);
   await pv.painted();
 }
 

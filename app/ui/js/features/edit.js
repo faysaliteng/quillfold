@@ -72,7 +72,7 @@ function endWaiting() {
 async function leaveClip(rects) {
   const { page, items } = waiting;
   stopClicks();
-  chooseLater(page, items.map((i, n) => ({ kind: i.kind, rect: rects?.[n] ?? i.rect })));
+  chooseLater(page, items.map((i, n) => ({ kind: i.kind, id: i.id, rect: rects?.[n] ?? i.rect })));
   endWaiting();
   await setTool('edit');
 }

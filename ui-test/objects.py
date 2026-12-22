@@ -182,9 +182,11 @@ for l, v, w in (("Left", 99999, 15000), ("Left", -99999, -5000), ("Top", 99999, 
 for l in ("Left", "Top", "Width", "Height", "Turn by", "Lean sideways", "Lean upwards"): obj(f"{l.lower()} abc is put back", [["values"], field(l, "abc"), ["values"]], lambda o, p, r, n, l=l: must(not o["changed"] and o["values"][0][l] == o["values"][1][l]), only=["picture"])
 def span(deg): c, s = abs(math.cos(math.radians(deg))), abs(math.sin(math.radians(deg))); return lambda x, y, w, h: (x + w / 2 - (w * c + h * s) / 2, y + h / 2 - (w * s + h * c) / 2, w * c + h * s, w * s + h * c)
 import math
-for v in (30, -45, 90): obj(f"turned by {v}", [field("Turn by", v)], now(span(v), 1.2), only=["picture", "turned picture"])
+# The picture is clipped to a circle, which is as large as before when it is turned.
+for v in (30, -45, 90): obj(f"turned by {v}", [field("Turn by", v)], lambda o, p, r, n, v=v: now(span(v) if n != "picture" else span(0), 1.2)(o, p, r, n), only=["picture", "turned picture"])
 for v in (360, 999, -999): obj(f"turned by {v} changes nothing", [field("Turn by", v)], lambda o, p, r, n: must(not o["changed"]), only=["picture"])
-def one_less(o, p, r, n): outside(o, p, r); must(o["chosen"][-1] == [], o["chosen"])
+FAINT = lambda n: 20 if n == "drawing" else 40      # The drawing is light grey on white.
+def one_less(o, p, r, n): outside(o, p, r, least=FAINT(n)); must(o["chosen"][-1] == [], o["chosen"])
 for k in ("Delete", "Backspace"): obj(f"{k} key", [["key", k]], one_less)
 obj("delete button", [["hitit", '#props [aria-label="Delete"]']], one_less)
 def twice(o, p, r, n): a, b = rect(o, 0), rect(o); must(near(b[0] - a[0], 12, 0.5) and near(b[1] - a[1], 12, 0.5) and near(b[2], a[2], 1), (a, b)); outside(o, p, r, b)
@@ -198,14 +200,16 @@ CENTRES = {"side to side": (1, 0), "up and down": (0, 1), "both ways": (1, 1)}
 for c_, (a_, d_) in CENTRES.items(): obj(f"centred on the page, {c_}", [button(f"Centre on the page: {c_}")], lambda o, p, r, n, a_=a_, d_=d_: now(lambda x, y, w, h: (PW[OBJ[n][0]][0] / 2 - w / 2 if a_ else x, PW[OBJ[n][0]][1] / 2 - h / 2 if d_ else y, w, h), 0.8)(o, p, r, n))
 def alpha(v):
     def g(o, p, r, n):
-        outside(o, p, r); (a, b), (x, y) = pages_(o, p), (r[0] + r[2] * 0.3, r[1] + r[3] * 0.3); q = color(a, x, y); want = [255 - (255 - c) * v / 100 for c in q]; must(close(color(b, x, y), want, 12), (q, color(b, x, y), want))
+        outside(o, p, r, least=10 if n == "drawing" else 40); (a, b), (x, y) = pages_(o, p), (r[0] + r[2] * 0.3, r[1] + r[3] * 0.3); q = color(a, x, y); want = [255 - (255 - c) * v / 100 for c in q]; must(close(color(b, x, y), want, 12), (q, color(b, x, y), want))
     return g
 for v in (0, 25, 50, 99): obj(f"opacity {v}", [["setit", "#props input[type=range]", v]], alpha(v) if v < 99 else (lambda o, p, r, n: must(o["changed"])), only=BIG)
+# How wide something is when it leans: the picture is a circle and becomes an ellipse.
+def leant(n, w, more): return math.hypot(w, more) if n == "picture" else w + more
 for l, k in (("Lean sideways", 0), ("Lean upwards", 1)):
-    for v, t in ((20, 20), (-20, 20), (75, 75), (999, 75)): obj(f"{l.lower()} {v}", [field(l, v)], lambda o, p, r, n, k=k, t=t: must(near(rect(o)[2 + k], rect(o, 0)[2 + k] + rect(o, 0)[3 - k] * math.tan(math.radians(t)), 2.5), (rect(o), rect(o, 0))), only=["picture", "drawing"])
+    for v, t in ((20, 20), (-20, 20), (75, 75), (999, 75)): obj(f"{l.lower()} {v}", [field(l, v)], lambda o, p, r, n, k=k, t=t: must(near(rect(o)[2 + k], leant(n, rect(o, 0)[2 + k], rect(o, 0)[3 - k] * math.tan(math.radians(t))), 0.5) and near(rect(o)[3 - k], rect(o, 0)[3 - k], 0.5), (rect(o), rect(o, 0))), only=["picture", "drawing"])
 CROP = lambda how: lambda r: [["hitit", f'#props >> {how}'], ["handle", ".cropping [data-corner=se]", [-0.4 * r[2], -0.4 * r[3]]]]
 def cropped(o, p, r, n):
-    outside(o, p, r); a, b = pages_(o, p); must(close(color(b, r[0] + r[2] * 0.3, r[1] + r[3] * 0.4), color(a, r[0] + r[2] * 0.3, r[1] + r[3] * 0.4)) and close(color(b, r[0] + r[2] * 0.8, r[1] + r[3] * 0.8), (255, 255, 255)), "wrong part"); must(near(rect(o)[2], 0.6 * r[2], 3), rect(o))
+    outside(o, p, r, least=FAINT(n)); a, b = pages_(o, p); must(close(color(b, r[0] + r[2] * 0.3, r[1] + r[3] * 0.4), color(a, r[0] + r[2] * 0.3, r[1] + r[3] * 0.4)) and close(color(b, r[0] + r[2] * 0.8, r[1] + r[3] * 0.8), (255, 255, 255)), "wrong part"); must(near(rect(o)[2], 0.6 * r[2], 3), rect(o))
 for n_, how in (("picture", "Crop…"), ("turned picture", "Crop…"), ("drawing", "Show only a part…")):
     obj("cropped with the button", lambda r, how=how: CROP(how)(r) + [["hitit", "#props >> Crop"], ["pause", 150]], cropped, only=[n_]); obj("cropped with Enter", lambda r, how=how: CROP(how)(r) + [["key", "Enter"], ["pause", 150]], cropped, only=[n_])
     obj("cropping cancelled", lambda r, how=how: CROP(how)(r) + [["hitit", "#props >> Cancel"]], lambda o, p, r, n: must(not o["changed"]), only=[n_]); obj("cropping left with Escape", lambda r, how=how: CROP(how)(r) + [["key", "Escape"]], lambda o, p, r, n: must(not o["changed"]), only=[n_])
@@ -411,7 +415,7 @@ for f in BOX:
 case("Edit objects opens the words with a double click", [["menu", "edit-objects", "Text"], ["rest"], ["double", 0, FILES_["report.pdf"][0]], ["pause", 250], ["typed"], ["key", "Escape"]], lambda o, p: must(o["typed"][0] and "This" in o["typed"][0], o["typed"]), file="report.pdf")
 case("the panel shows what there is, switched off, while nothing is chosen", EDIT + [["see"], ["values"]], lambda o, p: must(all(t in o["see"][0]["props"] for t in ("Arrange", "Effect", "Clipping", "Centre on the page")) and all(o["values"][0][k] == "off" for k in ("Bring to front", "Centre on the page: both ways", "Clip to a shape: Circle", "Mirror left to right", "To the page: left edges")), o["values"]), file="report.pdf")
 case("Edit text shows the text style, switched off, while nothing is chosen", [["press", "edit-text"], ["rest"], ["see"], ["values"]], lambda o, p: must(all(t in o["see"][0]["props"] for t in ("Font", "Paragraph", "Spacing")) and all(any(l.startswith(k) and v == "off" for l, v in o["values"][0].items()) for k in ("Bold", "Italic", "Bullets", "Indent more")) and not o["changed"], (o["see"][0]["props"], o["values"])), file="report.pdf")
-HELD = {"shapes": ["shape-line", "shape-arrow", "shape-rect", "shape-rounded", "shape-ellipse", "shape-polygon", "shape-polyline", "shape-curve"], "web-links": ["link-find", "link-list", "link-remove"], "insert": ["attach", "insert-pdf", "insert-blank", "whiteout"]}
+HELD = {"shapes": ["shape-line", "shape-arrow", "shape-rect", "shape-rounded", "shape-ellipse", "shape-polygon", "shape-polyline", "shape-curve"], "web-links": ["link-find", "link-list", "link-remove"], "insert": ["attach", "media-add", "insert-pdf", "insert-blank", "whiteout"]}
 case("the buttons with a menu hold their tools", [["held"]], lambda o, p: must(all(o["held"][k] == v for k, v in HELD.items()), o["held"]), file="report.pdf")
 for m_, c_, check in (("object-order", "Bring to front", OVER), ("object-order", "Send to back", OVER)): case(f"ribbon: {c_}", EDIT + [["tap", 0, P3[0] if "front" in c_ else P3[1]], ["menu", m_, c_], ["pause", 60]], check, file="pictures.pdf")
 for c_, (a_, d_) in CENTRES.items(): obj(f"ribbon: Centre on the page: {c_}", [["menu", "object-align", f"Centre on the page: {c_}"], ["pause", 60]], lambda o, p, r, n, a_=a_, d_=d_: now(lambda x, y, w, h: (306 - w / 2 if a_ else x, 396 - h / 2 if d_ else y, w, h), 0.8)(o, p, r, n), only=["picture"])
