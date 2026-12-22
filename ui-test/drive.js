@@ -100,7 +100,7 @@ for (const t of ['pointerdown', 'click', 'change']) addEventListener(t, (e) => {
 /** The voice that is speaking, and all it has said. */
 let talk = null;
 const works = new Map();
-window.robotDone = (id) => { works.get(id)(); works.delete(id); };
+window.robotDone = (id, said) => { works.get(id)(said); works.delete(id); };
 const robot = (list) => Promise.race([new Promise((r) => { works.set(++ticket, r); window.robot(JSON.stringify({ id: ticket, list })); }), sleep(30000).then(() => { throw new Error('the mouse does not answer'); })]);
 const MOD = /Mac/.test(navigator.platform) ? 'Meta' : 'Control';
 const hold = (held) => (held ?? []).map((k) => (k === 'Mod' ? MOD : k));
@@ -355,6 +355,11 @@ const STEPS = {
     const place = (word, end) => { const w = document.createTreeWalker(document.querySelector('.ed'), NodeFilter.SHOW_TEXT); let all = ''; const nodes = []; while (w.nextNode()) { nodes.push([w.currentNode, all.length]); all += w.currentNode.data; } const k = all.indexOf(word) + (end ? word.length - 1 : 0); if (!all.includes(word)) throw new Error(`the open text has no ${word}`); const [n, at] = nodes.findLast((x) => x[1] <= k); const r = document.createRange(); r.setStart(n, k - at); r.setEnd(n, k - at + 1); const b = r.getBoundingClientRect(); /* Hebrew and Arabic words begin at their right end. */ const last = !!end !== /[\u0590-\u08ff]/.test(word[0]); return [last ? b.right - b.width * 0.1 : b.left + b.width * 0.1, b.top + b.height / 2]; };
     await pull(place(from), place(to, true)); await sleep(200); await rest();
   },
+  /** Types, and at once presses a control for so long that the panel would follow in the meantime. */
+  writepress: async (o, text, sel) => {
+    const at = middle(await until(sel, () => document.querySelector(sel)));
+    await robot([['move', ...at], ['text', text], ['press', ...at], ['wait', 250], ['release', ...at]]); await sleep(60); await rest();
+  },
   /** Types into a field of the panel, whatever it may say to that. */
   edfield: async (o, label, text) => {
     const el = await until(label, () => document.querySelector(`#props :is(input, select, textarea)[aria-label="${label}"]`));
@@ -387,7 +392,48 @@ const STEPS = {
       await rest();
     }
   },
-  values: async (o) => { await rest(); (o.values ??= []).push(Object.fromEntries([...document.querySelectorAll('#props :is(input, button, select)[aria-label]')].map((e) => [e.ariaLabel, e.value !== undefined && e.tagName !== 'BUTTON' ? e.value : e.disabled ? 'off' : e.ariaPressed]))); },
+  /**
+   * Types letters one by one, as fast as a quick person, and keeps how long the window was busy for each picture.
+   * The first letters are not counted: fonts and code are still being made ready then.
+   */
+  speedtype: async (o, text) => {
+    await robot([...'warm up '].flatMap((c) => [['text', c], ['wait', 40]]));
+    await robot([['trace', true]]);
+    // Letters inside a word are the browser's work, new lines and what is taken away again are ours.
+    const tap = (key) => [['down', key], ['up', key], ['wait', 45]];
+    await robot([...text].flatMap((c) => [['text', c], ['wait', 45]]));
+    await robot([...tap('Enter'), ...Array.from({ length: 12 }, () => tap('Backspace')).flat()]);
+    (o.speed ??= []).push(await robot([['trace', false]])); await rest();
+  },
+  /** Drags from one place on the screen by some pixels in many small moves. Only the way there is measured, not what the engine does at the end. */
+  speeddrag: async (o, sel, by, held) => {
+    const a = middle(await until(sel, () => document.querySelector(sel)));
+    const n = 60;
+    const to = (k) => [a[0] + (by[0] * k) / n, a[1] + (by[1] * k) / n];
+    await robot([['move', ...a], ['press', ...a], ['move', ...to(4), { button: 'held' }], ['wait', 60], ['trace', true]]);
+    await robot(Array.from({ length: n - 4 }, (_, k) => ['move', ...to(k + 5), { button: 'held' }]).flatMap((m) => [m, ['wait', 12]]));
+    (o.speed ??= []).push(await robot([['trace', false]]));
+    await robot([['release', ...to(n)]]); await sleep(60); await rest();
+  },
+  /** Clicks into a paragraph and keeps the time from letting go of the button until the caret can be seen there. */
+  speedopen: async (o, i, at, times = 5) => {
+    const all = [];
+    for (let n = 0; n < times; n++) {
+      const [p] = await pageOf(i, at);
+      await robot([['move', p[0] - 2, p[1]], ['move', ...p]]); await rest();
+      const seen = new Promise((r) => addEventListener('pointerup', (e) => {
+        const look = () => (document.querySelector('.ed') === document.activeElement && getSelection().rangeCount ? requestAnimationFrame(() => r(performance.now() - e.timeStamp)) : setTimeout(look, 1));
+        look();
+      }, { capture: true, once: true }));
+      await robot([['press', ...p], ['release', ...p]]);
+      all.push(await Promise.race([seen, sleep(8000).then(() => { throw new Error('waited in vain for the caret'); })]));
+      await rest();
+      if (n < times - 1) { await robot([['down', 'Escape'], ['up', 'Escape']]); await rest(); }
+    }
+    (o.opened ??= []).push(all);
+  },
+  // The panel follows once the typing pauses.
+  values: async (o) => { await rest(); if (document.querySelector('.ed')) await sleep(120); (o.values ??= []).push(Object.fromEntries([...document.querySelectorAll('#props :is(input, button, select)[aria-label]')].map((e) => [e.ariaLabel, e.value !== undefined && e.tagName !== 'BUTTON' ? e.value : e.disabled ? 'off' : e.ariaPressed]))); },
   typed: async (o) => { (o.typed ??= []).push(document.querySelector('.ed')?.innerText ?? null); },
   cutclip: async () => { const e = new ClipboardEvent('cut', { clipboardData: new DataTransfer(), bubbles: true, cancelable: true }); document.activeElement.dispatchEvent(e); clip = new Blob([e.clipboardData.getData('text/plain')], { type: 'text/plain' }); await rest(); },
   pasteclip: async (o, text) => { const d = new DataTransfer(); d.setData('text/plain', text ?? (await clip.text())); (document.activeElement ?? document.body).dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); await sleep(50); await rest(); },
@@ -451,7 +497,7 @@ async function one(c, out, half) {
   clip = null;
   if (half) return rest_of(c, out, o, half.step);
   const old = S.doc;
-  for (const k of Object.keys(localStorage)) if (/^(mark-|page-pictures|batch-|text-style|fonts-used|find-options|places$|session$|guide-lines$|find-files$)/.test(k)) localStorage.removeItem(k);
+  for (const k of Object.keys(localStorage)) if (/^(mark-|page-pictures|batch-|text-style|list-signs|fonts-used|find-options|places$|session$|guide-lines$|find-files$)/.test(k)) localStorage.removeItem(k);
   for (const k of Object.keys(localStorage)) if (/^(mark-|page-pictures|batch-|ocr$|paper$|blank$)/.test(k)) localStorage.removeItem(k);
   for (const k of Object.keys(localStorage)) if (/^(mark-|page-pictures|batch-|field-look)/.test(k)) localStorage.removeItem(k);
   for (const [k, v] of Object.entries(c.prefs ?? {})) prefs.set(k, v);

@@ -1,13 +1,15 @@
 // Editing a paragraph where it stands on the page. Every word keeps its look while the text changes around it.
 // The browser only types: what the text is, where lines end and how it is undone is decided here.
 import { call } from './host.js';
-import { Layout, dress, family, known, loadFonts, look, plain, trimmed, widen, width } from './layout.js';
+import { chain, finishChain } from './flow.js';
+import { Layout, SIGNS, dress, family, known, loadFonts, look, plain, trimmed, widen, width } from './layout.js';
 import { S, refreshBar, setUnfinished, tools } from './tools.js';
 import { CANCELLED, clamp, h, mod, on, prefs, report, toast } from './ui.js';
 import { paint, picture } from './view.js';
 
 /** The editor that is open, if any. */
 export let editor = null;
+export const LINKED = 'The text of this box runs on in another one. Unlink them first, under “Link and join text”.';
 export const newStyle = () => prefs.get('text-style', { family: 'Helvetica', size: 12, color: [0, 0, 0], bold: false, italic: false });
 /** What was copied last, with its look. Used when the clipboard still holds the same words. */
 let copied = null;
@@ -61,9 +63,11 @@ export class Editor {
    * `click` puts the caret under the mouse. `quiet` keeps the page as it looks until `finish`.
    */
   constructor(pv, { ids = [], sheet, under, scale, sharp, at, width: wide }, { click, all, quiet } = {}) {
-    Object.assign(this, { pv, ids, shift: { x: 0, y: 0 }, turn: 0, angle: sheet?.angle ?? 0, past: [], future: [], next: null, quiet });
+    Object.assign(this, { pv, ids, sheet, shift: { x: 0, y: 0 }, turn: 0, angle: sheet?.angle ?? 0, past: [], future: [], next: null, quiet });
     this.origin = sheet ? { x: sheet.origin[0], y: sheet.origin[1] } : at;
     this.layout = sheet ? Layout.from(sheet) : Layout.empty(plain(newStyle()), wide ?? Math.max(pv.page.w - at.x - 12, 40), !!wide);
+    // Several boxes that become one leave the boxes that they were linked with.
+    if (ids.length > 1) this.layout.flows = null;
     this.saved = this.#state();
     this.ed = h('div', { class: 'ed', contentEditable: 'true', spellcheck: true, role: 'textbox', 'aria-multiline': 'true', 'aria-label': sheet ? 'Paragraph text' : 'New text' });
     this.marks = h('div', { class: 'ed-marks', 'aria-hidden': 'true' });
@@ -83,8 +87,22 @@ export class Editor {
     this.ed.focus({ preventScroll: true });
     if (all) this.select(0, this.layout.length); else this.#caret(click);
     editor = this;
+    if (this.layout.flows) this.#linked();
     setUnfinished(() => this.finish());
     refreshBar();
+  }
+
+  /** Finds the boxes that this one is linked with, and shows where it ends. */
+  #linked() {
+    this.through = chain(this);
+    this.through.then((c) => {
+      if (!c || this.closed) return;
+      const { h: tall } = c.boxes[c.me];
+      this.foot = h('i', { class: 'ed-foot', title: c.me < c.boxes.length - 1 ? `What does not fit above this line goes on on page ${c.boxes[c.me + 1].page + 1}` : 'The end of the page' });
+      this.room = tall;
+      this.frame.append(this.foot);
+      this.#draw();
+    }, report);
   }
 
   // ---- What is shown
@@ -131,6 +149,7 @@ export class Editor {
     this.edge = { x0, x1: right };
     Object.assign(this.frame.style, { left: px(x0 - 3), top: px(this.top - 1), width: px(right - x0 + 6), height: px(this.bottom - this.top + 2) });
     this.ed.style.minWidth = px(right - x0);
+    if (this.foot) this.foot.style.top = px(this.room + 0.3 * (rows.at(-1)?.big ?? 12) - this.top + 1);
   }
   #style(l, ws) {
     const lines = [l.under && 'underline', l.strike && 'line-through'].filter(Boolean).join(' ');
@@ -289,10 +308,10 @@ export class Editor {
     this.select(s.range?.from ?? 0, s.range?.to ?? 0);
     refreshBar();
   }
-  /** Remembers how it was. Letters typed in a row are taken back together. */
-  #step(kind) {
+  /** Remembers how it was. The letters of a word are taken back together: `word` tells that a new one begins. */
+  #step(kind, word) {
     const now = performance.now();
-    const again = kind && this.kind === kind && now - this.when < 1500;
+    const again = kind && this.kind === kind && !word && now - this.when < 1500;
     Object.assign(this, { kind, when: now });
     if (again) return;
     this.past.push(this.#state());
@@ -322,7 +341,7 @@ export class Editor {
   }
   /** Puts text in the place of what is selected. */
   insert(text, kind = null, range = this.range) {
-    this.#step(kind);
+    this.#step(kind, this.#newWord(text, range.a));
     text = text.replace(/\r\n?|[\u2028\u2029]/g, '\n').replace(/[\t\u00a0]/g, ' ').replace(/[\0-\x09\x0b-\x1f\x7f]/g, '');
     let { a, b } = range;
     const same = copied && copied.text === text && kind === 'paste' ? copied.chars : null;
@@ -339,7 +358,14 @@ export class Editor {
     this.next = null;
     this.#draw();
     this.select(a);
-    refreshBar();
+    this.#tell();
+  }
+  /** Whether a letter begins a word: it follows a blank and is none itself. */
+  #newWord(text, at) { return !!text.trim() && at > 0 && /\s/.test(this.layout.between(at - 1, at)[0]?.c ?? ' '); }
+  /** The panel follows once the typing pauses, so that no letter has to wait for it. */
+  #tell() {
+    clearTimeout(this.soon);
+    this.soon = setTimeout(() => { if (editor === this) refreshBar(); }, 90);
   }
   #erase(type) {
     let { a, b } = this.range;
@@ -371,7 +397,7 @@ export class Editor {
     this.layout.replace(a, b, []);
     this.#draw();
     this.select(a);
-    refreshBar();
+    this.#tell();
   }
   /** Reads what the browser itself has typed, and lays the lines out again. */
   #read() {
@@ -470,6 +496,7 @@ export class Editor {
   async splitBox() {
     const { a } = this.range;
     if (!a || a >= this.layout.length) return toast('Put the caret where the second box should start.');
+    if (this.layout.flows) return toast(LINKED);
     this.#step();
     this.layout.cut(a);
     this.#draw();
@@ -492,7 +519,7 @@ export class Editor {
       family: get('family'), size: one(list, (l) => +l.size.toFixed(1)), color: get('color'), bold: list.every((l) => l.bold), italic: list.every((l) => l.italic),
       under: list.every((l) => l.under), strike: list.every((l) => l.strike), raised: list.every((l) => l.rise > 0.1), lowered: list.every((l) => l.rise < -0.05),
       wide: one(list, (l) => Math.round(l.wide * 100)), track: one(list, (l) => +l.ls.toFixed(1)), space: one(list, (l) => +l.ws.toFixed(1)), textSize: size,
-      align: one(pars, (p) => p.align), rtl: one(pars, (p) => !!p.rtl), list: one(pars, (p) => p.list), k: one(pars, (p) => +p.k.toFixed(2)), before: one(pars, (p) => +p.before.toFixed(1)), left: one(pars, (p) => +p.left.toFixed(1)), first: one(pars, (p) => +p.first.toFixed(1)),
+      align: one(pars, (p) => p.align), rtl: one(pars, (p) => !!p.rtl), list: one(pars, (p) => p.list), sign: one(pars, (p) => (p.list ? p.sign ?? Object.keys(SIGNS[p.list])[0] : null)), from: pars[0]?.list === 'number' ? layout.place().find((r) => r.par === pars[0])?.num : null, k: one(pars, (p) => +p.k.toFixed(2)), before: one(pars, (p) => +p.before.toFixed(1)), left: one(pars, (p) => +p.left.toFixed(1)), first: one(pars, (p) => +p.first.toFixed(1)),
     };
   }
   /** Raised and lowered text is smaller, and gets its old size back. */
@@ -542,8 +569,7 @@ export class Editor {
       const { a, b } = this.range;
       if (was?.a === a && was?.b === b) return;
       if (!this.composing) { this.next = null; this.kind = this.kind === 'type' && a === b ? 'type' : null; }
-      cancelAnimationFrame(this.soon);
-      this.soon = requestAnimationFrame(refreshBar);
+      this.#tell();
     };
     document.addEventListener('selectionchange', this.watch);
     this.frame.addEventListener('pointerdown', (e) => this.#drag(e));
@@ -560,7 +586,7 @@ export class Editor {
     if (t === 'insertText') {
       const n = getSelection().focusNode;
       // Plain typing inside a word is left to the browser, which then also checks the spelling.
-      if (a === b && !this.next && n.nodeType === Node.TEXT_NODE && getSelection().focusOffset > 0 && !/\n/.test(e.data ?? '')) { this.#step('type'); return; }
+      if (a === b && !this.next && n.nodeType === Node.TEXT_NODE && getSelection().focusOffset > 0 && !/\n/.test(e.data ?? '')) { this.#step('type', this.#newWord(e.data ?? '', a)); return; }
     }
     e.preventDefault();
     if (t === 'insertText') this.insert(e.data ?? '', 'type');
@@ -658,7 +684,10 @@ export class Editor {
       const page = pv.i;
       const turned = this.turn ? { turn: this.turn, about: [this.about.x, this.about.y] } : {};
       const lines = { origin: [this.origin.x, this.origin.y], lines: empty ? [] : layout.lines(), shift: [this.shift.x, this.shift.y], ...turned };
-      await S.doc.run('set_lines', { page, ids, lines, join: this.join }, { pages: [page] });
+      const linked = layout.flows && !this.turn && Math.abs(this.angle) < 1 ? await (this.quiet ? chain(this) : this.through) : null;
+      this.flow = linked?.flow;
+      if (linked) this.beyond = await finishChain(this, linked);
+      else await S.doc.run('set_lines', { page, ids, lines, join: this.join }, { pages: [page] });
       await pv.painted();
       this.close();
       this.after?.(this);

@@ -945,3 +945,12 @@ dialog.settings-box { width: min(760px, 94vw); }
 .find + .list details > summary { display: flex; gap: 8px; padding: 6px 8px; font-weight: 600; cursor: default; }
 .find + .list details > summary .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .item .said { display: block; }
+
+/* Where a text box ends whose words go on in another one */
+.ed-foot { position: absolute; left: 0; right: 0; border-top: var(--edge) dashed #14666b; }
+
+/* A colour on the way from the first to the last one */
+.between { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: end; }
+
+/* What stands in front of the entries of a list */
+.sign { min-width: 30px; padding-inline: 6px; justify-content: center; }

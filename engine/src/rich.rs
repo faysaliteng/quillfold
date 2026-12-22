@@ -368,10 +368,18 @@ impl Doc {
         if ids.is_empty() && empty {
             bail!("There is no text to add.");
         }
-        self.guarded(if ids.is_empty() { "Add text" } else { "Edit text" }, page, |d| Ok(((), d.write_lines(page, ids, new)?)))
+        self.guarded(if ids.is_empty() { "Add text" } else { "Edit text" }, page, |d| Ok(((), d.write_lines(page, ids, new, &[])?)))
     }
 
-    pub(crate) fn write_lines(&mut self, page: usize, ids: &[usize], new: &Lines) -> Result<Rect> {
+    /// `from` lists paragraphs of other pages. Letters that come from there keep their look and their fonts.
+    pub(crate) fn write_lines(&mut self, page: usize, ids: &[usize], new: &Lines, from: &[(usize, Vec<usize>)]) -> Result<Rect> {
+        if !from.is_empty() {
+            if from.len() > 12 {
+                bail!("This text comes from too many pages at once.");
+            }
+            // All of these pages have to stay open together.
+            self.raw.drop_pages();
+        }
         let geo = self.geo(page)?;
         let mut t = self.page_text(page)?;
         let mut b = if ids.is_empty() { None } else { Some(t.merged(ids)?) };
@@ -423,6 +431,30 @@ impl Doc {
             }
         };
         let mut objs = t.objs.clone();
+        // Where letters take their look from: this paragraph, and then those of the other pages.
+        let mut src = b.clone();
+        for (other, ids) in from {
+            let t = self.page_text(*other)?;
+            let mut o = t.merged(ids)?;
+            let first = src.as_ref().map_or(0, |b| b.lines.len());
+            let found = self.rules(*other, &t, &o)?;
+            rules.extend(by_char(&found).into_iter().map(|((l, k), r)| ((l + first, k), r)));
+            let n = objs.len();
+            // That page may be turned another way.
+            let turn: Mat = [dir.0 * o.dir.0 + dir.1 * o.dir.1, dir.1 * o.dir.0 - dir.0 * o.dir.1, dir.0 * o.dir.1 - dir.1 * o.dir.0, dir.0 * o.dir.0 + dir.1 * o.dir.1, 0.0, 0.0];
+            objs.extend(t.objs.iter().cloned().map(|x| {
+                let m = mul([x.m[0], x.m[1], x.m[2], x.m[3], 0.0, 0.0], turn);
+                Obj { m: [m[0], m[1], m[2], m[3]], ..x }
+            }));
+            for l in &mut o.lines {
+                l.objs.iter_mut().chain(&mut l.marks).for_each(|i| *i += n);
+                l.chars.iter_mut().for_each(|c| c.obj += n);
+            }
+            match &mut src {
+                Some(b) => b.lines.extend(o.lines),
+                None => src = Some(Block { dir, ..o }),
+            }
+        }
         objs.push(dummy_obj(Look { family: "Helvetica".into(), ..Look::default() }, 12.0, [0, 0, 0, 255], [dir.0, dir.1, -dir.1, dir.0]));
         let plain = objs.len() - 1;
         let mut w = Setter::new(self, objs, dir);
@@ -434,7 +466,7 @@ impl Doc {
             mul(turn, [1.0, 0.0, 0.0, 1.0, m.0 - z.0, m.1 - z.1])
         });
         let mut runs = vec![];
-        if let Some(b) = &b {
+        if let Some(b) = &src {
             w.blanks(b);
             for (i, l) in b.lines.iter().enumerate() {
                 w.gaps(i, l);
@@ -449,9 +481,9 @@ impl Doc {
                 .filter(|c| !c.is_control())
                 .enumerate()
                 .map(|(i, u)| {
-                    let old = p.at.filter(|_| !bullet).map(|(l, k)| (l, k + i)).filter(|&(l, k)| b.as_ref().and_then(|b| b.lines.get(l)?.chars.get(k)).is_some_and(|c| c.u == u));
+                    let old = p.at.filter(|_| !bullet).map(|(l, k)| (l, k + i)).filter(|&(l, k)| src.as_ref().and_then(|b| b.lines.get(l)?.chars.get(k)).is_some_and(|c| c.u == u));
                     let from = old.or(p.at).or(p.like).and_then(|(l, k)| {
-                        let line = b.as_ref()?.lines.get(l)?;
+                        let line = src.as_ref()?.lines.get(l)?;
                         // A gap takes its look from the letter before it.
                         let c = line.chars.get(k.min(line.chars.len() - 1))?;
                         let run = runs[l].iter().rfind(|r: &&RunView| r.at.1 <= k)?;
