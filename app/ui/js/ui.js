@@ -5,7 +5,9 @@ export function h(tag, props = {}, ...kids) {
   for (const [k, v] of Object.entries(props)) {
     if (v == null || (v === false && !(k in el))) continue;
     if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
-    else if (k === 'style' || k === 'dataset') Object.assign(el[k], v);
+    else if (k === 'dataset') Object.assign(el[k], v);
+    // A property of our own, such as --ink, can only be set in this way.
+    else if (k === 'style') for (const [n, x] of Object.entries(v)) n.startsWith('--') ? el.style.setProperty(n, x) : (el.style[n] = x);
     else if (k in el && !k.startsWith('aria')) el[k] = v;
     else el.setAttribute(k === 'class' ? 'class' : k, v);
   }

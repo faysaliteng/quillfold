@@ -324,6 +324,8 @@ const STEPS = {
   chosen: async (o) => { const { pick } = await import('/js/arrange.js'); (o.chosen ??= []).push((pick?.items ?? []).map((x) => [x.kind, x.rect.x, x.rect.y, x.rect.w, x.rect.h, x.shape ?? null])); },
   /** How many things there are for a selector, and what they say. */
   count: async (o, sel) => { await rest(); const all = [...document.querySelectorAll(sel)].filter((e) => e.getClientRects().length); (o.count ??= []).push([all.length, all.map((e) => [e.innerText, ...[...e.querySelectorAll('textarea')].map((t) => t.value)].join(' ').trim()).join(' | ')]); },
+  /** How the things for a selector look: one property, as the browser has worked it out. */
+  looks: async (o, sel, prop) => { await rest(); (o.looks ??= []).push([...document.querySelectorAll(sel)].map((e) => getComputedStyle(e)[prop])); },
   /** How many points of a colour the picture of a page has in an area. */
   ink: async (o, i, [x0, y0, x1, y1], [r, g, b]) => {
     await pageOf(i, [x0, y0], [x1, y1]);

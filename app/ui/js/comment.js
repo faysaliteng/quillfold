@@ -33,11 +33,11 @@ export const setColor = (k, c) => { colors[k] = c; prefs.set('comment-colors', c
 export const lineWidth = () => width;
 export const setLineWidth = (w) => { width = w; prefs.set('pen-width', w); };
 /** What else belongs to the usual look of a kind: opacity, line style, ends, fill, note picture. */
-const looks = prefs.get('usual-looks', {});
-export const usual = (k) => looks[k] ?? null;
+export const usual = (k) => prefs.get('usual-looks', {})[k] ?? null;
 /** How some tools take over the look of a comment: {kind: (look, kind) => ...}. */
 export const onUsual = {};
 export const setUsual = (k, look) => {
+  const looks = prefs.get('usual-looks', {});
   looks[k] = { ...looks[k], ...look };
   for (const [n, v] of Object.entries(looks[k])) if (v === undefined) delete looks[k][n];
   prefs.set('usual-looks', looks);
@@ -311,7 +311,7 @@ function endsOf(pv, a) {
     const [first, last] = [spots(all[0]), spots(all.at(-1))];
     for (const [n, spot, other] of [[0, first, last], [1, last, first]]) {
       const [x, y] = spot.at[n];
-      const knob = h('b', { class: 'mark-end', title: 'Drag to mark more words, or fewer', dataset: { end: n ? 'last' : 'first' }, style: { left: `${x}px`, top: `${y}px`, '--ink': css(a.color) } });
+      const knob = h('b', { class: 'mark-end', title: 'Drag to mark more words, or fewer', dataset: { end: n ? 'last' : 'first' }, style: { left: `${x}px`, top: `${y}px` } });
       knob.addEventListener('pointerdown', (e) => pull(pv, a, e, other.in[1 - n], spot.in[n], [x, y]));
       knobs.push(knob);
     }

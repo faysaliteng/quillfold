@@ -747,6 +747,7 @@ ADD = lambda *l: [["tap", 1, list(l[0])]] + [["tap", 1, list(p), {"held": ["Shif
 ALL3 = ADD((130, 280), (260, 305), (440, 370))
 def several(name, steps, check, pick=ALL3, before=THREEBOX, **more): case(f"several {name}", pick + steps, check, before=before, **more)
 def places(want, by=1.2): return lambda o, p: must(all(close(a, b, by) for a, b in zip(boxes(p), want)), boxes(p))
+several("all have a frame", [["looks", ".picked", "boxShadow"], ["hitit", ".card summary"], ["looks", ".picked", "boxShadow"]], lambda o, p: must(all(len(l) == 3 and "none" not in l for l in o["looks"]) and not o["changed"], o["looks"]))
 several("given a colour", [["hitit", ".card >> Blue"]], lambda o, p: must([rgb(a) for a in annots(p, 1)] == [INK] * 3))
 several("given a line width and a fill", [["hitit", ".card summary"], ["field", "Line width", 4], ["field", "Fill, on or off", True]], lambda o, p: must(all(float(a["/BS"]["/W"]) == 4 and rgb(a, "/IC") == (255, 240, 170) for a in annots(p, 1))), changes=2)
 several("moved", [["drag", 1, [130, 280], [150, 320]]], places([[120, 300, 180, 340], [240, 320, 320, 370], [440, 400, 480, 420]], 1.6))
@@ -792,6 +793,7 @@ case("hidden comments are not opened", [["press", "comments-hide"], ["tap", 1, [
 case("a new comment shows the hidden ones", [["press", "comments-hide"], *BOXED((300, 400), (400, 450)), INKS], lambda o, p: must(red(o) > 100 and len(annots(p, 1)) == 2, o["ink"]), before=SQUARE)
 WITHTEXT = SQUARE + [["tap", 1, [170, 300]], ["hitit", "[aria-label='Comment text']"], ["write", "Mind the pipes"], ["hitit", ".card .primary"]]
 case("all notes opened and closed", [["press", "notes-open"], ["count", ".note-paper"], ["hitit", ".note-paper"], ["count", ".card"], ["press", "notes-open"], ["count", ".note-paper"]], lambda o, p: must(o["count"] == [[1, "Mind the pipes"], [1, "Mind the pipes"], [0, ""]] or (o["count"][0][0] == 1 and "Mind the pipes" in o["count"][0][1] and o["count"][1][0] == 1 and o["count"][2][0] == 0), o["count"]), before=WITHTEXT)
+case("open notes have the colour of their comment", [["press", "notes-open"], ["looks", ".note-paper", "borderLeftColor"], ["looks", ".note-paper", "justifyContent"], ["press", "notes-open"]], lambda o, p: must(o["looks"] == [["rgb(210, 45, 45)"], ["start"]], o["looks"]), before=WITHTEXT)
 FILTERED = lambda label, v: [["hitit", "Comments"], ["field", label, v], ["see"]]
 MIXED = SQUARE + [["press", "mark-circle"], ["field", "Colour", "#1e78c8"], ["drag", 1, [300, 400], [400, 450]], SELECT]
 case("list only of one kind", FILTERED("Kind of comment", "Ellipse"), lambda o, p: must(".remark" and "Ellipse" in see(o)["side"].split("Any colour")[-1] and see(o)["side"].count("Rectangle") <= 1, see(o)["side"]), before=MIXED)
