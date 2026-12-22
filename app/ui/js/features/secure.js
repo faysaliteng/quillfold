@@ -97,7 +97,7 @@ export async function withId(cmd, args) {
   });
 }
 
-const trusted = () => prefs.get('trusted', []);
+export const trusted = () => prefs.get('trusted', []);
 function trust(c) { prefs.set('trusted', [c, ...trusted().filter((t) => t.data !== c.data)]); }
 const distrust = (data) => prefs.set('trusted', trusted().filter((t) => t.data !== data));
 async function confirmTrust(c) {
@@ -254,10 +254,10 @@ async function stampIt() {
 
 // ---- Checking signatures
 
-const VERDICTS = { whole: 'Unchanged', later: 'Added to later', changed: 'Changed', bad: 'Not valid', unknown: 'Could not be checked' };
-const intact = (s) => s.state === 'whole' || s.state === 'later';
-const known = (s) => s.trust === 'own' || s.trust === 'system';
-const tone = (s) => (s.state === 'bad' || s.state === 'changed' ? 'bad' : intact(s) && known(s) ? 'good' : 'warn');
+export const VERDICTS = { whole: 'Unchanged', later: 'Added to later', changed: 'Changed', bad: 'Not valid', unknown: 'Could not be checked' };
+export const intact = (s) => s.state === 'whole' || s.state === 'later';
+export const known = (s) => s.trust === 'own' || s.trust === 'system';
+export const tone = (s) => (s.state === 'bad' || s.state === 'changed' ? 'bad' : intact(s) && known(s) ? 'good' : 'warn');
 
 async function checkSignatures() {
   const { doc } = S;
@@ -296,7 +296,7 @@ async function checkSignatures() {
 
 // ---- Permissions
 
-const RIGHTS = [
+export const RIGHTS = [
   ['print', 'print'], ['print_well', 'print in full quality'], ['copy', 'copy text and pictures'], ['access', 'use a screen reader'],
   ['comment', 'comment, and fill in forms'], ['fill', 'fill in forms and sign'], ['assemble', 'add, turn and remove pages'], ['change', 'change everything else'],
 ];

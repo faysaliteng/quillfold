@@ -1,5 +1,6 @@
 // Comments and drawings: making them, and opening, moving and deleting the ones that are there.
 import { makeBox } from './box.js';
+import { snapPoint } from './snap.js';
 import { clearSelection, selectedAreas, selectionActions } from './text.js';
 import { S, css, floatAt, hint, numberBox, refreshBar, setTool, setUnfinished, settle, swatch, tools } from './tools.js';
 import { button, emit, h, mod, on, prefs, report, safely, svg } from './ui.js';
@@ -25,8 +26,10 @@ const MARKUP = ['highlight', 'underline', 'strikeout', 'squiggly'];
 const added = {};
 
 let kind = 'highlight';
-const colors = { highlight: [255, 226, 110], note: [255, 214, 64], underline: [30, 120, 200], ...prefs.get('comment-colors', {}) };
+const COLORS = { highlight: [255, 226, 110], note: [255, 214, 64], underline: [30, 120, 200] };
+let colors = { ...COLORS, ...prefs.get('comment-colors', {}) };
 let width = prefs.get('pen-width', 2);
+on('settings', () => { colors = { ...COLORS, ...prefs.get('comment-colors', {}) }; width = prefs.get('pen-width', 2); });
 export const colorOf = (k) => colors[k] ?? [210, 45, 45];
 export const setColor = (k, c) => { colors[k] = c; prefs.set('comment-colors', colors); };
 export const lineWidth = () => width;
@@ -62,6 +65,9 @@ function draw(pv, e, from) {
   e.preventDefault();
   const k = kind;
   const color = colorOf(k);
+  // A pen is led by the hand alone.
+  const near = (p, m) => (k === 'pen' ? p : snapPoint(pv, p, m));
+  from = near(from, e);
   const a = [from.x, from.y];
   let [b, line] = [a, [a]];
   const pen = { fill: 'none', stroke: css(color), 'stroke-width': width, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' };
@@ -79,7 +85,7 @@ function draw(pv, e, from) {
   };
   const move = (m) => {
     for (const c of k === 'pen' ? m.getCoalescedEvents?.() ?? [m] : [m]) {
-      const p = pv.toPoint(c.clientX, c.clientY);
+      const p = near(pv.toPoint(c.clientX, c.clientY), m);
       const last = line.at(-1);
       b = [p.x, p.y];
       if (Math.hypot(b[0] - last[0], b[1] - last[1]) > 0.7) line.push(b);
