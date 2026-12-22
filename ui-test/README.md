@@ -5,7 +5,8 @@ on the keyboard, in a real browser. Every option of every tool has a case of its
 programs (poppler, pypdf and Pillow), never by our own engine, and after each case undo and redo are checked as well.
 
 You need Node 22 or newer, Google Chrome, poppler (`pdftoppm`, `pdftotext`, `pdfinfo`), and Python 3 with `pypdf` and
-`pillow`. The set `secure` also needs `cryptography` and OpenSSL 3, and starts a small time stamp server on this computer only,
+`pillow`. The set `convert` also needs `openpyxl`, and LibreOffice to open what was written. The set `secure` also needs
+`cryptography` and OpenSSL 3, and starts a small time stamp server on this computer only,
 which ends by itself after ten quiet minutes. All its certificates and passwords are made up and stay in files.
 
 ```sh
@@ -21,6 +22,8 @@ node ui-test/run.mjs --only='^redact' core                 # only cases whose na
 | `files.py` | Pages and pictures as picture files, making a file smaller, hidden data, flattening, properties, word count |
 | `batch.py` | The same steps for many files |
 | `core.py` | Opening, saving, passwords, combining, finding, redacting, forms, comments, signatures |
+| `edit.py` | Editing text: typing, fonts, sizes, colours, styles, lists, indents, spacing, joining, splitting, spelling, find and replace |
+| `objects.py` | Pictures, drawings and shadings: choosing, moving, sizing, turning, order, alignment, cutting to a frame, effects, editing in another app |
 | `forms.py` | Designing form fields, finding them, tab order, calculations, form data, repeated pages, the accessibility check, tags, reading order and descriptions |
 | `secure.py` | Digital IDs, certificate signatures, time stamps, permissions, encryption for people, private data, whole pages, safety check |
 | `annotate.py` | Text boxes, shapes, marks on text, stamps, measuring, answers, links, bookmarks, attached files, reports, comparing, articles, sound and video |
