@@ -45,6 +45,8 @@ mod pages;
 mod paint;
 mod people;
 mod pictures;
+mod portfolio;
+mod print;
 mod private;
 mod proof;
 mod props;
@@ -98,6 +100,8 @@ pub use incoming::*;
 pub use layout::*;
 pub use ocr::*;
 pub use pictures::PictureInfo;
+pub use portfolio::*;
+pub use print::*;
 pub use private::*;
 pub use proof::*;
 pub use props::*;
@@ -512,6 +516,8 @@ pub struct Info {
     pub password: bool,
     /// The author does not let readers change the file without the owner's password.
     pub restricted: bool,
+    /// How many files are attached to the whole document.
+    pub files: usize,
 }
 
 /// Undo keeps whole copies of the document, up to this many bytes.
@@ -541,6 +547,7 @@ impl Doc {
             signed: self.signed,
             password: self.lock.as_ref().is_some_and(|l| l.asks()),
             restricted: self.rights & lock::MODIFY == 0,
+            files: unsafe { self.p.FPDFDoc_GetAttachmentCount(self.raw.doc) }.max(0) as usize,
         }
     }
     pub fn dirty(&self) -> bool {
