@@ -305,12 +305,14 @@ export async function duplicate() {
   await S.doc.last;
   await added(viewOf(pick.page), 'duplicate', { ...those(list), dx: 12, dy: 12 });
 }
-export async function reorder(front) {
+/** To the front or back of everything, or only past the next thing that overlaps. */
+export async function reorder(front, step = false) {
   const list = objects();
   const pv = viewOf(pick.page);
   if (!list.length) return toast('Text always stays where it is. Choose a picture or a drawing.');
-  chooseLater(pick.page, pick.items.map((i) => ({ kind: i.kind, rect: i.rect })));
-  await S.doc.run('order', { page: pv.i, ids: list.map((i) => i.id), front }, { pages: [pv.i] });
+  const { items, page } = pick;
+  const { ids } = await S.doc.run(step ? 'step_order' : 'order', { page: pv.i, ids: list.map((i) => i.id), front }, { pages: [pv.i] });
+  chooseLater(page, items.map((i) => ({ kind: i.kind, rect: i.rect, id: i.kind === 'text' ? i.id : ids?.[list.indexOf(i)] })));
 }
 
 // ---- Keys

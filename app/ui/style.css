@@ -1027,3 +1027,10 @@ dialog.settings-box { width: min(760px, 94vw); }
 
 /* What stands in front of the entries of a list */
 .sign { min-width: 30px; padding-inline: 6px; justify-content: center; }
+
+/* The check for a standard */
+/* In a panel it is as high as there is room, not as high as in a dialog. */
+.inspector .report.standard { max-height: none; }
+.places { display: flex; flex-wrap: wrap; gap: 4px; }
+.places button { display: inline-flex; align-items: baseline; gap: 5px; min-height: 24px; padding: 1px 8px; font-size: 12px; border: 1px solid var(--line); background: var(--raised); }
+.places small { font-size: 11px; }

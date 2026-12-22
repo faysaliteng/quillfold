@@ -59,11 +59,13 @@ gh attestation verify <file> -R faysaliteng/quillfold
 
 ### Organise
 Insert, delete, extract, move, duplicate, replace, swap, split, combine and interleave pages. Rotate, crop and resize.
-Watermarks, backgrounds, headers and footers, Bates numbers. Make files smaller. Run the same steps on many files.
+Watermarks, backgrounds, headers and footers, Bates numbers, and page numbers of their own, such as i, ii, iii. Make files smaller
+and see what takes the space. Put files of any kind into a portfolio. Run the same steps on many files.
 
 ### Convert
 Turn a PDF into Word, Excel, PowerPoint, a web page, Markdown, rich text, plain text or pictures. Make a PDF from text,
-Markdown, web pages, tables, pictures, the clipboard or a template, and from Office files if LibreOffice is installed.
+Markdown, web pages (saved ones or an address), tables, pictures, the clipboard or a template, and from Office files if LibreOffice is
+installed. Save a copy for archiving (PDF/A-1b, 2b, 2u, 3b), and check whether a file is ready for an archive or a print shop.
 Recognise the text of scans with what your system offers, and correct doubtful words.
 
 ### Comment
@@ -77,6 +79,10 @@ and areas. Answer comments, give them a state, print a summary, and exchange the
 Fill in forms, or design them: text, tick boxes, radio buttons, lists, dates, pictures, buttons and signatures. Find fields
 by themselves, set the order, calculate with formulas, repeat pages, and bring data in or out as FDF, XFDF, CSV or JSON. Barcode
 fields (QR code, Data Matrix, PDF417) that hold what was filled in, and buttons that open pages, show or hide fields, or send the form.
+
+### Print and send
+See the sheets before they are printed: several pages on a sheet, booklets, posters across many sheets, both sides. Save the sheets as
+a PDF instead. Start a message in your mail program with the PDF attached.
 
 ### Protect
 Redaction that really removes what is underneath. Find private data, remove hidden information. Passwords and permissions
@@ -100,15 +106,16 @@ Better to know this before you rely on it:
   version: macOS 15, for example, does not offer Dutch, Polish or Hindi yet, and no Mac offers Bengali. Badly blurred pages are not read.
 - A **longer paragraph** can reach into the one below. Quillfold then offers to move the rest of the page down, or to go on on the
   next page. It does not do so without being asked.
-- **Accessibility:** the check finds common problems, but it is no certificate. There is no PDF/A or PDF/UA export.
+- **Accessibility:** the check finds common problems, but it is no certificate.
+- **Archiving:** pages that PDF/A cannot hold as they are, for example because of see-through things in PDF/A-1b, become pictures with
+  the text behind them, if you agree. Files that cannot follow the standard get no copy.
 - **Signatures:** it does not use smart cards or the system's keychain.
 - **Scripts** in documents never run. Common sums and formats in forms work without them.
 - **Recovery** does not hold words that are still open in a text box, and the steps to undo are gone.
 - **Permissions**, such as "no printing", are a request that other programs can ignore. Quillfold shows them but does not stop
   you from copying or printing.
-- **Printing** goes through Preview on a Mac and Edge on Windows.
-- No 3D models, scanning, PDF portfolios, sending by email, or making a PDF from a
-  web address (a saved web page works). No shared online reviews and no cloud signing.
+- **Printing** was tested up to the finished sheets and what the printer is told, not on paper.
+- No 3D models and no scanning. No shared online reviews and no cloud signing.
 - Form fields, links and media follow the PDF standard and were checked with other open source programs, but not with Adobe Acrobat.
 
 Found something wrong? Please [open an issue](https://github.com/faysaliteng/quillfold/issues) and say what you did, what
@@ -143,7 +150,8 @@ cargo test --workspace               # needs poppler, and OpenSSL 3 (on a Mac: b
 ```
 
 On top of these, more than three thousand cases show the app's window in Chrome, press its buttons with a mouse and keyboard, choose the
-options of the tools, save, and let *other* programs judge the file: poppler, pypdf, OpenSSL and LibreOffice. After each change, undo
+options of the tools, save, and let *other* programs judge the file: poppler, pypdf, OpenSSL and LibreOffice. The copies for archiving are judged by
+[veraPDF](https://verapdf.org). After each change, undo
 and redo are checked as well. See [ui-test/README.md](ui-test/README.md). Both run on macOS and Windows. Each installer is also
 installed and opened on both systems before it is offered.
 
