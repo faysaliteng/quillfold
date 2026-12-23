@@ -369,14 +369,16 @@ fn an_answer_that_ends_early_says_so() {
 #[test]
 fn a_question_can_be_stopped_at_any_time() {
     let _one = alone();
-    // Before anything has come, and in the middle of the answer.
-    for part in ["", "data: {\"choices\":[{\"delta\":{\"content\":\"One\"}}]}\n\n"] {
+    // Before anything has come, and in the middle of the answer. Also where the connection itself cannot be ended.
+    let one = "data: {\"choices\":[{\"delta\":{\"content\":\"One\"}}]}\n\n";
+    for (part, deaf) in [("", false), (one, false), ("", true), (one, true)] {
+        client::DEAF.store(deaf, SeqCst);
         let s = Server::new(move |_, _| {
             let mut all = vec![];
             if !part.is_empty() {
                 all.extend(stream(part));
             }
-            all.push(Do::Wait(30_000));
+            all.extend([Do::Wait(4_000), if part.is_empty() { Do::Send(says("openai", "Late", true).into_bytes()) } else { Do::Send(one.replace("One", "Late").into_bytes()) }, Do::Wait(30_000)]);
             all
         });
         let w = who("openai", &s.url);
@@ -390,9 +392,12 @@ fn a_question_can_be_stopped_at_any_time() {
         let start = Instant::now();
         run("ai_stop", &json!({ "job": j })).unwrap();
         let a = wait(&j);
-        assert!(start.elapsed().as_secs() < 10 && a["error"]["kind"] == "stopped", "{a}");
-        assert_eq!(a["text"], if part.is_empty() { "" } else { "One" });
+        assert!(start.elapsed().as_secs() < 2 && a["error"]["kind"] == "stopped", "{deaf} {:?} {a}", start.elapsed());
+        // What the provider sends later does not get in any more.
+        std::thread::sleep(Duration::from_millis(5000));
+        assert_eq!(poll(&j)["text"], if part.is_empty() { "" } else { "One" });
     }
+    client::DEAF.store(false, SeqCst);
 }
 
 #[test]
@@ -415,7 +420,8 @@ fn waiting_has_a_limit() {
     }));
     assert!([&silent, &half, &endless].iter().all(|f| f.kind == Kind::Slow), "{silent:?} {half:?} {endless:?}");
     assert!(start.elapsed().as_secs() < 15);
-    // Nothing listens here.
+    // Nothing listens here. Windows tries for some seconds before it says so.
+    let times = Times { total: Duration::from_secs(60), connect: Duration::from_secs(15), ..times };
     let free = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
     let p = Place::new(Provider::Ollama, &format!("http://{free}")).unwrap();
     let f = p.models(times, &Stop::default()).unwrap_err();

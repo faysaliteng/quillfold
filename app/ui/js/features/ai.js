@@ -193,8 +193,6 @@ async function follow(job, told = () => {}) {
 
 // ---- What the next question will send
 
-let scope = 'page';
-let typed = '';
 /** Text that was chosen on a page: {doc, ver, page, parts}. It stays chosen while the user is in the panel. */
 let picked = null;
 const verOf = (doc, i) => doc.pages[i]?.ver;
@@ -238,6 +236,7 @@ const range = (list) => {
 /** What is meant at the moment: {doc, pages, texts, name}. */
 function meant() {
   const { doc } = S;
+  const { scope, typed } = talkOf(doc);
   if (scope === 'picked' && stillThere()) {
     const texts = [];
     for (const p of picked.parts) {
@@ -268,19 +267,24 @@ async function gather(m, step, stopped) {
 // ---- The panel
 
 const talks = new WeakMap();
-/** The questions about a document: {entries, job}. */
-const talkOf = (doc) => { if (!talks.has(doc)) talks.set(doc, { doc, entries: [], job: null }); return talks.get(doc); };
+/**
+ * The questions about a document: {entries, job}, and what the next one sends: {scope, typed}. Each document has its own
+ * scope, so that nobody sends the whole of one because they did so with another.
+ */
+const talkOf = (doc) => { if (!talks.has(doc)) talks.set(doc, { doc, entries: [], job: null, scope: 'page', typed: '' }); return talks.get(doc); };
 
 const entries = h('div', { class: 'list talk', role: 'log', 'aria-label': 'Answers' });
 const question = h('textarea', { rows: 3, placeholder: 'Ask about this document', 'aria-label': 'Question', onkeydown: (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); ask('ask'); } } });
-const scopes = h('select', { 'aria-label': 'What goes along', onchange: () => { scope = scopes.value; fill(); if (scope === 'some') some.focus(); } });
-const some = h('input', { type: 'text', 'aria-label': 'Which pages', placeholder: '1-3, 5', oninput: () => { typed = some.value; later(); } });
+const scopes = h('select', { 'aria-label': 'What goes along', onchange: () => { talkOf(S.doc).scope = scopes.value; fill(); if (scopes.value === 'some') some.focus(); } });
+const some = h('input', { type: 'text', 'aria-label': 'Which pages', placeholder: '1-3, 5', oninput: () => { talkOf(S.doc).typed = some.value; later(); } });
 const goes = h('p', { class: 'small goes', role: 'status' });
 const send = button({ text: 'Send', class: 'primary', onclick: () => (S.doc && talkOf(S.doc).job ? stop(talkOf(S.doc)) : ask('ask')) });
 const quick = h('div', { class: 'quick' });
 const asking = h('div', { class: 'asking' }, quick, h('div', { class: 'row' }, scopes, some), goes, question, h('div', { class: 'row' }, button({ icon: 'options', label: 'Assistant settings', onclick: safely(settings) }), button({ text: 'New talk', title: 'Forget the questions and answers about this document', onclick: () => clear() }), h('span', { class: 'space' }), send));
 const intro = h('div', { class: 'list' });
 const panel = h('div', { class: 'panel assistant' }, intro, entries, asking);
+// Nothing to choose from is shown before it is known what there is.
+entries.hidden = asking.hidden = true;
 
 const TASKS = [['summary', 'Summarise'], ['explain', 'Explain'], ['points', 'Key points'], ['translate', 'Translate…']];
 const TONES = [['friendly', 'Friendlier'], ['formal', 'More formal'], ['simple', 'Simpler'], ['firm', 'Firmer']];
@@ -309,10 +313,11 @@ async function fill() {
   const t = talkOf(doc);
   // Chosen text is what most people then ask about.
   const there = stillThere();
-  if (there && picked.told !== true) { picked.told = true; scope = 'picked'; }
-  if (!there && scope === 'picked') scope = 'page';
-  scopes.replaceChildren(...[there && ['picked', 'The chosen text'], ['page', 'This page'], ['some', 'Some pages'], ['all', 'The whole document']].filter(Boolean).map(([v, text]) => h('option', { value: v, selected: v === scope }, text)));
-  some.hidden = scope !== 'some';
+  if (there && picked.told !== true) { picked.told = true; t.scope = 'picked'; }
+  if (!there && t.scope === 'picked') t.scope = 'page';
+  scopes.replaceChildren(...[there && ['picked', 'The chosen text'], ['page', 'This page'], ['some', 'Some pages'], ['all', 'The whole document']].filter(Boolean).map(([v, text]) => h('option', { value: v, selected: v === t.scope }, text)));
+  some.hidden = t.scope !== 'some';
+  if (some.value !== t.typed) some.value = t.typed;
   const busy = !!t.job;
   quick.replaceChildren(...[...TASKS.map(([id, text]) => button({ text, disabled: busy, onclick: () => ask(id) })),
     there && button({ text: 'Change this text', class: 'more', disabled: busy, onclick: (e) => popupMenu(e.currentTarget, [...CHANGES.map(([id, text]) => ({ text, run: () => change(id) })), null, ...TONES.map(([id, text]) => ({ text, run: () => change('tone', id) }))]) })].filter(Boolean));
@@ -341,7 +346,7 @@ async function tellWhatGoes(run) {
   goes.classList.toggle('bad', bad);
 }
 addPanel('assistant', 'AI assistant', panel, fill);
-on('page', () => { if (scope === 'page' && saved().on) later(); });
+on('page', () => { if (S.doc && saved().on && talkOf(S.doc).scope === 'page') later(); });
 on('active', () => { picked = null; later(); });
 // What was asked about a document that is closed is of no use any more.
 on('tool', () => { for (const t of running) if (!S.docs.includes(t.doc)) stop(t); });
@@ -439,7 +444,7 @@ async function language(m) {
     fields: [
       { id: 'to', label: 'Into', type: 'select', value: known ? last : '', options: [...Object.keys(LANGUAGES).map((l) => [l, l]), ['', 'Another language']] },
       { id: 'other', label: 'Which one', value: known ? '' : last, when: (x) => !x.to },
-      !m.texts && { id: 'as', label: 'What you get', type: 'select', value: scope === 'all' ? 'look' : 'text', options: [['text', 'The text, here in the panel'], ['look', 'Pages that look like these']], note: 'Pages keep their pictures and the places of the text. Nothing in this document is changed until you say so.' },
+      !m.texts && { id: 'as', label: 'What you get', type: 'select', value: talkOf(m.doc).scope === 'all' ? 'look' : 'text', options: [['text', 'The text, here in the panel'], ['look', 'Pages that look like these']], note: 'Pages keep their pictures and the places of the text. Nothing in this document is changed until you say so.' },
     ].filter(Boolean),
     check: (x) => !x.to && !x.other.trim() && 'Write the name of a language.',
   });
