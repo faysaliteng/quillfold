@@ -47,6 +47,11 @@ jobs:
           (Get-ChildItem "$env:RUNNER_TEMP\poppler" -Recurse -Filter pdftotext.exe)[0].DirectoryName >> $env:GITHUB_PATH
       - name: Test
         run: cargo test --profile checks --workspace --locked --no-fail-fast
+      # Not in the workspace, see ofd-judge/Cargo.toml.
+      - name: Let two other readers judge the copies as OFD
+        run: cargo test --profile checks --locked --no-fail-fast --manifest-path ofd-judge/Cargo.toml
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
       # The key store of the system itself. Only here, because this computer is thrown away afterwards: on a Mac that
       # somebody uses, these lines would put another Keychain in the place of theirs.
       - name: Make a Keychain of our own (Mac)

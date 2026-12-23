@@ -13,6 +13,7 @@ import { filesToPdf } from './features/convert.js';
 import './features/output.js';
 import './features/portfolio.js';
 import './features/archive.js';
+import './features/ofd.js';
 import './features/secure.js';
 import './features/ai.js';
 import './features/places.js';

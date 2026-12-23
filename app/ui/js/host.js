@@ -45,6 +45,7 @@ const KINDS = {
   slides: { name: 'PowerPoint presentation', extensions: ['pptx'] },
   html: { name: 'Web page', extensions: ['html'] },
   rtf: { name: 'Rich text', extensions: ['rtf'] },
+  ofd: { name: 'OFD document', extensions: ['ofd'] },
 };
 
 const filters = (kind) => (KINDS[kind] ? [KINDS[kind]] : []);

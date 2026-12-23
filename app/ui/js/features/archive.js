@@ -63,6 +63,8 @@ export async function archiveJob(doc, count, level, may, step, stopped) {
 }
 
 const list = (items) => h('ul', { class: 'faults' }, items.map(([kind, text, pages]) => h('li', { class: kind }, icon({ problem: 'warn', note: 'info' }[kind]), h('div', {}, text, pages.length > 0 && h('div', { class: 'on-pages' }, pagesText(pages))))));
+/** What is different in a copy, with the pages. */
+export const noteList = (notes) => list(notes.map((n) => ['note', n.text, n.pages]));
 const troubles = (copy) => [...copy.faults.map((f) => ['problem', f.text, f.pages]), ...(copy.differ.length ? [['problem', 'The page would look different.', copy.differ]] : [])];
 
 async function saveForArchiving(first) {
@@ -95,7 +97,7 @@ async function saveForArchiving(first) {
       title: 'The copy is ready', wide: true,
       body: [
         h('p', {}, `It has passed ${APP}’s own check for ${name}, and every page looks as before. If an office or archive asks for proof, let their checker look at it too.`),
-        copy.notes.length > 0 && [h('p', {}, 'This is different in the copy:'), list(copy.notes.map((n) => ['note', n.text, n.pages]))],
+        copy.notes.length > 0 && [h('p', {}, 'This is different in the copy:'), noteList(copy.notes)],
       ].flat().filter(Boolean),
       actions: [{ text: 'Cancel', value: '' }, { text: 'Save…', value: 'save', primary: true }],
     });

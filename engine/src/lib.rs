@@ -19,6 +19,7 @@ mod cms;
 mod compare;
 mod cut;
 mod design;
+mod drawing;
 mod drawn;
 mod exchange;
 mod compose;
@@ -41,6 +42,7 @@ mod ids;
 mod labels;
 mod lasting;
 mod layers;
+mod letterforms;
 mod light;
 mod links;
 mod looks;
@@ -56,6 +58,7 @@ mod order;
 mod outlines;
 mod ocr;
 mod office;
+mod ofd;
 mod pages;
 mod paint;
 mod people;
@@ -339,6 +342,7 @@ impl Engine {
             sample: None,
             job: None,
             work: None,
+            ofd: None,
             found: None,
             packed: false,
             parts: None,
@@ -646,6 +650,8 @@ pub struct Doc {
     job: Option<shrink::Job>,
     /// A copy for archiving, while it is being made.
     work: Option<archive::Work>,
+    /// A copy as OFD, while it is being made.
+    ofd: Option<Box<ofd::Work>>,
     /// The pictures that are being saved as files, with the revision they were found in.
     found: Option<(u64, lopdf::Document, Vec<lopdf::ObjectId>)>,
     /// Objects are packed together when the file is written.
