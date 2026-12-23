@@ -1,6 +1,5 @@
 """Pictures, smaller files, batch, hidden data, flatten, properties and word count."""
 from common import *
-from PIL import ImageFont
 S0 = str(OUT / "sample.pdf"); ALL = list(range(1, 9))
 
 with_everything(OUT / "all.pdf"); A0 = str(OUT / "all.pdf")
@@ -76,17 +75,6 @@ def takes(o, p):
 case("what takes the space", [["press", "space"], ["dialog", "What takes the space"], ["read"], ["shut"]], takes, file="photo.pdf")
 case("smaller lossless", Z("lossless"), lambda o, p: must(os.path.getsize(p) < os.path.getsize(A0) and not any(ImageChops.difference(a, b).getbbox() for a, b in zip(shots(A0), shots(p)))), file="all.pdf")
 for level, dots, share in [("print", 220, .6), ("screen", 150, .4), ("email", 100, .25)]: case(f"smaller {level}", Z(level), small(dots, share), file="photo.pdf")
-def whole_font(path):
-    """A page with a font that lies in the file as a whole, as some programs write it."""
-    src = next(f for f in ["/System/Library/Fonts/Supplemental/Arial.ttf", "C:/Windows/Fonts/arial.ttf"] if Path(f).exists())
-    w = pypdf.PdfWriter(); p = w.add_blank_page(612, 792)
-    f = DecodedStreamObject(); f.set_data(Path(src).read_bytes()); f = w._add_object(f.flate_encode())
-    nums = lambda *v: ArrayObject([NumberObject(x) for x in v])
-    about = w._add_object(DictionaryObject({N("/Type"): N("/FontDescriptor"), N("/FontName"): N("/ArialMT"), N("/Flags"): NumberObject(32), N("/FontFile2"): f, N("/Ascent"): NumberObject(905), N("/Descent"): NumberObject(-212), N("/CapHeight"): NumberObject(716), N("/ItalicAngle"): NumberObject(0), N("/StemV"): NumberObject(80), N("/FontBBox"): nums(-665, -325, 2000, 1006)}))
-    face = ImageFont.truetype(src, 1000); widths = nums(*[round(face.getlength(chr(c))) for c in range(32, 127)])
-    font = w._add_object(DictionaryObject({N("/Type"): N("/Font"), N("/Subtype"): N("/TrueType"), N("/BaseFont"): N("/ArialMT"), N("/Encoding"): N("/WinAnsiEncoding"), N("/FirstChar"): NumberObject(32), N("/LastChar"): NumberObject(126), N("/Widths"): widths, N("/FontDescriptor"): about}))
-    p[N("/Resources")] = DictionaryObject({N("/Font"): DictionaryObject({N("/F1"): font})})
-    s = DecodedStreamObject(); s.set_data(b"BT /F1 24 Tf 72 700 Td (Garden tea at noon) Tj 0 -40 Td (Bring a chair) Tj ET"); p[N("/Contents")] = w._add_object(s); w.write(path)
 whole_font(OUT / "whole.pdf"); W0 = str(OUT / "whole.pdf")
 def thinner(o, p):
     a, b = os.path.getsize(W0), os.path.getsize(p); assert b < a / 5, (a, b)
