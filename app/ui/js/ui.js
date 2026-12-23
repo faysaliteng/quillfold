@@ -52,6 +52,7 @@ const PATHS = {
   cover: 'M10.500 2.500h6v6.500h-6zM3.500 11h6v6.500h-6z|M10.500 11h6v6.500h-6z',
   shade: 'M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14z|M10 3v14M10 6.500h3.800M10 10h7M10 13.500h3.800',
   ruler: 'M2.500 7h15v6.500h-15z|M5.500 7v2.500M8.500 7v3.500M11.500 7v2.500M14.500 7v3.500',
+  thinlines: 'M3 4.500h14M3 8h14|M3 12h14v4H3z',
   gridlines: 'M3 3h14v14H3z|M7.700 3v14M12.300 3v14M3 7.700h14M3 12.300h14',
   autoscroll: 'M5 2.500h10v15H5z|M10 5.500v8M7.500 11l2.500 2.700 2.500-2.700',
   present: 'M2.500 3.500h15v10h-15zM10 13.500v3M7 17h6|M8.500 6.300l4 2.200-4 2.200z',
@@ -295,6 +296,8 @@ const PATHS = {
   keypoints: 'M8.500 5h8.500M8.500 10h8.500M8.500 15h8.500|M3 5l1.200 1.200L6.300 4M3 10l1.200 1.200L6.300 9M3 15l1.200 1.200L6.300 14',
   reword: 'M3 5h9M3 9h6M3 13h4|M9.500 16.500l.7-2.700 5.600-5.600 2 2-5.600 5.600z',
   translate: 'M2.500 4.500h9M7 2.500v2M4 11.500c3-1.500 5-4 5.500-7M4.500 7.500c1 2 2.700 3.200 5 4|M10 17.500l3.500-8.500 3.500 8.500M11.200 14.700h4.600',
+  quickbar: 'M2.500 5.500h15v9h-15zM5.500 8.500v3M8.500 8.500v3|M13.500 8v4M11.500 10h4',
+  contents: 'M3 3h14v14H3z|M6 6.500h8M6 9h5M6 11.500h3.500v3H6zM12 11.500h2v3h-2z',
   options: 'M3 5.500h6M13 5.500h4M3 14.500h2M9 14.500h8|M11 3.500a2 2 0 1 1 0 4 2 2 0 1 1 0-4zM7 12.500a2 2 0 1 1 0 4 2 2 0 1 1 0-4z',
   clouds: 'M5.500 15.500a3.500 3.500 0 0 1-.4-7 5 5 0 0 1 9.600-.7 3.900 3.900 0 0 1-.4 7.700z',
   cloudsave: 'M6 13.500H5a3.300 3.300 0 0 1 0-6.600 5 5 0 0 1 9.600-.7 3.700 3.700 0 0 1 .4 7.300h-1|M10 17V9.500M7 12.200l3-3 3 3',
@@ -340,6 +343,7 @@ export const emit = (name, detail) => bus.dispatchEvent(new CustomEvent(name, { 
 
 export const $ = (id) => document.getElementById(id);
 export const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+export const size = (bytes) => (bytes < 1000 ? `${bytes} bytes` : bytes < 1e6 ? `${(bytes / 1e3).toFixed(0)} KB` : `${(bytes / 1e6).toFixed(bytes < 1e7 ? 2 : 1)} MB`);
 export const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 
 export const APP = 'Quillfold';

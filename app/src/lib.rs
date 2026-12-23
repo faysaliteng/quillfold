@@ -2,6 +2,7 @@
 //! Both front doors use it: the Tauri window (main.rs) and the test server (bin/devserver.rs).
 mod cloud;
 mod features;
+mod index;
 pub mod ai;
 pub mod keys;
 pub mod mail;
@@ -14,6 +15,7 @@ pub mod webpage;
 use anyhow::{anyhow, bail, Context, Result};
 use base64::{prelude::BASE64_STANDARD, Engine as _};
 use engine::{read_pictures, Doc, Engine, FontStore, Look, NewAnnot, Rect, Restyle};
+use index::Indexes;
 use recovery::Shelf;
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::{json, Value};
@@ -212,6 +214,8 @@ struct Session {
     last: u32,
     /// Where unsaved work is kept for after a crash. Opened when it is first needed.
     shelf: Option<Shelf>,
+    /// The words of folders that are searched often.
+    indexes: Option<Indexes>,
 }
 
 /// Opens a file with the password or the digital ID that comes with the request.
@@ -224,7 +228,7 @@ fn open_file(engine: &Engine, path: &PathBuf, a: &Value) -> Result<Doc> {
 
 impl Session {
     fn new(engine: Engine, cloud: Arc<cloud::Cloud>) -> Session {
-        Session { engine, cloud, docs: HashMap::new(), next: 1, last: 0, shelf: None }
+        Session { engine, cloud, docs: HashMap::new(), next: 1, last: 0, shelf: None, indexes: None }
     }
 
     fn shelf(&mut self) -> Result<&mut Shelf> {
@@ -233,6 +237,14 @@ impl Session {
             self.shelf = Some(Shelf::open(data)?);
         }
         self.shelf.as_mut().context("There is no folder for unsaved work.")
+    }
+
+    fn indexes(&mut self) -> Result<&mut Indexes> {
+        if self.indexes.is_none() {
+            let data = recovery::DATA.get().context("There is no folder for the data of the app.")?;
+            self.indexes = Some(Indexes::open(data)?);
+        }
+        self.indexes.as_mut().context("There is no folder for the index.")
     }
 
     fn add(&mut self, d: Doc) -> Result<Reply> {
@@ -301,8 +313,27 @@ impl Session {
                 if let Some(s) = &mut self.shelf {
                     s.drop(id);
                 }
+                if let Some(i) = &mut self.indexes {
+                    i.closed(id);
+                }
                 self.cloud.closed(id);
                 return json(());
+            }
+            "index_open" => {
+                self.indexes()?;
+                let (id, engine) = (self.next, &self.engine);
+                let d = self.indexes.as_mut().unwrap().begin(id, arg(&a, "folder")?, arg(&a, "path")?, |p| engine.open(p, None))?;
+                return d.map_or_else(|| json(()), |d| self.add(d));
+            }
+            "index_pages" => {
+                self.indexes()?;
+                let id = arg(&a, "doc")?;
+                let d = self.docs.get_mut(&id).context("This document is no longer open.")?;
+                return json(self.indexes.as_mut().unwrap().go_on(id, d)?);
+            }
+            _ if cmd.starts_with("index_") => {
+                let paths = arg::<Option<_>>(&a, "paths")?.unwrap_or_default();
+                return json(self.indexes()?.run(cmd, arg(&a, "folder")?, paths, arg(&a, "query")?)?);
             }
             "unsaved_left" => return json(self.shelf()?.left()?),
             "unsaved_forget" => return json(self.shelf()?.forget(&arg::<String>(&a, "kept")?)?),
@@ -354,12 +385,14 @@ impl Session {
         let mut extra = json!({});
         match cmd {
             "render" => {
-                let (scale, clip) = (arg(&a, "scale")?, arg(&a, "clip")?);
-                let (w, h, mut px) = match arg::<Option<Vec<usize>>>(&a, "without")? {
-                    Some(ids) => d.as_seen(|d| d.render_without(page()?, &ids, scale, clip))?,
-                    None if arg::<Option<bool>>(&a, "bare")? == Some(true) => d.as_seen(|d| d.render_bare(page()?, scale, clip))?,
-                    None => d.as_seen(|d| d.render(page()?, scale, clip))?,
+                let (scale, clip, page) = (arg(&a, "scale")?, arg(&a, "clip")?, page()?);
+                let (without, bare, thin) = (arg::<Option<Vec<usize>>>(&a, "without")?, arg::<Option<bool>>(&a, "bare")? == Some(true), arg::<Option<bool>>(&a, "thin")? == Some(true));
+                let draw = |d: &mut Doc| match &without {
+                    Some(ids) => d.render_without(page, ids, scale, clip),
+                    None if bare => d.render_bare(page, scale, clip),
+                    None => d.render(page, scale, clip),
                 };
+                let (w, h, mut px) = d.as_seen(|d| if thin { d.with_thin_lines(page, draw) } else { draw(d) })?;
                 // The size follows the pixels, so that they do not have to be moved.
                 px.extend(w.to_le_bytes());
                 px.extend(h.to_le_bytes());

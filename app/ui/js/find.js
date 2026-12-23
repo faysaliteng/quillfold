@@ -1,5 +1,6 @@
 // Find and replace, with a list of what was found.
 import { call } from './host.js';
+import { goTo } from './features/marks/parts.js';
 import { S, addDecorator, redecorate, setTool, settle } from './tools.js';
 import { button, clamp, h, on, plural, prefs, safely, toast } from './ui.js';
 
@@ -22,15 +23,18 @@ const OPTIONS = {
   wild: ['* ?', 'Wildcards: * stands for any letters of a word, ? for one letter'],
   pattern: ['.*', 'Pattern: a regular expression. $1 in the new text stands for its first group'],
   comments: ['Comments', 'Look in comments too'],
+  bookmarks: ['Bookmarks', 'Look in the names of bookmarks too'],
 };
-const opts = { case: false, words: false, accents: false, wild: false, pattern: false, comments: false, ...prefs.get('find-options', {}) };
+const usual = Object.fromEntries(Object.keys(OPTIONS).map((k) => [k, false]));
+const opts = { ...usual, ...prefs.get('find-options', {}) };
+const press = () => [...options.children].forEach((b) => b.setAttribute('aria-pressed', String(opts[b.dataset.option])));
 const options = h('div', { class: 'tools', role: 'group', 'aria-label': 'Options' }, Object.entries(OPTIONS).map(([k, [text, title]]) => {
   const b = button({ text, title, pressed: opts[k], onclick: () => {
     opts[k] = !opts[k];
     // A pattern has its own wildcards.
     if (k === 'pattern' && opts.pattern) opts.wild = false;
     if (k === 'wild' && opts.wild) opts.pattern = false;
-    [...options.children].forEach((x) => x.setAttribute('aria-pressed', String(opts[x.dataset.option])));
+    press();
     prefs.set('find-options', opts);
     safely(search)(true);
   } });
@@ -74,11 +78,13 @@ async function search(jump, near = jump) {
   let shown = null;
   let filled = 0;
   const take = (chosen) => {
-    hits = result.filter((x) => x.rects.length).sort((a, b) => a.page - b.page);
+    hits = result.filter((x) => x.rects.length || x.path).sort((a, b) => a.page - b.page);
     found = { doc, key: JSON.stringify(q), rev };
     at = hits.indexOf(chosen);
   };
   try {
+    if (opts.bookmarks && n) result.push(...await bookmarks(doc, q));
+    if (stale()) return;
     // From the page in view to the end, and then from the beginning. Pages that did not change since the last time are known.
     for (let done = 0; done < n && result.length < 5000;) {
       const from = (start + done) % n;
@@ -137,29 +143,47 @@ async function look(doc, from, to, q, key) {
 /** A text of the same length without accents. */
 const bare = (t) => [...t.normalize('NFC')].map((c) => { const b = PLAIN[c] ?? c.normalize('NFD').replace(/\p{M}/gu, ''); return b.length === c.length ? b : c; }).join('');
 const PLAIN = { ø: 'o', Ø: 'O', đ: 'd', Đ: 'D', ł: 'l', Ł: 'L', ħ: 'h', Ħ: 'H', ı: 'i', ŧ: 't', Ŧ: 'T' };
-/** Matches in the text of comments. */
-async function comments(doc, from, to, q) {
+/** A function that looks for the first match in a short text. */
+function seeker(q) {
   const seen = q.accents ? bare : (t) => t;
   q = { ...q, text: seen(q.text) };
   const plain = q.text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
   const body = q.pattern ? q.text : q.wild ? plain.replace(/\\\*/g, '\\S*').replace(/\\\?/g, '\\S') : plain;
   const re = new RegExp(q.words ? `(?<![\\p{L}\\p{N}_])(?:${body})(?![\\p{L}\\p{N}_])` : body, q.case ? 'u' : 'iu');
+  return (words) => {
+    const text = (q.accents ? words?.normalize('NFC') : words) ?? '';
+    const m = seen(text).match(re);
+    if (!m?.[0]) return null;
+    const end = m.index + m[0].length;
+    return { before: text.slice(Math.max(0, m.index - 32), m.index), hit: text.slice(m.index, end), after: text.slice(end, end + 48) };
+  };
+}
+/** Matches in the text of comments. */
+async function comments(doc, from, to, q) {
+  const look = seeker(q);
   const out = [];
   for (let page = from; page < to; page++) {
     for (const a of await doc.get('annots', page)) {
-      const text = (q.accents ? a.contents?.normalize('NFC') : a.contents) ?? '';
-      const m = seen(text).match(re);
-      if (!m?.[0]) continue;
-      const end = m.index + m[0].length;
-      out.push({ page, note: true, rects: [a.rect], before: text.slice(Math.max(0, m.index - 32), m.index), hit: text.slice(m.index, end), after: text.slice(end, end + 48) });
+      const m = look(a.contents);
+      if (m) out.push({ page, note: 'comment', rects: [a.rect], ...m });
     }
   }
   return out;
 }
+/** Matches in the names of bookmarks that lead to a page of this document. */
+async function bookmarks(doc, q) {
+  const look = seeker(q);
+  const below = (list, up) => list.flatMap((b, i) => {
+    const path = [...up, i];
+    const m = b.page != null && look(b.title);
+    return [...(m ? [{ page: b.page, note: 'bookmark', path, rects: [], ...m }] : []), ...below(b.kids, path)];
+  });
+  return below(await call('bookmarks', { doc: doc.id }), []);
+}
 function fill() {
   let page = -1;
   list.replaceChildren(...hits.slice(0, LISTED).flatMap((x) => {
-    const row = h('button', { type: 'button', class: 'item', role: 'option', onclick: () => { at = hits.indexOf(x); show(true); } }, x.note && h('small', { class: 'said' }, 'In a comment'), x.before, h('b', {}, x.hit), x.after);
+    const row = h('button', { type: 'button', class: 'item', role: 'option', onclick: () => { at = hits.indexOf(x); show(true); } }, x.note && h('small', { class: 'said' }, `In a ${x.note}`), x.before, h('b', {}, x.hit), x.after);
     const head = x.page !== page && h('h3', {}, `Page ${x.page + 1}`);
     page = x.page;
     return [head, row].filter(Boolean);
@@ -172,10 +196,16 @@ function show(jump) {
   rows.forEach((row, i) => { row.setAttribute('aria-selected', String(i === at)); });
   if (jump && hits[at]) {
     if (S.tool === 'pages') setTool('select');
-    S.view.goTo(hits[at].page, hits[at].rects[0]);
+    if (hits[at].path) safely(toBookmark)(hits[at]);
+    else S.view.goTo(hits[at].page, hits[at].rects[0]);
     rows[at]?.scrollIntoView({ block: 'nearest' });
   }
   redecorate();
+}
+async function toBookmark(x) {
+  const to = await call('bookmark_place', { doc: S.doc.id, path: x.path });
+  // Another match may have been chosen in the meantime.
+  if (hits[at] === x) await goTo(to?.page ?? x.page, to?.y);
 }
 export function step(by) {
   if (!hits.length) return;
@@ -208,7 +238,7 @@ async function replaceOne() {
   if (!fresh()) await search(true);
   const x = hits[at];
   if (!x) return;
-  if (x.note) return toast('Words in comments are changed in the comment itself.');
+  if (x.note) return toast(`Words in a ${x.note} are changed in the ${x.note} itself.`);
   if (!x.editable) return toast('This text cannot be edited.');
   await S.doc.run('replace_found', { query: query(), with: withText.value, only: [x.page, x.block, x.nth] }, { pages: [x.page] });
   await search(false);
@@ -227,5 +257,7 @@ async function replaceAll() {
   toast(n ? `${plural(n, 'match', 'matches')} replaced.${left}` : `Nothing was replaced.${left}`);
 }
 
+// All settings may have been put back.
+on('settings', (key) => { if (!key) { Object.assign(opts, usual, prefs.get('find-options', {})); press(); } });
 on('changed', (doc) => { if (panel.isConnected && doc === S.doc && doc.info.rev !== found.rev) safely(search)(false); });
 on('active', () => { hits = []; at = -1; found = {}; list.replaceChildren(); count.textContent = ''; if (panel.isConnected && S.doc) safely(search)(false); });

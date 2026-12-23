@@ -386,6 +386,12 @@ struct Raw {
     fresh: bool,
     /// What `light` has made of a fresh file.
     light: OnceCell<Option<Rc<Vec<u8>>>>,
+    /// Another number each time that a page is let go. Handles that somebody has kept may be void then.
+    round: usize,
+}
+fn next_round() -> usize {
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
+    N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 /// Pages that are kept open. Reading a page again takes longer than drawing it.
 const OPEN_PAGES: usize = 24;
@@ -428,7 +434,7 @@ impl Raw {
             i.FFI_ExecuteNamedAction = Some(cb_named);
             i.FFI_SetTextFieldFocus = Some(cb_focus);
             let form = p.FPDFDOC_InitFormFillEnvironment(doc, &mut info.info);
-            Ok(Raw { p, doc, form, pages, _info: info, data, clean: false, fresh: false, light: OnceCell::new(), saved: RefCell::default(), recent: vec![] })
+            Ok(Raw { p, doc, form, pages, _info: info, data, clean: false, fresh: false, light: OnceCell::new(), round: next_round(), saved: RefCell::default(), recent: vec![] })
         }
     }
     fn page(&mut self, i: usize) -> Result<FPDF_PAGE> {
@@ -442,9 +448,7 @@ impl Raw {
         // Keep memory flat while scrolling through long documents.
         if self.recent.len() >= OPEN_PAGES {
             let old = self.recent.remove(0);
-            if let Some(h) = self.pages.remove(&old) {
-                self.close(h);
-            }
+            self.drop_page(old);
         }
         unsafe {
             let h = self.p.FPDF_LoadPage(self.doc, i as c_int);
@@ -485,7 +489,15 @@ impl Raw {
             self.p.FPDF_ClosePage(h);
         }
     }
+    fn drop_page(&mut self, i: usize) {
+        self.round = next_round();
+        self.recent.retain(|&n| n != i);
+        if let Some(h) = self.pages.remove(&i) {
+            self.close(h);
+        }
+    }
     fn drop_pages(&mut self) {
+        self.round = next_round();
         self.recent.clear();
         let all: Vec<_> = self.pages.drain().map(|p| p.1).collect();
         all.into_iter().for_each(|h| self.close(h));

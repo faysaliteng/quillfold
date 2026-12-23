@@ -40,12 +40,12 @@ pub struct Left {
 fn ms(t: SystemTime) -> u64 {
     t.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
-fn stamp(path: &Path) -> Option<(u64, u64)> {
+pub(crate) fn stamp(path: &Path) -> Option<(u64, u64)> {
     let m = fs::metadata(path).ok()?;
     Some((m.len(), m.modified().map_or(0, ms)))
 }
 /// Makes a folder that other users of the computer cannot look into.
-fn private_folder(at: &Path) -> std::io::Result<()> {
+pub(crate) fn private_folder(at: &Path) -> std::io::Result<()> {
     let mut b = fs::DirBuilder::new();
     b.recursive(true);
     #[cfg(unix)]
@@ -53,7 +53,7 @@ fn private_folder(at: &Path) -> std::io::Result<()> {
     b.create(at)
 }
 /// Writes the whole file and waits until it is on the disk, so that a power cut leaves the old one or the new one.
-fn write(at: &Path, data: &[u8]) -> Result<PathBuf> {
+pub(crate) fn write(at: &Path, data: &[u8]) -> Result<PathBuf> {
     let new = at.with_extension("new");
     let mut f = File::create(&new)?;
     std::io::Write::write_all(&mut f, data)?;
@@ -61,7 +61,7 @@ fn write(at: &Path, data: &[u8]) -> Result<PathBuf> {
     Ok(new)
 }
 /// Puts a file that was written in its place, also for the case that the power goes right after.
-fn place(new: &Path, at: &Path) -> std::io::Result<()> {
+pub(crate) fn place(new: &Path, at: &Path) -> std::io::Result<()> {
     fs::rename(new, at)?;
     #[cfg(unix)]
     File::open(at.parent().unwrap_or(at))?.sync_all()?;
@@ -213,7 +213,7 @@ fn copies(at: &Path) -> Vec<(String, About)> {
     all.filter_map(|p| Some((p.file_stem()?.to_string_lossy().into_owned(), serde_json::from_slice(&fs::read(&p).ok()?).ok()?))).collect()
 }
 /// Takes a folder of a run away, with what is in it. It only ever holds files of ours.
-fn clear(at: &Path) {
+pub(crate) fn clear(at: &Path) {
     for e in fs::read_dir(at).into_iter().flatten().flatten() {
         let _ = fs::remove_file(e.path());
     }
@@ -255,12 +255,15 @@ impl Drop for Shelf {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use engine::{Engine, Restyle};
     use std::time::{Duration, Instant};
 
-    fn empty_folder(name: &str) -> PathBuf {
+    /// PDFium works for one thread at a time, so tests that use it wait for each other.
+    pub static ALONE: Mutex<()> = Mutex::new(());
+
+    pub fn empty_folder(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("quillfold-shelf-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();
@@ -281,9 +284,9 @@ mod tests {
         std::mem::forget(s);
     }
 
-    // One test, because PDFium works for one thread at a time.
     #[test]
     fn unsaved_work_survives() {
+        let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
         let e = Engine::new(&crate::pdfium_path()).unwrap();
         let samples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests-pdf");
         let dir = empty_folder("work");

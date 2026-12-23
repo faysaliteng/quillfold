@@ -19,12 +19,14 @@ import './features/places.js';
 import { saveBack } from './features/cloud.js';
 import './features/layers.js';
 import './features/panels.js';
+import './features/contents.js';
 import './features/findfiles.js';
 import { openAsAsked } from './features/viewing.js';
 import { settings } from './features/settings.js';
 import { offer } from './features/recovery.js';
 import { freeze, lastTime, putBack, reopens } from './features/session.js';
-import { addCommands, checkIds, everything, find, refreshRibbon } from './ribbon.js';
+import { addCommands, checkIds, everything, find, refreshRibbon, show as showTab } from './ribbon.js';
+import { drawQuick } from './quick.js';
 import { kindButtons } from './comment.js';
 import { VIEW_COMMANDS, layoutButtons } from './viewtools.js';
 import { findText, step } from './find.js';
@@ -288,6 +290,8 @@ addCommands({
   save: { icon: 'save', label: 'Save', off: () => !S.doc || saved(S.doc) },
   'save-as': { icon: 'copy', label: 'Save as', title: 'Save under another name' },
   close: { icon: 'close', label: 'Close', title: 'Close this document' },
+  undo: { icon: 'undo', label: 'Undo', title: () => (S.doc?.info.undo ? `Undo ${S.doc.info.undo}` : 'Nothing to undo'), off: () => !S.doc?.info.undo },
+  redo: { icon: 'redo', label: 'Redo', title: () => (S.doc?.info.redo ? `Redo ${S.doc.info.redo}` : 'Nothing to redo'), off: () => !S.doc?.info.redo },
   combine: { icon: 'combine', label: 'Combine PDFs', title: 'Make one PDF from several', off: () => false },
   pictures: { icon: 'pictures2pdf', label: 'Pictures to PDF', off: () => false },
   'export-png': { icon: 'pages2picture', label: 'Page as picture', title: 'Save this page as a PNG picture' },
@@ -351,12 +355,7 @@ on('zoom', refreshRibbon);
 
 function toolbar() {
   const doc = S.doc?.info;
-  const cmd = (name, ic, label, disabled, title = label) => button({ icon: ic, label, title, disabled, onclick: () => command(name) });
-  $('quick').replaceChildren(
-    cmd('open', 'open', 'Open', false), cmd('save', 'save', 'Save', !doc || saved(S.doc)),
-    cmd('print', 'print', 'Print', !doc),
-    cmd('undo', 'undo', 'Undo', !doc?.undo, doc?.undo ? `Undo ${doc.undo}` : 'Nothing to undo'), cmd('redo', 'redo', 'Redo', !doc?.redo, doc?.redo ? `Redo ${doc.redo}` : 'Nothing to redo'),
-  );
+  drawQuick();
   $('name').textContent = doc ? doc.name : '';
   refreshRibbon();
 }
@@ -437,13 +436,25 @@ let inMenu = new Set();
 const tellMenu = async () => { inMenu = new Set(await menuKeys(forMenu())); };
 on('settings', safely(async (what) => { if (what === 'keys') await tellMenu(); if (!S.doc) welcome(); refreshBar(); refresh(); }));
 
+/** Opens a file, and goes on with a tool and its tab of the ribbon. */
+const openFor = (tab, tool) => async () => {
+  await COMMANDS.open();
+  if (!S.doc) return;
+  showTab(tab);
+  if (tool) await command(tool);
+};
+const STARTS = [
+  ['Edit a PDF…', 'edit', openFor('edit', 'edit-all')], ['Organise pages…', 'pages', openFor('pages', 'pages')], ['Convert a PDF…', 'toword', openFor('convert')],
+  ['Sign a PDF…', 'sign', openFor('protect', 'sign')], ['Combine PDFs…', 'combine', () => command('combine')], ['Pictures to PDF…', 'pictures2pdf', () => command('pictures')],
+];
 function welcome() {
   const recent = prefs.get('recent', []).slice(0, recentCount());
   $('views').replaceChildren(h('div', { class: 'welcome' },
     h('img', { src: 'icon.svg', alt: '', class: 'logo' }),
     h('h1', {}, APP),
     h('p', {}, inApp ? 'Drop a PDF here, or open one.' : 'Open a PDF to start.'),
-    h('div', { class: 'row' }, button({ class: 'primary', text: 'Open PDF…', onclick: () => command('open') }), button({ text: 'Combine PDFs…', onclick: () => command('combine') }), button({ text: 'Pictures to PDF…', onclick: () => command('pictures') })),
+    h('div', { class: 'row' }, button({ class: 'primary', text: 'Open PDF…', onclick: () => command('open') })),
+    h('div', { class: 'starts', role: 'group', 'aria-label': 'Start with' }, STARTS.map(([text, ic, run]) => button({ text, icon: ic, onclick: safely(run) }))),
     recent.length > 0 && h('div', { class: 'recent' }, h('h2', {}, 'Recent'), recent.map((p) => h('button', { type: 'button', title: p, onclick: safely(() => openPaths([p])) }, icon('file'), h('span', {}, fileName(p)), h('small', {}, p.slice(0, -fileName(p).length - 1)))))));
 }
 

@@ -71,9 +71,9 @@ const TABS = [
     ['Look closer', 'marquee loupe', ''],
     ['Places', '', 'view-back view-forward'],
     ['Reading', 'speak autoscroll present', 'effect page-turns word-count article-read'],
-    ['Paper', 'shade', 'ruler gridlines snap-grid guides guides-clear'],
-    ['Window', 'theme', 'sidebar format'],
-    ['Panels', 'layers', 'panel-places panel-signatures panel-security panel-tags'],
+    ['Paper', 'shade', 'ruler gridlines thin-lines snap-grid guides guides-clear'],
+    ['Window', 'theme', 'sidebar format quick-bar'],
+    ['Panels', 'layers panel-contents', 'panel-places panel-signatures panel-security panel-tags'],
   ]],
   ['forms', 'Form', [
     ['Use', 'hand select', ''],
@@ -108,7 +108,7 @@ const TABS = [
 ];
 
 /**
- * Commands with a button: {name: {icon, label, title, off(), on(), menu, holds}}. `menu` opens a menu of its own;
+ * Commands with a button: {name: {icon, label, title, off(), on(), menu, holds}}. `title` can be a function. `menu` opens a menu of its own;
  * `holds` names the tools and commands that are in the menu instead of having buttons.
  */
 const commands = {
@@ -129,7 +129,7 @@ export function checkIds() {
 export function find(id) {
   const c = commands[id];
   if (c?.holds) return { ...c, menu: holding(c.holds), off: c.off?.() ?? !S.doc, on: c.holds.some((x) => find(x)?.on), run: holding(c.holds) };
-  if (c) return { ...c, off: c.off?.() ?? !S.doc, on: c.on?.(), run: (el) => (c.menu ? c.menu(el) : c.run ? c.run() : emit('command', id)) };
+  if (c) return { ...c, title: typeof c.title === 'function' ? c.title() : c.title, off: c.off?.() ?? !S.doc, on: c.on?.(), run: (el) => (c.menu ? c.menu(el) : c.run ? c.run() : emit('command', id)) };
   const t = tools[id];
   if (t) return { ...t, off: !S.doc, on: !!S.doc && S.tool === id, run: safely(() => setTool(id)) };
   const f = all.find((x) => x.id === id);
@@ -213,7 +213,7 @@ function fill() {
   fit();
   if (focus) box.querySelector(`[data-id="${CSS.escape(focus)}"]`)?.focus();
 }
-function show(id) {
+export function show(id) {
   if (folded) { folded = false; prefs.set('ribbon-folded', false); }
   shown = id;
   tabs();
