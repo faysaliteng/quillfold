@@ -1,6 +1,7 @@
 //! Runs editor commands on the one thread that owns the PDF engine.
 //! Both front doors use it: the Tauri window (main.rs) and the test server (bin/devserver.rs).
 mod features;
+pub mod ai;
 pub mod keys;
 pub mod mail;
 pub mod outside;
@@ -102,6 +103,14 @@ impl Worker {
         Worker(line)
     }
     pub fn send(&self, cmd: String, args: Value, done: impl FnOnce(Result<Reply, String>) + Send + 'static) {
+        // Waiting for a model must not hold up the document.
+        if ai::knows(&cmd) {
+            std::thread::spawn(move || {
+                let told = catch_unwind(AssertUnwindSafe(|| ai::run(&cmd, &args))).unwrap_or_else(|_| Err(anyhow!("internal error")));
+                done(told.map(Reply::Json).map_err(|e| format!("{e:#}")));
+            });
+            return;
+        }
         self.0.jobs.lock().unwrap().push_back(Job { cmd, args, done: Box::new(done) });
         self.0.more.notify_one();
     }

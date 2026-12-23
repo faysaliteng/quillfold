@@ -308,7 +308,7 @@ function arrangePanel(items) {
   if (items.length === 1 && one?.shape) list.push(shapeSection(one.shape, one.alpha, (c) => setShape(c)));
   if (items.length === 1 && one && !one.shape && one.id >= 0 && (one.filled || one.kind === 'shading')) list.push(paintSection(one));
   list.push(['Arrange', [
-    row('Order', tool('tofront', 'Bring to front', () => reorder(true), { disabled: !one }), tool('toback', 'Send to back', () => reorder(false), { disabled: !one }),
+    row('Order', tool('tofront', 'Bring to front', () => reorder(true), { disabled: !one }), tool('stepup', 'One step forward', () => reorder(true, true), { disabled: !one }), tool('stepdown', 'One step back', () => reorder(false, true), { disabled: !one }), tool('toback', 'Send to back', () => reorder(false), { disabled: !one }),
       tool('duplicate', `Duplicate (${key('D')})`, duplicate), tool('trash', 'Delete', removePick)),
     row('Clipboard', tool('cut', `Cut (${key('X')})`, () => copyPick(true)), tool('copy', `Copy (${key('C')})`, () => copyPick()), pasteTool('paste', 'Paste what was copied in Quillfold', false), pasteTool('pasteplace', `Paste it in the same place (${isMac ? '⇧⌘V' : 'Ctrl+Shift+V'})`, true)),
     !mixed && row('Turn and mirror', tool('left', 'Turn left', () => turnAll(rotation(-90))), tool('right', 'Turn right', () => turnAll(rotation(90))),
@@ -629,7 +629,7 @@ document.addEventListener('contextmenu', (e) => {
   const run = safely;
   popupMenu({ getBoundingClientRect: () => ({ left: e.clientX, bottom: e.clientY - 4 }), focus: () => document.querySelector('.pick')?.focus({ preventScroll: true }) }, [
     { text: 'Cut', disabled: !any, run: run(() => copyPick(true)) }, { text: 'Copy', disabled: !any, run: run(() => copyPick()) }, { text: 'Paste what was copied in Quillfold', disabled: !copyPick.has, run: run(() => pastePick()) }, { text: 'Paste it in the same place', disabled: !copyPick.has, run: run(() => pastePick(true)) }, { text: 'Duplicate', disabled: !any, run: run(duplicate) }, null,
-    { text: 'Bring to front', disabled: !some, run: run(() => reorder(true)) }, { text: 'Send to back', disabled: !some, run: run(() => reorder(false)) }, null,
+    { text: 'Bring to front', disabled: !some, run: run(() => reorder(true)) }, { text: 'One step forward', disabled: !some, run: run(() => reorder(true, true)) }, { text: 'One step back', disabled: !some, run: run(() => reorder(false, true)) }, { text: 'Send to back', disabled: !some, run: run(() => reorder(false)) }, null,
     ...(pick?.items.length === 1 && pick.items[0].kind === 'image' ? [{ text: 'Replace…', run: run(replacePicture) }, { text: 'Edit in another app', run: run(() => hooks.openOutside()) }] : []),
     { text: 'Remove clipping', disabled: !chosen().some((i) => i.clip === 'loose'), run: run(unclip) }, null,
     { text: 'Delete', disabled: !pick, run: run(removePick) },
@@ -648,7 +648,7 @@ addCommands({
   'edit-objects': { icon: 'editobjects', label: 'Edit objects', title: 'Choose text boxes, pictures, shapes or shadings to move and change them', on: editing2('objects'),
     menu: list(() => FILTERS.map(([k, text]) => ({ text, icon: FACES[k], on: editing2('objects')() && filter.now === k, run: () => work('objects', k) }))) },
   'edit-join': { icon: 'editjoin', label: 'Link and join text', title: 'Join, link, split and unlink text boxes', on: editing2('join'), run: () => work('join') },
-  'object-order': { icon: 'tofront', label: 'Order', title: 'What lies in front', off: none(), menu: list(() => [{ text: 'Bring to front', run: () => reorder(true) }, { text: 'Send to back', run: () => reorder(false) }]) },
+  'object-order': { icon: 'tofront', label: 'Order', title: 'What lies in front', off: none(), menu: list(() => [{ text: 'Bring to front', run: () => reorder(true) }, { text: 'One step forward', run: () => reorder(true, true) }, { text: 'One step back', run: () => reorder(false, true) }, { text: 'Send to back', run: () => reorder(false) }]) },
   'object-align': { icon: 'alignl', label: 'Align', title: 'Line up what is chosen', off: none(), menu: list(() => [
     ...EDGES.map(([k, , label]) => ({ text: `${pick.items.length > 1 ? 'To each other' : 'To the page'}: ${label}`, run: () => align(k) })), null,
     ...CENTRE.map(([k, , label]) => ({ text: `Centre on the page: ${label}`, run: () => centre(k) })), null,

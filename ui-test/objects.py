@@ -293,6 +293,25 @@ OVER = lambda o, p: (outside(o, p, R3[0], R3[1]), must(color(pages_(o, p)[0], 27
 case("brought to front", EDIT + [["tap", 0, P3[0]], button("Bring to front"), ["pause", 60], ["chosen"]], OVER, file="pictures.pdf"); case("sent to back", EDIT + [["tap", 0, P3[1]], button("Send to back"), ["pause", 60], ["chosen"]], OVER, file="pictures.pdf")
 case("menu Bring to front", EDIT + [["tap", 0, P3[0]], ["context", 0, P3[0], "Bring to front"]], OVER, file="pictures.pdf"); case("menu Send to back", EDIT + [["tap", 0, P3[1]], ["context", 0, P3[1], "Send to back"]], OVER, file="pictures.pdf")
 
+# One step passes only the next thing that overlaps. Three squares lie on each other like stairs.
+STEPS = [(100, 500, "1 0 0"), (130, 530, "0 0.6 0"), (160, 560, "0 0 1")]
+if FRESH:
+    w_ = pypdf.PdfWriter(); s_ = DecodedStreamObject(); s_.set_data("\n".join(f"q {c} rg {x} {y} 100 100 re f Q" for x, y, c in STEPS).encode()); w_.add_blank_page(612, 792)[N("/Contents")] = w_._add_object(s_); w_.write(OUT / "stairs.pdf")
+def on_top(all_, two, last=(0, 0, 255)):
+    def g(o, p):
+        im = pages_(o, p)[1]; got = [color(im, *q) for q in ((180, 212), (140, 240), (220, 175))]; must(all(close(a, b, 12) for a, b in zip(got, (all_, two, last))), got)
+        must(o["chosen"][-1] == o["chosen"][0], o["chosen"])
+    return g
+R_, G_, B_ = (255, 0, 0), (0, 153, 0), (0, 0, 255)
+def step(name, at, do, check, **more): case(f"order: {name}", EDIT + [["tap", 0, at], ["chosen"], *do, ["pause", 60], ["chosen"]], check, file="stairs.pdf", **more)
+UP, DOWN = button("One step forward"), button("One step back")
+step("one step forward", [110, 285], [UP], on_top(B_, R_)); step("two steps forward", [110, 285], [UP, ["pause", 60], UP], on_top(R_, R_), changes=2)
+step("one step back", [250, 140], [DOWN], on_top(G_, G_, G_)); step("forward and back again", [110, 285], [UP, ["pause", 60], DOWN, ["pause", 60], UP], on_top(B_, R_), changes=3)
+case("order: two objects forward together", EDIT + [["tap", 0, [110, 285]], ["tap", 0, [140, 175], {"held": ["Shift"]}], ["chosen"], UP, ["pause", 60], ["chosen"]], lambda o, p: on_top(G_, G_, G_)(dict(o, chosen=[sorted(c) for c in o["chosen"]]), p), file="stairs.pdf")
+step("nothing lies over the topmost", [250, 140], [UP], lambda o, p: must("Nothing lies over this" in o["toast"] and not o["changed"], o["toast"]))
+case("order: menu One step forward", EDIT + [["tap", 0, [110, 285]], ["chosen"], ["context", 0, [110, 285], "One step forward"], ["pause", 60], ["chosen"]], on_top(B_, R_), file="stairs.pdf")
+case("order: ribbon One step back", EDIT + [["tap", 0, [250, 140]], ["chosen"], ["menu", "object-order", "One step back"], ["pause", 60], ["chosen"]], on_top(G_, G_, G_), file="stairs.pdf")
+
 # ---- New shapes
 SPOT = {"report.pdf": (100, 420), "quartz.pdf": (80, 320), "turned.pdf": (60, 230)}
 def draw(kind, x, y):

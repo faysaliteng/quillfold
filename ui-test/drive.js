@@ -551,7 +551,14 @@ const STEPS = {
   },
   later: async (o) => { const b = top() && named(top(), 'Later'); if (b) { await STEPS.read(o); await hit(top(), b); } },
   /** Presses “Stop” as soon as the window with the bar says this. */
-  halt: async (o, words) => { const d = await until(words, () => dialogs().find((x) => x.querySelector('progress') && x.innerText.includes(words)), 60000); named(d, 'Stop').click(); },
+  halt: async (o, words) => {
+    // Looking now and then is not enough: on a quick computer the words stand there for a moment only.
+    const look = () => { const d = dialogs().find((x) => x.querySelector('progress') && x.textContent.includes(words)); if (d) named(d, 'Stop').click(); return !!d; };
+    let done = look();
+    const eye = new MutationObserver(() => { done ||= look(); });
+    if (!done) eye.observe(document.body, { childList: true, subtree: true, characterData: true });
+    try { await until(words, () => done, 60000); } finally { eye.disconnect(); }
+  },
   /** A paste of our own making. The clipboard of the computer is left alone. */
   paste: async (o, { text, html, file }) => {
     // The set has its samples beside the folder for what comes out.
@@ -566,6 +573,17 @@ const STEPS = {
   /** Which buttons of the window can be pressed, and what is hidden. */
   buttons: async (o) => { const d = top(); (o.buttons ??= []).push({ on: [...d.querySelectorAll('button:enabled')].map((b) => b.innerText.trim() || b.ariaLabel), off: [...d.querySelectorAll('button:disabled')].map((b) => b.innerText.trim() || b.ariaLabel), fields: [...d.querySelectorAll('.field')].filter((f) => !f.closest('[hidden]')).map((f) => f.querySelector('input, select')?.id.slice(2)), value: d.querySelector('input[type=text]')?.value }); },
 };
+// The assistant.
+Object.assign(STEPS, {
+  /** Waits until the newest answer has come to its end. */
+  answered: async () => { await until('the answer', () => { const all = document.querySelectorAll('.assistant .entry'); return all.length && !all[all.length - 1].querySelector('.waiting') && [...document.querySelectorAll('.assistant button.primary')].some((b) => b.textContent === 'Send'); }, 60000); await rest(); },
+  /** Waits until the newest answer says this. */
+  hears: async (o, words) => { await until(words, () => [...document.querySelectorAll('.assistant .entry')].at(-1)?.innerText.includes(words), 20000); },
+  /** Waits until the window for the settings says this. */
+  tells: async (o, words) => { await until(words, () => top()?.querySelector('.ai-result').textContent.includes(words), 20000); },
+  /** What the answers are made of. */
+  parts: async (o) => { await rest(); o.parts = [...document.querySelectorAll('.assistant .entry *')].map((e) => [e.localName, e.textContent]); },
+});
 const fieldBoxes = (name) => [...document.querySelectorAll('.fbox')].filter((b) => (b.querySelector('.tag')?.textContent ?? b.title) === name);
 
 /** Where the case that runs saves its files. */

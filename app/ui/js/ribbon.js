@@ -91,6 +91,12 @@ const TABS = [
     ['Tags', 'access-tag access-order access-pictures access-tables', ''],
     ['Document', 'check-file check-standard properties word-count', 'space'],
   ], 'Check'],
+  ['assistant', 'Assistant', [
+    ['Use', 'hand select', ''],
+    ['Ask', 'assistant-open ai-summary ai-explain ai-points', ''],
+    ['Other words', 'ai-change ai-translate', ''],
+    ['Set up', 'ai-settings', ''],
+  ], 'Assistant'],
   ['help', 'Help', [['Help', 'tools shortcuts settings about', '']]],
 ];
 
@@ -229,12 +235,12 @@ function tabs() {
   }, name)), button({ icon: folded ? 'down' : 'up', class: 'fold', label: folded ? 'Show the tools' : 'Hide the tools', onclick: fold }));
 }
 
-/** Every tool and command that has a button, for the search: [{id, label, title, icon, tab, off, run}]. */
-export function everything() {
+/** Every tool and command that has a button, for the search: [{id, label, title, icon, tab, off, run}]. Those that open a menu need a place for it: `run(el)`. */
+export function everything(menus = false) {
   const seen = new Map();
   for (const t of TABS) for (const id of groupsOf(t).flatMap((g) => g.slice(1).flat()).flatMap((x) => [x, ...(commands[x]?.holds ?? [])])) {
     const c = find(id);
-    if (c && !c.menu && !seen.has(id)) seen.set(id, { ...c, id, tab: t[1] });
+    if (c && (menus || !c.menu) && !seen.has(id)) seen.set(id, { ...c, id, tab: t[1] });
   }
   return [...seen.values()];
 }

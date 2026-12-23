@@ -69,7 +69,7 @@ jobs:
       matrix:
         os: [macos-15, windows-2025]
         # About the same work in each. The slowest share decides how long everything takes.
-        sets: [forms marks order files batch core view archive, window, annotate edit, objects output, secure convert]
+        sets: [forms marks order files batch core view archive, window ai, annotate edit, objects output, secure convert]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:
