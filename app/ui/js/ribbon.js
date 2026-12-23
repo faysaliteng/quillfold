@@ -71,7 +71,7 @@ const TABS = [
     ['Look closer', 'marquee loupe', ''],
     ['Places', '', 'view-back view-forward'],
     ['Reading', 'speak autoscroll present', 'effect page-turns word-count article-read'],
-    ['Paper', 'shade', 'ruler gridlines snap-grid guides guides-clear'],
+    ['Paper', 'shade', 'ruler gridlines thin-lines snap-grid guides guides-clear'],
     ['Window', 'theme', 'sidebar format quick-bar'],
     ['Panels', 'layers', 'panel-places panel-signatures panel-security panel-tags'],
   ]],

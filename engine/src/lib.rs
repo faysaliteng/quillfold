@@ -379,6 +379,12 @@ struct Raw {
     fresh: bool,
     /// What `light` has made of a fresh file.
     light: OnceCell<Option<Rc<Vec<u8>>>>,
+    /// Another number each time that the pages are let go. Handles of theirs that somebody has kept are void then.
+    round: usize,
+}
+fn next_round() -> usize {
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
+    N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
 impl Raw {
@@ -419,7 +425,7 @@ impl Raw {
             i.FFI_ExecuteNamedAction = Some(cb_named);
             i.FFI_SetTextFieldFocus = Some(cb_focus);
             let form = p.FPDFDOC_InitFormFillEnvironment(doc, &mut info.info);
-            Ok(Raw { p, doc, form, pages, _info: info, data, clean: false, fresh: false, light: OnceCell::new() })
+            Ok(Raw { p, doc, form, pages, _info: info, data, clean: false, fresh: false, light: OnceCell::new(), round: next_round() })
         }
     }
     fn page(&mut self, i: usize) -> Result<FPDF_PAGE> {
@@ -451,6 +457,7 @@ impl Raw {
         self.light.get_or_init(|| light::light(&self.data).map(Rc::new)).as_ref()
     }
     fn drop_pages(&mut self) {
+        self.round = next_round();
         for (_, h) in self.pages.drain() {
             unsafe {
                 self.p.FORM_OnBeforeClosePage(h, self.form);

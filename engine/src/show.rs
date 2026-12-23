@@ -1,5 +1,5 @@
 //! How a document opens and is presented: the first view, the change from page to page, and how long each page stays.
-use crate::{file::*, lock::MODIFY, props::opens, Doc, Props, Rect};
+use crate::{ffi::*, file::*, lock::MODIFY, props::opens, Doc, Props, Rect};
 use anyhow::{bail, Result};
 use lopdf::{dictionary, Dictionary, Document, Object};
 use serde::{Deserialize, Serialize};
@@ -25,6 +25,37 @@ fn number(f: &Document, x: &Dictionary, key: &str) -> Option<f32> {
 }
 
 impl Doc {
+    /// Draws, or does something else, while every line of a page is as thin as the screen can show. Only for looking: nothing of it gets into the file.
+    pub fn with_thin_lines<T>(&mut self, page: usize, f: impl FnOnce(&mut Doc) -> Result<T>) -> Result<T> {
+        let (h, p) = (self.raw.page(page)?, self.p);
+        let mut wide = vec![];
+        let set = |o: FPDF_PAGEOBJECT, w: f32| unsafe { p.FPDFPageObj_SetStrokeWidth(o, w) };
+        unsafe {
+            let mut todo: Vec<FPDF_PAGEOBJECT> = (0..p.FPDFPage_CountObjects(h)).map(|k| p.FPDFPage_GetObject(h, k)).collect();
+            while let Some(o) = todo.pop() {
+                match p.FPDFPageObj_GetType(o) as u32 {
+                    FPDF_PAGEOBJ_FORM => todo.extend((0..p.FPDFFormObj_CountObjects(o)).map(|j| p.FPDFFormObj_GetObject(o, j as _))),
+                    FPDF_PAGEOBJ_PATH => {
+                        let mut w = 0.0;
+                        if p.FPDFPageObj_GetStrokeWidth(o, &mut w) != 0 && w > 0.0 {
+                            set(o, 0.0);
+                            wide.push((o, w));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let round = self.raw.round;
+        let r = f(self);
+        // The page may have been let go meanwhile, and its lines with it.
+        if self.raw.round == round {
+            for (o, w) in wide {
+                set(o, w);
+            }
+        }
+        r
+    }
     /// How each page appears.
     pub fn turns(&mut self) -> Result<Vec<Turn>> {
         let f = self.parsed()?;

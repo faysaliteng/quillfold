@@ -328,12 +328,14 @@ impl Session {
         let mut extra = json!({});
         match cmd {
             "render" => {
-                let (scale, clip) = (arg(&a, "scale")?, arg(&a, "clip")?);
-                let (w, h, mut px) = match arg::<Option<Vec<usize>>>(&a, "without")? {
-                    Some(ids) => d.as_seen(|d| d.render_without(page()?, &ids, scale, clip))?,
-                    None if arg::<Option<bool>>(&a, "bare")? == Some(true) => d.as_seen(|d| d.render_bare(page()?, scale, clip))?,
-                    None => d.as_seen(|d| d.render(page()?, scale, clip))?,
+                let (scale, clip, page) = (arg(&a, "scale")?, arg(&a, "clip")?, page()?);
+                let (without, bare, thin) = (arg::<Option<Vec<usize>>>(&a, "without")?, arg::<Option<bool>>(&a, "bare")? == Some(true), arg::<Option<bool>>(&a, "thin")? == Some(true));
+                let draw = |d: &mut Doc| match &without {
+                    Some(ids) => d.render_without(page, ids, scale, clip),
+                    None if bare => d.render_bare(page, scale, clip),
+                    None => d.render(page, scale, clip),
                 };
+                let (w, h, mut px) = d.as_seen(|d| if thin { d.with_thin_lines(page, draw) } else { draw(d) })?;
                 // The size follows the pixels, so that they do not have to be moved.
                 px.extend(w.to_le_bytes());
                 px.extend(h.to_le_bytes());

@@ -34,7 +34,15 @@ const LAYOUTS = {
 // ---- Paper colour, ruler and grid
 
 const PAPERS = [['', 'As it is'], ['cream', 'Cream'], ['green', 'Soft green'], ['grey', 'Grey'], ['night', 'Night']];
+let thin = prefs.get('thin-lines', false);
 const look = () => {
+  if (thin !== prefs.get('thin-lines', false)) {
+    thin = !thin;
+    // Every page is drawn again.
+    for (const d of S.docs) for (const p of d.pages) p.ver++;
+    S.view?.update();
+    second?.update();
+  }
   document.body.dataset.paper = prefs.get('paper', '');
   document.body.classList.toggle('form-tint', prefs.get('form-tint', false));
   document.body.style.setProperty('--grid', `${gridStep()}px`);
@@ -335,7 +343,7 @@ document.addEventListener('fullscreenchange', () => { if (!document.fullscreenEl
 
 export const VIEW_COMMANDS = {
   ...Object.fromEntries(Object.entries(LAYOUTS).map(([id, [change]]) => [id, () => arrange(typeof change === 'function' ? change() : change)()])),
-  ruler: flip('ruler'), gridlines: flip('gridlines'), 'snap-grid': flip('snap-grid'),
+  ruler: flip('ruler'), gridlines: flip('gridlines'), 'thin-lines': flip('thin-lines'), 'snap-grid': flip('snap-grid'),
   guides: () => { prefs.set('guides', !prefs.get('guides', true)); emit('settings', 'guides'); },
   'guides-clear': clearGuides,
   loupe: () => setGlass(!magnify),
@@ -350,6 +358,7 @@ addCommands({
   theme: { icon: 'theme', label: 'Light or dark', title: 'How the window looks', off: () => false, menu: choice('theme', [['', 'Like the computer'], ['light', 'Light'], ['dark', 'Dark']]) },
   ruler: { icon: 'ruler', label: 'Ruler', title: `Shows a ruler in ${metric ? 'centimetres' : 'inches'}`, on: () => prefs.get('ruler', false) },
   gridlines: { icon: 'gridlines', label: 'Grid', title: 'Lays a grid over the pages on screen. The settings say how fine.', on: () => prefs.get('gridlines', false) },
+  'thin-lines': { icon: 'thinlines', label: 'Thin lines', title: 'Shows every line of drawings as thin as the screen can, so that details do not run together. Only for looking.', on: () => prefs.get('thin-lines', false) },
   'snap-grid': { icon: 'snapgrid', label: 'Snap to grid', title: 'What you draw, move or resize jumps to the lines of the grid. Hold Alt to go without.', on: () => prefs.get('snap-grid', false) },
   guides: { icon: 'guides', label: 'Guides', title: 'Shows the guides that you dragged out of the ruler, and lets things snap to them', on: () => prefs.get('guides', true) },
   'guides-clear': { icon: 'trash', label: 'Remove guides', title: 'Removes all guides of this document', off: () => !hasGuides() },

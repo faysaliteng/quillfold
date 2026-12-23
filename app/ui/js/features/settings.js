@@ -48,6 +48,7 @@ const PAGES = [
       choice('paper', '', 'Paper colour', [['', 'As it is'], ['cream', 'Cream'], ['green', 'Soft green'], ['grey', 'Grey'], ['night', 'Night']], 'On screen only. The file stays as it is.'),
       tick('ruler', false, 'Ruler'),
       tick('gridlines', false, 'Grid'),
+      tick('thin-lines', false, 'Thin lines', 'Every line of drawings as thin as the screen can show it. The file stays as it is.'),
     ]],
   ]],
   ['editing', 'Editing', 'edittext', (fonts) => [

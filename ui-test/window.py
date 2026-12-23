@@ -185,6 +185,15 @@ V("full screen begins again", [["goto", 7], ["present"], ["arrive", 0], ["key", 
 V("full screen stops at the end", [["goto", 6], ["present"], ["arrive", 7], ["pause", 1800], ["see"], ["key", "Escape"]], lambda o: must(at(o) == [7], at(o)), prefs={"advance": 1})
 V("full screen has the chosen colour around the page", page("Reading") + [["field", "Colour around the page", "#1e5a96"]] + CLOSE + [["present"], ["stage"], ["key", "Escape"], ["pause", 200], ["stage"]] + page("Reading") + [["click", "Back to Normal"]] + CLOSE + [["present"], ["stage"], ["key", "Escape"]], lambda o: must(o["stage"][0] == "rgb(30, 90, 150)" and o["stage"][1] not in (o["stage"][0], "rgb(0, 0, 0)") and o["stage"][2] == "rgb(0, 0, 0)", o["stage"]))
 
+# ---- Thin lines
+def lines():
+    w = pypdf.PdfWriter(); p = w.add_blank_page(400, 300); s = DecodedStreamObject(); s.set_data(b"30 w 0 0 1 RG 50 200 m 350 200 l S 1 0 0 rg 50 50 100 50 re f"); p[N("/Contents")] = w._add_object(s); w.write(OUT / "lines.pdf")
+if NEW_RUN: lines()
+DRAWN = [["rest"], ["pause", 300], ["pixel", 0, [200, 110]], ["pixel", 0, [100, 225]]]
+case("thin lines on and off", DRAWN + [["press", "thin-lines"]] + DRAWN + [["press", "rotate-right"], ["key", "z", ["Mod"]], ["press", "thin-lines"]] + DRAWN + [["press", "thin-lines"], ["press", "text"], ["tap", 0, [60, 30]], ["write", "Hello"], ["key", "Enter", ["Mod"]]], lambda o, p: must([tuple(x[:3]) for x in o["pixel"]] == [(0, 0, 255), (255, 0, 0), (255, 255, 255), (255, 0, 0), (0, 0, 255), (255, 0, 0)] and shots(p, 72)[0].getpixel((200, 110))[2] == 255 and shots(p, 72)[0].getpixel((200, 110))[0] == 0 and "Hello" in texts(p)[0], (o["pixel"], shots(p, 72)[0].getpixel((200, 110)))), file="lines.pdf")
+case("thin lines are not in pictures of pages", [["press", "thin-lines"], ["press", "export-png"], ["type", str(MADE / "saved" / "lines.png")], ["rest"], ["press", "rotate-right"]], lambda o, p: must(Image.open(MADE / "saved" / "lines.png").convert("RGB").resize((400, 300)).getpixel((200, 110)) == (0, 0, 255)), file="lines.pdf")
+V("thin lines in the settings", page("Look") + [["field", "Thin lines", True]] + CLOSE + DRAWN + page("Look") + [["click", "Back to Normal"]] + CLOSE + DRAWN, lambda o: must([tuple(x[:3]) for x in o["pixel"]][::2] == [(255, 255, 255), (0, 0, 255)], o["pixel"]), file="lines.pdf")
+
 # ---- The quick bar
 USUAL = ["Open", "Save off", "Print", "Undo off", "Redo off"]
 def bars(o): return o["bar"]

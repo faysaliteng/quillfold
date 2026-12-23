@@ -30,7 +30,7 @@ export function pump() {
 
 /** `without` lists paragraphs that are left out, `bare` leaves out all comments. */
 export async function picture(doc, page, scale, clip = null, without = null, bare = false) {
-  const buf = await call('render', { doc: doc.id, page, scale, clip, without, ...(bare && { bare }) });
+  const buf = await call('render', { doc: doc.id, page, scale, clip, without, ...(bare && { bare }), ...(prefs.get('thin-lines', false) && { thin: true }) });
   const n = buf.byteLength - 8;
   const size = new DataView(buf, n);
   return new ImageData(new Uint8ClampedArray(buf, 0, n), size.getUint32(0, true), size.getUint32(4, true));
