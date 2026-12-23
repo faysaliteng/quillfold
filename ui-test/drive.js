@@ -562,6 +562,8 @@ Object.assign(STEPS, {
   hears: async (o, words) => { await until(words, () => [...document.querySelectorAll('.assistant .entry')].at(-1)?.innerText.includes(words), 20000); },
   /** Waits until the window for the settings says this. */
   tells: async (o, words) => { await until(words, () => top()?.querySelector('.ai-result').textContent.includes(words), 20000); },
+  /** Waits until the description that a model proposes for a picture is complete, or broken off. */
+  proposed: async (o) => { await until('the description', () => { const d = top()?.querySelector('.describer'); return d?.querySelector('.small').textContent && named(d, 'Suggest a description')?.disabled === false; }, 60000); await rest(); (o.proposed ??= []).push(top().querySelector('.proposal').textContent); },
   /** What the answers are made of. */
   parts: async (o) => { await rest(); o.parts = [...document.querySelectorAll('.assistant .entry *')].map((e) => [e.localName, e.textContent]); },
 });

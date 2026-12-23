@@ -9,6 +9,7 @@ mod tests;
 use crate::arg;
 use crate::keys::{self, Secret};
 use anyhow::{anyhow, bail, Context, Result};
+use base64::prelude::*;
 use client::{Fault, Kind, Place, Stop, Times};
 use formats::{Bit, Limits, Provider, Turn, Why};
 use prompt::{Change, Mark, Task};
@@ -41,6 +42,8 @@ pub struct Basket {
     pub pieces: Vec<Piece>,
     /// Pages without any text.
     pub empty: Vec<usize>,
+    /// A picture from a page, as a PNG file. It is asked about alone.
+    pub picture: Option<Vec<u8>>,
 }
 static BASKETS: Mutex<BTreeMap<u32, Basket>> = Mutex::new(BTreeMap::new());
 static NEXT: AtomicU32 = AtomicU32::new(1);
@@ -60,6 +63,7 @@ pub fn gather(basket: Option<u32>, more: Basket) -> Result<Value> {
     let b = all.get_mut(&id).context("The text is no longer there. Start again.")?;
     b.pieces.extend(more.pieces);
     b.empty.extend(more.empty);
+    b.picture = more.picture.or(b.picture.take());
     let sum = |f: fn(&str) -> usize| b.pieces.iter().map(|p| f(&p.text)).sum::<usize>();
     Ok(json!({ "basket": id, "words": sum(words), "pieces": b.pieces.len(), "empty": b.empty }))
 }
@@ -254,7 +258,7 @@ impl Job {
         }
         let turns = |text: String| {
             let mut all = before[from..].to_vec();
-            all.push(Turn { theirs: false, text });
+            all.push(Turn { text, ..Turn::default() });
             all
         };
         if !b.empty.is_empty() {
@@ -349,7 +353,7 @@ impl Job {
         let mut todo: VecDeque<(Vec<usize>, u32)> = groups(&all, t.portion(), |i| size(&b.pieces[*i])).into_iter().map(|g| (g, 0)).collect();
         while let Some((group, tried)) = todo.pop_front() {
             let list: Vec<_> = group.iter().map(|i| (i + 1, b.pieces[*i].text.as_str())).collect();
-            let turn = [Turn { theirs: false, text: prompt::pieces(&m, &list) }];
+            let turn = [Turn { text: prompt::pieces(&m, &list), ..Turn::default() }];
             let (text, why) = match self.patiently(t, &system, &turn, false) {
                 Err(f) if f.kind == Kind::Long && group.len() > 1 => (String::new(), Why::Full),
                 r => r?,
@@ -502,7 +506,7 @@ pub fn run(cmd: &str, a: &Value) -> Result<Value> {
             let mut t = talk(a)?;
             t.times = Times { quiet: Duration::from_secs(120), total: Duration::from_secs(180), ..t.times };
             begin(move |j| {
-                let turn = [Turn { theirs: false, text: "This is a test of the connection. Answer with the word OK.".into() }];
+                let turn = [Turn { text: "This is a test of the connection. Answer with the word OK.".into(), ..Turn::default() }];
                 let (_, why) = j.once(&t, "Answer as briefly as you can.", &turn, true)?;
                 j.ending(&why);
                 Ok(())
@@ -510,6 +514,15 @@ pub fn run(cmd: &str, a: &Value) -> Result<Value> {
         }
         "ai_ask" => {
             let (t, b) = (talk(a)?, basket(a)?);
+            if let Some(p) = b.picture {
+                let turn = [Turn { text: prompt::DESCRIBE.into(), picture: Some(BASE64_STANDARD.encode(p)), ..Turn::default() }];
+                let system = prompt::about_picture(&word("to")?)?;
+                return Ok(begin(move |j| {
+                    let (_, why) = j.once(&t, &system, &turn, true)?;
+                    j.ending(&why);
+                    Ok(())
+                }));
+            }
             if b.pieces.is_empty() {
                 bail!("There is no text here that could be sent. If these pages are pictures, use Recognise text first.");
             }

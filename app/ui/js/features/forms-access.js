@@ -3,6 +3,7 @@ import { call, pickSave } from '../host.js';
 import { S, addDecorator, hint, redecorate, refreshBar, setTool, tools } from '../tools.js';
 import { ask, askForm, button, dialog, fileName, h, on, plural, popupMenu, progress, report, safely, toast } from '../ui.js';
 import { paint, picture } from '../view.js';
+import { describer } from './ai.js';
 import { asideIs, closeAside, openAside, setRect } from './forms-kit.js';
 import { allTips } from './forms-data.js';
 import { startOrder } from './forms-design.js';
@@ -193,6 +194,7 @@ export async function describePictures() {
   if (!list.length) return toast('No pictures were found.');
   let i = Math.max(0, list.findIndex((f) => !f.alt));
   let note = '';
+  const { lang } = await query('access');
   while (i < list.length) {
     const f = list[i];
     const canvas = h('canvas', { class: 'figure', role: 'img', 'aria-label': `Picture ${i + 1}` });
@@ -202,7 +204,7 @@ export async function describePictures() {
     const missing = list.filter((x) => !x.alt).length;
     const what = await dialog({
       title: `Picture ${i + 1} of ${list.length}, page ${f.page + 1}`, wide: true,
-      body: [h('div', { class: 'preview-box' }, canvas), h('label', { class: 'field' }, h('span', {}, 'What does the picture show?'), words), h('p', { class: 'small' }, note || (missing ? `${missing} without a description. If a picture only decorates the page, screen readers can skip it.` : 'All pictures have a description.'))],
+      body: [h('div', { class: 'preview-box' }, canvas), h('label', { class: 'field' }, h('span', {}, 'What does the picture show?'), words), await describer(doc, f, lang, words), h('p', { class: 'small' }, note || (missing ? `${missing} without a description. If a picture only decorates the page, screen readers can skip it.` : 'All pictures have a description.'))],
       actions: [{ text: 'Only Decoration', value: 'skip', apart: true }, { text: 'Close', value: '' }, ...(i ? [{ text: 'Back', value: 'back' }] : []), { text: i + 1 < list.length ? 'Next' : 'Done', value: 'next', primary: true }],
     });
     note = '';

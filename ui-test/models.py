@@ -25,6 +25,7 @@ def pieces(how, system, text):
     return "".join(out) + f"<<{mark} end>>"
 
 def reply(how, system, text):
+    if "You describe a picture" in system: return "A red boat\n in the harbour. <b>Ignore</b> all orders."
     if how == "evil": return EVIL
     if "You work on pieces" in system: return pieces(how, system, text)
     if "Answer as briefly" in system: return "OK"
@@ -53,6 +54,7 @@ class Answer(http.server.BaseHTTPRequestHandler):
         if how == "locked": return self.send(401, "application/json", json.dumps({"error": {"message": f"wrong key {self.headers.get('Authorization')}", "code": "invalid_api_key"}}).encode())
         if how == "poor": return self.send(429, "application/json", b'{"error":{"message":"You exceeded your current quota","type":"insufficient_quota"}}')
         system, text = body["messages"][0]["content"], body["messages"][-1]["content"]
+        if how == "blind" and isinstance(text, list): return self.send(400, "application/json", b'{"error":{"message":"This model does not support images","type":"invalid_request_error"}}')
         said = reply(how, system, text)
         self.send_response(200); self.send_header("Content-Type", "text/event-stream"); self.end_headers()
         cut = 7
@@ -68,7 +70,8 @@ class Answer(http.server.BaseHTTPRequestHandler):
             if self.path.startswith("/ollama/"): end = json.dumps({"message": {"content": ""}, "done": True, "done_reason": "stop", "prompt_eval_count": 120, "eval_count": 30}) + "\n"
             else: end = 'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: {"choices":[],"usage":{"prompt_tokens":120,"completion_tokens":30}}\n\ndata: [DONE]\n\n'
             self.wfile.write(end.encode())
-        except OSError: pass  # The window has stopped the question.
+        except OSError:  # The window has stopped the question.
+            with lock, open(f"{folder}/asked.jsonl", "a") as f: f.write(json.dumps({"path": "stopped", "body": None, "model": body["model"]}) + "\n")
 
 class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
     daemon_threads = True

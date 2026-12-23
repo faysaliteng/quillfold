@@ -22,11 +22,14 @@ pub struct Request {
     pub path: String,
     pub body: Value,
 }
-#[derive(Clone, Debug, serde::Deserialize)]
+#[derive(Clone, Debug, Default, serde::Deserialize)]
 pub struct Turn {
     /// Whether the assistant said it.
     pub theirs: bool,
     pub text: String,
+    /// A picture that goes along, as a PNG file in Base64. Only this side puts one in.
+    #[serde(skip)]
+    pub picture: Option<String>,
 }
 /// What a question may cost at most, in tokens.
 #[derive(Clone, Copy, Default)]
@@ -106,27 +109,40 @@ impl Provider {
     }
 
     pub fn ask(self, model: &str, system: &str, turns: &[Turn], limits: Limits) -> Request {
-        let roles = |assistant: &str| turns.iter().map(|t| json!({ "role": if t.theirs { assistant } else { "user" }, "content": t.text })).collect::<Vec<_>>();
+        let content = |t: &Turn| match (&t.picture, self) {
+            (None, _) | (_, Ollama | Gemini) => json!(t.text),
+            (Some(p), Anthropic) => json!([{ "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": p } }, { "type": "text", "text": t.text }]),
+            (Some(p), _) => json!([{ "type": "text", "text": t.text }, { "type": "image_url", "image_url": { "url": format!("data:image/png;base64,{p}") } }]),
+        };
+        let role = |t: &Turn| {
+            let mut m = json!({ "role": if t.theirs { "assistant" } else { "user" }, "content": content(t) });
+            if let (Some(p), Ollama) = (&t.picture, self) {
+                m["images"] = json!([p]);
+            }
+            m
+        };
+        let roles = || turns.iter().map(role).collect::<Vec<_>>();
         match self {
             Anthropic => {
                 // The longest answer has to be given. The model stops by itself long before.
                 let most = limits.output.unwrap_or(32_000).min(64_000);
-                Request { path: "/v1/messages".into(), body: json!({ "model": model, "max_tokens": most, "system": system, "messages": roles("assistant"), "stream": true }) }
+                Request { path: "/v1/messages".into(), body: json!({ "model": model, "max_tokens": most, "system": system, "messages": roles(), "stream": true }) }
             }
             Gemini => {
-                let contents: Vec<_> = turns.iter().map(|t| json!({ "role": if t.theirs { "model" } else { "user" }, "parts": [{ "text": t.text }] })).collect();
+                let parts = |t: &Turn| t.picture.iter().map(|p| json!({ "inlineData": { "mimeType": "image/png", "data": p } })).chain([json!({ "text": t.text })]).collect::<Vec<_>>();
+                let contents: Vec<_> = turns.iter().map(|t| json!({ "role": if t.theirs { "model" } else { "user" }, "parts": parts(t) })).collect();
                 let model = if model.contains('/') { model.to_owned() } else { format!("models/{model}") };
                 let path = format!("/{}:streamGenerateContent?alt=sse", model.split('/').map(escape).collect::<Vec<_>>().join("/"));
                 Request { path, body: json!({ "systemInstruction": { "parts": [{ "text": system }] }, "contents": contents }) }
             }
             Ollama => {
                 let mut messages = vec![json!({ "role": "system", "content": system })];
-                messages.extend(roles("assistant"));
+                messages.extend(roles());
                 Request { path: "/api/chat".into(), body: json!({ "model": model, "messages": messages, "stream": true, "options": { "num_ctx": limits.context } }) }
             }
             OpenAi | OpenRouter | Other | LmStudio => {
                 let mut messages = vec![json!({ "role": "system", "content": system })];
-                messages.extend(roles("assistant"));
+                messages.extend(roles());
                 Request { path: "/chat/completions".into(), body: json!({ "model": model, "messages": messages, "stream": true, "stream_options": { "include_usage": true } }) }
             }
         }
