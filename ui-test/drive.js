@@ -313,7 +313,10 @@ const STEPS = {
     const find = () => [...document.querySelectorAll('button')].find((b) => b.ariaLabel === name || b.innerText.trim() === name);
     const [b, at] = [await until(name, find), middle(find())];
     await robot([['move', ...at], ['press', ...at]]);
-    emit('changed', S.doc); emit('view');
+    // The bar is only drawn anew when something in it changes: here another button comes to its end, or goes.
+    const bar = ['open', 'save', 'print', 'undo', 'redo'];
+    prefs.set('quick', prefs.get('quick', bar).length > bar.length ? bar : [...bar, 'hand']);
+    emit('settings', 'quick');
     (o.anew ??= []).push(!b.isConnected);
     await sleep(60); await robot([['release', ...at]]); await rest();
   },
