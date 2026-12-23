@@ -39,9 +39,10 @@ struct Job {
 /// Everything else changes something, so it keeps its place, and nothing is moved past it.
 fn rank(cmd: &str) -> Option<u8> {
     match cmd {
-        "render" => Some(0),
+        // How the file wants to be opened decides which pictures are needed.
+        "render" | "opening" => Some(0),
         "blocks" | "annots" | "fields" | "objects" | "sheet" => Some(1),
-        "find" | "search" => Some(2),
+        "find" | "search" | "active" => Some(2),
         _ => None,
     }
 }
@@ -465,6 +466,9 @@ mod tests {
         assert_eq!(at(&[]), 0);
         assert_eq!(at(&["find", "blocks", "render", "render"]), 2);
         assert_eq!(at(&["find", "fields", "blocks"]), 1);
+        // What is asked about a file that has just been opened.
+        assert_eq!(at(&["opening", "active", "render"]), 0);
+        assert_eq!(at(&["active", "blocks", "render"]), 2);
         assert_eq!(at(&["find", "add_annot", "render"]), 0);
         assert_eq!(at(&["add_annot", "render"]), 0);
         assert_eq!(at(&["close", "find", "render"]), 0);

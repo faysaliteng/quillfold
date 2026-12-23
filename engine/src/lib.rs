@@ -850,6 +850,10 @@ impl Doc {
     pub(crate) fn parsed(&self) -> Result<lopdf::Document> {
         whole(&self.bytes()?)
     }
+    /// The file as it was opened, without its password, as long as nothing has been changed.
+    pub(crate) fn untouched(&self) -> Option<&[u8]> {
+        self.raw.fresh.then(|| &self.raw.data[..])
+    }
     /// The document as a file. Free of charge if nothing has changed since it was loaded.
     fn bytes(&self) -> Result<Rc<Vec<u8>>> {
         if self.raw.clean {

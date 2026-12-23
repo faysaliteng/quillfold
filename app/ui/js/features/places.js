@@ -75,7 +75,8 @@ async function look() {
   bar.hidden = false;
 }
 /** The pages that are in view are asked for first, because looking takes a moment in long documents. */
-const later = () => { bar.hidden = true; requestAnimationFrame(() => requestAnimationFrame(() => look().catch(report))); };
+let timer = 0;
+const later = () => { bar.hidden = true; clearTimeout(timer); timer = setTimeout(() => look().catch(report), 100); };
 on('active', later);
 on('places', later);
 // It may have been saved to another place.

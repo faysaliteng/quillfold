@@ -72,12 +72,18 @@ impl Doc {
     }
     /// How the file wants to be opened. None if it does not say, or if it is so large that looking would take long.
     pub fn opening(&mut self) -> Result<Option<Props>> {
-        if self.bytes()?.len() > BIG {
-            return Ok(None);
-        }
-        let f = self.parsed()?;
-        let pages: Vec<_> = f.page_iter().collect();
-        let p = opens(&f, &pages)?;
+        let look = |f: lopdf::Document| opens(&f, &f.page_iter().collect::<Vec<_>>());
+        // The first page waits for this, so the file is not written for it, unless it can only be read that way.
+        let p = match self.untouched() {
+            Some(b) if b.len() > BIG => return Ok(None),
+            Some(b) => crate::whole(b).and_then(look).ok(),
+            None => None,
+        };
+        let p = match p {
+            Some(p) => p,
+            None if self.bytes()?.len() > BIG => return Ok(None),
+            None => look(self.parsed()?)?,
+        };
         Ok((p != Props { panel: "none".into(), ..Props::default() }).then_some(p))
     }
     /// The part of a page where there is something to see.
