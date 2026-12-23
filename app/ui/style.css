@@ -155,6 +155,8 @@ button.primary .second, .welcome .second { stroke: currentColor; }
 
 /* Frames on the page */
 .box { position: absolute; cursor: move; --edge: calc(1.5 * var(--px)); outline: none; }
+/* Above the words of the page, or a comment that covers words could not be dragged there. */
+.box.movable { z-index: 2; }
 .box:hover, .box:focus { box-shadow: 0 0 0 var(--edge) #14666b; }
 .box:focus { background: #14666b14; }
 .box.busy { cursor: progress; }

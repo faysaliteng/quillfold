@@ -890,5 +890,9 @@ SHED = CALC + typed("1200", "+", "80.5", "=") + PUTTAPE
 case("tape moved", [["shift", ".picked", [40, 30]]], lambda o, p: must(len(tape(o, p)) == 3), before=SHED)
 case("tape changed", [["hitit", ".card >> Change the tape"], ["dialog", "Calculator"], ["field", "Number in line 2", "100"], ["click", "Change the Tape"], ["rest"]], lambda o, p: must(tape(o, p) == ["+ 1,200.00", "+ 100.00", "= 1,300.00  Subtotal"], annots(p)[0]["/Contents"]), before=SHED)
 case("tape taken back in one step", SHED + [["key", "z", ["Mod"]]], nothing)
+# The words of the page lie above what cannot be moved, so that they can be marked, and below what can.
+WORD = [120, H - 729.5]
+case("stamp moved by a word under it", [["tap", 0, WORD], ["drag", 0, WORD, [260, 420]]], lambda o, p: must(close(where(one(o, p, "/Stamp", 0))[:2], [260, 420], 1.5)), before=ST() + [["tap", 0, WORD], SELECT])
+case("words under a chosen highlight are marked", [["tap", 0, WORD], ["count", ".box.picked"], ["dragtext", 0, "bed", "bed"], ["count", ".selection-bar"], ["count", ".box.picked"]], lambda o, p: must([n for n, _ in o["count"]] == [1, 1, 0], o["count"]), before=[SELECT, ["dragtext", 0, "bed", "bed"], ["hitit", ".selection-bar >> Highlight"], ["rest"]], changes=0)
 
 main()

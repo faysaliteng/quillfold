@@ -20,7 +20,7 @@ const setRect = (el, r) => Object.assign(el.style, { left: `${r.x}px`, top: `${r
  *   ghost            whether to drag a copy of the page picture along.
  */
 export function makeBox(pv, rect, o) {
-  const el = h('div', { class: `box ${o.class ?? ''}`, tabIndex: 0, role: 'button', 'aria-label': o.label, title: o.title });
+  const el = h('div', { class: `box ${o.move ? 'movable ' : ''}${o.class ?? ''}`, tabIndex: 0, role: 'button', 'aria-label': o.label, title: o.title });
   if (o.border && o.move) el.append(...['n', 'e', 's', 'w'].map((s) => h('i', { class: `grip ${s}` })));
   if (o.resize) el.append(...['nw', 'ne', 'sw', 'se'].map((c) => h('b', { class: `corner ${c}`, dataset: { corner: c } })));
   // On a small frame they would lie on top of the corners.
