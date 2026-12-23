@@ -25,7 +25,10 @@ async function until(what, get, ms = 8000) {
 // two frames later nothing new has begun and nothing in the window has changed. Long timers wait for the person, not for the window.
 let [asked, begun, moved] = [0, 0, 0];
 const ask = window.fetch.bind(window);
+// While the assistant waits for a model it asks again and again how far that is. The window is not busy with that.
+let polled = -1e9;
 window.fetch = async (...a) => {
+  if (a[0] === '/api/ai_poll') { polled = performance.now(); return ask(...a); }
   asked++;
   begun++;
   try {
@@ -68,7 +71,7 @@ async function rest() {
   const end = performance.now() + 60000;
   // What scrolls by itself never stops changing, so changes without a question to the engine are waited for only so long.
   let quiet = performance.now();
-  for (let [before, last] = [-1, -1]; before !== begun || !idle() || ((last !== moved || frames.size || timers.size) && performance.now() < quiet + 3000);) {
+  for (let [before, last] = [-1, -1]; before !== begun || !idle() || ((last !== moved || frames.size || timers.size) && performance.now() < quiet + (performance.now() - polled < 500 ? 100 : 3000));) {
     if (performance.now() > end) throw new Error('waited in vain for the window to come to rest');
     if (before !== begun || !idle()) quiet = performance.now();
     [before, last] = [begun, moved];
@@ -191,6 +194,19 @@ const state = () => {
 };
 
 const STEPS = {
+  // For cloud.py.
+  /** Forgets all connections and names the world that the server is to play. */
+  clouds: async (o, client) => { for (const a of (await call('cloud_state')).accounts) await call('cloud_disconnect', { account: a.id }); for (const app of ['microsoft', 'google', 'dropbox', 'box']) await call('cloud_setup', { app, client, secret: client && (app === 'google' || app === 'box') ? 'made-up' : null }); },
+  /** Waits until a list has been read. */
+  cloudlist: async () => { await until('the list', () => top()?.querySelector('.cloud-list') && !/Looking…/.test(top().innerText)); await rest(); },
+  cloudrow: async (o, name) => { const b = await until(name, () => [...document.querySelectorAll('.cloud-row > button:first-child')].find((x) => x.title === name)); await tap(middle(b)); await sleep(20); },
+  arrived: async (o, name) => { await until(name, () => S.doc?.cloud?.name === name && !dialogs().length); await rest(); },
+  /** Waits until the work in the corner is under way, and stops it. */
+  transfer: async (o, words, stop = true) => { const t = await until(words, () => [...document.querySelectorAll('.transfer')].find((x) => x.innerText.includes(words))); await sleep(400); if (stop) await tap(middle(t.querySelector('button'))); },
+  quick: async (o, cmd, args) => { const t = performance.now(); await S.doc.run(cmd, args); (o.quick ??= []).push(performance.now() - t); },
+  rowmark: async (o, name) => { const b = [...document.querySelectorAll('.cloud-row > button:first-child')].find((x) => x.title === name); (o.rowmarks ??= []).push(b.querySelector('.badge')?.title ?? null); },
+  told: async (o, cmd) => { (o.told ??= []).push(await call(cmd)); },
+  ribbon: async (o, id) => { for (const t of document.querySelectorAll('#ribbon-tabs [role=tab]')) { t.click(); const b = document.querySelector(`#ribbon [data-id="${id}"]`); if (b) { (o.ribbon ??= []).push(!b.disabled); return; } } },
   // With mouse and keyboard. Places are in points from the top left of a page, counted from 0.
   drag: async (o, i, a, b, held) => { const [p, q] = await pageOf(i, a, b); await pull(p, q, hold(held)); await rest(); },
   tap: async (o, i, at, more = {}) => { const [p] = await pageOf(i, at); await tap(p, { ...more, held: hold(more.held) }); await rest(); },
@@ -522,6 +538,20 @@ const STEPS = {
   handle: async (o, sel, by, held) => { const el = await until(sel, () => document.querySelector(sel)); const r = el.getBoundingClientRect(); const a = [r.left + r.width / 2, r.top + r.height / 2]; await pull(a, [a[0] + by[0] * S.view.scale, a[1] + by[1] * S.view.scale], hold(held)); await sleep(60); await rest(); },
   path: async (o, i, points) => { const q = await pageOf(i, ...points); await robot([['move', ...q[0]], ['press', ...q[0]], ...q.map((p) => ['move', ...p, { button: 'held' }]), ['release', ...q.at(-1)]]); await sleep(60); await rest(); },
   chosen: async (o) => { const { pick } = await import('/js/arrange.js'); (o.chosen ??= []).push((pick?.items ?? []).map((x) => [x.kind, x.rect.x, x.rect.y, x.rect.w, x.rect.h, x.shape ?? null])); },
+  /** How many things there are for a selector, and what they say. */
+  count: async (o, sel) => { await rest(); const all = [...document.querySelectorAll(sel)].filter((e) => e.getClientRects().length); (o.count ??= []).push([all.length, all.map((e) => [e.innerText, ...[...e.querySelectorAll('textarea')].map((t) => t.value)].join(' ').trim()).join(' | ')]); },
+  /** How the things for a selector look: one property, as the browser has worked it out. */
+  looks: async (o, sel, prop) => { await rest(); (o.looks ??= []).push([...document.querySelectorAll(sel)].map((e) => getComputedStyle(e)[prop])); },
+  /** How many points of a colour the picture of a page has in an area. */
+  ink: async (o, i, [x0, y0, x1, y1], [r, g, b]) => {
+    await pageOf(i, [x0, y0], [x1, y1]);
+    const { base, page } = S.view.mounted.get(S.doc.pages[i]);
+    const k = base.width / page.w;
+    const d = base.getContext('2d').getImageData(Math.round(x0 * k), Math.round(y0 * k), Math.round((x1 - x0) * k), Math.round((y1 - y0) * k)).data;
+    let n = 0;
+    for (let q = 0; q < d.length; q += 4) if (Math.abs(d[q] - r) + Math.abs(d[q + 1] - g) + Math.abs(d[q + 2] - b) < 12) n++;
+    (o.ink ??= []).push(Math.round(n / k / k));
+  },
   view: async (o, zoom) => { S.view.zoomTo(zoom); await rest(); },
   /** Presses twice at a place. */
   /** Chooses from the menu that is open. */
@@ -656,7 +686,7 @@ async function rest_of(c, out, o, first) {
   if (document.querySelector('.glass')) press('loupe');
   if (localStorage.getItem('props-folded') === 'true') document.getElementById('props-handle').click();
   if (document.body.classList.contains('present')) await robot([['down', 'Escape'], ['up', 'Escape']]);
-  for (const k of ['effect', 'layout', 'paper', 'theme', 'ruler', 'gridlines', 'signature', 'comment-colors', 'pen-width', 'text-style', 'stamp-date', 'stamp-name', 'speech-rate', 'stamp-server', 'keep-every', 'reopen', 'remember-places', 'keys', 'open-fit', 'form-tint', 'form-hello', 'recent-count', 'snap-grid', 'grid-step', 'guides', 'guide-lines', 'heed-opening', 'heed-turns', 'advance', 'advance-loop', 'find-files', 'glide', 'author', 'keep-tool', 'print', 'print-sets', 'web', 'smaller', 'page-pictures']) if (!(c.keep ?? []).includes(k)) prefs.set(k, undefined);
+  for (const k of ['effect', 'layout', 'paper', 'theme', 'ruler', 'gridlines', 'signature', 'comment-colors', 'pen-width', 'text-style', 'stamp-date', 'stamp-name', 'speech-rate', 'stamp-server', 'keep-every', 'reopen', 'remember-places', 'keys', 'open-fit', 'form-tint', 'form-hello', 'recent-count', 'snap-grid', 'grid-step', 'guides', 'guide-lines', 'heed-opening', 'heed-turns', 'advance', 'advance-loop', 'find-files', 'glide', 'author', 'keep-tool', 'print', 'print-sets', 'web', 'smaller', 'page-pictures', 'usual-looks', 'look-open', 'shape-width', 'shape-fill', 'textbox', 'measure-color', 'measure-width', 'single-keys']) if (!(c.keep ?? []).includes(k)) prefs.set(k, undefined);
   // Every part of the app reads them again.
   emit('settings', '');
   if (S.doc) await STEPS.sidepages();

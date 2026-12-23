@@ -22,6 +22,7 @@ mod design;
 mod drawn;
 mod exchange;
 mod compose;
+mod copies;
 mod export;
 mod fields;
 mod file;
@@ -42,6 +43,7 @@ mod lasting;
 mod layers;
 mod light;
 mod links;
+mod looks;
 mod helper;
 mod incoming;
 mod keep;
@@ -110,6 +112,7 @@ pub use check::*;
 pub use filecheck::*;
 pub use clean::{Hidden, HIDDEN_KINDS};
 pub use compare::*;
+pub use copies::CopiedNotes;
 pub use design::*;
 pub use exchange::*;
 pub use fonts::FontStore;
@@ -120,6 +123,7 @@ pub use frames::*;
 pub use gradient::Paint;
 pub use ids::{fingerprint, read_certificate, DigitalId, NewId, Person};
 pub use links::*;
+pub use looks::*;
 pub use lock::{Protection, Rights};
 pub use objects::*;
 pub use ocg::{Layer, LayerChange};
@@ -934,16 +938,33 @@ impl Doc {
             None => Ok(Rc::unwrap_or_clone(b)),
         }
     }
-    /// Saves the document, after checking that what is written opens again.
-    pub fn save(&mut self, path: &Path) -> Result<()> {
+    /// The file as it would be saved, after checking that it opens again.
+    pub fn checked_bytes(&mut self) -> Result<Vec<u8>> {
         let bytes = Rc::new(self.to_bytes()?);
         let check = self.lock.as_ref().map_or(Ok(bytes.clone()), |l| l.readable(&bytes).map(Rc::new))?;
         Raw::load(self.p, check, self.lock.as_ref().map(|l| l.password())).map_err(|e| anyhow!("The saved copy did not open again ({e}), so the file was not replaced."))?;
+        Ok(Rc::unwrap_or_clone(bytes))
+    }
+    /// Saves the document, after checking that what is written opens again.
+    pub fn save(&mut self, path: &Path) -> Result<()> {
+        let bytes = self.checked_bytes()?;
         replace_file(path, &bytes)?;
         self.path = Some(path.to_owned());
         self.saved_rev = self.rev;
         self.disk_lock = self.lock.clone();
         Ok(())
+    }
+    /// The number of the state that the document is in.
+    pub fn revision(&self) -> u64 {
+        self.rev
+    }
+    /// The state `rev` was stored somewhere else than in a file of this computer. What was changed since then still counts as not saved.
+    pub fn stored(&mut self, rev: u64) {
+        self.saved_rev = rev;
+    }
+    /// What the document is called as long as it has no file on this computer.
+    pub fn call_it(&mut self, name: &str) {
+        self.name = Some(name.into());
     }
 }
 

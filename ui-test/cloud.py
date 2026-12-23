@@ -1,0 +1,139 @@
+"""Files in the cloud: signing in, looking around, opening, saving back, keeping both, and what can go wrong. All services are played by clouds.py."""
+from common import *
+import urllib.request, zlib
+D = OUT / "cloud"; D.mkdir(parents=True, exist_ok=True)
+# A port beside those of the run, see run.mjs. The page never learns it.
+PORT = int(os.environ.get("CLOUD_PORT") or 4888)
+if sys.argv[1:] == []:
+    sample(OUT / "sample.pdf")
+    try: urllib.request.urlopen(f"http://127.0.0.1:{PORT}/quit", timeout=5).read(); time.sleep(0.5)
+    except OSError: pass
+    (D / "asked.txt").write_text(""); (D / "run.txt").write_text(str(time.time_ns() // 1000000))
+    subprocess.Popen([sys.executable, str(HERE / "clouds.py"), str(D), str(PORT), str(OUT / "sample.pdf")], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+RUN = (D / "run.txt").read_text() if (D / "run.txt").exists() else "0"
+
+def world(name, mode="fine"): return f"{mode}-{name.replace(' ', '-')}-{RUN}"
+def saved(name, mode="fine"):
+    """The files that have arrived, by name."""
+    d = D / "saved" / world(name, mode); return {urllib.request.unquote(f.stem.rsplit(".", 1)[0] + ".pdf" if f.stem.endswith(".pdf") else f.stem): f for f in d.glob("*") if f.is_file()}
+def cloud(name, steps, check=None, *, mode="fine", service="OneDrive", start=None, **more):
+    before = [["clouds", world(name, mode)], ["press", "cloud"], ["dialog", "Cloud"]]
+    enter = start if start is not None else [["click", service], ["click", SIGN if service in ("OneDrive", "SharePoint") else f"Connect {service}…"], ["cloudlist"]]
+    case(name, [*before, *enter, *steps], check, last=True, **more)
+SIGN = "Sign in with Microsoft"
+OPEN = lambda f: [["cloudrow", f], ["arrived", f]]
+CHANGE = [["run", "rotate_pages", {"pages": [0], "turns": 1}]]
+SAVE = [["press", "save"], ["rest"]]
+def turned(f): must(reader(str(f)).pages[0].rotation == 90, "is not the changed document"); must(len(reader(str(f)).pages) == 8)
+def tab(o, *want): t = o["see"][-1]["tabs"]; must(t == ["Start", *want], t)
+def heard(*words):
+    def check(o, p):
+        for w in words: must(any(w in r for r in o["read"]), f"no “{w}” in: {o['read']}")
+    return check
+
+# ---- Setting up and signing in
+cloud("needs setting up", [["click", "OneDriveNeeds setting up"], ["read"], ["click", "Save"], ["see"], ["set", {"Client ID": "two words"}], ["click", "Save"], ["see"], ["set", {"Client ID": world("needs setting up")}], ["click", "Save"], ["rest"], ["read"], ["click", SIGN], ["cloudlist"], ["read"], ["click", "Close"]],
+      lambda o, p: (heard("http://localhost", "Files.ReadWrite", "Your browser opens", "Contract.pdf")(o, p), must("Enter the client ID first" in o["see"][0]["toast"], o["see"][0]["toast"]), must("not a client ID" in o["see"][1]["toast"], o["see"][1]["toast"])), start=[["clouds", ""], ["shut"], ["press", "cloud"]])
+cloud("nothing is asked before a button", [["click", "OneDrive"], ["read"], ["click", "Close"]], lambda o, p: must(not (D / "saved" / world("nothing is asked before a button")).exists(), "went online"), start=[])
+for mode, says in [("refused", "permission was not given"), ("forged", "does not belong to this sign-in")]:
+    cloud(f"sign-in {mode}", [["click", "OneDrive"], ["click", SIGN], ["rest"], ["see"], ["read"], ["click", "Close"]], lambda o, p, says=says: (must(says in o["see"][0]["toast"], o["see"][0]["toast"]), must("Connected" not in o["read"][0], o["read"])), mode=mode, start=[])
+cloud("sign-in stopped", [["click", "OneDrive"], ["click", SIGN], ["until", "Quillfold waits for you"], ["click", "Stop"], ["rest"], ["see"], ["read"], ["click", "Close"]], lambda o, p: (must(not o["see"][0]["toast"], o["see"][0]["toast"]), heard("Your browser opens")(o, p)), mode="nobody", start=[])
+cloud("closing the window ends the sign-in", [["click", "OneDrive"], ["click", SIGN], ["until", "Quillfold waits for you"], ["click", "Close"], ["rest"], ["press", "cloud"], ["read"], ["click", "Close"]], lambda o, p: must("Connected" not in o["read"][0]), mode="nobody", start=[])
+cloud("disconnect", [*OPEN("Contract.pdf"), ["press", "cloud"], ["cloudlist"], ["click", "OneDrive: more"], ["menuitem", "Disconnect"], ["dialog", "Disconnect"], ["read"], ["click", "Disconnect"], ["dialog", "Cloud"], ["rest"], ["read"], ["click", "Close"], *CHANGE, ["press", "save"], ["rest"], ["see"]],
+      lambda o, p: (heard("Your files in OneDrive stay as they are", "1 open document can then only be saved on this computer")(o, p), must("Connected" not in o["read"][-1]), must("no longer there" in o["see"][0]["toast"], o["see"][0]["toast"]), tab(o, "sample.pdf", "Contract.pdf*!")))
+
+# ---- Looking around
+def look(o, p):
+    names = o["texts"][0]
+    must([n for n in names if n.startswith("Twice.pdf")] and sum(n.startswith("Twice.pdf") for n in names) == 2, names)
+    for n in ("Reports", "চুক্তি ২০২৬.pdf", "CON.pdf", "a:b?.pdf"): must(any(x.startswith(n) for x in names), f"{n} is missing")
+    must(not any("Photo" in n for n in names), names); must("2 other files are not shown" in o["read"][0], o["read"][0])
+cloud("folder", [["texts", ".cloud-row"], ["read"], ["click", "Close"]], look)
+cloud("folders inside", [["cloudrow", "Reports"], ["cloudlist"], ["texts", ".cloud-row"], ["texts", ".crumbs"], *OPEN("Deep.pdf"), ["press", "cloud"], ["cloudlist"], ["texts", ".crumbs"], ["hitit", ".crumbs button", 0], ["cloudlist"], ["texts", ".cloud-row"], ["click", "Close"], ["see"]],
+      lambda o, p: (must(len(o["texts"][0]) == 1 and "Reports" in o["texts"][1][0]), must(o["texts"][2] == o["texts"][1], "the folder is forgotten"), must(len(o["texts"][3]) > 10), tab(o, "sample.pdf", "Deep.pdf*")))
+cloud("empty folder", [["cloudrow", "Empty"], ["cloudlist"], ["read"], ["click", "Close"]], heard("There is no PDF and no folder here."))
+cloud("many files", [["cloudrow", "Many files"], ["cloudlist"], ["texts", ".cloud-row"], ["click", "Show More"], ["cloudlist"], ["texts", ".cloud-row"], ["read"], ["click", "Close"]],
+      lambda o, p: (must([len(t) for t in o["texts"]] == [200, 250], [len(t) for t in o["texts"]]), must("Show More" not in o["read"][0])))
+cloud("search", [["set", {"Search OneDrive": "deep"}], ["click", "Search"], ["rest"], ["cloudlist"], ["texts", ".cloud-row"], ["set", {"Search OneDrive": "o'clock"}], ["click", "Search"], ["rest"], ["cloudlist"], ["read"], ["click", "Close"]],
+      lambda o, p: (must(len(o["texts"][0]) == 1 and o["texts"][0][0].startswith("Deep.pdf"), o["texts"]), heard("Nothing was found.")(o, p)))
+
+# ---- Opening and saving back
+def back(name, file="Contract.pdf", service="OneDrive"):
+    def check(o, p):
+        must(f"Saved in {service}" in o["see"][-1]["toast"], o["see"][-1]["toast"]); tab(o, "sample.pdf", f"{file}*"); turned(saved(name)[file])
+    return check
+for name, f in [("save back", "Contract.pdf"), ("save back after breaks", "Breaks off.pdf"), ("save back after a pause", "Asks for a pause.pdf"), ("save back in another script", "চুক্তি ২০২৬.pdf")]:
+    cloud(name, [*OPEN(f), *CHANGE, *SAVE, ["see"]], back(name, f))
+cloud("save twice", [*OPEN("Contract.pdf"), *CHANGE, *SAVE, ["run", "rotate_pages", {"pages": [0], "turns": 1}], *SAVE, ["see"]], lambda o, p: (tab(o, "sample.pdf", "Contract.pdf*"), must(reader(str(saved("save twice")["Contract.pdf"])).pages[0].rotation == 180)))
+cloud("nothing to save", [*OPEN("Contract.pdf"), ["see"], ["ribbon", "save"]], lambda o, p: (must(o["ribbon"] == [False], "Save can be pressed"), tab(o, "sample.pdf", "Contract.pdf*")))
+cloud("open twice", [*OPEN("Contract.pdf"), ["press", "cloud"], ["cloudlist"], ["cloudrow", "Contract.pdf"], ["rest"], ["see"]], lambda o, p: tab(o, "sample.pdf", "Contract.pdf*"))
+for name, f, says in [("no room", "No room.pdf", "not enough room"), ("no right", "Not allowed.pdf", "not allow"), ("locked", "Locked.pdf", "locked|in use|checked out")]:
+    cloud(name, [*OPEN(f), *CHANGE, *SAVE, ["see"]], lambda o, p, f=f, says=says: (must(re.search(says, o["see"][0]["toast"]), o["see"][0]["toast"]), tab(o, "sample.pdf", f"{f}*!")))
+cloud("no network", [*OPEN("Contract.pdf"), *CHANGE, *SAVE, ["see"]], lambda o, p: (must("could not be reached" in o["see"][0]["toast"] or "connection" in o["see"][0]["toast"], o["see"][0]["toast"]), tab(o, "sample.pdf", "Contract.pdf*!")), mode="offline")
+cloud("permission ran out", [*OPEN("Contract.pdf"), *CHANGE, *SAVE, ["see"]], lambda o, p: (tab(o, "sample.pdf", "Contract.pdf*"), turned(saved("permission ran out", "ended")["Contract.pdf"])), mode="ended")
+cloud("permission withdrawn", [*OPEN("Contract.pdf"), *CHANGE, *SAVE, ["see"], ["press", "cloud"], ["rest"], ["read"], ["click", SIGN], ["cloudlist"], ["click", "Close"], ["press", "save"], ["rest"], ["see"]],
+      lambda o, p: (must("sign in again" in o["see"][0]["toast"].lower(), o["see"][0]["toast"]), must(o["see"][0]["tabs"][2] == "Contract.pdf*!"), heard("asks you to sign in again")(o, p), tab(o, "sample.pdf", "Contract.pdf*"), turned(saved("permission withdrawn", "withdrawn")["Contract.pdf"])), mode="withdrawn")
+cloud("saving stopped", [*OPEN("Slow.pdf"), *CHANGE, ["press", "save"], ["transfer", "Saving"], ["rest"], ["see"]], lambda o, p: (tab(o, "sample.pdf", "Slow.pdf*!"), must("Saved" not in o["see"][0]["toast"]), must(not saved("saving stopped"), "it arrived")))
+cloud("opening stopped", [["cloudrow", "Slow.pdf"], ["transfer", "Opening"], ["rest"], ["see"]], lambda o, p: tab(o, "sample.pdf*"))
+cloud("window can be used meanwhile", [*OPEN("Slow.pdf"), *CHANGE, ["press", "save"], ["transfer", "Saving", False], ["quick", "rotate_pages", {"pages": [1], "turns": 1}], ["rest"], ["see"]],
+      lambda o, p: (must(o["quick"][0] < 2500, f"waited {o['quick'][0]} ms"), tab(o, "sample.pdf", "Slow.pdf*!"), turned(saved("window can be used meanwhile")["Slow.pdf"])))
+
+# ---- Changed by somebody else
+ASKED = [*OPEN("Changed.pdf"), *CHANGE, *SAVE, ["dialog", "“Changed.pdf” was changed"], ["read"]]
+def rita(o): must("Rita Sample saved it" in o["read"][0] and "Nothing in OneDrive has been replaced" in o["read"][0], o["read"][0])
+cloud("changed, cancel", [*ASKED, ["click", "Cancel"], ["rest"], ["see"]], lambda o, p: (rita(o), tab(o, "sample.pdf", "Changed.pdf*!"), must(not saved("changed, cancel"))))
+cloud("changed, keep both", [*ASKED, ["click", "Keep Both"], ["rest"], ["see"]], lambda o, p: (rita(o), tab(o, "sample.pdf", "Changed (my changes).pdf*"), must(list(saved("changed, keep both")) == ["Changed (my changes).pdf"], saved("changed, keep both")), turned(saved("changed, keep both")["Changed (my changes).pdf"])))
+cloud("changed, replace", [*ASKED, ["click", "Replace Theirs"], ["rest"], ["see"]], lambda o, p: (rita(o), tab(o, "sample.pdf", "Changed.pdf*"), turned(saved("changed, replace")["Changed.pdf"])))
+cloud("changed, open theirs", [*ASKED, ["click", "Open Theirs"], ["rest"], ["see"]], lambda o, p: (rita(o), tab(o, "sample.pdf", "Changed.pdf!", "Changed.pdf*")))
+
+# ---- Copies
+COPY = lambda name: [["set", {"Name of the copy": name}], ["click", "Save a Copy Here"], ["rest"]]
+cloud("copy", [["cloudrow", "Reports"], ["cloudlist"], *COPY("Mine"), ["see"]], lambda o, p: (must("Saved in OneDrive as “Mine.pdf”" in o["see"][0]["toast"], o["see"][0]["toast"]), tab(o, "sample.pdf*"), must(sheets(str(saved("copy")["Mine.pdf"])) == list(range(1, 9)))))
+cloud("copy with a taken name", [*COPY("Contract.pdf"), ["dialog", "“Contract.pdf” is there already"], ["click", "Keep Both"], ["rest"], ["see"]], lambda o, p: must(list(saved("copy with a taken name")) == ["Contract 2.pdf"], saved("copy with a taken name")))
+cloud("copy with an odd name", [*COPY("CON: a/b?"), ["see"]], lambda o, p: must(list(saved("copy with an odd name")) == ["CON_ a_b_.pdf"], saved("copy with an odd name")))
+cloud("copy without a name", [["set", {"Name of the copy": " "}], ["click", "Save a Copy Here"], ["see"], ["click", "Close"]], lambda o, p: must("Type a name first" in o["see"][0]["toast"]))
+
+# ---- SharePoint
+IN = [["cloudrow", "Office"], ["cloudlist"], ["cloudrow", "Documents"], ["cloudlist"]]
+cloud("site", [["read"], *IN, *OPEN("Contract.pdf"), *CHANGE, *SAVE, ["see"]], back("site", service="SharePoint"), service="SharePoint")
+cloud("site found by name", [["set", {"Search SharePoint": "sales"}], ["click", "Search"], ["rest"], ["cloudlist"], ["texts", ".cloud-row"], ["click", "Close"]], lambda o, p: must(o["texts"][0] == ["Site about sales"], o["texts"]), service="SharePoint")
+MORE = [["click", "More for Contract.pdf"]]
+cloud("check out and in", [*IN, *MORE, ["menuitem", "Check out"], ["rest"], ["cloudlist"], ["rowmark", "Contract.pdf"], *MORE, ["menuitem", "Check in"], ["dialog", "Check in"], ["setone", "New prices"], ["click", "Check In"], ["rest"], ["cloudlist"], ["rowmark", "Contract.pdf"], ["click", "Close"]],
+      lambda o, p: must(o["rowmarks"] == ["Checked out by Omar Sample", None], o["rowmarks"]), service="SharePoint")
+cloud("undo a check-out", [*IN, *MORE, ["menuitem", "Check out"], ["rest"], ["cloudlist"], *MORE, ["menuitem", "Undo check-out"], ["rest"], ["cloudlist"], ["rowmark", "Contract.pdf"], ["click", "Close"]], lambda o, p: must(o["rowmarks"] == [None], o["rowmarks"]), service="SharePoint")
+
+# ---- Google Drive
+CHOSEN = [["read"], ["click", "Choose in Google Drive…"], ["rest"], ["cloudlist"], ["see"], ["texts", ".cloud-row"]]
+def google(name, steps, check): cloud(name, steps, check, service="Google Drive")
+google("google, choose", [*CHOSEN, ["click", "Close"]], lambda o, p: (heard("only files that you have chosen")(o, p), must("has opened 2 entries" in o["see"][0]["toast"], o["see"][0]["toast"]), must([t.split(".pdf")[0] for t in o["texts"][0]] == ["Contract", "Same moment"], o["texts"])))
+google("google, save back", [*CHOSEN, *OPEN("Contract.pdf"), *CHANGE, *SAVE, ["see"]], back("google, save back", service="Google Drive"))
+google("google, same moment", [*CHOSEN, *OPEN("Same moment.pdf"), *CHANGE, *SAVE, ["dialog", "Somebody else saved at the same moment"], ["read"], ["click", "Keep Both"], ["rest"], ["see"]],
+       lambda o, p: (must("Rita Sample saved it" in o["read"][-1], o["read"][-1]), tab(o, "sample.pdf", "Same moment.pdf*"), must(sorted(saved("google, same moment")) == ["Same moment (Rita Sample).pdf", "Same moment.pdf"], saved("google, same moment")), turned(saved("google, same moment")["Same moment.pdf"]), must(saved("google, same moment")["Same moment (Rita Sample).pdf"].read_bytes().endswith(b"by Rita"))))
+google("google, copy and taken name", [*COPY("Mine.pdf"), ["press", "cloud"], ["cloudlist"], *COPY("Mine.pdf"), ["dialog", "“Mine.pdf” is there already"], ["click", "Cancel"], ["rest"]], lambda o, p: must(list(saved("google, copy and taken name")) == ["Mine.pdf"], saved("google, copy and taken name")))
+
+# ---- Dropbox
+def dropbox(name, steps, check): cloud(name, steps, check, service="Dropbox")
+dropbox("dropbox, look around", [["texts", ".cloud-row"], ["read"], ["cloudrow", "Reports"], ["cloudlist"], ["texts", ".cloud-row"], ["set", {"Search Dropbox": "contr"}], ["click", "Search"], ["rest"], ["cloudlist"], ["texts", ".cloud-row"], ["click", "Close"]],
+        lambda o, p: (must([t[:7] for t in o["texts"][0][:3]] == ["Empty", "Many fi", "Reports"], o["texts"][0][:4]), must(any(t.startswith("চুক্তি") for t in o["texts"][0])), heard("2 other files are not shown")(o, p), must([t[:8] for t in o["texts"][1]] == ["Deep.pdf"]), must([t[:12] for t in o["texts"][2]] == ["Contract.pdf"])))
+dropbox("dropbox, save back", [*OPEN("Contract.pdf"), *CHANGE, *SAVE, ["see"]], back("dropbox, save back", service="Dropbox"))
+dropbox("dropbox, no room", [*OPEN("No room.pdf"), *CHANGE, *SAVE, ["see"]], lambda o, p: (must("not enough room" in o["see"][0]["toast"], o["see"][0]["toast"]), tab(o, "sample.pdf", "No room.pdf*!")))
+dropbox("dropbox, changed, keep both", [*OPEN("Changed.pdf"), *CHANGE, *SAVE, ["dialog", "“Changed.pdf” was changed"], ["read"], ["click", "Keep Both"], ["rest"], ["see"]], lambda o, p: (must("Somebody saved it" in o["read"][0]), tab(o, "sample.pdf", "Changed (my changes).pdf*"), turned(saved("dropbox, changed, keep both")["Changed (my changes).pdf"])))
+dropbox("dropbox, copy", [["cloudrow", "Reports"], ["cloudlist"], *COPY("Mine"), ["see"]], lambda o, p: must("Saved in Dropbox as “Mine.pdf”" in o["see"][0]["toast"], o["see"][0]["toast"]))
+
+# ---- Box
+def box(name, steps, check, **more): cloud(name, steps, check, service="Box", **more)
+box("box, secret needed", [["click", "BoxNeeds setting up"], ["read"], ["set", {"Client ID": world("box, secret needed")}], ["click", "Save"], ["rest"], ["read"], ["click", "Connect Box…"], ["rest"], ["see"], ["click", "Set up…"], ["set", {"Client secret": "made-up"}], ["click", "Save"], ["rest"], ["click", "Connect Box…"], ["cloudlist"], ["read"], ["click", "Close"]],
+    lambda o, p: (heard("http://127.0.0.1/box", "Contract.pdf")(o, p), must("client secret" in o["see"][0]["toast"], o["see"][0]["toast"]), must(not any("made-up" in r for r in o["read"]))), start=[["clouds", ""], ["shut"], ["press", "cloud"]])
+box("box, many files", [["cloudrow", "Many files"], ["cloudlist"], ["texts", ".cloud-row"], ["click", "Show More"], ["cloudlist"], ["texts", ".cloud-row"], ["click", "Close"]], lambda o, p: must([len(t) for t in o["texts"]] == [200, 250], [len(t) for t in o["texts"]]))
+box("box, save back", [*OPEN("Contract.pdf"), *CHANGE, *SAVE, ["see"]], back("box, save back", service="Box"))
+box("box, no room", [*OPEN("No room.pdf"), *CHANGE, *SAVE, ["see"]], lambda o, p: (must("not enough room" in o["see"][0]["toast"], o["see"][0]["toast"]), tab(o, "sample.pdf", "No room.pdf*!")))
+box("box, changed, replace theirs", [*OPEN("Changed.pdf"), *CHANGE, *SAVE, ["dialog", "“Changed.pdf” was changed"], ["read"], ["click", "Replace Theirs"], ["rest"], ["see"]], lambda o, p: (must("Rita Sample saved it" in o["read"][0]), tab(o, "sample.pdf", "Changed.pdf*"), turned(saved("box, changed, replace theirs")["Changed.pdf"])))
+box("box, copy", [*COPY("Mine"), ["see"]], lambda o, p: must("Saved in Box as “Mine.pdf”" in o["see"][0]["toast"], o["see"][0]["toast"]))
+
+# ---- Nothing secret is written down anywhere
+def quiet(o, p):
+    said = json.dumps(o) + "".join(f.read_text(errors="replace") for f in [D / "asked.txt", *OUT.glob("results-cloud-*.json")])
+    must("ACCESS-" not in said and "REFRESH-" not in said and "SECRET IN THE ADDRESS" not in said and "SIGNED" not in said, "a secret shows itself")
+cloud("nothing secret in the window", [*OPEN("Contract.pdf"), ["stored"], ["press", "cloud"], ["cloudlist"], ["read"], ["told", "cloud_state"], ["click", "Close"]], quiet)
+
+if __name__ == "__main__": main()

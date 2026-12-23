@@ -8,6 +8,9 @@ import { ask, crash, here, load, newPage, option, problems, python, serve, start
 const PARTS = +option('parts', 3);
 const PORT = +option('port', 4840);
 const only = new RegExp(option('only', ''));
+// The server that plays the cloud services, see clouds.py. The app asks nobody else.
+process.env.CLOUD_PORT = PORT + 48;
+process.env.QUILLFOLD_CLOUD_TEST = `http://127.0.0.1:${PORT + 48}`;
 const TIMES = process.argv.includes('--times');
 const began = Date.now();
 const since = (t) => Math.round((Date.now() - t) / 1000);

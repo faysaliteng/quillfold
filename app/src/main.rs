@@ -30,17 +30,7 @@ fn pending(files: State<Pending>) -> Vec<PathBuf> {
 #[tauri::command]
 fn open_link(url: String) -> Result<(), String> {
     let url = engine::web_address(&url).map_err(|e| e.to_string())?;
-    let mut c = if cfg!(target_os = "macos") {
-        std::process::Command::new("/usr/bin/open")
-    } else if cfg!(windows) {
-        let mut c = std::process::Command::new("rundll32");
-        c.arg("url.dll,FileProtocolHandler");
-        c
-    } else {
-        std::process::Command::new("xdg-open")
-    };
-    // The address cannot be taken for an option: it starts with http, https or mailto.
-    c.arg(url).spawn().map(|_| ()).map_err(|_| "The address could not be opened.".into())
+    editor::open_address(&url).map_err(|_| "The address could not be opened.".into())
 }
 
 /// Called by the window once unsaved changes are dealt with.

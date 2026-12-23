@@ -1,4 +1,5 @@
 //! Text boxes and callouts: comments whose words are written on the page and can be changed again.
+use crate::looks::{dash_of, dash_op, fade, line_style, Dash};
 use crate::{annot_dict, drawn::*, file::*, lock, Doc, Geo, Rect, Restyle};
 use anyhow::{bail, Result};
 use lopdf::{dictionary, text_string, Dictionary, Document, Object};
@@ -27,7 +28,7 @@ pub struct TextBox {
 }
 
 /// What other programs have no entry for is kept under this name.
-const OWN: &str = "Quillfold";
+pub(crate) const OWN: &str = "Quillfold";
 
 /// The line of a callout: from the tip over a bend to the middle of the nearest side.
 fn arm(b: Rect, tip: Pt) -> Option<[Pt; 3]> {
@@ -56,9 +57,18 @@ impl Doc {
         self.change("Change text box", lock::COMMENT, |d| d.write_textbox(page, Some(id), new))
     }
     pub(crate) fn write_textbox(&mut self, page: usize, id: Option<usize>, new: &TextBox) -> Result<Rect> {
+        self.write_box(page, id, new, None)
+    }
+    /// Without `dash`, the frame keeps the kind of line that it has.
+    pub(crate) fn write_box(&mut self, page: usize, id: Option<usize>, new: &TextBox, dash: Option<Dash>) -> Result<Rect> {
         if new.text.trim().is_empty() {
             bail!("Write something in the text box first.");
         }
+        let dash = match (dash, id) {
+            (Some(d), _) => d,
+            (None, Some(id)) => self.annot_copy(page, id).map(|(f, x)| dash_of(&f, &x))?,
+            _ => Dash::Solid,
+        };
         let size = new.size.clamp(2.0, 400.0);
         let width = if new.border.is_some() { new.width.clamp(0.1, 30.0) } else { 0.0 };
         let room = 3.0 + width;
@@ -86,10 +96,12 @@ impl Doc {
         let inner = b.grow(-width / 2.0);
         let (x, y) = frame.at((inner.x, inner.y + inner.h));
         let shape = format!("{x:.2} {y:.2} {:.2} {:.2} re ", inner.w, inner.h);
+        let style = line_style(width, dash);
+        let dots = style.as_dict().ok().and_then(|s| s.get(b"D").ok()?.as_array().ok()).map_or(String::new(), |d| dash_op(&d.iter().filter_map(|v| v.as_float().ok()).map(|v| v as f32).collect::<Vec<_>>()));
         ops += &match (new.fill, width > 0.0) {
-            (Some(c), true) => format!("{} rg {} RG {width:.2} w 0 j {shape}B ", rgb(c), rgb(edge)),
+            (Some(c), true) => format!("{} rg {} RG {width:.2} w 0 j {dots}{shape}B ", rgb(c), rgb(edge)),
             (Some(c), false) => format!("{} rg {shape}f ", rgb(c)),
-            (None, true) => format!("{} RG {width:.2} w 0 j {shape}S ", rgb(edge)),
+            (None, true) => format!("{} RG {width:.2} w 0 j {dots}{shape}S ", rgb(edge)),
             _ => String::new(),
         };
         let (x, y) = frame.at((b.x + room, b.y + room + tall));
@@ -110,7 +122,7 @@ impl Doc {
             "Contents" => text_string(new.text.trim_end()),
             "DA" => Object::string_literal(format!("{} rg /Helv {size} Tf", rgb(new.color))),
             "DS" => text_string(&format!("font: {}{size}pt Helvetica,sans-serif; color:#{}", if new.bold { "bold " } else { "" }, new.color.map(|c| format!("{c:02x}")).concat())),
-            "BS" => dictionary! { "W" => width, "S" => "S" },
+            "BS" => style,
             "IT" => if arm.is_some() { "FreeTextCallout" } else { "FreeText" },
             "Q" => 0,
             OWN => own
@@ -147,6 +159,8 @@ impl Doc {
                     // Whatever described the old look, and a second copy of the text with its style.
                     ["C", "CL", "LE", "RC", "BE", "Rotate", "Border", "AS"].iter().for_each(|k| drop(old.remove(k.as_bytes())));
                     x.iter().for_each(|(k, v)| old.set(k.clone(), v.clone()));
+                    let id = annot_id(f, page, id)?;
+                    fade(f, id)?;
                 }
             }
             Ok(())
@@ -174,7 +188,7 @@ pub(crate) fn three(v: &[f32]) -> Option<[u8; 3]> {
         _ => None,
     }
 }
-fn read(f: &Document, x: &Dictionary, geo: &Geo) -> TextBox {
+pub(crate) fn read(f: &Document, x: &Dictionary, geo: &Geo) -> TextBox {
     let r = floats(f, x, "Rect");
     let (l, b, r, t) = if let &[a, b, c, d] = &r[..] { (a.min(c), b.min(d), a.max(c), b.max(d)) } else { (0.0, 0.0, 100.0, 20.0) };
     let inside = match floats(f, x, "RD")[..] {

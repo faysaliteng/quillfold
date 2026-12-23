@@ -11,6 +11,7 @@ const MARKS = ['mark-highlight mark-underline mark-strikeout', 'mark-note', 'mar
 const TABS = [
   ['file', 'File', [
     ['Document', 'open save save-as', 'print close'],
+    ['Cloud', 'cloud', ''],
     ['Make a PDF', 'from-files new-blank web-page', 'combine pictures from-clipboard portfolio-new'],
     ['Save in another form', 'to-word export-png save-archive', ''],
     ['Send', 'send-mail', 'portfolio-show'],
@@ -39,7 +40,7 @@ const TABS = [
     ['Use', 'hand select', ''],
     ['Change', 'edit-text edit-objects edit-join spelling find', ''],
     ['Add', 'text picture shapes article-draw', 'barcode'],
-    ['Links and bookmarks', 'web-links link-add bookmark-add link-cross bookmark-headings', ''],
+    ['Links and bookmarks', 'web-links link-add bookmark-add link-cross bookmark-headings', 'bookmark-sample bookmark-here'],
     ['Insert', 'insert', ''],
     ['Chosen object', '', 'object-order object-align object-turn object-clip object-outside'],
   ], 'Edit'],
@@ -59,7 +60,9 @@ const TABS = [
     ['Draw', MARKS[2], 'mark-polygon mark-cloud mark-polyline mark-eraser'],
     ['Stamp', 'stamps ticks', ''],
     ['Measure', 'measure-distance measure-path measure-area', ''],
-    ['Manage', 'compare', 'comments-report comments-export comments-import comments-name keep-tool'],
+    ['Look at', '', 'comments-hide notes-open'],
+    ['Copies', '', 'comments-copy comments-paste comments-paste-same'],
+    ['Manage', 'compare', 'comments-report comments-export comments-import comments-name keep-tool single-keys'],
   ], 'Comment and mark'],
   ['view', 'View', [
     ['Layout', 'one-page scrolled two-pages cover split-view', ''],
@@ -86,6 +89,10 @@ const TABS = [
     ['Sign', 'sign sign-certificate certify', 'time-stamp digital-ids signature-looks'],
     ['Check', 'check-signatures lasting trusted-places', ''],
   ], 'Protect and sign'],
+  ['share', 'Share', [
+    ['Cloud', 'cloud cloud-save', ''],
+    ['Send', 'send-mail', ''],
+  ], 'Share'],
   ['check', 'Accessibility', [
     ['Check', 'access-setup access-check', ''],
     ['Tags', 'access-tag access-order access-pictures access-tables', ''],

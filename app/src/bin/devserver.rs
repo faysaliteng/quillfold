@@ -106,6 +106,7 @@ fn serve(stream: &TcpStream, r: &mut BufReader<TcpStream>, worker: &Worker, port
         Some("js") => "text/javascript; charset=utf-8",
         Some("css") => "text/css; charset=utf-8",
         Some("svg") => "image/svg+xml",
+        Some("png") => "image/png",
         Some("json") => "application/json",
         _ => "application/octet-stream",
     };
