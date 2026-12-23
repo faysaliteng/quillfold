@@ -393,3 +393,28 @@ fn it_says_no_when_it_has_to() {
     let mut d = open(&one("q q BT /Nope 12 Tf (x) Tj /None Do 1 0 0 rg 10 10 50 50 re f [ ( Q Q Q", dictionary! {}));
     copy(&mut d);
 }
+/// Files with wrong bytes in all places either give a copy or a message.
+#[test]
+fn damaged_files_do_no_harm() {
+    let mut m = Mk::new();
+    m.page("q 1 0 0 rg 10 10 100 100 re W n BT /F1 20 Tf 12 14 Td [(Cut) -200 (words)] TJ ET Q 2 w [3 1] 0 d 50 50 m 90 90 200 10 300 300 c b* /F1 9 Tf", helv(), dictionary! {});
+    let mut files = vec![m.done()];
+    files.extend(["quartz", "report", "rtl"].map(|n| std::fs::read(root().join(format!("tests-pdf/{n}.pdf"))).unwrap()));
+    let (mut seed, mut made) = (7u64, 0);
+    let mut some = |n: usize| {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        (seed >> 33) as usize % n
+    };
+    for (i, whole) in files.iter().enumerate() {
+        for _ in 0..if i == 0 { 300 } else { 40 } {
+            let mut b = whole.clone();
+            for _ in 0..1 + some(6) {
+                let at = some(b.len());
+                b[at] = some(256) as u8;
+            }
+            let Ok(mut d) = eng().open_bytes(b, None) else { continue };
+            made += (d.ofd_start().is_ok() && (0..d.page_count()).all(|p| d.ofd_page(p).is_ok()) && d.ofd_notes().is_ok()) as usize;
+        }
+    }
+    assert!(made > 200, "only {made} copies were made");
+}
