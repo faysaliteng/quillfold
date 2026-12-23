@@ -44,6 +44,12 @@ pub fn run(_: &Engine, d: &mut Doc, cmd: &str, a: &Value) -> Result<Option<Done>
             extra = json!({ "ids": d.paste_annots(page()?, &c, arg(a, "dx")?, arg(a, "dy")?)? });
         }
 
+        "cross_refs" => return told(d.cross_refs(page()?)?),
+        "tape_sums" => return told(arg::<Tape>(a, "tape")?.sums()),
+        "tape" => return told(d.tape(page()?, id()?)?),
+        "add_tape" => drop(d.add_tape(page()?, arg(a, "at")?, &arg(a, "tape")?)?),
+        "set_tape" => drop(d.set_tape(page()?, id()?, &arg(a, "tape")?)?),
+
         "link_about" => return told(d.link_about(page()?, id()?)?),
         "add_link_with" => d.add_link_with(page()?, &arg::<Vec<Rect>>(a, "parts")?, &steps()?, arg::<Option<LinkFrame>>(a, "frame")?.as_ref())?,
         "set_link_steps" => d.set_link_steps(page()?, id()?, &steps()?)?,

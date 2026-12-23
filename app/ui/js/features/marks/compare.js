@@ -3,7 +3,7 @@ import { withPassword } from '../../doc.js';
 import { feature } from '../../features.js';
 import { call, pickFiles, pickSave } from '../../host.js';
 import { S, settle } from '../../tools.js';
-import { askForm, button, dialog, fileName, h, icon, plural, progress, safely, toast } from '../../ui.js';
+import { askForm, button, dialog, fileName, h, icon, pageList, plural, prefs, progress, safely, toast } from '../../ui.js';
 import { FULL_SIZE, paint, picture } from '../../view.js';
 
 const NAMES = { added: 'Added', removed: 'Removed', changed: 'Changed', look: 'Looks different' };
@@ -13,37 +13,48 @@ const start = safely(async () => {
   const [path] = await pickFiles('pdf');
   if (!path) return;
   const { doc } = S;
-  const v = await askForm({
-    title: 'Compare', ok: 'Compare', note: `“${doc.info.name}” and “${fileName(path)}”`, fields: [
-      { id: 'older', label: 'Which one is the older one?', type: 'select', value: 'other', options: [['other', fileName(path)], ['this', doc.info.name]] },
-      { id: 'looks', label: 'Also compare how the pages look', type: 'check', value: true, note: 'Finds changed pictures, colours and places. Takes longer.' },
-    ],
-  });
   const other = await withPassword('open', { path });
   try {
     const mine = { id: doc.id, name: doc.info.name, pages: doc.info.pages };
     const theirs = { id: other.id, name: other.name, pages: other.pages };
-    const [a, b] = v.older === 'this' ? [mine, theirs] : [theirs, mine];
-    const found = await read(a, b, v.looks);
-    if (found) await show(a, b, found);
+    const some = (d, id) => ({ id, label: `Pages of “${d.name}” (1 to ${d.pages.length})`, value: '', placeholder: 'All, or for example 1, 3-5' });
+    const chosen = (d, text) => (text.trim() ? pageList(text, d.pages.length) : d.pages.map((_, i) => i));
+    const v = await askForm({
+      title: 'Compare', ok: 'Compare', note: `“${mine.name}” and “${theirs.name}”`, fields: [
+        { id: 'older', label: 'Which one is the older one?', type: 'select', value: 'other', options: [['other', theirs.name], ['this', mine.name]] },
+        some(mine, 'mine'), some(theirs, 'theirs'),
+        { id: 'looks', label: 'Also compare how the pages look', type: 'check', value: true, note: 'Finds changed pictures, colours and places. Takes longer.' },
+      ],
+      check: (x) => [[mine, x.mine], [theirs, x.theirs]].filter(([d, t]) => !chosen(d, t)).map(([d]) => `Type page numbers of “${d.name}” from 1 to ${d.pages.length}, for example 1, 3-5.`)[0],
+    });
+    mine.some = chosen(mine, v.mine);
+    theirs.some = chosen(theirs, v.theirs);
+    [mine.which, theirs.which] = [v.mine.trim(), v.theirs.trim()];
+    let [a, b] = v.older === 'this' ? [mine, theirs] : [theirs, mine];
+    let found = await read(a, b, v.looks);
+    while (found && await show(a, b, found) === 'swap') [a, b, found] = [b, a, swapped(found)];
   } finally { await call('close', { doc: other.id }); }
 });
 
 async function read(a, b, looks) {
   return progress('Comparing', async (step, stopped) => {
-    const total = a.pages.length + b.pages.length + (looks ? Math.max(a.pages.length, b.pages.length) : 0);
+    const total = a.some.length + b.some.length + (looks ? Math.max(a.some.length, b.some.length) : 0);
     let done = 0;
     const texts = [];
     for (const d of [a, b]) {
       const all = [];
-      for (let i = 0; i < d.pages.length; i++) {
+      for (const [n, i] of d.some.entries()) {
         if (stopped()) return null;
         step(done++, total, `Reading page ${i + 1} of ${d.name}`);
-        all.push(...(await call('paragraphs', { doc: d.id, page: i })));
+        // The engine counts only the chosen pages.
+        all.push(...(await call('paragraphs', { doc: d.id, page: i })).map((p) => ({ ...p, page: n })));
       }
       texts.push(all);
     }
-    const result = await call('compare_paragraphs', { doc: a.id, old: texts[0], new: texts[1], sizes: [a.pages.length, b.pages.length] });
+    const result = await call('compare_paragraphs', { doc: a.id, old: texts[0], new: texts[1], sizes: [a.some.length, b.some.length] });
+    // From here on pages have their own numbers again.
+    result.pages = result.pages.map(([p, q]) => [p == null ? null : a.some[p], q == null ? null : b.some[q]]);
+    for (const d of result.differences) { if (d.old) d.old.page = a.some[d.old.page]; if (d.new) d.new.page = b.some[d.new.page]; }
     const areas = new Map();
     if (looks) {
       for (const [p, q] of result.pages) {
@@ -57,6 +68,32 @@ async function read(a, b, looks) {
     return { result, areas };
   });
 }
+
+/** The same differences, seen from the other document. */
+function swapped({ result, areas }) {
+  const words = (all) => {
+    const out = all.map(([t, text]) => [-t, text]);
+    // What was taken away stands before what came instead.
+    for (let i = 1; i < out.length; i++) if (out[i - 1][0] === 1 && out[i][0] === -1) [out[i - 1], out[i]] = [out[i], out[i - 1]];
+    return out;
+  };
+  const kind = { added: 'removed', removed: 'added' };
+  return {
+    result: { pages: result.pages.map(([p, q]) => [q, p]), differences: result.differences.map((d) => ({ kind: kind[d.kind] ?? d.kind, old: d.new, new: d.old, words: words(d.words) })) },
+    areas: new Map([...areas].map(([key, r]) => [key.split('|').reverse().join('|'), r])),
+  };
+}
+const COLOURS = { added: '#2c8a4b', removed: '#c8362b', changed: '#c98a10', look: '#6a5acd' };
+const colours = () => ({ ...COLOURS, ...prefs.get('compare-colors', {}) });
+const paintKinds = (el) => { for (const [k, c] of Object.entries(colours())) el.style.setProperty(`--c-${k}`, c); };
+const askColours = (el) => safely(async () => {
+  const now = colours();
+  const v = await askForm({ title: 'Colours of the differences', ok: 'Use Colours', fields: [
+    ...Object.keys(NAMES).map((k) => ({ id: k, label: NAMES[k], type: 'color', value: now[k], when: (x) => !x.usual })), { id: 'usual', label: 'The usual colours', type: 'check', value: false }] });
+  const { usual, ...own } = v;
+  prefs.set('compare-colors', usual ? undefined : own);
+  paintKinds(el);
+});
 
 /** The differences in the order of the pages: [{kind, p, q, old, new, words, rects}]. */
 function steps({ result, areas }) {
@@ -98,7 +135,7 @@ async function show(a, b, found) {
   });
   const draw = async (s, page) => {
     s.title.textContent = page == null ? '' : `page ${page + 1} of ${s.d.pages.length}`;
-    s.none.textContent = page == null ? 'This page is not in this document.' : '';
+    s.none.textContent = page != null ? '' : s.d.which ? 'None of the chosen pages belongs to this one.' : 'This page is not in this document.';
     s.sheet.hidden = page == null;
     if (page == null || s.page === page) { s.page = page; return; }
     s.page = page;
@@ -139,16 +176,21 @@ async function show(a, b, found) {
     const path = await pickSave(v.format, `Differences.${{ pdf: 'pdf', markdown: 'md', text: 'txt' }[v.format]}`);
     if (!path) return;
     const looks = [...found.areas].map(([key, r]) => [Number(key.split('|')[1]), r.length]);
-    await call('save_comparison', { doc: a.id, names: [a.name, b.name], result: found.result, looks, format: v.format, path });
+    await call('save_comparison', { doc: a.id, names: [a, b].map((d) => (d.which ? `${d.name} (pages ${d.which})` : d.name)), result: found.result, looks, format: v.format, path });
     toast(`Saved as ${fileName(path)}.`);
   });
   const n = (k) => list.filter((d) => d.kind === k).length;
   const sum = Object.keys(NAMES).filter(n).map((k) => h('span', { class: `chip ${k}` }, `${n(k)} ${NAMES[k].toLowerCase()}`));
-  await dialog({
-    title: 'Compare', wide: 'compare-box',
-    body: h('div', { class: 'compare' }, h('nav', {}, h('div', { class: 'chips' }, sum), list.length ? h('div', { class: 'row' }, button({ icon: 'up', label: 'Previous difference', onclick: step(-1) }), button({ icon: 'down', label: 'Next difference', onclick: step(1) }), count, h('span', { class: 'space' }), button({ icon: 'report', text: 'Report…', onclick: saveReport })) : h('p', { class: 'same' }, icon('check'), 'No differences were found.'), h('div', { class: 'list' }, rows)), sides.map((s) => s.el)),
-    actions: [{ text: 'Close', value: '', primary: true }],
-    setup: (d) => requestAnimationFrame(safely(async () => { if (list.length) await go(0); else await Promise.all(sides.map((s) => draw(s, 0))); d.querySelector('.item')?.focus(); })),
+  const all = h('div', { class: 'compare' });
+  paintKinds(all);
+  all.append(h('nav', {}, h('div', { class: 'chips' }, sum), list.length ? h('div', { class: 'row' }, button({ icon: 'up', label: 'Previous difference', onclick: step(-1) }), button({ icon: 'down', label: 'Next difference', onclick: step(1) }), count, h('span', { class: 'space' }), button({ icon: 'report', text: 'Report…', onclick: saveReport })) : h('p', { class: 'same' }, icon('check'), 'No differences were found.'), h('div', { class: 'list' }, rows)), ...sides.map((s) => s.el));
+  return dialog({
+    title: 'Compare', wide: 'compare-box', body: all,
+    actions: [{ text: 'Swap Older and Newer', value: 'swap', apart: true }, { text: 'Colours…', value: 'colours' }, { text: 'Close', value: '', primary: true }],
+    setup: (d) => {
+      d.querySelector('footer button[value=colours]').addEventListener('click', (e) => { e.preventDefault(); askColours(all)(); });
+      requestAnimationFrame(safely(async () => { if (list.length) await go(0); else await Promise.all(sides.map((s) => draw(s, s.d.some[0]))); d.querySelector('.item')?.focus(); }));
+    },
   });
 }
 /** Unchanged words around a change, without the long part in the middle. */
