@@ -72,10 +72,16 @@ export function refreshBar() {
   handle.replaceChildren(icon(name));
   if ($('props').hidden) return;
   const full = kept.filter(([, nodes]) => nodes.length);
+  // The panel is made anew, but whoever has scrolled it down stays there as long as it is about the same.
+  const about = [S.tool, ...full.map(([title]) => title)].join('|');
+  const was = about === shown ? $('props').querySelector('.props-list')?.scrollTop : 0;
+  shown = about;
   $('props').replaceChildren(h('h2', {}, 'Format'), h('div', { class: 'props-list' }, full.length
     ? full.map(([title, nodes]) => h('details', { open: !shut.has(title), ontoggle: (e) => shut[e.target.open ? 'delete' : 'add'](title) }, h('summary', {}, title), h('div', { class: 'props-items' }, nodes)))
     : h('p', { class: 'small' }, hints.map((n) => n.textContent).join(' '))));
+  if (was) $('props').querySelector('.props-list').scrollTop = was;
 }
+let shown = '';
 const shut = new Set();
 $('props-handle').addEventListener('click', () => { prefs.set('props-folded', !prefs.get('props-folded', false)); refreshBar(); });
 export const hint = (text) => h('span', { class: 'hint' }, text);
@@ -116,7 +122,14 @@ function position({ pv, rect, node, below }) {
   const tall = node.offsetHeight;
   const under = below ? bottom + 8 + tall < stage.bottom : top - 8 - tall < stage.top;
   const y = under ? bottom + 8 : top - 8 - tall;
-  node.style.left = `${clamp(page.left + (rect.x + rect.w / 2) * s - node.offsetWidth / 2, stage.left + 8, stage.right - node.offsetWidth - 8)}px`;
+  const wide = node.offsetWidth;
+  let x = page.left + (rect.x + rect.w / 2) * s - wide / 2;
+  // What fits neither above nor below stands beside it, so that it does not cover what it is about.
+  if (below && !under && y < stage.top) {
+    const [left, right] = [page.left + rect.x * s - 16 - wide, page.left + (rect.x + rect.w) * s + 16];
+    if (right + wide + 8 < stage.right) x = right; else if (left > stage.left + 8) x = left;
+  }
+  node.style.left = `${clamp(x, stage.left + 8, stage.right - wide - 8)}px`;
   node.style.top = `${clamp(y, stage.top + 8, stage.bottom - tall - 8)}px`;
   node.hidden = bottom < stage.top || top > stage.bottom || !pv.el.isConnected;
 }

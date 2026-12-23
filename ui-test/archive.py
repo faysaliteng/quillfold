@@ -22,6 +22,7 @@ def build(name, pages, root=None):
 def words(s, y=700): return f"BT /F1 14 Tf 72 {y} Td ({s}) Tj ET\n"
 half = {"/ExtGState": lambda w: D({N("/Half"): D({N("/ca"): FloatObject(.4)})})}
 build("glass.pdf", [(words("First page of words"), {}, {}), (words("Behind the glass") + "/Half gs 1 0 0 rg 72 690 200 40 re f", half, {})])
+build("many.pdf", [(words(f"Page {k + 1} of many"), {}, {}) for k in range(150)])
 def js(s): return D({N("/S"): N("/JavaScript"), N("/JS"): S_(s)})
 def scripts(w): w._root_object[N("/OpenAction")] = js("app.alert(1)")
 build("script.pdf", [(words("It greets you"), {}, {})], scripts)
@@ -66,7 +67,7 @@ case("archive see-through stays in 2b", save("glass2"), lambda o, p: (kept("glas
 case("archive a missing font", save("face", "a2b", *MAKE), lambda o, p: (kept("face", 2)(o, p), must("NoSuchFace" in o["read"][0], o["read"])), file="archive/face.pdf")
 case("archive no pictures wanted", SA + [["ok"], ["work"], ["dialog", "1 page cannot"], ["click", "Cancel"], ["done"]], lambda o, p: must(not o["changed"] and not copies("never")), file="archive/face.pdf")
 case("archive cancelled at the end", SA + [["ok"], ["work"], ["dialog", "The copy is ready"], ["click", "Cancel"], ["done"]], lambda o, p: must(not o["changed"]))
-case("archive stopped", SA + [["ok"], ["halt", "page"], ["done"]], lambda o, p: must(not o["changed"]), file="form.pdf")
+case("archive stopped", SA + [["ok"], ["halt", "page"], ["done"]], lambda o, p: must(not o["changed"] and not o["toast"]), file="archive/many.pdf")
 case("archive a protected file", SA + [["ok"], ["work"], ["done"]], lambda o, p: must(not o["changed"]), file="restricted.pdf", toast="owner's passw")
 case("archive over the document itself", SA + [["ok"], ["work"], ["dialog", "The copy is ready"], ["ok"], ["type", str(OUT / "sample.pdf")], ["done"]], lambda o, p: must(not o["changed"]), toast="Choose another name")
 case("archive remembers the level", save("again", "a3b") + SA + [["fields"], ["click", "Cancel"]], lambda o, p: must(o["fields"]["level"] == "a3b", o["fields"]))

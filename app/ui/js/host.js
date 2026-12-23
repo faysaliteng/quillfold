@@ -13,6 +13,9 @@ export async function call(cmd, args = {}) {
   return r.headers.get('content-type') === 'application/json' ? r.json() : r.arrayBuffer();
 }
 
+/** Asks the app itself, not the engine. The test server answers in its place. */
+export const askApp = (cmd, args) => (tauri ? tauri.core.invoke(cmd, args).catch((e) => { throw new Error(e); }) : call(cmd, args));
+
 // Only the Mac can read the pictures of phones by itself.
 const PICTURES = ['png', 'jpg', 'jpeg', 'gif', 'bmp', 'webp', 'tif', 'tiff', ...(isMac ? ['heic', 'heif'] : [])];
 export const WRITTEN = ['txt', 'text', 'log', 'md', 'markdown', 'html', 'htm', 'xhtml', 'csv', 'tsv'];

@@ -65,6 +65,7 @@ pub fn run(_engine: &Engine, d: &mut Doc, cmd: &str, a: &Value) -> Result<Option
         "flow_text" => d.flow_text(&arg::<Flow>(a, "flow")?)?,
         "arrange" => d.arrange(page()?, &arg::<Vec<Moved>>(a, "objects")?, &arg::<Vec<Moved>>(a, "moved_texts")?)?,
         "set_alpha" => d.set_alpha(page()?, &ids()?, arg(a, "alpha")?)?,
+        "step_order" => extra = json!({ "ids": d.step_order(page()?, &ids()?, arg(a, "front")?)? }),
         "order" => d.order(page()?, &ids()?, arg(a, "front")?)?,
         "clip_objects" => d.clip_objects(page()?, &ids()?, &arg::<Shape>(a, "shape")?)?,
         "unclip_objects" => extra = json!({ "left": d.unclip_objects(page()?, &ids()?)? }),
@@ -85,6 +86,11 @@ pub fn run(_engine: &Engine, d: &mut Doc, cmd: &str, a: &Value) -> Result<Option
         "move_clip" => d.move_clip(page()?, id()?, arg(a, "to")?)?,
         "paste" => {
             let c = COPIED.with(|x| x.borrow().clone());
+            extra = json!({ "at": d.paste(page()?, &c, arg(a, "dx")?, arg(a, "dy")?)? });
+        }
+        // What was copied before stays as it is.
+        "duplicate" => {
+            let c = d.copy_objects(page()?, &ids()?, &texts()?)?;
             extra = json!({ "at": d.paste(page()?, &c, arg(a, "dx")?, arg(a, "dy")?)? });
         }
         "add_shape" => d.add_shape(page()?, &arg::<Shape>(a, "shape")?, arg(a, "alpha")?)?,

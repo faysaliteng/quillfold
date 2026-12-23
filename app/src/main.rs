@@ -1,5 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-use editor::{pdfium_path, print_dir, Reply, Worker};
+use editor::{pdfium_path, print_dir, webpage, Reply, Worker};
 use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -30,17 +30,7 @@ fn pending(files: State<Pending>) -> Vec<PathBuf> {
 #[tauri::command]
 fn open_link(url: String) -> Result<(), String> {
     let url = engine::web_address(&url).map_err(|e| e.to_string())?;
-    let mut c = if cfg!(target_os = "macos") {
-        std::process::Command::new("/usr/bin/open")
-    } else if cfg!(windows) {
-        let mut c = std::process::Command::new("rundll32");
-        c.arg("url.dll,FileProtocolHandler");
-        c
-    } else {
-        std::process::Command::new("xdg-open")
-    };
-    // The address cannot be taken for an option: it starts with http, https or mailto.
-    c.arg(url).spawn().map(|_| ()).map_err(|_| "The address could not be opened.".into())
+    editor::open_address(&url).map_err(|_| "The address could not be opened.".into())
 }
 
 /// Called by the window once unsaved changes are dealt with.
@@ -52,6 +42,24 @@ fn full_screen(window: tauri::Window, yes: bool) -> Result<(), String> {
     window.set_fullscreen(yes).map_err(|e| e.to_string())
 }
 
+/// Where an address leads. Nothing is loaded from it yet.
+#[tauri::command]
+async fn web_place(url: String) -> Result<webpage::Place, String> {
+    apart(move || webpage::place(&url)).await
+}
+/// Makes a PDF of a page of the web.
+#[tauri::command]
+async fn web_page(app: AppHandle, ask: webpage::Ask) -> Result<webpage::Page, String> {
+    apart(move || webpage::capture(&app, &ask)).await
+}
+#[tauri::command]
+fn web_stop() {
+    webpage::stop();
+}
+/// Runs something slow on a thread of its own.
+async fn apart<T: Send + 'static>(f: impl FnOnce() -> anyhow::Result<T> + Send + 'static) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())?.map_err(|e| format!("{e:#}"))
+}
 /// Shows the keys that the person has chosen: command, keys for a Mac menu, keys as text. Returns the commands that the menu bar has.
 #[tauri::command]
 fn menu_keys(app: AppHandle, keys: Vec<(String, Option<String>, String)>) -> Result<Vec<String>, String> {
@@ -91,7 +99,6 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     };
     let app_name = app.config().product_name.clone().unwrap_or_default();
     let quit = item("quit", &if mac { format!("Quit {app_name}") } else { "Exit".into() }, "Cmd+Q", "Ctrl+Q")?;
-    let print = if mac { "Print with Preview…" } else { "Print with Edge…" };
 
     let mut file = SubmenuBuilder::new(app, "File")
         .items(&[&item("open", "Open…", "Cmd+O", "Ctrl+O")?, &item("combine", "Combine PDFs…", "", "")?, &item("pictures", "Pictures to PDF…", "", "")?])
@@ -102,7 +109,7 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         .separator()
         .items(&[&item("password", "Password…", "", "")?])
         .separator()
-        .items(&[&item("print", print, "Cmd+P", "Ctrl+P")?, &item("close", "Close Tab", "Cmd+W", "Ctrl+W")?]);
+        .items(&[&item("print", "Print…", "Cmd+P", "Ctrl+P")?, &item("close", "Close Tab", "Cmd+W", "Ctrl+W")?]);
     let settings = item("settings", "Settings…", "Cmd+,", "Ctrl+,")?;
     if !mac {
         file = file.separator().item(&settings).separator().item(&quit);
@@ -182,11 +189,11 @@ fn main() {
     app.plugin(tauri_plugin_dialog::init())
         .manage(Worker::start(pdfium_path()))
         .manage(Pending(Mutex::new(files)))
-        .invoke_handler(tauri::generate_handler![call, pending, quit, open_link, full_screen, menu_keys])
+        .invoke_handler(tauri::generate_handler![call, pending, quit, open_link, full_screen, web_place, web_page, web_stop, menu_keys])
         .menu(menu)
         .on_menu_event(|app, e| drop(app.emit("menu", e.id().as_ref())))
         .on_window_event(|w, e| {
-            if let WindowEvent::CloseRequested { api, .. } = e {
+            if let (WindowEvent::CloseRequested { api, .. }, "main") = (e, w.label()) {
                 api.prevent_close();
                 let _ = w.emit("menu", "quit");
             }
@@ -205,7 +212,7 @@ fn main() {
                 app.state::<Pending>().0.lock().unwrap().extend(urls.iter().filter_map(|u| u.to_file_path().ok()));
                 let _ = app.emit("pending", ());
             }
-            RunEvent::Exit => [print_dir(), editor::outside::dir()].iter().for_each(|d| drop(std::fs::remove_dir_all(d))),
+            RunEvent::Exit => [print_dir(), editor::outside::dir(), editor::mail::dir(), editor::webpage::dir()].iter().for_each(|d| drop(std::fs::remove_dir_all(d))),
             _ => {}
         });
 }

@@ -1040,6 +1040,7 @@ impl Doc {
             let all = nodes(d);
             let mut ids: Vec<At> = all.iter().filter(|n| !helper(d, n.id) && !kind(d, n.id).is_empty()).flat_map(|n| n.places.iter().filter(|p| p.page == page).map(|p| (p.page, p.at))).collect();
             ids.sort();
+            crate::labels::lend(d, &pages, page);
             let links: Vec<Dictionary> = refs(d, d.get_dictionary(from)?, "Annots").into_iter().filter_map(|a| node(d, a)).filter(|x| name(d, x, "Subtype") == "Link").cloned().collect();
             for _ in 0..times {
                 let mut p = d.get_dictionary(from)?.clone();

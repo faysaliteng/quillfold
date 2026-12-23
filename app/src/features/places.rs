@@ -16,7 +16,7 @@ struct Place {
 fn real(p: &Path) -> std::io::Result<PathBuf> {
     p.canonicalize()
 }
-/// How it is shown: without the sign with which Windows marks such a way.
+/// How it is shown and kept: without the sign with which Windows marks such a way.
 fn shown(p: &Path) -> String {
     let s = p.display().to_string();
     match s.strip_prefix(r"\\?\UNC\") {
@@ -31,15 +31,17 @@ fn place(path: &Path) -> Result<Value> {
     if p.parent().is_none() {
         bail!("That is a whole disk. Choose a folder on it.");
     }
-    Ok(json!({ "path": p, "folder": folder, "shown": shown(&p) }))
+    Ok(json!({ "path": shown(&p), "folder": folder, "shown": shown(&p) }))
 }
 
 /// The first place on the list that covers this file.
 fn trusts(places: &[Place], file: &Path) -> Option<usize> {
-    let file = real(file).ok().filter(|f| f.is_file())?;
+    // Windows can write the same way with and without its sign, so both are compared without it.
+    let plain = |p: &Path| PathBuf::from(shown(p));
+    let file = plain(&real(file).ok().filter(|f| f.is_file())?);
     places.iter().position(|p| {
         // The true way of a file never leads through a link, so one that is put where the place was gets no trust.
-        if p.folder { p.path.parent().is_some() && p.path.is_dir() && file.starts_with(&p.path) } else { file == p.path }
+        if p.folder { p.path.parent().is_some() && p.path.is_dir() && file.starts_with(plain(&p.path)) } else { file == plain(&p.path) }
     })
 }
 
@@ -78,7 +80,7 @@ mod tests {
             for f in ["Contracts/a.pdf", "Contracts/2026/b.pdf", "Contracts2/a.pdf", "Other/a.pdf", "Other/aa.pdf", "Contracts.pdf"] {
                 std::fs::write(at.join(f), "x").unwrap();
             }
-            Room(real(&at).unwrap())
+            Room(PathBuf::from(shown(&real(&at).unwrap())))
         }
         fn trust(&self, p: &str) -> Place {
             serde_json::from_value(place(&self.0.join(p)).unwrap()).unwrap()
@@ -102,6 +104,10 @@ mod tests {
         }
         assert!(ok("Other/../Contracts/a.pdf"));
         assert_eq!(trusts(&[], &r.0.join("Contracts/a.pdf")), None);
+        // A list that was kept with the sign of Windows still counts.
+        let signed = [Place { path: real(&r.0.join("Contracts")).unwrap(), folder: true }, Place { path: real(&r.0.join("Other/a.pdf")).unwrap(), folder: false }];
+        assert_eq!((trusts(&signed, &r.0.join("Contracts/a.pdf")), trusts(&signed, &r.0.join("Other/a.pdf"))), (Some(0), Some(1)));
+        assert_eq!(trusts(&signed, &r.0.join("Contracts2/a.pdf")), None);
     }
 
     #[test]

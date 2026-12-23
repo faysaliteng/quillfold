@@ -3,7 +3,7 @@ use super::Done::{self, Changed, Told};
 use crate::arg;
 use anyhow::{bail, Context, Result};
 use base64::{prelude::BASE64_STANDARD, Engine as _};
-use engine::{count_text, Doc, Engine};
+use engine::{count_text, Doc, Engine, Level, Limits};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::io::Write;
@@ -85,6 +85,7 @@ pub fn run(engine: &Engine, d: &mut Doc, cmd: &str, a: &Value) -> Result<Option<
         "flatten" => changed(json!({ "count": d.flatten(arg(a, "comments")?, arg(a, "fields")?)? })),
 
         "order_pages" => changed(d.order_pages(&arg::<Vec<usize>>(a, "order")?)?),
+        "number_pages" => changed(d.number_pages(&pages()?, arg(a, "style")?, &arg::<String>(a, "prefix")?, arg(a, "start")?)?),
         "duplicate_pages" => changed(json!({ "count": d.duplicate_pages(&pages()?, arg(a, "at")?)? })),
         "replace_pages" => changed(d.replace_pages(&pages()?, &mut other()?, arg(a, "from")?)?),
         "interleave" => changed(json!({ "count": d.interleave(&other()?, arg(a, "backwards")?)? })),
@@ -103,7 +104,11 @@ pub fn run(engine: &Engine, d: &mut Doc, cmd: &str, a: &Value) -> Result<Option<
             told(add(ending, &data)?)
         }
 
-        "shrink_start" => told(d.shrink_start(arg(a, "level")?)?),
+        // One of the levels, or own numbers for each kind of picture.
+        "shrink_start" => told(match arg::<Option<Limits>>(a, "own")? {
+            Some(l) => d.shrink_start(l)?,
+            None => d.shrink_start(arg::<Level>(a, "level")?)?,
+        }),
         "shrink_step" => told(d.shrink_step()?),
         "shrink_stop" => {
             d.shrink_stop();

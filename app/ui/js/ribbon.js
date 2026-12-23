@@ -11,12 +11,14 @@ const MARKS = ['mark-highlight mark-underline mark-strikeout', 'mark-note', 'mar
 const TABS = [
   ['file', 'File', [
     ['Document', 'open save save-as', 'print close'],
-    ['Make a PDF', 'from-files new-blank', 'combine pictures from-clipboard'],
+    ['Cloud', 'cloud', ''],
+    ['Make a PDF', 'from-files new-blank web-page', 'combine pictures from-clipboard portfolio-new'],
     ['Save in another form', 'to-word export-png save-archive', ''],
+    ['Send', 'send-mail', 'portfolio-show'],
     ['Protect', 'password', ''],
     ['About the file', 'properties', 'word-count smaller'],
-    ['Many files', 'batch', ''],
-  ]],
+    ['Many files', 'batch print-files', ''],
+  ], 'Share'],
   ['home', 'Home', [
     ['Use', 'hand select', 'snapshot marquee loupe'],
     ['View', 'zoom', 'fit-width fit-page zoom-100'],
@@ -30,15 +32,15 @@ const TABS = [
     ['Scans', 'ocr ocr-quick ocr-check', ''],
     ['Save in another form', 'to-word to-excel to-slides', 'to-html to-markdown to-rtf to-text page-pictures all-pictures'],
     ['Keep', 'save-archive to-ofd', ''],
-    ['Make a PDF', 'from-files from-clipboard', 'combine pictures'],
+    ['Make a PDF', 'from-files web-page from-clipboard', 'combine pictures portfolio-new'],
     ['New', 'new-blank new-template', ''],
-    ['Files', 'smaller batch', ''],
+    ['Files', 'smaller batch', 'space'],
   ], 'Convert'],
   ['edit', 'Edit', [
     ['Use', 'hand select', ''],
     ['Change', 'edit-text edit-objects edit-join spelling find', ''],
     ['Add', 'text picture shapes article-draw', 'barcode'],
-    ['Links and bookmarks', 'web-links link-add bookmark-add link-cross bookmark-headings', ''],
+    ['Links and bookmarks', 'web-links link-add bookmark-add link-cross bookmark-headings', 'bookmark-sample bookmark-here'],
     ['Insert', 'insert', ''],
     ['Chosen object', '', 'object-order object-align object-turn object-clip object-outside'],
   ], 'Edit'],
@@ -49,7 +51,7 @@ const TABS = [
     ['Turn', '', 'rotate-left rotate-right'],
     ['Order', 'split', 'duplicate replace-pages swap reverse interleave'],
     ['Size', 'crop resize', ''],
-    ['Page marks', 'watermark header-footer bates background', 'unmark'],
+    ['Page marks', 'watermark header-footer bates background', 'number-pages unmark'],
   ], 'Pages'],
   ['comment', 'Comment', [
     ['Use', 'hand select', ''],
@@ -58,7 +60,9 @@ const TABS = [
     ['Draw', MARKS[2], 'mark-polygon mark-cloud mark-polyline mark-eraser'],
     ['Stamp', 'stamps ticks', ''],
     ['Measure', 'measure-distance measure-path measure-area', ''],
-    ['Manage', 'compare', 'comments-report comments-export comments-import comments-name keep-tool'],
+    ['Look at', '', 'comments-hide notes-open'],
+    ['Copies', '', 'comments-copy comments-paste comments-paste-same'],
+    ['Manage', 'compare', 'comments-report comments-export comments-import comments-name keep-tool single-keys'],
   ], 'Comment and mark'],
   ['view', 'View', [
     ['Layout', 'one-page scrolled two-pages cover split-view', ''],
@@ -85,11 +89,21 @@ const TABS = [
     ['Sign', 'sign sign-certificate certify', 'time-stamp digital-ids signature-looks'],
     ['Check', 'check-signatures lasting trusted-places', ''],
   ], 'Protect and sign'],
+  ['share', 'Share', [
+    ['Cloud', 'cloud cloud-save', ''],
+    ['Send', 'send-mail', ''],
+  ], 'Share'],
   ['check', 'Accessibility', [
     ['Check', 'access-setup access-check', ''],
     ['Tags', 'access-tag access-order access-pictures access-tables', ''],
-    ['Document', 'check-file check-standard properties word-count', ''],
+    ['Document', 'check-file check-standard properties word-count', 'space'],
   ], 'Check'],
+  ['assistant', 'Assistant', [
+    ['Use', 'hand select', ''],
+    ['Ask', 'assistant-open ai-summary ai-explain ai-points', ''],
+    ['Other words', 'ai-change ai-translate', ''],
+    ['Set up', 'ai-settings', ''],
+  ], 'Assistant'],
   ['help', 'Help', [['Help', 'tools shortcuts settings about', '']]],
 ];
 
@@ -228,12 +242,12 @@ function tabs() {
   }, name)), button({ icon: folded ? 'down' : 'up', class: 'fold', label: folded ? 'Show the tools' : 'Hide the tools', onclick: fold }));
 }
 
-/** Every tool and command that has a button, for the search: [{id, label, title, icon, tab, off, run}]. */
-export function everything() {
+/** Every tool and command that has a button, for the search: [{id, label, title, icon, tab, off, run}]. Those that open a menu need a place for it: `run(el)`. */
+export function everything(menus = false) {
   const seen = new Map();
   for (const t of TABS) for (const id of groupsOf(t).flatMap((g) => g.slice(1).flat()).flatMap((x) => [x, ...(commands[x]?.holds ?? [])])) {
     const c = find(id);
-    if (c && !c.menu && !seen.has(id)) seen.set(id, { ...c, id, tab: t[1] });
+    if (c && (menus || !c.menu) && !seen.has(id)) seen.set(id, { ...c, id, tab: t[1] });
   }
   return [...seen.values()];
 }

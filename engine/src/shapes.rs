@@ -491,7 +491,7 @@ impl Doc {
                 n += 1;
                 Ok(match n - 1 {
                     i if ids.contains(&i) => Change::Drop,
-                    i if !front && Some(i) == paper => Change::Follow(loose.clone()),
+                    i if !front && Some(i) == paper => Change::Beside(loose.clone(), false),
                     _ => Change::Keep,
                 })
             };
@@ -505,6 +505,47 @@ impl Doc {
                 d.draw_under(page, &loose)?;
             }
             Ok(((), area.grow(2.0)))
+        })
+    }
+    /// Draws objects right in front of the next picture or drawing that covers a part of them, or right behind the one that
+    /// they cover. They keep their order among themselves. Returns their new numbers.
+    pub fn step_order(&mut self, page: usize, ids: &[usize], forward: bool) -> Result<Vec<usize>> {
+        self.guarded(if forward { "Bring forward" } else { "Send backward" }, page, |d| {
+            let area = d.areas(page, ids)?;
+            let all = graphics::items(&*d.bytes()?, page)?;
+            let n = all.len();
+            let on = |k: usize| ids.iter().any(|&i| if forward { i < k } else { i > k } && graphics::overlap(all[i].seen, all[k].seen)) && !ids.contains(&k);
+            let (w, h) = d.geo(page)?.size();
+            // Behind a coloured page nothing could be seen.
+            let paper = !forward && d.objects(page)?.first().is_some_and(|o| o.id == 0 && o.rect.w * o.rect.h > 0.9 * w * h);
+            let k = if forward { (0..n).find(|&k| on(k)) } else { (0..n).rev().find(|&k| on(k)) }.filter(|&k| k > 0 || !paper);
+            let Some(k) = k else { bail!(if forward { "Nothing lies over this." } else { "Nothing else lies under this." }) };
+            let past = |i: usize| if forward { i < k } else { i > k };
+            let mut go: Vec<usize> = (0..n).filter(|i| ids.contains(i) && past(*i)).collect();
+            // Between the things of a group only what belongs to the same group finds its place.
+            let around = all[k].home != 0 && go.iter().any(|&i| all[i].home != all[k].home);
+            if around {
+                go = (0..n).filter(|&i| ids.contains(&i) && (past(i) || all[i].top == all[k].top)).collect();
+            }
+            let loose = graphics::lift(&*d.bytes()?, page, &go, false)?;
+            let mut i = 0;
+            let mut decide = |_: &graphics::Item| {
+                i += 1;
+                Ok(match i - 1 {
+                    i if go.contains(&i) => Change::Drop,
+                    i if i == k && around => Change::Around(loose.clone(), !forward),
+                    i if i == k => Change::Beside(loose.clone(), !forward),
+                    _ => Change::Keep,
+                })
+            };
+            let new = graphics::edit(&*d.bytes()?, page, None, &mut decide, |_, _, s, _| Ok(s))?;
+            d.reload(new)?;
+            d.raw.clean = true;
+            let mut now: Vec<usize> = (0..n).filter(|i| !go.contains(i)).collect();
+            let near = |i: &usize| if around { all[*i].top == all[k].top } else { *i == k };
+            let at = if forward { now.iter().rposition(near).map(|p| p + 1) } else { now.iter().position(near) }.unwrap_or(0);
+            now.splice(at..at, go);
+            Ok((ids.iter().filter_map(|i| now.iter().position(|j| j == i)).collect(), area.grow(2.0)))
         })
     }
     fn draw_under(&mut self, page: usize, list: &[Loose]) -> Result<()> {

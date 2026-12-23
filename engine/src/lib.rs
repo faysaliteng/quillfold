@@ -23,6 +23,7 @@ mod drawing;
 mod drawn;
 mod exchange;
 mod compose;
+mod copies;
 mod export;
 mod fields;
 mod file;
@@ -38,10 +39,13 @@ mod graphics;
 mod guess;
 mod icc;
 mod ids;
+mod labels;
 mod lasting;
 mod layers;
 mod letterforms;
+mod light;
 mod links;
+mod looks;
 mod helper;
 mod incoming;
 mod keep;
@@ -60,6 +64,8 @@ mod paint;
 mod people;
 mod places;
 mod pictures;
+mod portfolio;
+mod print;
 mod private;
 mod proof;
 mod props;
@@ -74,6 +80,7 @@ mod shapes;
 mod show;
 mod shrink;
 mod sign;
+mod space;
 mod split;
 mod standard;
 mod stamps;
@@ -95,6 +102,7 @@ mod xmp;
 mod withdrawn;
 
 pub use access::*;
+pub use labels::Numerals;
 pub use actions::{send, Action, Letter, Unrun};
 pub use annots::*;
 pub use archive::{Copy as ArchiveCopy, Note as ArchiveNote};
@@ -107,6 +115,7 @@ pub use check::*;
 pub use filecheck::*;
 pub use clean::{Hidden, HIDDEN_KINDS};
 pub use compare::*;
+pub use copies::CopiedNotes;
 pub use design::*;
 pub use exchange::*;
 pub use fonts::FontStore;
@@ -117,6 +126,7 @@ pub use frames::*;
 pub use gradient::Paint;
 pub use ids::{fingerprint, read_certificate, DigitalId, NewId, Person};
 pub use links::*;
+pub use looks::*;
 pub use lock::{Protection, Rights};
 pub use objects::*;
 pub use ocg::{Layer, LayerChange};
@@ -131,9 +141,11 @@ pub use lasting::*;
 pub use keep::Copy;
 pub use layout::*;
 pub use ocr::*;
-pub use pictures::PictureInfo;
+pub use pictures::{PictureInfo, Tiff};
 pub use press::{Place as PressPlace, PressRemark, HAIR};
 pub use places::Named;
+pub use portfolio::*;
+pub use print::*;
 pub use private::*;
 pub use proof::*;
 pub use props::*;
@@ -142,7 +154,8 @@ pub use safety::*;
 pub use seal::*;
 pub use shapes::{Copied, Moved, Shape};
 pub use show::Turn;
-pub use shrink::{Level, Shrunk};
+pub use shrink::{Fine, Level, Limits, Shrunk};
+pub use space::Space;
 pub use sign::*;
 pub use split::*;
 pub use standard::{Fault, Help, Standard};
@@ -157,6 +170,7 @@ pub use textbox::*;
 use anyhow::{anyhow, bail, Context, Result};
 use ffi::*;
 use serde::{Deserialize, Serialize};
+use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::ffi::{c_int, c_void, CString};
 use std::path::{Path, PathBuf};
@@ -288,6 +302,7 @@ impl Engine {
             lock = Some(Rc::new(lock::Lock::of(&file, password, asks)?));
             raw = Raw::load(self.p, Rc::new(save_as(self.p, raw.doc, FPDF_REMOVE_SECURITY)?), None)?;
         }
+        raw.fresh = true;
         // Fields that still wait for a signature do not count.
         let signed = unsafe {
             (0..self.p.FPDF_GetSignatureCount(raw.doc)).any(|i| {
@@ -364,6 +379,10 @@ struct Raw {
     data: Rc<Vec<u8>>,
     /// `data` still is what PDFium holds. Set only after an edit that replaces the whole file.
     clean: bool,
+    /// Nothing has been changed since the file was opened.
+    fresh: bool,
+    /// What `light` has made of a fresh file.
+    light: OnceCell<Option<Rc<Vec<u8>>>>,
 }
 
 impl Raw {
@@ -404,7 +423,7 @@ impl Raw {
             i.FFI_ExecuteNamedAction = Some(cb_named);
             i.FFI_SetTextFieldFocus = Some(cb_focus);
             let form = p.FPDFDOC_InitFormFillEnvironment(doc, &mut info.info);
-            Ok(Raw { p, doc, form, pages, _info: info, data, clean: false })
+            Ok(Raw { p, doc, form, pages, _info: info, data, clean: false, fresh: false, light: OnceCell::new() })
         }
     }
     fn page(&mut self, i: usize) -> Result<FPDF_PAGE> {
@@ -424,6 +443,16 @@ impl Raw {
             self.p.FORM_OnAfterLoadPage(h, self.form);
             Ok(h)
         }
+    }
+    /// To be called when PDFium changes something.
+    fn touch(&mut self) {
+        (self.clean, self.fresh) = (false, false);
+    }
+    fn light(&self) -> Option<&Rc<Vec<u8>>> {
+        if !self.fresh {
+            return None;
+        }
+        self.light.get_or_init(|| light::light(&self.data).map(Rc::new)).as_ref()
     }
     fn drop_pages(&mut self) {
         for (_, h) in self.pages.drain() {
@@ -575,6 +604,10 @@ pub struct Info {
     pub password: bool,
     /// The author does not let readers change the file without the owner's password.
     pub restricted: bool,
+    /// How many files are attached to the whole document.
+    pub files: usize,
+    /// What the pages are called, if that is not just their position.
+    pub labels: Vec<String>,
 }
 
 /// Undo keeps whole copies of the document, up to this many bytes.
@@ -604,6 +637,8 @@ impl Doc {
             signed: self.signed,
             password: self.lock.as_ref().is_some_and(|l| l.asks()),
             restricted: self.rights & lock::MODIFY == 0,
+            files: unsafe { self.p.FPDFDoc_GetAttachmentCount(self.raw.doc) }.max(0) as usize,
+            labels: self.labels(),
         }
     }
     pub fn dirty(&self) -> bool {
@@ -652,9 +687,10 @@ impl Doc {
         if self.rights & (need | lock::MODIFY) == 0 {
             bail!(RESTRICTED);
         }
+        self.lighten();
         let snap = Snap { bytes: self.bytes()?, rev: self.rev, label: label.into(), scrub: self.scrub, rewrite: self.rewrite, lock: self.lock.clone() };
         self.rewrite |= !matches!(need, lock::FILL | lock::COMMENT);
-        self.raw.clean = false;
+        self.raw.touch();
         self.start = Some(snap.bytes.clone());
         let r = f(self);
         self.start = None;
@@ -758,7 +794,19 @@ impl Doc {
     }
     /// The document as a file. Free of charge if nothing has changed since it was loaded.
     fn bytes(&self) -> Result<Rc<Vec<u8>>> {
-        if self.raw.clean { Ok(self.raw.data.clone()) } else { save_bytes(self.p, self.raw.doc).map(Rc::new) }
+        if self.raw.clean {
+            return Ok(self.raw.data.clone());
+        }
+        match self.raw.light() {
+            Some(b) => Ok(b.clone()),
+            None => save_bytes(self.p, self.raw.doc).map(Rc::new),
+        }
+    }
+    /// Gives PDFium a file that it can write quickly, before it has to.
+    fn lighten(&mut self) {
+        let Some(b) = self.raw.light().cloned() else { return };
+        self.raw.clean = self.reload(b).is_ok();
+        self.raw.fresh = false;
     }
     fn reload(&mut self, bytes: impl Into<Rc<Vec<u8>>>) -> Result<()> {
         self.raw = Raw::load(self.p, bytes.into(), None)?;
@@ -784,6 +832,7 @@ impl Doc {
 
     pub fn to_bytes(&mut self) -> Result<Vec<u8>> {
         unsafe { self.p.FORM_ForceToKillFocus(self.raw.form) };
+        self.lighten();
         if let Some(b) = self.behind_signatures()? {
             return Ok(b);
         }
@@ -800,16 +849,33 @@ impl Doc {
             None => Ok(b),
         }
     }
-    /// Saves the document, after checking that what is written opens again.
-    pub fn save(&mut self, path: &Path) -> Result<()> {
+    /// The file as it would be saved, after checking that it opens again.
+    pub fn checked_bytes(&mut self) -> Result<Vec<u8>> {
         let bytes = self.to_bytes()?;
         let check = self.lock.as_ref().map_or(Ok(bytes.clone()), |l| l.readable(&bytes))?;
         Raw::load(self.p, Rc::new(check), self.lock.as_ref().map(|l| l.password())).map_err(|e| anyhow!("The saved copy did not open again ({e}), so the file was not replaced."))?;
+        Ok(bytes)
+    }
+    /// Saves the document, after checking that what is written opens again.
+    pub fn save(&mut self, path: &Path) -> Result<()> {
+        let bytes = self.checked_bytes()?;
         replace_file(path, &bytes)?;
         self.path = Some(path.to_owned());
         self.saved_rev = self.rev;
         self.disk_lock = self.lock.clone();
         Ok(())
+    }
+    /// The number of the state that the document is in.
+    pub fn revision(&self) -> u64 {
+        self.rev
+    }
+    /// The state `rev` was stored somewhere else than in a file of this computer. What was changed since then still counts as not saved.
+    pub fn stored(&mut self, rev: u64) {
+        self.saved_rev = rev;
+    }
+    /// What the document is called as long as it has no file on this computer.
+    pub fn call_it(&mut self, name: &str) {
+        self.name = Some(name.into());
     }
 }
 
