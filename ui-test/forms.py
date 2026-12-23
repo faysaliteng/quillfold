@@ -584,7 +584,8 @@ case("model opened", OPEN3, lambda o, p: (quiet(o), drawn3(m3(o), FRONT, F30), e
 case("model views", OPEN3 + [look3(1), ["model"], look3(2), ["model"], look3(3), ["model"]], lambda o, p: (quiet(o), drawn3(m3(o, 1), FRONT, F30), drawn3(m3(o, 2), LEFT, angle(40, W3)), drawn3(m3(o, 3), TOP, H3 / 100, True), eq([m["mode"] for m in o["model"]], ["solid", "solid", "wire", "both"]), eq(m3(o, 2)["back"], [0, 0, 0])), file="models.pdf")
 case("model view that is not shown whole", OPEN3 + [look3(4), ["model"]], lambda o, p: must(m3(o, 1)["share"] == 0, m3(o, 1)), file="models.pdf", toast="without the cut through the model")
 case("model as lines", OPEN3 + [["field", "How it is drawn", "wire"], ["model"], ["field", "How it is drawn", "both"], ["model"], ["field", "How it is drawn", "solid"], ["model"]], lambda o, p: ([drawn3(m, FRONT, F30) for m in o["model"]], must(m3(o, 1)["share"] < m3(o)["share"] / 3, o["model"]), must(m3(o, 2)["tone"] != m3(o)["tone"], o["model"]), eq(m3(o, 3)["tone"], m3(o)["tone"])), file="models.pdf")
-def shifted(o, dx, dy, i=1): must(all(near(b - a, d, .015) for a, b, d in zip(m3(o)["sides"], m3(o, i)["sides"], (dx, dy, dx, dy))), o["model"])
+# A side of the box that is nearer to the eye moves a tenth further than its middle.
+def shifted(o, dx, dy, i=1): must(all(near(b - a, d, .1 * abs(d) + .008) for a, b, d in zip(m3(o)["sides"], m3(o, i)["sides"], (dx, dy, dx, dy))), o["model"])
 case("model moved", OPEN3 + [["spin", .1, -.15, ["Shift"]], ["model"], ["hitit", "Move it by dragging"], ["spin", -.1, .15], ["model"]], lambda o, p: (shifted(o, .1, -.15), shifted(o, 0, 0, 2)), file="models.pdf")
 def turned3(at, right, orbit, a, b):
     """The eye after turning around a point ahead: `a` sideways, `b` upwards, in points of the screen."""

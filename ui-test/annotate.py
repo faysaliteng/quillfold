@@ -882,7 +882,8 @@ calc("with buttons, a title and notes", typed("1200") + [["field", "Note in line
 calc("with an earlier line corrected", typed("1200", "+", "80.5", "=") + [["field", "Number in line 1", "1000"]], ["+ 1,000.00", "+ 80.50", "= 1,080.50  Subtotal"])
 calc("with a line taken out", typed("1", "+", "2", "+", "3", "=") + [["hitit", "dialog >> Remove line 2"]], ["+ 1.00", "+ 3.00", "= 4.00  Subtotal"])
 calc("with other decimal places", typed("2", "/", "3", "=") + [["field", "Decimal places", "4"]], ["+ 2.0000", "÷ 3.0000", "= 0.6667  Subtotal"])
-case("calculator says what is wrong", CALC + typed("5", "+", "abc") + [["rest"], ["pause", 150], ["count", "dialog .complaint"], *PUTTAPE, ["count", "dialog .complaint"], ["shut"]], lambda o, p: must(all(n == 1 and "Line 2" in t and "abc" in t for n, t in o["count"]) and not o["changed"], o["count"]))
+# What was not used is kept for the next time, so the case clears it at its end.
+case("calculator says what is wrong", CALC + typed("5", "+", "abc") + [["rest"], ["pause", 150], ["count", "dialog .complaint"], *PUTTAPE, ["count", "dialog .complaint"], ["hitit", "dialog >> Clear"], ["shut"]], lambda o, p: must(all(n == 1 and "Line 2" in t and "abc" in t for n, t in o["count"]) and not o["changed"], o["count"]))
 case("calculator keeps what was not used", CALC + typed("5", "+", "6") + [["click", "Close"], ["press", "calculator"], ["dialog", "Calculator"], *PUTTAPE], lambda o, p: must(tape(o, p) == ["+ 5.00", "+ 6.00"]))
 case("calculator cleared", CALC + typed("5", "+", "6") + [["hitit", "dialog >> Clear"], *typed("7"), *PUTTAPE], lambda o, p: must(tape(o, p) == ["+ 7.00"]))
 SHED = CALC + typed("1200", "+", "80.5", "=") + PUTTAPE
