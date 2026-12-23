@@ -1126,9 +1126,3 @@ dialog.compare-words { width: min(860px, 94vw); }
 .which-parts > * { flex: none; }
 .compare-words .small { margin: 10px 0 0; }
 dialog .facts + p { margin-top: 10px; }
-
-/* A description of a picture that a model proposes */
-.describer .row { display: flex; gap: 6px; }
-.describer button { background: var(--raised); border-color: var(--line); }
-.proposal { margin: 8px 0 0; padding: 8px 10px; background: var(--chrome-2); border-radius: var(--radius); overflow-wrap: anywhere; }
-.proposal:empty, .proposal + .small:empty { display: none; }

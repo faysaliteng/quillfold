@@ -356,65 +356,6 @@ function clear() {
 /** The talk so far, as far as it was answered. A few turns are enough to understand the next question. */
 const before = (t) => t.entries.filter((e) => e.talk && e.text && !e.busy).slice(-4).flatMap((e) => [{ theirs: false, text: e.said }, { theirs: true, text: e.text }]);
 
-// ---- Descriptions of pictures
-
-/**
- * A button that asks for a description of a picture, for the window where people write them. What comes back stands
- * beside their own words until they take it. `lang` is the code of the document's language, if it has one.
- */
-export async function describer(doc, { page, rect }, lang, words) {
-  await look();
-  if (!saved().on || !place || place.error) return '';
-  const said = h('p', { class: 'proposal', role: 'status' });
-  const take = button({ text: 'Use this', onclick: () => { words.value = said.textContent; words.focus(); } });
-  take.hidden = true;
-  const note = h('p', { class: 'small' });
-  let job = null;
-  const el = h('div', { class: 'describer' }, h('div', { class: 'row' }, button({ text: 'Suggest a description', onclick: safely(async (e) => {
-    const b = e.currentTarget;
-    if (job) return call('ai_stop', { job });
-    await agreePicture();
-    take.hidden = true;
-    note.textContent = said.textContent = '';
-    b.disabled = true;
-    try {
-      const { basket } = await call('ai_picture', { doc: doc.id, page, rect });
-      job = await call('ai_ask', { ...who(), basket, to: Object.keys(LANGUAGES).find((l) => LANGUAGES[l] === lang || LANGUAGES[l] === lang?.split('-')[0]) ?? '' });
-      b.lastChild.textContent = 'Stop';
-      b.disabled = false;
-      note.textContent = 'The model is looking at the picture…';
-      const s = await follow(job, (now) => {
-        said.textContent = now.text;
-        // The window with the picture was closed.
-        if (!el.isConnected) call('ai_stop', { job }).catch(report);
-      });
-      said.textContent = s.text.trim().replace(/\s+/g, ' ');
-      take.hidden = !said.textContent || !!s.error;
-      note.textContent = [s.error?.text, ...s.notes, !s.error && said.textContent ? 'A model can be wrong. Compare it with the picture before you use it.' : !s.error && 'The model gave no description.'].filter(Boolean).join(' ');
-    } finally {
-      job = null;
-      b.disabled = false;
-      b.lastChild.textContent = 'Suggest a description';
-    }
-  }) }), take), said, note);
-  return el;
-}
-/** Pictures are something else than text, so they are asked about for themselves. */
-async function agreePicture() {
-  const to = goesTo();
-  const where = `${to ?? place.address} pictures`;
-  if (saved().agreed.includes(where)) return;
-  const r = await dialog({
-    title: to ? 'Send this picture?' : 'Give this picture to the model?', wide: true,
-    body: [h('dl', { class: 'facts' }, [['What', 'This picture, as the page shows it, without comments'], ['Where', to ? `${who().away ? 'Ollama, which passes it on' : place.name} (${to})` : `${place.name}, on this computer`], ['Model', `${who().model}. It has to be one that can see pictures`]].flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)])),
-      to ? `What ${place.name} does with it is written in its terms. Your key and your account are used, and it may cost money there. Do not send what you must keep secret.` : 'Nothing of it leaves this computer.',
-      'You are asked this once for each address. Each picture is only sent when you press the button.'],
-    actions: [{ text: 'Cancel', value: '' }, { text: to ? 'Send' : 'Go On', value: 'ok', primary: true }],
-  });
-  if (r !== 'ok') throw CANCELLED;
-  prefs.set('ai', { ...saved(), agreed: [...new Set([...saved().agreed, where])] });
-}
-
 // ---- Asking
 
 /** Says what goes where, before the first time and before every long text. */
