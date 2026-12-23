@@ -72,6 +72,9 @@ Save a copy as OFD (GB/T 33190), the Chinese standard for fixed pages. What the 
 Recognise the text of scans with what your system offers, and correct doubtful words.
 
 ### Comment
+
+![A highlight, a note and a callout on the page, with the list of comments on the left](docs/comments.png)
+
 Highlights, underlines, notes, text boxes, callouts, shapes, pencil, stamps (also your own) and tick marks. Measure lengths
 and areas. Answer comments, give them a state, print a summary, and exchange them as FDF or XFDF. Compare two
 versions, also only chosen pages, in colours of your own. Calculate with a tape that you can put on the page.
@@ -89,6 +92,9 @@ See the sheets before they are printed: several pages on a sheet, booklets, post
 a PDF instead. Start a message in your mail program with the PDF attached.
 
 ### Ask an AI model
+
+![Setting up the assistant with your own key](docs/assistant.png)
+
 Quillfold can ask an AI model about your document: sum it up, answer questions, correct, shorten or reword a text, and translate a page
 or a whole copy. There is no AI inside and none is switched on. **You choose the model and bring your own key**: Anthropic, OpenAI, Google
 Gemini, OpenRouter, any other address with the format of OpenAI, or a model on your own computer through Ollama or LM Studio.
@@ -113,6 +119,9 @@ and keep the proof in the file so that it can be checked later. Files that hold 
 folders that you trust open their links without a question.
 
 ### Read
+
+![A 3D model on a page, turned with the mouse](docs/model.png)
+
 Bookmarks, layers, named places, search (also in attached files, and in whole folders with an index), read aloud, magnifier, page grid, side
 by side, the window in two or four parts, full screen, thin lines, page colours, light and dark. 3D models (U3D) that you can turn and move. Guides that things snap to, a bar with your own tools, and your own keyboard shortcuts. After a crash, unsaved work is
 offered again, and the last documents can be opened by themselves.
