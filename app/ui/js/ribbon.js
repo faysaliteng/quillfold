@@ -213,7 +213,7 @@ function fill() {
   fit();
   if (focus) box.querySelector(`[data-id="${CSS.escape(focus)}"]`)?.focus();
 }
-function show(id) {
+export function show(id) {
   if (folded) { folded = false; prefs.set('ribbon-folded', false); }
   shown = id;
   tabs();

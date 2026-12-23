@@ -183,6 +183,16 @@ V("fit to what is on the page", [["goto", 1], ["press", "fit-visible"], ["see"]]
 V("full screen goes on by itself", page("Reading") + [["field", "Go on by itself after seconds", 1]] + CLOSE + [["present"], ["arrive", 2], ["key", "Escape"], ["pause", 1500], ["see"], ["pause", 1500], ["see"]], lambda o: must(at(o)[0] == at(o)[1] >= 2, at(o)))
 V("full screen begins again", [["goto", 7], ["present"], ["arrive", 0], ["key", "Escape"]], lambda o: None, prefs={"advance": 1, "advance-loop": True})
 V("full screen stops at the end", [["goto", 6], ["present"], ["arrive", 7], ["pause", 1800], ["see"], ["key", "Escape"]], lambda o: must(at(o) == [7], at(o)), prefs={"advance": 1})
+V("full screen has the chosen colour around the page", page("Reading") + [["field", "Colour around the page", "#1e5a96"]] + CLOSE + [["present"], ["stage"], ["key", "Escape"], ["pause", 200], ["stage"]] + page("Reading") + [["click", "Back to Normal"]] + CLOSE + [["present"], ["stage"], ["key", "Escape"]], lambda o: must(o["stage"][0] == "rgb(30, 90, 150)" and o["stage"][1] not in (o["stage"][0], "rgb(0, 0, 0)") and o["stage"][2] == "rgb(0, 0, 0)", o["stage"]))
+
+# ---- The start page
+def starts(name): return [["hitit", "#tabs .tab", 0], ["hitit", f".welcome >> {name}"], ["type", str(SAMPLES / "report.pdf")], ["rest"], ["pause", 200], ["see"], ["texts", "#ribbon-tabs [aria-selected=true]"]]
+for t, tool, tab in (("Edit a PDF…", "edit", "Edit"), ("Organise pages…", "pages", "Organise"), ("Convert a PDF…", "select", "Convert")):
+    V(f"start page {t}", starts(t), lambda o, tool=tool, tab=tab: must(see(o)["name"] == "report.pdf" and see(o)["tool"] == tool and text(o) == [tab], (see(o)["name"], see(o)["tool"], text(o))), last=True)
+V("start page Sign a PDF…", [*starts("Sign a PDF…")[:4], ["dialog", "New signature"], ["see"], ["click", "Cancel"]], lambda o: must(see(o)["name"] == "report.pdf", see(o)["name"]), last=True)
+V("start page Combine PDFs…", [["hitit", "#tabs .tab", 0], ["hitit", ".welcome >> Combine PDFs…"], ["see"], ["shut"]], lambda o: must(see(o)["dialog"], see(o)["dialog"]), last=True)
+V("start page and no file chosen", [["hitit", "#tabs .tab", 0], ["hitit", ".welcome >> Edit a PDF…"], ["see"], ["click", "Cancel"], ["rest"], ["see"]], lambda o: must(see(o)["tabs"] == ["Start*", "sample.pdf"] and not see(o)["toast"], (see(o)["tabs"], see(o)["toast"])), last=True)
+
 TURN = [["press", "page-turns"], ["dialog", "Page changes"], ["set", {"effect": "wipe", "time": 0.4, "goes": True, "stay": 1}], ["ok"], ["rest"]]
 def trans(p): return [(str(x["/Trans"]["/S"]), float(x["/Dur"])) if "/Trans" in x else None for x in reader(p).pages]
 case("page changes in the file", TURN + [["present"], ["effect"], ["arrive", 1], ["key", "Escape"]], lambda o, p: must(trans(p) == [("/Wipe", 1.0)] * 8 and o["effect"] == ["wipe"], (trans(p), o["effect"])))

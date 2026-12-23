@@ -24,7 +24,7 @@ import { openAsAsked } from './features/viewing.js';
 import { settings } from './features/settings.js';
 import { offer } from './features/recovery.js';
 import { freeze, lastTime, putBack, reopens } from './features/session.js';
-import { addCommands, checkIds, everything, find, refreshRibbon } from './ribbon.js';
+import { addCommands, checkIds, everything, find, refreshRibbon, show as showTab } from './ribbon.js';
 import { kindButtons } from './comment.js';
 import { VIEW_COMMANDS, layoutButtons } from './viewtools.js';
 import { findText, step } from './find.js';
@@ -437,13 +437,25 @@ let inMenu = new Set();
 const tellMenu = async () => { inMenu = new Set(await menuKeys(forMenu())); };
 on('settings', safely(async (what) => { if (what === 'keys') await tellMenu(); if (!S.doc) welcome(); refreshBar(); refresh(); }));
 
+/** Opens a file, and goes on with a tool and its tab of the ribbon. */
+const openFor = (tab, tool) => async () => {
+  await COMMANDS.open();
+  if (!S.doc) return;
+  showTab(tab);
+  if (tool) await command(tool);
+};
+const STARTS = [
+  ['Edit a PDF…', 'edit', openFor('edit', 'edit-all')], ['Organise pages…', 'pages', openFor('pages', 'pages')], ['Convert a PDF…', 'toword', openFor('convert')],
+  ['Sign a PDF…', 'sign', openFor('protect', 'sign')], ['Combine PDFs…', 'combine', () => command('combine')], ['Pictures to PDF…', 'pictures2pdf', () => command('pictures')],
+];
 function welcome() {
   const recent = prefs.get('recent', []).slice(0, recentCount());
   $('views').replaceChildren(h('div', { class: 'welcome' },
     h('img', { src: 'icon.svg', alt: '', class: 'logo' }),
     h('h1', {}, APP),
     h('p', {}, inApp ? 'Drop a PDF here, or open one.' : 'Open a PDF to start.'),
-    h('div', { class: 'row' }, button({ class: 'primary', text: 'Open PDF…', onclick: () => command('open') }), button({ text: 'Combine PDFs…', onclick: () => command('combine') }), button({ text: 'Pictures to PDF…', onclick: () => command('pictures') })),
+    h('div', { class: 'row' }, button({ class: 'primary', text: 'Open PDF…', onclick: () => command('open') })),
+    h('div', { class: 'starts', role: 'group', 'aria-label': 'Start with' }, STARTS.map(([text, ic, run]) => button({ text, icon: ic, onclick: safely(run) }))),
     recent.length > 0 && h('div', { class: 'recent' }, h('h2', {}, 'Recent'), recent.map((p) => h('button', { type: 'button', title: p, onclick: safely(() => openPaths([p])) }, icon('file'), h('span', {}, fileName(p)), h('small', {}, p.slice(0, -fileName(p).length - 1)))))));
 }
 

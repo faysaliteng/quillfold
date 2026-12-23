@@ -295,6 +295,7 @@ async function present(yes) {
     before = { view: v, spread: v.spread, paged: v.paged, fit: v.fit, scale: v.scale };
     document.body.classList.add('present');
     document.body.dataset.effect = prefs.get('effect', '');
+    document.body.style.setProperty('--around', `rgb(${prefs.get('present-back', [0, 0, 0]).join(' ')})`);
     v.arrange({ spread: 'one', paged: true });
     await fullScreen(true);
     v.applyFit('page');
