@@ -17,11 +17,12 @@ use engine::{read_pictures, Doc, Engine, FontStore, Look, NewAnnot, Rect, Restyl
 use recovery::Shelf;
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::env::consts::{DLL_PREFIX, DLL_SUFFIX};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
-use std::sync::{mpsc, Arc};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
 
 pub enum Reply {
     Json(Value),
@@ -34,24 +35,72 @@ struct Job {
     done: Box<dyn FnOnce(Result<Reply, String>) + Send>,
 }
 
-/// A handle to the engine thread. Commands run one at a time, in the order they were sent.
+/// How long somebody waits for the answer: pictures of pages come first, then what lies on them, then long searches.
+/// Everything else changes something, so it keeps its place, and nothing is moved past it.
+fn rank(cmd: &str) -> Option<u8> {
+    match cmd {
+        // How the file wants to be opened decides which pictures are needed.
+        "render" | "opening" => Some(0),
+        "blocks" | "annots" | "fields" | "objects" | "sheet" => Some(1),
+        "find" | "search" | "active" => Some(2),
+        _ => None,
+    }
+}
+/// The number of the job to do next.
+fn next<'a>(jobs: impl Iterator<Item = &'a str>) -> usize {
+    // Of two that are alike, the one that was asked first is the least.
+    jobs.map_while(rank).enumerate().min_by_key(|j| j.1).map_or(0, |j| j.0)
+}
+
+#[derive(Default)]
+struct Line {
+    jobs: Mutex<VecDeque<Job>>,
+    more: Condvar,
+}
+impl Line {
+    /// Waits for a job. None if there was none for `most`.
+    fn take(&self, most: Option<Duration>) -> Option<Job> {
+        let jobs = self.jobs.lock().unwrap();
+        let mut jobs = match most {
+            Some(t) => self.more.wait_timeout_while(jobs, t, |j| j.is_empty()).unwrap().0,
+            None => self.more.wait_while(jobs, |j| j.is_empty()).unwrap(),
+        };
+        let i = next(jobs.iter().map(|j| &*j.cmd));
+        jobs.remove(i)
+    }
+}
+
+/// A handle to the engine thread. Commands run one at a time. Those that change something run in the order they were sent.
 #[derive(Clone)]
 pub struct Worker {
-    engine: mpsc::Sender<Job>,
+    line: Arc<Line>,
     cloud: Arc<cloud::Cloud>,
 }
+
+/// After this time without a command, the engine gets ready for the next change.
+const PAUSE: Duration = Duration::from_millis(250);
 
 impl Worker {
     pub fn start(lib: PathBuf) -> Worker {
         Worker::with(lib, Arc::default())
     }
     fn with(lib: PathBuf, cloud: Arc<cloud::Cloud>) -> Worker {
-        let (tx, rx) = mpsc::channel::<Job>();
+        let line = Arc::new(Line::default());
+        let mine = line.clone();
         FontStore::warm();
         let shared = cloud.clone();
         std::thread::spawn(move || {
             let mut session = Engine::new(&lib).map(|e| Session::new(e, shared)).map_err(|e| format!("{e:#}"));
-            for job in rx {
+            let mut ready = true;
+            loop {
+                let Some(job) = mine.take((!ready).then_some(PAUSE)) else {
+                    if let (false, Ok(s)) = (ready, &mut session) {
+                        // Stops as soon as there is something to do.
+                        ready = catch_unwind(AssertUnwindSafe(|| s.prepare(&|| !mine.jobs.lock().unwrap().is_empty()))).unwrap_or(true);
+                    }
+                    continue;
+                };
+                ready = false;
                 (job.done)(match &mut session {
                     Ok(s) => catch_unwind(AssertUnwindSafe(|| s.dispatch(&job.cmd, job.args)))
                         .unwrap_or_else(|_| Err(anyhow!("Something went wrong inside the editor. Save a copy of your work and open the file again.")))
@@ -60,7 +109,7 @@ impl Worker {
                 });
             }
         });
-        Worker { engine: tx, cloud }
+        Worker { line, cloud }
     }
     pub fn send(&self, cmd: String, args: Value, done: impl FnOnce(Result<Reply, String>) + Send + 'static) {
         // Waiting for a model must not hold up the document.
@@ -80,8 +129,8 @@ impl Worker {
             });
             return;
         }
-        // The engine thread only ends together with the app.
-        let _ = self.engine.send(Job { cmd, args, done: Box::new(done) });
+        self.line.jobs.lock().unwrap().push_back(Job { cmd, args, done: Box::new(done) });
+        self.line.more.notify_one();
     }
 }
 
@@ -159,6 +208,8 @@ struct Session {
     cloud: Arc<cloud::Cloud>,
     docs: HashMap<u32, Doc>,
     next: u32,
+    /// The document that was used last.
+    last: u32,
     /// Where unsaved work is kept for after a crash. Opened when it is first needed.
     shelf: Option<Shelf>,
 }
@@ -173,7 +224,7 @@ fn open_file(engine: &Engine, path: &PathBuf, a: &Value) -> Result<Doc> {
 
 impl Session {
     fn new(engine: Engine, cloud: Arc<cloud::Cloud>) -> Session {
-        Session { engine, cloud, docs: HashMap::new(), next: 1, shelf: None }
+        Session { engine, cloud, docs: HashMap::new(), next: 1, last: 0, shelf: None }
     }
 
     fn shelf(&mut self) -> Result<&mut Shelf> {
@@ -194,6 +245,11 @@ impl Session {
         let reply = info(&mut d, extra);
         self.docs.insert(id, d);
         reply
+    }
+
+    /// Does in advance what the next change would have to wait for. Returns whether that is done, or was not stopped.
+    fn prepare(&mut self, stop: &dyn Fn() -> bool) -> bool {
+        self.docs.get_mut(&self.last).is_none_or(|d| d.prepare(stop))
     }
 
     fn dispatch(&mut self, cmd: &str, a: Value) -> Result<Reply> {
@@ -288,7 +344,8 @@ impl Session {
             }
             bail!("This document is no longer open.");
         }
-        let d = self.docs.get_mut(&arg(&a, "doc")?).context("This document is no longer open.")?;
+        self.last = arg(&a, "doc")?;
+        let d = self.docs.get_mut(&self.last).context("This document is no longer open.")?;
         let page = || arg::<usize>(&a, "page");
         let pages = || arg::<Vec<usize>>(&a, "pages");
         let id = || arg::<usize>(&a, "id");
@@ -396,5 +453,24 @@ impl Session {
             s.drop(arg(&a, "doc")?);
         }
         info(d, extra)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::next;
+
+    #[test]
+    fn pictures_come_before_searches_but_never_before_changes() {
+        let at = |jobs: &[&str]| next(jobs.iter().copied());
+        assert_eq!(at(&[]), 0);
+        assert_eq!(at(&["find", "blocks", "render", "render"]), 2);
+        assert_eq!(at(&["find", "fields", "blocks"]), 1);
+        // What is asked about a file that has just been opened.
+        assert_eq!(at(&["opening", "active", "render"]), 0);
+        assert_eq!(at(&["active", "blocks", "render"]), 2);
+        assert_eq!(at(&["find", "add_annot", "render"]), 0);
+        assert_eq!(at(&["add_annot", "render"]), 0);
+        assert_eq!(at(&["close", "find", "render"]), 0);
     }
 }

@@ -323,7 +323,7 @@ KINDS = ["line", "arrow", "rect", "rounded", "ellipse", "polygon", "polyline", "
 CLOSED = ["rect", "rounded", "ellipse", "polygon"]
 def base_look(k): return ([button("Fill: Red"), ["hitit", '#props [aria-label="One colour only"]'], button("Border: Black")] if k in CLOSED else [button("Line: Black")]) + [field("Thickness", 2), ["setit", "#props select", "solid"], field("Opacity", 100)]
 def shape(name, k, steps, check, files=("report.pdf",), then=(), least=40, **more):
-    for f in files: case(f"{k} {name} [{f[:-4]}]", [["press", f"shape-{k}"], ["rest"], *base_look(k), *steps, *draw(k, *SPOT[f]), ["chosen"], *then], lambda o, p, f=f: (outside(o, p, AREA(f), least=least), must(o["chosen"][0] and o["chosen"][0][0][5], "not chosen as a shape"), check(o, p, SPOT[f], f)), file=f, **more)
+    for f in files: case(f"{k} {name} [{f[:-4]}]", [["press", f"shape-{k}"], ["rest"], *base_look(k), *steps, *draw(k, *SPOT[f]), ["chosen"], *then], lambda o, p, f=f: (outside(o, p, AREA(f), least=least), must(o["chosen"][0] and o["chosen"][0][0][5], f"not chosen as a shape: {o['chosen']}"), check(o, p, SPOT[f], f)), file=f, **more)
 def cut(o, p, s): return pages_(o, p)[1].crop([int(s[0]) - 6, int(s[1]) - 6, int(s[0]) + 126, int(s[1]) + 92])
 def has(c, least, by=30):
     """At least so many points of this colour."""
@@ -377,7 +377,7 @@ def covered(word, area, want=(255, 255, 255)):
     return g
 WO = lambda a: ["drag", 0, [a[0], a[1]], [a[0] + a[2], a[1] + a[3]]]
 for f, word, a in (("report.pdf", "Quarterly", (56, 60, 210, 28)), ("quartz.pdf", "Invoice", (3, 3, 112, 20)), ("form.pdf", "Taxpayer", (236, 36, 140, 16))): case(f"white-out in the colour of the page [{f[:-4]}]", [["press", "whiteout"], ["rest"], WO(a)], covered(word, a), file=f)
-case("white-out on a grey ground", [["press", "whiteout"], ["rest"], WO((230, 350, 60, 40))], lambda o, p: must(not ImageChops.difference(*(im.crop((190, 330, 410, 460)) for im in pages_(o, p))).getbbox(), "it shows"), file="sample.pdf") if (OUT / "sample.pdf").exists() else None
+case("white-out on a grey ground", [["press", "whiteout"], ["rest"], WO((230, 350, 60, 40))], lambda o, p: must(not ImageChops.difference(*(im.crop((190, 330, 410, 460)) for im in pages_(o, p))).getbbox(), "it shows"), file="sample.pdf")
 for c, v in CN.items(): case(f"white-out {c}", [["press", "whiteout"], ["rest"], button(f"Colour: {c}"), WO((56, 60, 210, 28)), ["hitit", '#props [aria-label="The colour of the page there"]']], covered("Quarterly", (56, 60, 210, 28), v), file="report.pdf")
 case("white-out: redact instead", [["press", "whiteout"], ["rest"], ["hitit", "#props >> Redact instead"], ["see"]], lambda o, p: must(o["see"][0]["tool"] == "redact"), file="report.pdf")
 case("white-out changed later", [["press", "whiteout"], ["rest"], WO((56, 60, 210, 28)), ["press", "edit-all"], ["rest"], ["tap", 0, [160, 74]], ["chosen"], ["values"]], lambda o, p: must(o["chosen"][0], "cannot be chosen"), file="report.pdf")

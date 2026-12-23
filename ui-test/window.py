@@ -226,7 +226,7 @@ V("find in a folder without those inside", FILES_ + [["field", "Folders inside i
 def holder(path):
     w = pypdf.PdfWriter(clone_from=S0); b = io.BytesIO(); accents(["Tea", "The résumé inside"]).write(b); w.add_attachment("inside.pdf", b.getvalue()); w.add_attachment("words.txt", b"resume"); w.write(path)
 if NEW_RUN: holder(OUT / "holder.pdf")
-V("find in attached documents", [["press", "find-files"], ["field", "Where to look", "attached"], ["field", "Find in several files", "resume"]] + GO + [["hitit", "#side details .item"], ["pause", 300], ["see"], ["spot", ".hit.now"]], lambda o: must(text(o) == ["inside.pdf"] and see(o)["name"] == "inside.pdf" and see(o)["page"] == 1 and o["spot"][0], (see(o, 0)["side"], see(o)["name"], see(o)["page"], o["spot"])), file="holder.pdf", last=True)
+V("find in attached documents", [["press", "find-files"], ["field", "Where to look", "attached"], ["field", "Ignore accents", True], ["field", "Find in several files", "resume"]] + GO + [["hitit", "#side details .item"], ["pause", 300], ["see"], ["spot", ".hit.now"]], lambda o: must(text(o) == ["inside.pdf"] and see(o)["name"] == "inside.pdf" and see(o)["page"] == 1 and o["spot"][0], (see(o, 0)["side"], see(o)["name"], see(o)["page"], o["spot"])), file="holder.pdf", last=True)
 V("find in attached documents when there are none", [["press", "find-files"], ["field", "Where to look", "attached"], ["field", "Find in several files", "resume"], ["hitit", "#side >> Search"], ["pause", 200], ["see"]], lambda o: must("No PDF is attached" in see(o)["toast"], see(o)["toast"]))
 
 main()

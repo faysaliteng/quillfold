@@ -200,6 +200,29 @@ fn a_file_says_how_it_opens() {
     }
 }
 
+/// What a file says about its opening is read before it is written for the first time.
+#[test]
+fn a_locked_or_damaged_file_says_how_it_opens() {
+    let mut d = open(&pages(3, |_| dictionary! {}));
+    d.set_props(&Props { page: 2, zoom: "width".into(), panel: "bookmarks".into(), ..Props::default() }).unwrap();
+    let plain = d.to_bytes().unwrap();
+    d.protect(Some("open 1"), "owner 1", Default::default()).unwrap();
+    let locked = d.to_bytes().unwrap();
+    // The table of objects is lost, cut off, or wrong because something was put in front.
+    let at = plain.windows(9).rposition(|w| w == b"startxref").unwrap();
+    let lost = [&plain[..at], b"startxref\n7\n%%EOF\n"].concat();
+    let cut = plain[..at].to_vec();
+    let moved = [b"%PDF-1.7\n% more\n", &plain[..]].concat();
+    for (name, b, password) in [("plain", &plain, None), ("locked", &locked, Some("owner 1")), ("lost", &lost, None), ("cut", &cut, None), ("moved", &moved, None)] {
+        let mut d = eng().open_bytes(b.clone(), password).unwrap();
+        let o = d.opening().unwrap().expect(name);
+        assert!(o.page == 2 && o.zoom == "width" && o.panel == "bookmarks", "{name}: {o:?}");
+        // The same is said once the file has been changed.
+        d.rotate_pages(&[0], 1).unwrap();
+        assert_eq!(d.opening().unwrap().expect(name), o, "{name}");
+    }
+}
+
 #[test]
 fn the_part_with_something_to_see() {
     let b = one("0 0 1 rg 100 500 200 92 re f", dictionary! {});

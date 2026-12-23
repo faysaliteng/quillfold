@@ -1,24 +1,51 @@
 #![allow(dead_code)]
 use engine::*;
 use std::path::PathBuf;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
 
-// PDFium works on one thread at a time. Every test has its own thread, which holds the lock until it ends.
+// PDFium works on one thread at a time. A second copy of the library has a state of its own, though, so every test that
+// runs at the same time as others gets an engine from another copy, and keeps it until it ends.
 struct Shared(&'static Engine);
 unsafe impl Send for Shared {}
-static ENGINE: Mutex<Option<Shared>> = Mutex::new(None);
+static FREE: Mutex<Vec<Shared>> = Mutex::new(vec![]);
+static COPIES: AtomicUsize = AtomicUsize::new(0);
+struct Turn(&'static Engine);
+impl Drop for Turn {
+    fn drop(&mut self) {
+        FREE.lock().unwrap_or_else(|e| e.into_inner()).push(Shared(self.0));
+    }
+}
 thread_local! {
-    static TURN: (MutexGuard<'static, Option<Shared>>, &'static Engine) = {
-        let mut g = ENGINE.lock().unwrap_or_else(|e| e.into_inner());
-        let e = g.get_or_insert_with(|| Shared(Box::leak(Box::new(Engine::new(&root().join("vendor").join(LIBRARY)).unwrap())))).0;
-        (g, e)
-    };
+    static TURN: Turn = Turn(match FREE.lock().unwrap_or_else(|e| e.into_inner()).pop() {
+        Some(e) => e.0,
+        None => Box::leak(Box::new(Engine::new(&library(COPIES.fetch_add(1, Ordering::Relaxed))).unwrap())),
+    });
+}
+/// The first copy is the library itself. The others stay in the folder for what tests make.
+fn library(n: usize) -> PathBuf {
+    let from = root().join("vendor").join(LIBRARY);
+    if n == 0 {
+        return from;
+    }
+    let made = std::fs::metadata(&from).unwrap();
+    let age = made.modified().unwrap().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let to = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("{n}-{}-{age}-{LIBRARY}", made.len()));
+    if !to.exists() {
+        // Another program of tests may be making the same copy.
+        let part = to.with_extension(format!("{}.part", std::process::id()));
+        std::fs::copy(&from, &part).unwrap();
+        if std::fs::rename(&part, &to).is_err() {
+            std::fs::remove_file(&part).ok();
+        }
+    }
+    to
 }
 pub fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_owned()
 }
 pub fn eng() -> &'static Engine {
-    TURN.with(|t| t.1)
+    TURN.with(|t| t.0)
 }
 pub fn sample(name: &str) -> Doc {
     eng().open(&root().join("tests-pdf").join(name), None).unwrap()

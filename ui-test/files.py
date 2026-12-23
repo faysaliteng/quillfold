@@ -1,47 +1,11 @@
 """Pictures, smaller files, batch, hidden data, flatten, properties and word count."""
 from common import *
-import random
 S0 = str(OUT / "sample.pdf"); ALL = list(range(1, 9))
 
-def with_everything(path):
-    """The sample with every kind of hidden thing, comments, a form field and an earlier version."""
-    w = pypdf.PdfWriter(clone_from=S0); T = TextStringObject
-    w.add_metadata({"/Title": "Secret title", "/Author": "Some Author", "/Subject": "Subj", "/Keywords": "one, two", "/Creator": "Maker"})
-    w.add_attachment("secret.txt", b"attached secret"); w.add_js("app.alert('hi')")
-    x = DecodedStreamObject(); x.set_data(b"<x:xmpmeta xmlns:x='adobe:ns:meta/'>XMPSECRET</x:xmpmeta>"); x[N("/Type")] = N("/Metadata"); x[N("/Subtype")] = N("/XML")
-    w._root_object[N("/Metadata")] = w._add_object(x)
-    w._root_object[N("/PieceInfo")] = DictionaryObject({N("/OtherMaker"): DictionaryObject({N("/Private"): T("PIECESECRET")})})
-    g = w._add_object(DictionaryObject({N("/Type"): N("/OCG"), N("/Name"): T("Hidden layer")}))
-    w._root_object[N("/OCProperties")] = DictionaryObject({N("/OCGs"): ArrayObject([g]), N("/D"): DictionaryObject({N("/OFF"): ArrayObject([g]), N("/Order"): ArrayObject([g])})})
-    p = w.pages[0]; s = DecodedStreamObject(); s.set_data(p["/Contents"].get_object().get_data() + b" /OC /L1 BDC BT /F1 20 Tf 72 300 Td (LAYERSECRET) Tj ET EMC")
-    p[N("/Contents")] = w._add_object(s); p["/Resources"][N("/Properties")] = DictionaryObject({N("/L1"): g})
-    t = DecodedStreamObject(); t.set_data(b"\xff" * 27); t.update({N("/Width"): NumberObject(3), N("/Height"): NumberObject(3), N("/ColorSpace"): N("/DeviceRGB"), N("/BitsPerComponent"): NumberObject(8)})
-    p[N("/Thumb")] = w._add_object(t)
-    def rect(*r): return ArrayObject([FloatObject(v) for v in r])
-    def look(data, box): f = DecodedStreamObject(); f.set_data(data); f.update({N("/Type"): N("/XObject"), N("/Subtype"): N("/Form"), N("/BBox"): rect(*box)}); return DictionaryObject({N("/N"): w._add_object(f)})
-    note = DictionaryObject({N("/Type"): N("/Annot"), N("/Subtype"): N("/Square"), N("/Rect"): rect(100, 100, 200, 160), N("/Contents"): T("NOTESECRET"), N("/F"): NumberObject(4), N("/AP"): look(b"1 0 0 rg 0 0 100 60 re f", (0, 0, 100, 60))})
-    link = DictionaryObject({N("/Type"): N("/Annot"), N("/Subtype"): N("/Link"), N("/Rect"): rect(72, 500, 200, 520), N("/Border"): rect(0, 0, 0), N("/A"): DictionaryObject({N("/S"): N("/URI"), N("/URI"): T("https://example.com/")})})
-    field = DictionaryObject({N("/Type"): N("/Annot"), N("/Subtype"): N("/Widget"), N("/FT"): N("/Tx"), N("/T"): T("name"), N("/V"): T("FILLED"), N("/DA"): T("/Helv 12 Tf 0 g"), N("/Rect"): rect(300, 100, 420, 120), N("/F"): NumberObject(4), N("/AP"): look(b"/Tx BMC BT /F1 12 Tf 2 5 Td (FILLED) Tj ET EMC", (0, 0, 120, 20))})
-    field["/AP"]["/N"].get_object()[N("/Resources")] = DictionaryObject({N("/Font"): p["/Resources"]["/Font"]})
-    refs = [w._add_object(o) for o in (note, link, field)]; p[N("/Annots")] = ArrayObject(refs)
-    w._root_object[N("/AcroForm")] = DictionaryObject({N("/Fields"): ArrayObject([refs[2]]), N("/DA"): T("/Helv 12 Tf 0 g")})
-    b = io.BytesIO(); w.write(b)
-    v = pypdf.PdfWriter(io.BytesIO(b.getvalue()), incremental=True); v.add_metadata({"/Title": "Secret title 2"}); v.write(path)
 with_everything(OUT / "all.pdf"); A0 = str(OUT / "all.pdf")
 
 _w = pypdf.PdfWriter(); _w.add_blank_page(300, 300); _w._info = None; _w.write(OUT / "bare.pdf")
 
-def photo(path):
-    """Two pages with one 1800 × 1200 photo, 300 dots per inch, once as JPEG and once exact, and a small icon."""
-    random.seed(4); im = Image.effect_noise((180, 120), 60).resize((1800, 1200), Image.BICUBIC); im = Image.merge("RGB", (im, im.rotate(180), im.transpose(Image.FLIP_LEFT_RIGHT)))
-    w = pypdf.PdfWriter(); j = io.BytesIO(); im.save(j, "JPEG", quality=95)
-    def pic(data, filt, size): s = pypdf.generic.StreamObject(); s._data = data; s.update({N("/Type"): N("/XObject"), N("/Subtype"): N("/Image"), N("/Width"): NumberObject(size[0]), N("/Height"): NumberObject(size[1]), N("/ColorSpace"): N("/DeviceRGB"), N("/BitsPerComponent"): NumberObject(8), N("/Filter"): N(filt)}); return w._add_object(s)
-    import zlib
-    a, b, c = pic(j.getvalue(), "/DCTDecode", im.size), pic(zlib.compress(im.rotate(180).tobytes()), "/FlateDecode", im.size), pic(zlib.compress(Image.new("RGB", (20, 20), (255, 0, 0)).tobytes()), "/FlateDecode", (20, 20))
-    for ref in (a, b):
-        p = w.add_blank_page(612, 792); s = DecodedStreamObject(); s.set_data(b"q 432 0 0 288 90 300 cm /I Do Q q 20 0 0 20 90 700 cm /S Do Q"); p[N("/Contents")] = w._add_object(s)
-        p[N("/Resources")] = DictionaryObject({N("/XObject"): DictionaryObject({N("/I"): ref, N("/S"): c})})
-    w.write(path)
 photo(OUT / "photo.pdf"); P0 = str(OUT / "photo.pdf")
 
 # ---- Pages as pictures
