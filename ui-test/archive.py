@@ -72,7 +72,7 @@ case("archive a protected file", SA + [["ok"], ["work"], ["done"]], lambda o, p:
 case("archive over the document itself", SA + [["ok"], ["work"], ["dialog", "The copy is ready"], ["ok"], ["type", str(OUT / "sample.pdf")], ["done"]], lambda o, p: must(not o["changed"]), toast="Choose another name")
 case("archive remembers the level", save("again", "a3b") + SA + [["fields"], ["click", "Cancel"]], lambda o, p: must(o["fields"]["level"] == "a3b", o["fields"]))
 
-# ---- Copies as OFD. Whether they look right in other programs is judged in engine/tests/ofd.rs.
+# ---- Copies as OFD. Whether they look right in other programs is judged in ofd-judge/tests/ofd.rs.
 def ofd(name, *words, pages, gone=()):
     """The file is a sound OFD package with so many pages and these words, and the document is as it was."""
     def f(o, p):

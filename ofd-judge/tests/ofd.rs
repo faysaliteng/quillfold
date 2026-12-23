@@ -1,5 +1,6 @@
 //! Copies as OFD, judged by two readers that share no code with the engine or with each other: ofd-core and sofd.
 //! Only sofd knows how to cut a drawing by a path. It is not there on Linux.
+#[path = "../../engine/tests/kit/mod.rs"]
 mod kit;
 use kit::*;
 use ofd_core::model::graphics::PageBlock;
