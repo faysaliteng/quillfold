@@ -261,6 +261,8 @@ const STEPS = {
   asked: async (o) => { (o.asked ??= []).push(performance.getEntriesByType('resource').map((e) => e.name.split('/api/')[1]).filter(Boolean)); performance.clearResourceTimings(); },
   /** What can be switched on and off in the find panels, and what is on. */
   options: async (o) => { await rest(); (o.options ??= []).push([...document.querySelectorAll('#side [data-option]')].map((b) => [b.dataset.option, b.checked ?? b.getAttribute('aria-pressed') === 'true'])); },
+  /** What stands out of the sidebar to the right, where it is cut off. */
+  cut: async (o) => { await rest(); const end = document.querySelector('#side .panel').getBoundingClientRect().right; (o.cut ??= []).push([...document.querySelectorAll('#side .panel :is(input, select, button, p)')].filter((e) => e.getClientRects().length && e.getBoundingClientRect().right > end - 1).map((e) => e.ariaLabel || e.textContent)); },
   side: async (o, text) => { await until(text, () => document.getElementById('side').innerText.includes(text)); },
   shut: async () => { const d = await until('a window', top); await hit(d, named(d, 'Close') ?? named(d, 'OK') ?? named(d, 'Keep') ?? named(d, 'Cancel')); },
   rest: async () => rest(),
