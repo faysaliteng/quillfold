@@ -320,7 +320,7 @@ const STEPS = {
   ok: async (o) => {
     const d = await until('a window', top);
     const img = d.querySelector('.preview img');
-    if (img) { const say = d.querySelector('.preview-say'); await until('the preview', () => img.naturalWidth > 0 || say.textContent, 4000); await sleep(230); o.preview = say.textContent; }
+    if (img) { const say = d.querySelector('.preview-say'); await until('the preview', () => img.naturalWidth > 0 || say.textContent, 4000); await rest(); o.preview = say.textContent; }
     await hit(d, main(d));
     const c = d.isConnected && d.open && d.querySelector('.complaint:not([hidden])');
     if (c) { o.refused = c.textContent; await hit(d, named(d, 'Cancel')); }
