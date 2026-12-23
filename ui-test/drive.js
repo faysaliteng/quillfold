@@ -21,16 +21,64 @@ async function until(what, get, ms = 8000) {
     await sleep(15);
   }
 }
-// The window is at rest when nothing has been asked of the engine for a while.
-let [asked, last] = [0, 0];
+// The window is at rest when the engine has answered everything, no picture is still being read, no short timer runs, and
+// two frames later nothing new has begun and nothing in the window has changed. Long timers wait for the person, not for the window.
+let [asked, begun, moved] = [0, 0, 0];
 const ask = window.fetch.bind(window);
-window.fetch = async (...a) => { asked++; try { const r = await ask(...a); if (window.LATE) await sleep(Math.random() * window.LATE); return r; } finally { asked--; last = performance.now(); } };
+// While the assistant waits for a model it asks again and again how far that is. The window is not busy with that.
+let polled = -1e9;
+window.fetch = async (...a) => {
+  if (a[0] === '/api/ai_poll') { polled = performance.now(); return ask(...a); }
+  asked++;
+  begun++;
+  try {
+    const r = await ask(...a);
+    // The whole answer has to be here, not only its beginning.
+    const body = await r.arrayBuffer();
+    if (window.LATE) await sleep(Math.random() * window.LATE);
+    return new Response(body, { status: r.status, headers: r.headers });
+  } finally { asked--; }
+};
+const SHORT = 400;
+const timers = new Set();
+const [later, never] = [window.setTimeout.bind(window), window.clearTimeout.bind(window)];
+window.setTimeout = (fn, ms = 0, ...a) => {
+  const id = later(() => { timers.delete(id); moved++; fn(...a); }, ms);
+  if (ms <= SHORT) timers.add(id);
+  return id;
+};
+window.clearTimeout = (id) => { timers.delete(id); never(id); };
+// What the window wants to do in its next picture. On a busy computer that can take longer than anything else here.
+const frames = new Set();
+const [nextFrame, noFrame] = [window.requestAnimationFrame.bind(window), window.cancelAnimationFrame.bind(window)];
+window.requestAnimationFrame = (fn) => {
+  const id = nextFrame((t) => { frames.delete(id); moved++; fn(t); });
+  frames.add(id);
+  return id;
+};
+window.cancelAnimationFrame = (id) => { frames.delete(id); noFrame(id); };
+// A panel that is filled anew may move a button away while the mouse is on its way.
+new MutationObserver(() => { moved++; }).observe(document, { subtree: true, childList: true, characterData: true, attributes: true });
+// So may the panel that follows the caret: it is filled one picture after the caret has moved.
+document.addEventListener('selectionchange', () => { moved++; }, true);
 /** Pages that the browser would have opened. */
 const opened = [];
 window.open = (url) => { opened.push(url); return null; };
 /** Two pictures of the window: a panel that opens moves the page only in the second one. */
-const drawn = () => Promise.race([new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))), sleep(500)]);
-const rest = async () => { await drawn(); await sleep(20); await until('the window to come to rest', () => !asked && performance.now() - last > 45 && !document.querySelector('dialog:not([open])'), 60000); };
+const drawn = () => Promise.race([new Promise((r) => nextFrame(() => nextFrame(() => r()))), sleep(500)]);
+const idle = () => !asked && document.fonts.status === 'loaded' && [...document.images].every((i) => i.complete) && !document.querySelector('dialog:not([open])');
+async function rest() {
+  const end = performance.now() + 60000;
+  // What scrolls by itself never stops changing, so changes without a question to the engine are waited for only so long.
+  let quiet = performance.now();
+  for (let [before, last] = [-1, -1]; before !== begun || !idle() || ((last !== moved || frames.size || timers.size) && performance.now() < quiet + (performance.now() - polled < 500 ? 100 : 3000));) {
+    if (performance.now() > end) throw new Error('waited in vain for the window to come to rest');
+    if (before !== begun || !idle()) quiet = performance.now();
+    [before, last] = [begun, moved];
+    await drawn();
+    if (!idle() || timers.size) await sleep(4);
+  }
+}
 const dialogs = () => [...document.querySelectorAll('dialog[open]')];
 const top = () => dialogs().at(-1);
 const named = (root, text) => [...root.querySelectorAll('button, summary')].find((b) => (b.textContent.trim() || b.getAttribute('aria-label')) === text || b.getAttribute('aria-label') === text);
@@ -157,7 +205,7 @@ const STEPS = {
   transfer: async (o, words, stop = true) => { const t = await until(words, () => [...document.querySelectorAll('.transfer')].find((x) => x.innerText.includes(words))); await sleep(400); if (stop) await tap(middle(t.querySelector('button'))); },
   quick: async (o, cmd, args) => { const t = performance.now(); await S.doc.run(cmd, args); (o.quick ??= []).push(performance.now() - t); },
   rowmark: async (o, name) => { const b = [...document.querySelectorAll('.cloud-row > button:first-child')].find((x) => x.title === name); (o.rowmarks ??= []).push(b.querySelector('.badge')?.title ?? null); },
-  hears: async (o, cmd) => { (o.hears ??= []).push(await call(cmd)); },
+  told: async (o, cmd) => { (o.told ??= []).push(await call(cmd)); },
   ribbon: async (o, id) => { for (const t of document.querySelectorAll('#ribbon-tabs [role=tab]')) { t.click(); const b = document.querySelector(`#ribbon [data-id="${id}"]`); if (b) { (o.ribbon ??= []).push(!b.disabled); return; } } },
   // With mouse and keyboard. Places are in points from the top left of a page, counted from 0.
   drag: async (o, i, a, b, held) => { const [p, q] = await pageOf(i, a, b); await pull(p, q, hold(held)); await rest(); },
@@ -209,7 +257,8 @@ const STEPS = {
   // Full screen needs a real click.
   present: async () => { for (const t of document.querySelectorAll('#ribbon-tabs [role=tab]')) { t.click(); const b = document.querySelector('#ribbon [data-id=present]'); if (b) { await tap(middle(b)); break; } } await until('full screen', () => document.body.classList.contains('present')); await sleep(300); await rest(); },
   sidepages: async () => { document.querySelector('#strip [aria-label="Pages"][aria-selected="false"]')?.click(); },
-  pause: async (o, ms) => { await sleep(ms); await rest(); },
+  // Short pauses only wait for the window, and `rest` does that. Longer ones are about time.
+  pause: async (o, ms) => { if (ms > 100) await sleep(ms); await rest(); },
   passw: async (o, text) => { const d = await until('the password', () => top()?.querySelector('input[type=password]') && top()); put(d.querySelector('input'), text); await hit(d, main(d)); await rest(); },
   open2: async (o, path, words) => { const old = S.doc; emit('open-files', [path]); for (const w of words) { await STEPS.passw(o, w); } await until('the file', () => S.doc !== old); },
   scribble: async () => { const r = (await until('the pad', () => document.querySelector('.pad'))).getBoundingClientRect(); await pull([r.left + r.width * 0.2, r.top + r.height * 0.7], [r.left + r.width * 0.7, r.top + r.height * 0.3]); await sleep(20); },
@@ -406,7 +455,7 @@ const STEPS = {
   /** Types into a field of the panel, whatever it may say to that. */
   edfield: async (o, label, text) => {
     const el = await until(label, () => document.querySelector(`#props :is(input, select, textarea)[aria-label="${label}"]`));
-    await tap(middle(el), { clicks: 1 }); el.select?.(); await robot([['text', String(text)], ['down', 'Enter'], ['up', 'Enter']]); await sleep(150); await rest();
+    await tap(middle(el), { clicks: 1 }); el.select?.(); await robot([['text', String(text)], ['down', 'Enter'], ['up', 'Enter']]); await rest();
   },
   /** Sets a control of the panel that the mouse cannot reach, such as the colours of the system. */
   setit: async (o, sel, value) => { const el = await until(sel, () => document.querySelector(sel)); el.value = value; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); await sleep(100); await rest(); },
@@ -542,10 +591,12 @@ const STEPS = {
   },
   /** A paste of our own making. The clipboard of the computer is left alone. */
   paste: async (o, { text, html, file }) => {
+    // The set has its samples beside the folder for what comes out.
+    const samples = `/test/out/${folder.split(/[\\/]/).at(-2)}`;
     const data = new DataTransfer();
     if (text) data.setData('text/plain', text);
     if (html) data.setData('text/html', html);
-    if (file) { const b = await (await ask(`/test/out/${file}`)).arrayBuffer(); data.items.add(new File([b], file, { type: `image/${file.split('.').pop()}` })); }
+    if (file) { const b = await (await ask(`${samples}/${file}`)).arrayBuffer(); data.items.add(new File([b], file, { type: `image/${file.split('.').pop()}` })); }
     (document.activeElement ?? document.body).dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
     await sleep(80); await rest();
   },
@@ -567,10 +618,17 @@ Object.assign(STEPS, {
 });
 const fieldBoxes = (name) => [...document.querySelectorAll('.fbox')].filter((b) => (b.querySelector('.tag')?.textContent ?? b.title) === name);
 
-/** Runs one case. `half` is a case that has restarted the server or the window: what it has seen, and the step to go on with. */
-async function one(c, out, half) {
+/** Where the case that runs saves its files. */
+let folder = '';
+/** Runs one case. `out` is the folder for what it saves. `half` is a case that has restarted the server or the window: what it
+ *  has seen, and the step to go on with. */
+export async function one(c, out, half) {
   hits.length = 0;
   const o = half?.o ?? { name: c.name };
+  try { return await run(c, out, o, half); } finally { o.hits = hits.slice(-24); }
+}
+async function run(c, out, o, half) {
+  folder = out;
   clip = null;
   if (half) return rest_of(c, out, o, half.step);
   const old = S.doc;
@@ -645,28 +703,4 @@ async function rest_of(c, out, o, first) {
     if (doc.stuck) break;
   }
   return o;
-}
-
-/** Runs all cases of `out/cases.json`, or those whose name fits. */
-export async function start(suite, part = 0, parts = 1, filter = '', kept = [], half = null) {
-  const { cases, out, id } = await (await fetch(`/test/out/cases-${suite}.json`)).json();
-  const list = cases.filter((c) => new RegExp(filter).test(c.name)).filter((c, i) => i % parts === part);
-  const results = kept;
-  const t = performance.now();
-  window.testing = { done: results.length, of: list.length };
-  for (const c of list.slice(results.length)) {
-    const began = performance.now();
-    const o = await one(c, out, half);
-    half = null;
-    if (o.half) { const { step, how } = o.half; delete o.half; return { kept: results, half: { o, step }, how }; }
-    o.ms = Math.round(performance.now() - began);
-    o.hits = hits.slice(-24);
-    results.push(o);
-    window.testing.done++;
-    if (o.fresh && results.length < list.length) return { kept: results };
-  }
-  await fetch(`/api/test-results-${suite}-${part}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id, parts, results }) });
-  window.testing.end = `TESTS DONE: ${results.length} in ${Math.round((performance.now() - t) / 1000)} s, ${results.filter((r) => r.error).length} with an error`;
-  document.title = window.testing.end;
-  return window.testing.end;
 }

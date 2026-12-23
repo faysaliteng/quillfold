@@ -1,6 +1,6 @@
 """Invented identities and documents for secure.py, and the ways it looks at signatures and protection. Nothing of our own engine is used."""
 from common import *
-import base64, datetime as dt, hashlib, tempfile, unicodedata, warnings, zlib
+import base64, datetime as dt, hashlib, socket, tempfile, unicodedata, warnings, zlib
 # OpenSSL does not sort the certificates in its time stamps. They have to stay as the server made them.
 warnings.filterwarnings("ignore", "PKCS#7 certificates could not be parsed as DER")
 from cryptography import x509
@@ -15,9 +15,10 @@ from pypdf.generic import ByteStringObject, IndirectObject
 FRESH = sys.argv[1:] == []
 D = OUT / "secure"; D.mkdir(parents=True, exist_ok=True)
 SECRET = "test-only-2"
-# The run names a port beside its own ones. Without one, each copy of the project has a port of its own,
-# because the server answers from the folder that it was started for.
-PORT = int(os.environ.get("STAMP_PORT") or 20000 + zlib.crc32(str(Path(__file__).resolve()).encode()) % 12000)
+# Another copy of the project may be tested at the same time, so the time stamp server takes a port that is free.
+if FRESH:
+    with socket.create_server(("127.0.0.1", 0)) as s: (D / "port").write_text(str(s.getsockname()[1]))
+PORT = int((D / "port").read_text())
 # Apple's own openssl is an old one that knows neither newer names nor passwords with accents.
 OPENSSL = next((str(p) for p in map(Path, ("/opt/homebrew/opt/openssl@3/bin/openssl", "/usr/local/opt/openssl@3/bin/openssl")) if p.exists()), "openssl")
 STAMPS = f"http://127.0.0.1:{PORT}/"

@@ -8,6 +8,9 @@ const BETWEEN = 6;
 const PAD = 24;
 /** Larger pages are drawn coarser, with a sharp picture of the visible part on top. */
 const MAX_PIXELS = 16e6;
+/** Pictures of pages that took longer than this to draw are kept for some time after the page has left the window. */
+const SLOW = 80;
+const KEPT_PIXELS = 24e6;
 /** Browsers cannot lay out boxes much taller than this. */
 const MAX_HEIGHT = 3e7;
 export const FULL_SIZE = 96 / 72;
@@ -22,7 +25,8 @@ export function pump() {
   while (busy < 2) {
     let job;
     for (const next of sources) if ((job = next())) break;
-    if (!job) return;
+    // What is not in the window yet leaves room for what may come into it.
+    if (!job || (busy && job.ahead)) return;
     busy++;
     job().finally(() => { busy--; pump(); });
   }
@@ -63,6 +67,16 @@ class PageView {
   }
   get i() { return this.view.doc.pages.indexOf(this.page); }
 
+  /** Shows the picture that was kept when the page was last here, if it still is right. */
+  recall() {
+    const old = this.view.kept.get(this.page);
+    if (!old) return;
+    this.view.kept.delete(this.page);
+    if (old.have.ver !== this.page.ver) return;
+    this.base.replaceWith(old.base);
+    Object.assign(this, old);
+    if (!this.view.plain) emit('decorate', this);
+  }
   place(left, top) {
     const { w, h: hh } = this.page;
     const s = this.view.scale;
@@ -108,11 +122,13 @@ class PageView {
     const { page } = this;
     const { ver } = page;
     const scale = this.wantScale;
+    const began = performance.now();
     this.loading = true;
     try {
       const img = await picture(this.view.doc, this.i, scale, null, null, this.view.bare);
       if (!this.el.isConnected || ver !== page.ver) return;
       paint(this.base, img);
+      this.slow = performance.now() - began > SLOW;
       const changed = this.have.ver !== ver;
       this.have = { ver, scale };
       if (changed) {
@@ -215,6 +231,7 @@ export class View {
     this.fit = fit === 'full' ? null : fit;
     Object.assign(this, { spread: 'one', paged: false }, plain ? {} : prefs.get('layout', {}));
     this.mounted = new Map();
+    this.kept = new Map();
     this.body = h('div', { class: 'body' });
     this.el = h('div', { class: 'view', tabIndex: 0, 'aria-label': 'Pages' }, this.body);
     this.el.addEventListener('scroll', () => this.queue(), { passive: true });
@@ -323,6 +340,10 @@ export class View {
     pv.el.remove();
     pv.waiting.splice(0).forEach((f) => f());
     this.mounted.delete(page);
+    if (!pv.slow || pv.have.ver !== page.ver) return;
+    this.kept.set(page, { base: pv.base, have: pv.have, slow: true });
+    let room = KEPT_PIXELS;
+    for (const [old, { base }] of [...this.kept].reverse()) if ((room -= base.width * base.height) < 0) this.kept.delete(old);
   }
   /** The number of the last row that starts above `y`. */
   #rowAt(y) {
@@ -345,6 +366,8 @@ export class View {
   update() {
     const { scrollTop: top, clientHeight: height } = this.el;
     if (!height || !this.tops) return;
+    if (top !== this.wasAt) this.way = Math.sign(top - (this.wasAt ?? 0));
+    this.wasAt = top;
     const { pages } = this.doc;
     const [first, last] = [this.rows[this.#rowAt(top - height)][0], this.rows[this.#rowAt(top + 2 * height)].at(-1)];
     const sel = getSelection();
@@ -360,6 +383,7 @@ export class View {
       pv.el.setAttribute('aria-label', `Page ${i + 1}`);
       pv.place(this.lefts[i], this.tops[i]);
       this.body.append(pv.el);
+      pv.recall();
     }
     // Of two pages side by side, the one that was asked for counts.
     const row = this.rows[this.#rowAt(top + height / 3)];
@@ -369,12 +393,20 @@ export class View {
     pump();
   }
   nextPicture() {
-    const mid = this.el.scrollTop + this.el.clientHeight / 2;
-    const far = (pv) => { const top = pv.el.offsetTop; return Math.max(top - mid, mid - top - pv.el.offsetHeight, 0); };
-    const near = [...this.mounted.values()].sort((a, b) => far(a) - far(b));
-    const stale = near.find((pv) => pv.stale());
-    if (stale) return () => stale.render();
+    const { scrollTop: top, clientHeight: height } = this.el;
+    const mid = top + height / 2;
+    // The distance from the middle. What lies behind when scrolling counts as further away.
+    const far = (pv) => {
+      const [above, below] = [mid - pv.el.offsetTop - pv.el.offsetHeight, pv.el.offsetTop - mid];
+      return Math.max(above * (this.way > 0 ? 3 : 1), below * (this.way < 0 ? 3 : 1), 0);
+    };
+    const inside = (pv) => pv.el.offsetTop < top + height && pv.el.offsetTop + pv.el.offsetHeight > top;
+    const near = [...this.mounted.values()].map((pv) => [far(pv), pv]).sort((a, b) => a[0] - b[0]).map((x) => x[1]);
     const blurry = !this.zooming && near.find((pv) => !pv.loading && pv.failed !== pv.page.ver && pv.blurry());
+    // A page that is only too coarse is made sharp first where it can be seen.
+    if (blurry && blurry.have.ver === blurry.page.ver) return () => blurry.renderSharp();
+    const stale = near.find((pv) => pv.stale());
+    if (stale) return Object.assign(() => stale.render(), { ahead: !inside(stale) });
     return blurry && (() => blurry.renderSharp());
   }
 

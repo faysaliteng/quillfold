@@ -19,6 +19,7 @@ mod flow;
 mod rich;
 #[path = "translate.rs"]
 mod translate;
+pub(crate) use find::Searched;
 pub use find::*;
 pub use flow::*;
 pub use rich::*;

@@ -9,6 +9,7 @@ use lopdf::{Dictionary, Object, Stream};
 use serde::Serialize;
 use std::ffi::{c_int, c_uchar, c_ulong, c_void};
 use std::io::Cursor;
+use std::rc::Rc;
 
 #[derive(Serialize, Debug, Clone)]
 pub struct ObjView {
@@ -34,12 +35,15 @@ pub struct ObjView {
     pub paint: Option<Paint>,
 }
 
+/// The parts of larger files take up too much memory to be kept.
+const MOST_KEPT: usize = 64 << 20;
+
 impl Doc {
     pub fn objects(&mut self, page: usize) -> Result<Vec<ObjView>> {
         let geo = self.geo(page)?;
         let (w, h) = geo.size();
         let edge = geo.page_rect(Rect { x: 0.0, y: 0.0, w, h });
-        let list = graphics::items(&*self.bytes()?, page)?;
+        let list = self.items(page)?;
         Ok(list
             .iter()
             .enumerate()
@@ -61,6 +65,20 @@ impl Doc {
                 paint: i.paint.as_ref().and_then(|p| p.drawn(i.ctm, &geo)),
             })
             .collect())
+    }
+    /// Lists what is drawn on a page. The parts of the file are kept for the next page, because reading them takes long.
+    fn items(&mut self, page: usize) -> Result<Vec<graphics::Item>> {
+        let bytes = self.bytes()?;
+        if !self.parts.as_ref().is_some_and(|p| Rc::ptr_eq(&p.0, &bytes)) {
+            self.parts = Some((bytes.clone(), graphics::load(&bytes)?));
+        }
+        let f = &mut self.parts.as_mut().unwrap().1;
+        let was = f.max_id;
+        let list = graphics::items_of(f, page);
+        if self.changing || bytes.len() > MOST_KEPT || f.max_id != was {
+            self.parts = None;
+        }
+        list
     }
     fn object(&mut self, page: usize, id: usize) -> Result<Rect> {
         self.objects(page)?.into_iter().find(|o| o.id == id).map(|o| o.rect).context("That object is no longer there.")

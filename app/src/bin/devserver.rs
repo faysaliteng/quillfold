@@ -70,10 +70,6 @@ fn serve(stream: &TcpStream, r: &mut BufReader<TcpStream>, worker: &Worker, port
     if let ("POST", Some(cmd), true) = (method, url.strip_prefix("/api/"), json) {
         let mut body = vec![0; len.min(100 << 20)];
         r.read_exact(&mut body)?;
-        if let Some(name) = cmd.strip_prefix("test-results-").filter(|n| n.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')) {
-            std::fs::write(tests().join(format!("out/results-{name}.json")), &body)?;
-            return answer(stream, "200 OK", "application/json", b"null");
-        }
         // What the window asks of the app itself, not of the engine.
         let text = |s: &str| serde_json::from_slice::<serde_json::Value>(&body).ok().and_then(|v| v.get(s).cloned()).unwrap_or_default();
         let web = match cmd {

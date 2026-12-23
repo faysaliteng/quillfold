@@ -95,7 +95,7 @@ ai("chosen", [["dragtext", 0, "Plain", "sheet"], OPEN, ["hitit", "Explain"], ["a
 ai("earlier-questions", [*ask("First one"), ["field", "Question", "Second one"], ["hitit", "Send"], ["hears", "Second one"], ["answered"], ["hitit", "New talk"], ["see"], ["field", "Question", "Third one"], ["hitit", "Send"], ["hears", "Third one"], ["answered"]],
    lambda o, p: (quiet(o), must([[m["role"] for m in r["body"]["messages"]] for r in asked("earlier-questions")] == [["system", "user"], ["system", "user", "assistant", "user"], ["system", "user"]], "the talk"), must("First one" not in side(o), side(o))))
 ai("no-copying", [OPEN, ["pause", 300], ["see"], ["hitit", "Summarise"], ["pause", 200]], lambda o, p: (nothing("no-copying")(o, p), must("does not allow its text to be copied" in side(o, 0), side(o, 0))), file="ai/nocopy.pdf", toast="does not allow")
-ai("no-text", [OPEN, ["pause", 300], ["see"], ["hitit", "Summarise"], ["pause", 200]], lambda o, p: (nothing("no-text")(o, p), must("There is no text in page 1" in side(o, 0), side(o, 0))), file="ai/empty.pdf", toast="no text")
+ai("no-text", [OPEN, ["field", "What goes along", "page"], ["pause", 300], ["see"], ["hitit", "Summarise"], ["pause", 200]], lambda o, p: (nothing("no-text")(o, p), must("There is no text in page 1" in side(o, 0), side(o, 0))), file="ai/empty.pdf", toast="no text")
 ai("translate-as-text", [OPEN, ["hitit", "Translate…"], ["dialog", "Translate"], ["ok"], ["answered"], ["see"]], lambda o, p: (quiet(o), must("Translate this text into German" in text(asked("translate-as-text")[0]), "the order"), must("Translate into German: page 1" in side(o), side(o))))
 
 # ---- Answers
@@ -106,7 +106,7 @@ def harmless(o, p):
     must([t for n, t in o["parts"] if n == "button" and t.startswith("p.")] == ["p. 1"], "pages that were not sent can be clicked")
     must("evil.example/login?next=%2Fbank" in o["read"][0], o["read"])
     must(not any("picture" in json.loads(l)["path"] for l in ASKED.read_text().splitlines()), "a picture was fetched")
-ai("harmless", [*ask("What?"), ["see"], ["parts"], ["hitit", "https://evil.example/login?next=%2Fbank"], ["dialog", "Open this web page?"], ["read"], ["click", "Cancel"]], harmless, how="evil")
+ai("harmless", [OPEN, ["field", "What goes along", "page"], *ask("What?")[1:], ["see"], ["parts"], ["hitit", "https://evil.example/login?next=%2Fbank"], ["dialog", "Open this web page?"], ["read"], ["click", "Cancel"]], harmless, how="evil")
 # In a trusted document its own links open at once. What a model writes is not from that document's author.
 ai("link-in-trusted-document", [*ask("What?"), ["hitit", "https://evil.example/login?next=%2Fbank"], ["dialog", "Open this web page?"], ["click", "Cancel"], ["opened"]], lambda o, p: (quiet(o), must(not o["opened"][-1], o["opened"])), how="evil", prefs={"trusted-places": [{"path": os.path.realpath(OUT / "sample.pdf"), "folder": False, "shown": "sample.pdf"}]})
 ai("page-in-answer", [OPEN, ["field", "What goes along", "all"], *ask("Where?")[1:], ["hitit", "p. 3"], ["rest"], ["see"]], lambda o, p: (quiet(o), must(o["see"][0]["page"] == 2, o["see"][0]["page"])))

@@ -109,3 +109,28 @@ fn objects_of_the_w9_can_be_moved() {
     let o = d.objects(0).unwrap()[0].clone();
     d.move_object(0, o.id, Rect { y: o.rect.y + 5., ..o.rect }).unwrap();
 }
+
+/// PDFium draws the look of a form field that has none when its page is opened. The copy that was written before does not count then.
+#[test]
+fn a_copy_made_in_advance_has_what_opening_a_page_adds() {
+    let mut m = Mk::new();
+    m.page(&text_at(50, 700, "First"), helv(), dictionary! {});
+    let field = m.d.add_object(dictionary! {
+        "Type" => "Annot", "Subtype" => "Widget", "FT" => "Tx", "T" => Object::string_literal("name"), "V" => Object::string_literal("Filled"),
+        "DA" => Object::string_literal("/F1 12 Tf 0 g"), "Rect" => ints(&[50, 600, 250, 620]), "F" => 4,
+    });
+    m.page(&text_at(50, 700, "Second"), helv(), dictionary! { "Annots" => vec![field.into()] });
+    let b = m.done_with(dictionary! { "AcroForm" => dictionary! { "Fields" => vec![field.into()], "DR" => helv() } }, dictionary! {});
+    let looks = |early: bool| {
+        let mut d = open(&b);
+        d.add_annot(0, &NewAnnot::Square { rect: r(50.0, 50.0, 100.0, 12.0), color: [255, 0, 0], width: 1. }).unwrap();
+        if early {
+            assert!(d.prepare(&|| false));
+        }
+        d.render(1, 1.0, None).unwrap();
+        let l = load(&d.to_bytes().unwrap());
+        l.objects.values().filter_map(|o| o.as_dict().ok()).any(|d| d.has(b"FT") && d.has(b"AP"))
+    };
+    assert!(looks(false), "the field gets its look when the page is opened");
+    assert!(looks(true), "the copy made in advance does not have it");
+}

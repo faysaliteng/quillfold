@@ -1,6 +1,5 @@
 """Watermark, header and footer, Bates numbers, background, and taking them off again."""
 from common import *
-OUT.mkdir(exist_ok=True); sample(OUT / "sample.pdf"); pictures()
 ALL = list(range(1, 9)); S0 = str(OUT / 'sample.pdf')
 CELL = 'tl tc tr bl bc br'.split()
 

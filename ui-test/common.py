@@ -1,5 +1,5 @@
 """What all checks share: a sample document, and ways to look at a PDF that do not use Quillfold's own engine."""
-import collections, functools, multiprocessing, io, json, os, re, shutil, subprocess, sys, time
+import collections, functools, hashlib, io, json, multiprocessing, os, random, re, shutil, subprocess, sys, time, zlib
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from pathlib import Path
 from PIL import Image, ImageChops, ImageDraw
@@ -9,8 +9,9 @@ Image.MAX_IMAGE_PIXELS = None
 from pypdf.generic import ArrayObject, DecodedStreamObject, DictionaryObject, FloatObject, NameObject, NumberObject, TextStringObject
 
 HERE = Path(__file__).resolve().parent
-OUT = HERE / "out"
 SUITE = Path(sys.argv[0]).stem
+# Each set has a folder of its own, so that one can be prepared or judged while another runs.
+OUT = HERE / "out" / SUITE; OUT.mkdir(parents=True, exist_ok=True)
 FILES = OUT / f"files-{SUITE}"
 MADE = OUT / f"made-{SUITE}"          # folders the window writes into
 SAMPLES = HERE.parent / "tests-pdf"
@@ -46,9 +47,63 @@ def pictures():
     a = Image.new("RGBA", (200, 100), (0, 0, 0, 0)); ImageDraw.Draw(a).ellipse((0, 0, 199, 99), fill=(0, 0, 255, 255)); a.save(OUT / "oval.png")
     Image.new("RGB", (100, 200), (0, 160, 0)).save(OUT / "green.jpg", quality=95)
 
+def with_everything(path):
+    """The sample with every kind of hidden thing, comments, a form field and an earlier version."""
+    w = pypdf.PdfWriter(clone_from=OUT / "sample.pdf"); T = TextStringObject
+    w.add_metadata({"/Title": "Secret title", "/Author": "Some Author", "/Subject": "Subj", "/Keywords": "one, two", "/Creator": "Maker"})
+    w.add_attachment("secret.txt", b"attached secret"); w.add_js("app.alert('hi')")
+    x = DecodedStreamObject(); x.set_data(b"<x:xmpmeta xmlns:x='adobe:ns:meta/'>XMPSECRET</x:xmpmeta>"); x[N("/Type")] = N("/Metadata"); x[N("/Subtype")] = N("/XML")
+    w._root_object[N("/Metadata")] = w._add_object(x)
+    w._root_object[N("/PieceInfo")] = DictionaryObject({N("/OtherMaker"): DictionaryObject({N("/Private"): T("PIECESECRET")})})
+    g = w._add_object(DictionaryObject({N("/Type"): N("/OCG"), N("/Name"): T("Hidden layer")}))
+    w._root_object[N("/OCProperties")] = DictionaryObject({N("/OCGs"): ArrayObject([g]), N("/D"): DictionaryObject({N("/OFF"): ArrayObject([g]), N("/Order"): ArrayObject([g])})})
+    p = w.pages[0]; s = DecodedStreamObject(); s.set_data(p["/Contents"].get_object().get_data() + b" /OC /L1 BDC BT /F1 20 Tf 72 300 Td (LAYERSECRET) Tj ET EMC")
+    p[N("/Contents")] = w._add_object(s); p["/Resources"][N("/Properties")] = DictionaryObject({N("/L1"): g})
+    t = DecodedStreamObject(); t.set_data(b"\xff" * 27); t.update({N("/Width"): NumberObject(3), N("/Height"): NumberObject(3), N("/ColorSpace"): N("/DeviceRGB"), N("/BitsPerComponent"): NumberObject(8)})
+    p[N("/Thumb")] = w._add_object(t)
+    def rect(*r): return ArrayObject([FloatObject(v) for v in r])
+    def look(data, box): f = DecodedStreamObject(); f.set_data(data); f.update({N("/Type"): N("/XObject"), N("/Subtype"): N("/Form"), N("/BBox"): rect(*box)}); return DictionaryObject({N("/N"): w._add_object(f)})
+    note = DictionaryObject({N("/Type"): N("/Annot"), N("/Subtype"): N("/Square"), N("/Rect"): rect(100, 100, 200, 160), N("/Contents"): T("NOTESECRET"), N("/F"): NumberObject(4), N("/AP"): look(b"1 0 0 rg 0 0 100 60 re f", (0, 0, 100, 60))})
+    link = DictionaryObject({N("/Type"): N("/Annot"), N("/Subtype"): N("/Link"), N("/Rect"): rect(72, 500, 200, 520), N("/Border"): rect(0, 0, 0), N("/A"): DictionaryObject({N("/S"): N("/URI"), N("/URI"): T("https://example.com/")})})
+    field = DictionaryObject({N("/Type"): N("/Annot"), N("/Subtype"): N("/Widget"), N("/FT"): N("/Tx"), N("/T"): T("name"), N("/V"): T("FILLED"), N("/DA"): T("/Helv 12 Tf 0 g"), N("/Rect"): rect(300, 100, 420, 120), N("/F"): NumberObject(4), N("/AP"): look(b"/Tx BMC BT /F1 12 Tf 2 5 Td (FILLED) Tj ET EMC", (0, 0, 120, 20))})
+    field["/AP"]["/N"].get_object()[N("/Resources")] = DictionaryObject({N("/Font"): p["/Resources"]["/Font"]})
+    refs = [w._add_object(o) for o in (note, link, field)]; p[N("/Annots")] = ArrayObject(refs)
+    w._root_object[N("/AcroForm")] = DictionaryObject({N("/Fields"): ArrayObject([refs[2]]), N("/DA"): T("/Helv 12 Tf 0 g")})
+    b = io.BytesIO(); w.write(b)
+    v = pypdf.PdfWriter(io.BytesIO(b.getvalue()), incremental=True); v.add_metadata({"/Title": "Secret title 2"}); v.write(path)
+def photo(path):
+    """Two pages with one 1800 × 1200 photo, 300 dots per inch, once as JPEG and once exact, and a small icon."""
+    random.seed(4); im = Image.effect_noise((180, 120), 60).resize((1800, 1200), Image.BICUBIC); im = Image.merge("RGB", (im, im.rotate(180), im.transpose(Image.FLIP_LEFT_RIGHT)))
+    w = pypdf.PdfWriter(); j = io.BytesIO(); im.save(j, "JPEG", quality=95)
+    def pic(data, filt, size): s = pypdf.generic.StreamObject(); s._data = data; s.update({N("/Type"): N("/XObject"), N("/Subtype"): N("/Image"), N("/Width"): NumberObject(size[0]), N("/Height"): NumberObject(size[1]), N("/ColorSpace"): N("/DeviceRGB"), N("/BitsPerComponent"): NumberObject(8), N("/Filter"): N(filt)}); return w._add_object(s)
+    a, b, c = pic(j.getvalue(), "/DCTDecode", im.size), pic(zlib.compress(im.rotate(180).tobytes()), "/FlateDecode", im.size), pic(zlib.compress(Image.new("RGB", (20, 20), (255, 0, 0)).tobytes()), "/FlateDecode", (20, 20))
+    for ref in (a, b):
+        p = w.add_blank_page(612, 792); s = DecodedStreamObject(); s.set_data(b"q 432 0 0 288 90 300 cm /I Do Q q 20 0 0 20 90 700 cm /S Do Q"); p[N("/Contents")] = w._add_object(s)
+        p[N("/Resources")] = DictionaryObject({N("/XObject"): DictionaryObject({N("/I"): ref, N("/S"): c})})
+    w.write(path)
+
+# Every set has these. What only some of them need, they make themselves.
+if sys.argv[1:] == []: sample(OUT / "sample.pdf"); pictures()
+
 # ---- Looking at a file
 
-@functools.lru_cache(512)
+ID = re.compile(rb"/ID ?\[ ?<[0-9A-Fa-f]*> ?<[0-9A-Fa-f]*> ?\]")
+@functools.lru_cache(8192)
+def print_of(path, _when):
+    data = Path(path).read_bytes()
+    # Every file gets a number of its own when it is saved. Only encrypted files depend on it.
+    return hashlib.sha256(data if b"/Encrypt" in data else ID.sub(b"", data)).digest()
+def once_for_each(look):
+    """Files with the same content look the same, so other programs look at them only once. After undo most files are the same."""
+    kept = {}
+    @functools.wraps(look)
+    def ask(path, *more):
+        key = (print_of(str(path), os.stat(path).st_mtime_ns), *more)
+        if key not in kept: kept[key] = look(str(path), *more)
+        return kept[key]
+    return ask
+
+@once_for_each
 def shots(path, dpi=36, _t=0):
     raw = subprocess.run(["pdftoppm", "-cropbox", "-r", str(dpi), path], capture_output=True, timeout=60).stdout
     out, at = [], 0
@@ -67,9 +122,14 @@ def day(path, window=False):
     utc = dt.datetime.fromtimestamp(at, dt.timezone.utc)
     turn = lambda month: (d := dt.datetime(utc.year, month, 31, 1, tzinfo=dt.timezone.utc)) - dt.timedelta(days=(d.weekday() + 1) % 7)
     return (utc + dt.timedelta(hours=2 if turn(3) <= utc < turn(10) else 1)).date()
+
+@once_for_each
 def texts(path):
     t = run("pdftotext", "-cropbox", "-layout", path, "-").split("\f")
     return t[:-1]
+
+@once_for_each
+def facts(path): return run("pdfinfo", path)
 
 def sheets(path):
     """Which sheets of the sample are in the file, in order. 0 for a page without one."""
@@ -96,12 +156,19 @@ class Mark:
         box = d.getbbox() if d else (0, 0, *b.size)
         self.box = box and tuple(v * k for v in box)
         self.count = d.histogram()[255] if d else -1
-        self.color = None
-        if box and d:
-            # Only where something differs, because looking at every pixel here takes longer than all the programs that judge.
-            px = [p for p, m in zip(b.crop(box).getdata(), d.crop(box).getdata()) if m]
-            self.color, self.pixels = max(set(px), key=collections.Counter(px).__getitem__), px
-            self.strong = max(sum(c) for _, c in ImageChops.difference(a, b).getcolors(a.size[0] * a.size[1]))
+        self.seen = (a, b, d) if box and d else None
+    # Most checks only ask where, so the colours are counted when somebody wants to know them.
+    @functools.cached_property
+    def pixels(self): return [p for p, m in zip(self.seen[1].getdata(), self.seen[2].getdata()) if m]
+    @functools.cached_property
+    def color(self):
+        if not self.seen: return None
+        n = collections.Counter(self.pixels)
+        return max(set(self.pixels), key=n.__getitem__)
+    @functools.cached_property
+    def strong(self):
+        a, b, _ = self.seen
+        return max(sum(c) for _, c in ImageChops.difference(a, b).getcolors(a.width * a.height))
     @property
     def third(self):
         x, y = (self.box[0] + self.box[2]) / 2 / self.w, (self.box[1] + self.box[3]) / 2 / self.h
@@ -151,6 +218,7 @@ def must(ok, say=""):
 def near(a, b, by): return abs(a - b) <= by
 
 def same(a, b, what):
+    if print_of(str(a), os.stat(a).st_mtime_ns) == print_of(str(b), os.stat(b).st_mtime_ns): return
     assert [i.size for i in shots(a)] == [i.size for i in shots(b)], f"{what}: other pages than before"
     for i, (p, q) in enumerate(zip(shots(a), shots(b))):
         assert ImageChops.difference(p, q).getbbox() is None, f"{what}: page {i+1} looks different"
@@ -173,7 +241,7 @@ def judge(o):
             assert not o.get("refused"), f"refused: {o.get('refused')}"
             assert not o.get("preview"), f"preview says: {o.get('preview')}"
             if o["changed"]:
-                if not (how.get("password") or how.get("free") or how.get("last")): assert "Error" not in run("pdfinfo", path) and len(reader(path).pages), "broken file"
+                if not (how.get("password") or how.get("free") or how.get("last")): assert "Error" not in facts(path) and len(reader(path).pages), "broken file"
                 if not how.get("before") and not (how.get("password") or how.get("free") or how.get("last")): same(c["file"], path[:-4] + ".undo.pdf", "undo")
                 if not (how.get("password") or how.get("free") or how.get("last")): same(path, path[:-4] + ".redo.pdf", "redo")
             if c["check"]: c["check"](o, path)
@@ -189,7 +257,8 @@ def verify():
     assert len(parts) == parts[0]["parts"], f"{len(parts)} of {parts[0]['parts']} parts have ended"
     results = [o for p in parts for o in p["results"]]
     # Windows cannot copy a running process, and the checks are functions that cannot be sent to another one.
-    with ThreadPoolExecutor(4) if sys.platform == "win32" else ProcessPoolExecutor(4, multiprocessing.get_context("fork")) as pool: said = list(pool.map(judge, results, chunksize=4))
+    n = max(2, min(8, os.cpu_count() or 4))
+    with ThreadPoolExecutor(n) if sys.platform == "win32" else ProcessPoolExecutor(n, multiprocessing.get_context("fork")) as pool: said = list(pool.map(judge, results, chunksize=4))
     bad = [(o["name"], w) for o, w in zip(results, said) if w]
     print(f"{SUITE}: {len(results) - len(bad)} passed, {len(bad)} failed, {len(CASES) - len(results)} not run")
     how = {o["name"]: o.get("hits") or [] for o in results}
