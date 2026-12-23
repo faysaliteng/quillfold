@@ -6,7 +6,9 @@ import { button, clamp, dialog, h, prefs, report, safely, svg } from './ui.js';
 const INK = [20, 30, 90];
 const FONT = '"Snell Roundhand", "Apple Chancery", "Segoe Script", cursive';
 const PAD = { w: 460, h: 170 };
-const line = (s) => `M${s.map((p) => p.join(' ')).join('L')}`;
+/** A stroke as a line that can be seen: a dot is drawn as a very short one. */
+const visible = (s) => (s.length === 1 ? [s[0], [s[0][0] + 0.1, s[0][1]]] : s);
+const line = (s) => `M${visible(s).map((p) => p.join(' ')).join('L')}`;
 
 /** The strokes moved to the origin, with their size. */
 function trim(strokes) {
@@ -42,20 +44,23 @@ export function asPicture(s) {
   Object.assign(ctx, { lineWidth: 2.5 * k, lineCap: 'round', lineJoin: 'round', strokeStyle: css(INK) });
   for (const l of s.strokes) {
     ctx.beginPath();
-    l.forEach(([x, y], i) => ctx[i ? 'lineTo' : 'moveTo']((x + 4) * k, (y + 4) * k));
+    visible(l).forEach(([x, y], i) => ctx[i ? 'lineTo' : 'moveTo']((x + 4) * k, (y + 4) * k));
     ctx.stroke();
   }
   return c.toDataURL('image/png').split(',')[1];
 }
 
-/** A place to draw on. `drawn` gives the signature, or null, and `clear` empties it. */
+/** A place to draw on. `drawn` gives the signature, or null when there is none, and `clear` empties it. */
 export function drawingPad() {
   const strokes = [];
   const path = svg('path', { fill: 'none', stroke: css(INK), 'stroke-width': 2.5, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' });
   const pad = svg('svg', { class: 'pad', viewBox: `0 0 ${PAD.w} ${PAD.h}`, role: 'img', 'aria-label': 'Draw your signature here' }, svg('path', { class: 'rule', d: `M20 ${PAD.h - 40}H${PAD.w - 20}` }), path);
   const show = () => path.setAttribute('d', strokes.map(line).join(''));
+  // Which pointer draws. Whether a button is held is not asked, as not every device says so.
+  let held = null;
   pad.addEventListener('pointerdown', (e) => {
     e.preventDefault();
+    held = e.pointerId;
     pad.setPointerCapture(e.pointerId);
     strokes.push([]);
     add(e);
@@ -65,8 +70,11 @@ export function drawingPad() {
     for (const c of e.getCoalescedEvents?.().length ? e.getCoalescedEvents() : [e]) strokes.at(-1).push([((c.clientX - r.left) / r.width) * PAD.w, ((c.clientY - r.top) / r.height) * PAD.h]);
     show();
   };
-  pad.addEventListener('pointermove', (e) => { if (e.buttons && strokes.length) add(e); });
-  return { pad, clear: () => { strokes.length = 0; show(); }, drawn: () => (strokes.length ? trim(strokes) : null) };
+  pad.addEventListener('pointermove', (e) => { if (e.pointerId === held && strokes.length) add(e); });
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) pad.addEventListener(type, (e) => { if (e.pointerId === held) held = null; });
+  // A click alone is no signature.
+  const drawn = () => { const s = strokes.length ? trim(strokes) : null; return s && Math.max(s.w, s.h) > 3 ? s : null; };
+  return { pad, clear: () => { strokes.length = 0; show(); }, drawn };
 }
 
 /** Asks for a new signature and remembers it. */

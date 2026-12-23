@@ -196,6 +196,31 @@ def words():
     saved(f); note(f"after undo while the text is open: {look.text(f)}")
 
 @part
+def drawing():
+    """Lines that follow the mouse: the pen, an arrow and a signature. Judged by the saved file."""
+    from pypdf import PdfReader
+    f = file("drawing"); fresh(f)
+    def marks(kind):
+        saved(f); page = PdfReader(f).pages[0]; high = float(page.mediabox.height)
+        found = [a for a in (r.get_object() for r in page.get("/Annots") or []) if a["/Subtype"] == kind]
+        flat = lambda l: [(float(x), high - float(y)) for x, y in zip(l[::2], l[1::2])]
+        return [[flat(l) for l in a["/InkList"]] if kind == "/Ink" else [flat(a["/L"])] for a in found]
+    def follows(line, a, b): return len(line) > 5 and close(line[0], a, 4) and close(line[-1], b, 4)
+    a, b, c = (300, 80), (480, 160), (480, 90)
+    tool("Pen"); s = Sheet(); pc.drag(*s.at(*a), *s.at(*b)); time.sleep(1.2); shot("pen")
+    got = marks("/Ink"); ok("the pen follows the mouse", len(got) == 1 and follows(got[0][0], a, b), [[l[0], l[-1], len(l)] for i in got for l in i])
+    tool("Arrow"); s = Sheet(); pc.drag(*s.at(*a), *s.at(*c)); time.sleep(1.2); pc.click(*s.at(520, 200)); time.sleep(0.6); shot("arrow")
+    got = marks("/Line"); ok("an arrow ends where the mouse lets go", len(got) == 1 and close(got[0][0][0], a, 4) and close(got[0][0][1], c, 4), got)
+    tool("Sign"); shot("pad"); pad = there("Draw your signature here")
+    if not pad: return ok("the pad for a signature is there", False)
+    t = pad[0]; at = lambda x, y: (t.x + t.w * x, t.y + t.h * y)
+    pc.drag(*at(.1, .7), *at(.5, .2)); time.sleep(0.4); pc.drag(*at(.5, .7), *at(.9, .3)); time.sleep(0.4); shot("signature")
+    press("Use Signature"); time.sleep(0.8); press("Place here"); time.sleep(1.5); shot("signed")
+    got = [i for i in marks("/Ink") if len(i) == 2]
+    lines = [[round(l[-1][0] - l[0][0]), round(l[-1][1] - l[0][1]), len(l)] for i in got for l in i]
+    ok("a signature is drawn with the mouse", len(lines) == 2 and all(x > 20 and y < -5 and n > 5 for x, y, n in lines), lines)
+
+@part
 def crash():
     f = file("crash"); fresh(f); tool("Edit text"); s = Sheet()
     s.word("Lavender"); key("mod+enter")

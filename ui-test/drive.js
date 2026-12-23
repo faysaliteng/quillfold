@@ -274,6 +274,10 @@ const STEPS = {
   passw: async (o, text) => { const d = await until('the password', () => top()?.querySelector('input[type=password]') && top()); put(d.querySelector('input'), text); await hit(d, main(d)); await rest(); },
   open2: async (o, path, words) => { const old = S.doc; emit('open-files', [path]); for (const w of words) { await STEPS.passw(o, w); } await until('the file', () => S.doc !== old); },
   scribble: async () => { const r = (await until('the pad', () => document.querySelector('.pad'))).getBoundingClientRect(); await pull([r.left + r.width * 0.2, r.top + r.height * 0.7], [r.left + r.width * 0.7, r.top + r.height * 0.3]); await sleep(20); },
+  /** A click on the pad, which leaves a dot. */
+  paddot: async (o, x, y) => { const r = (await until('the pad', () => document.querySelector('.pad'))).getBoundingClientRect(); await tap([r.left + r.width * x, r.top + r.height * y]); await sleep(20); },
+  /** The same as `scribble`, with a device that never says which button is held. */
+  scribblebare: async () => { Object.defineProperty(PointerEvent.prototype, 'buttons', { configurable: true, get: () => 0 }); try { await STEPS.scribble(); } finally { delete PointerEvent.prototype.buttons; } },
   /** What the pages are called: in the box below, beside it, and under the small pictures. */
   called: async (o) => { await rest(); const box = document.querySelector('.page-number'); (o.called ??= []).push([box.value, box.nextElementSibling.textContent, [...document.querySelectorAll('.thumbs:not(.arrange) .thumb span')].map((x) => x.textContent).join(' ')]); },
   choicesof: async (o, label) => { o.choicesof = [...top().querySelector(`[aria-label="${label}"]`).options].map((x) => x.text); },

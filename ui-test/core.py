@@ -203,6 +203,13 @@ PUT = [["rest"], ["hitit", ".selection-bar >> Place here"]]
 case("sign typed", SIGN + [["set", {"Type your name": "Ada Example"}], ["click", "Use Signature"], *PUT], lambda o, p: must(Mark(shots(S0, 72)[0], shots(p, 72)[0], 72).box and len(reader(p).pages[0].images) == 1, "no picture of it"))
 case("sign drawn", SIGN + [["scribble"], ["click", "Use Signature"], *PUT], lambda o, p: one(o, p, "/Ink", (20, 30, 90)))
 case("sign cleared and drawn again", SIGN + [["scribble"], ["click", "Clear"], ["scribble"], ["click", "Use Signature"], *PUT], lambda o, p: must(len(one(o, p, "/Ink")["/InkList"]) == 1, "the old strokes are still there"))
+case("sign drawn with a device that names no button", SIGN + [["scribblebare"], ["click", "Use Signature"], *PUT], lambda o, p: must(len(one(o, p, "/Ink")["/InkList"][0]) > 8, "only a dot"))
+def dotted(o, p):
+    l = one(o, p, "/Ink")["/InkList"]; must(len(l) == 2, len(l)); im = shots(p, 144)[0].convert("RGB"); high = im.height / 2
+    x, y = float(l[1][0]), high - float(l[1][1]); near_ = im.crop([round(v * 2) for v in (x - 2, y - 2, x + 2, y + 2)])
+    must(any(r < 90 and b > r + 30 for r, g, b in near_.getdata()), "the dot is not to be seen")
+case("sign with a dot", SIGN + [["scribble"], ["paddot", .3, .25], ["click", "Use Signature"], *PUT], dotted)
+case("sign with no more than a click", SIGN + [["paddot", .3, .25], ["click", "Use Signature"], ["rest"], ["see"]], lambda o, p: must(not o["changed"] and not o["see"][0]["bar"] if "bar" in o["see"][0] else not o["changed"]))
 case("sign with nothing", SIGN + [["click", "Use Signature"], ["rest"], ["see"]], lambda o, p: must(not o["changed"]))
 def moved(o, p): m = Mark(shots(S0, 72)[0], shots(p, 72)[0], 72); return m.box
 case("sign cancelled on the page", SIGN + [["scribble"], ["click", "Use Signature"], ["rest"], ["hitit", ".selection-bar >> Cancel"]], lambda o, p: must(not o["changed"]))
