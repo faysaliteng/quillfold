@@ -65,6 +65,7 @@ def back(name, file="Contract.pdf", service="OneDrive"):
 for name, f in [("save back", "Contract.pdf"), ("save back after breaks", "Breaks off.pdf"), ("save back after a pause", "Asks for a pause.pdf"), ("save back in another script", "চুক্তি ২০২৬.pdf")]:
     cloud(name, [*OPEN(f), *CHANGE, *SAVE, ["see"]], back(name, f))
 cloud("save twice", [*OPEN("Contract.pdf"), *CHANGE, *SAVE, ["run", "rotate_pages", {"pages": [0], "turns": 1}], *SAVE, ["see"]], lambda o, p: (tab(o, "sample.pdf", "Contract.pdf*"), must(reader(str(saved("save twice")["Contract.pdf"])).pages[0].rotation == 180)))
+cloud("save back from the ribbon", [*OPEN("Contract.pdf"), *CHANGE, ["press", "cloud-save"], ["rest"], ["see"]], back("save back from the ribbon"))
 cloud("nothing to save", [*OPEN("Contract.pdf"), ["see"], ["ribbon", "save"]], lambda o, p: (must(o["ribbon"] == [False], "Save can be pressed"), tab(o, "sample.pdf", "Contract.pdf*")))
 cloud("open twice", [*OPEN("Contract.pdf"), ["press", "cloud"], ["cloudlist"], ["cloudrow", "Contract.pdf"], ["rest"], ["see"]], lambda o, p: tab(o, "sample.pdf", "Contract.pdf*"))
 for name, f, says in [("no room", "No room.pdf", "not enough room"), ("no right", "Not allowed.pdf", "not allow"), ("locked", "Locked.pdf", "locked|in use|checked out")]:

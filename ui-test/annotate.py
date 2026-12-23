@@ -857,6 +857,7 @@ bm("searched", [["setit", "[aria-label='Find a bookmark']", "wat"], ["count", ".
 HERE = lambda *go: [["hitit", "[aria-label='Fold all']"], *go, ["rest"], ["hitit", "[aria-label='Find the bookmark for this place']"], ["rest"], ["count", ".leaf[aria-selected=true]"]]
 bm("for the place on the screen", HERE(["goto", 1]), lambda o, p: must("3. Watering" in o["count"][0][1] and not o["changed"], o["count"]))
 bm("for the last page is the last one", HERE(["goto", 2]), lambda o, p: must("4. Tools" in o["count"][0][1], o["count"]))
+bm("for the place, from the ribbon", [["goto", 1], ["rest"], ["press", "bookmark-here"], ["rest"], ["count", ".leaf[aria-selected=true]"]], lambda o, p: must(o["count"][0][0] == 1 and "3. Watering" in o["count"][0][1] and not o["changed"], o["count"]))
 SAMPLE = MORE("The", "beds", "Bookmarks like this") + [["dialog", "Bookmarks like this text"]]
 case("bookmarks like a sample", SAMPLE + [["click", "Make Bookmarks"], ["rest"]], books("1. The beds | 2. The paths | 3. Watering | 4. Tools"))
 case("bookmarks like a sample without some words", SAMPLE + [["field", "Words to leave out", "paths, TOOLS"], ["pause", 100], ["click", "Make Bookmarks"], ["rest"]], books("1. The beds | 3. Watering"))

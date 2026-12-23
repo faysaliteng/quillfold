@@ -272,6 +272,10 @@ for n_ in ("picture", "turned picture"): obj("saved as a file", [["hitit", "#pro
 for q in ("swap.png", "swap.jpg", "oval.png"):
     for f in ("report.pdf", "quartz.pdf", "turned.pdf"): case(f"picture added {q} [{f[:-4]}]", EDIT + [["hitit", "#props >> Add picture"], ["type", str(OUT / q)], ["pause", 200], ["chosen"]], lambda o, p: outside(o, p, rect(o)), file=f)
 for k in ("png", "jpeg"): case(f"picture pasted {k}", EDIT + [["pastepicture", k], ["chosen"]], lambda o, p: (outside(o, p, rect(o)), must(close(color(pages_(o, p)[1], rect(o)[0] + rect(o)[2] / 2, rect(o)[1] + rect(o)[3] / 2), (200, 30, 30), 8))), file="report.pdf")
+# The button at the top does the same from every tool. The picture is yellow with a green corner, 160 by 120 dots.
+def added(o, p): r = rect(o); outside(o, p, r); im = pages_(o, p)[1]; must(near(r[2], 120, 1) and near(r[3], 90, 1), r); must(close(color(im, r[0] + r[2] * .8, r[1] + r[3] * .8), (250, 200, 40)) and close(color(im, r[0] + r[2] * .25, r[1] + r[3] * .3), (20, 120, 60)), "another picture")
+case("picture added from the ribbon", [["press", "picture"], ["type", str(OUT / "swap.png")], ["rest"], ["pause", 200], ["chosen"]], added, file="report.pdf")
+case("picture from the ribbon, given up", [["press", "picture"], ["pause", 100], ["key", "Escape"], ["rest"]], lambda o, p: must(not o["changed"]), file="report.pdf")
 
 # Several at once: the big picture, the see-through one and the round one.
 P3 = [[100, 200], [320, 270], [410, 150]]; R3 = [(57.75, 126.75, 225, 168.75), (222.75, 171.75, 112.5, 112.5), (372.75, 141.75, 90, 90)]
