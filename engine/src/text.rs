@@ -17,9 +17,12 @@ mod find;
 mod flow;
 #[path = "rich.rs"]
 mod rich;
+#[path = "translate.rs"]
+mod translate;
 pub use find::*;
 pub use flow::*;
 pub use rich::*;
+pub use translate::{Left, NewWording, Wording};
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Ch {

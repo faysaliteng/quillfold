@@ -8,7 +8,7 @@ import { Editor, read } from '../rich.js';
 import { addPanel, showSide } from '../side.js';
 import { selection, selectionActions } from '../text.js';
 import { S, addDecorator, redecorate, settle } from '../tools.js';
-import { CANCELLED, askForm, button, dialog, h, on, plural, popupMenu, prefs, report, safely, toast } from '../ui.js';
+import { CANCELLED, askForm, button, dialog, emit, h, on, plural, popupMenu, prefs, progress, report, safely, toast } from '../ui.js';
 import { openWeb } from './marks/links.js';
 
 // ---- Who answers
@@ -395,8 +395,9 @@ const ask = single(async (t, task) => {
   const said = question.value.trim();
   if (task === 'ask' && !said) return question.focus();
   const m = meant();
-  const to = task === 'translate' ? await language() : '';
+  const { to, as } = task === 'translate' ? await language(m) : { to: '' };
   if (to && m.texts) return changeText(t, 'translate', to);
+  if (as === 'look') return translatePages(t, m, to);
   const g = await gather(m);
   if (!g.pieces) throw new Error(goes.textContent);
   const args = { ...who(), task, to, question: said };
@@ -421,17 +422,27 @@ async function answer(t, e, args) {
     if (t.doc === S.doc) fill();
   }
 }
-const LANGUAGES = ['Arabic', 'Bengali', 'Chinese (simplified)', 'Chinese (traditional)', 'Czech', 'Danish', 'Dutch', 'English', 'Finnish', 'French', 'German', 'Greek', 'Hebrew', 'Hindi', 'Hungarian', 'Indonesian', 'Italian', 'Japanese', 'Korean', 'Norwegian', 'Persian', 'Polish', 'Portuguese', 'Romanian', 'Russian', 'Spanish', 'Swedish', 'Thai', 'Turkish', 'Ukrainian', 'Urdu', 'Vietnamese'];
-async function language() {
+/** Languages with their codes, which a document states for programs that read it aloud. */
+const LANGUAGES = {
+  Arabic: 'ar', Bengali: 'bn', 'Chinese (simplified)': 'zh-Hans', 'Chinese (traditional)': 'zh-Hant', Czech: 'cs', Danish: 'da', Dutch: 'nl', English: 'en', Finnish: 'fi', French: 'fr', German: 'de',
+  Greek: 'el', Hebrew: 'he', Hindi: 'hi', Hungarian: 'hu', Indonesian: 'id', Italian: 'it', Japanese: 'ja', Korean: 'ko', Norwegian: 'nb', Persian: 'fa', Polish: 'pl', Portuguese: 'pt', Romanian: 'ro',
+  Russian: 'ru', Spanish: 'es', Swedish: 'sv', Thai: 'th', Turkish: 'tr', Ukrainian: 'uk', Urdu: 'ur', Vietnamese: 'vi',
+};
+async function language(m) {
   const last = prefs.get('ai-language', 'English');
+  const known = Object.hasOwn(LANGUAGES, last);
   const v = await askForm({
     title: 'Translate', ok: 'Translate',
-    fields: [{ id: 'to', label: 'Into', type: 'select', value: LANGUAGES.includes(last) ? last : '', options: [...LANGUAGES.map((l) => [l, l]), ['', 'Another language']] }, { id: 'other', label: 'Which one', value: LANGUAGES.includes(last) ? '' : last, when: (x) => !x.to }],
+    fields: [
+      { id: 'to', label: 'Into', type: 'select', value: known ? last : '', options: [...Object.keys(LANGUAGES).map((l) => [l, l]), ['', 'Another language']] },
+      { id: 'other', label: 'Which one', value: known ? '' : last, when: (x) => !x.to },
+      !m.texts && { id: 'as', label: 'What you get', type: 'select', value: scope === 'all' ? 'look' : 'text', options: [['text', 'The text, here in the panel'], ['look', 'Pages that look like these']], note: 'Pages keep their pictures and the places of the text. Nothing in this document is changed until you say so.' },
+    ].filter(Boolean),
     check: (x) => !x.to && !x.other.trim() && 'Write the name of a language.',
   });
   const to = v.to || v.other.trim();
   prefs.set('ai-language', to);
-  return to;
+  return { to, as: v.as };
 }
 
 // ---- Answers. All of it is put into the page as text, so nothing in it can act.
@@ -453,17 +464,19 @@ function entry(t, said, more) {
 const fresh = (e) => e.made?.some((m) => m.new && m.new !== m.old);
 function drawn(t, e) {
   const [k, n] = e.step;
-  const busy = e.thinking ? 'The model is thinking…' : n > 1 ? (e.pieces ? `${k} of ${n} parts of the text are done…` : k === n && !e.text ? 'Putting it together…' : `Reading part ${k} of ${n}…`) : 'Waiting for the answer…';
+  const busy = e.thinking ? 'The model is thinking…' : n > 1 ? (e.pieces || e.look ? `${k} of ${n} parts of the text are done…` : k === n && !e.text ? 'Putting it together…' : `Reading part ${k} of ${n}…`) : 'Waiting for the answer…';
   const facts = [e.used && `${plural(e.used.in, 'token')} sent, ${e.used.out} received`, !e.used && !e.job && e.text && 'The provider gave no number of tokens'].filter(Boolean).join('');
   const done = !e.job && e.text;
   return [
     h('h3', {}, e.said),
     e.text && h('div', { class: 'told' }, format(e.text, (i) => cite(t.doc, e, i))),
-    e.made && h('p', {}, e.put ? 'The new words were put in.' : fresh(e) ? 'The new words are ready. Nothing is changed yet.' : e.made.some((m) => m.new) ? 'The model would change nothing in this text.' : 'No new words came back.'),
+    ...(e.look && !e.job ? pagesDrawn(t, e) : []),
+    e.report && kept(t.doc, e, e.report),
+    !e.look && e.made && h('p', {}, e.put ? 'The new words were put in.' : fresh(e) ? 'The new words are ready. Nothing is changed yet.' : e.made.some((m) => m.new) ? 'The model would change nothing in this text.' : 'No new words came back.'),
     e.job && (!e.text || n > 1 || e.thinking) && h('p', { class: 'small waiting' }, busy),
     e.error && h('p', { class: e.error.kind === 'stopped' ? 'small' : 'complaint', role: 'alert' }, e.error.text, e.text && e.error.kind !== 'stopped' ? ' The answer above is not complete.' : ''),
     ...(e.job ? [] : e.notes.map((x) => h('p', { class: 'small' }, x))),
-    fresh(e) && h('div', { class: 'row' }, button({ text: 'Compare old and new…', class: 'primary', onclick: safely(() => compare(t.doc, e)) })),
+    !e.look && fresh(e) && h('div', { class: 'row' }, button({ text: 'Compare old and new…', class: 'primary', onclick: safely(() => compare(t.doc, e)) })),
     done && h('div', { class: 'row' },
       button({ icon: 'copy', label: 'Copy the answer', onclick: safely(async () => { await navigator.clipboard.writeText(e.text); toast('Answer copied.'); }) }),
       button({ icon: 'note', label: 'Save the answer as a note', onclick: safely(() => asNote(t.doc, e)) })),
@@ -661,6 +674,106 @@ async function compare(doc, e) {
   S.view.goTo(page, rows[0].rect);
   const covers = overlaps(await doc.get('blocks', page)) > overlaps(was);
   toast(covers ? 'The new words are in the document, but they need more room and now cover other text. Undo this, or make that text smaller.' : 'The new words are in the document.', covers ? 'error' : '');
+}
+
+// ---- Pages in another language that look as they did
+
+const STAYS = 'Form fields, comments, bookmarks and writing in pictures are not translated. Words that were bold or coloured within a paragraph look like the rest of it afterwards.';
+
+async function translatePages(t, m, to) {
+  const { doc } = t;
+  if (!(await settle())) return;
+  const left = [];
+  let sum = null;
+  for (let k = 0; k < m.pages.length; k += 5) {
+    goes.textContent = `Reading the paragraphs, ${k} of ${plural(m.pages.length, 'page')}…`;
+    sum = await call('ai_wordings', { doc: doc.id, basket: sum?.basket ?? null, pages: m.pages.slice(k, k + 5) });
+    left.push(...sum.left);
+  }
+  if (!sum.pieces) throw new Error(`There is no text in ${m.name} that can be translated in its place. If it is a scan, use Recognise text first.`);
+  const args = { ...who(), task: 'translate', to, change: true };
+  await agree(m, sum, args);
+  const e = entry(t, `Translate into ${to}: ${m.name}`, { look: { to, all: m.pages.length === doc.pages.length }, left, empty: sum.empty, pages: new Set(m.pages) });
+  await answer(t, e, { ...args, basket: sum.basket });
+  if (fresh(e) && !e.error) toast('The translation is ready. The assistant shows what you can do with it.');
+}
+/** The new words by pages, for the engine. */
+function byPage(e) {
+  const all = new Map();
+  for (const { page, id, old, new: now } of e.made) if (now && now !== old) all.set(page, [...(all.get(page) ?? []), { id, old, new: now }]);
+  return [...all];
+}
+/** What the model gave no words for. */
+const missing = (e) => e.made.filter((x) => !x.new).map((x) => ({ page: x.page, text: x.old, why: e.error ? 'The translation ended before this.' : 'The model gave no translation.' }));
+function pagesDrawn(t, e) {
+  if (!e.made) return [];
+  const got = e.made.filter((x) => x.new).length;
+  if (e.put) return [h('p', {}, 'The translation is on the page. Undo takes it back.')];
+  return [
+    h('p', {}, fresh(e) ? `${got} of ${plural(e.made.length, 'paragraph')} ${got === 1 ? 'is' : 'are'} translated. ${e.copied ? `The copy is called “${e.copied}”.` : 'Nothing is changed yet.'}` : got ? 'The model would change nothing in this text.' : 'No translation came back, and nothing was changed.'),
+    fresh(e) && h('div', { class: 'row' }, button({ text: 'Make a translated copy', class: e.copied ? null : 'primary', onclick: single(() => makeCopy(t, e)) }),
+      e.pages.size === 1 && button({ text: 'Put it on this page', onclick: single(() => putHere(t, e)) })),
+    fresh(e) && h('p', { class: 'small' }, `The copy is a new document, and this one stays as it is. ${STAYS}`),
+  ];
+}
+/** Which paragraphs stayed in the old language, and why. */
+function kept(doc, e, { left, empty }) {
+  const shown = left.slice(0, 200);
+  return h('div', {},
+    left.length ? h('details', { open: left.length < 6 }, h('summary', {}, left.length === 1 ? '1 paragraph stayed as it was' : `${left.length} paragraphs stayed as they were`),
+      h('ul', {}, shown.map((x) => h('li', {}, cite(doc, e, x.page), ` “${[...x.text].slice(0, 80).join('')}${[...x.text].length > 80 ? '…' : ''}” `, h('small', {}, x.why))), left.length > shown.length && h('li', {}, `And ${left.length - shown.length} more.`))) : h('p', {}, 'All paragraphs have their new words.'),
+    empty.length ? h('p', { class: 'small' }, `No text was found on ${range(empty)}.`) : '',
+    h('p', { class: 'small' }, STAYS, ' Read the translation before you rely on it.'));
+}
+async function putHere(t, e) {
+  const { doc } = t;
+  if (doc !== S.doc || !(await settle())) return;
+  const [[page, wordings]] = byPage(e);
+  const { left } = await doc.run('ai_place', { page, wordings }, { pages: [page] });
+  if (left.length < wordings.length) { e.put = true; picked = null; }
+  e.report = { left: [...e.left, ...missing(e), ...left.map((x) => ({ page, ...x }))], empty: e.empty };
+  e.draw();
+  S.view.goTo(page);
+  if (e.put) toast('The translation is on the page.');
+  else throw new Error('None of the new words could be put in their places, so nothing was changed. The assistant says why.');
+}
+async function makeCopy(t, e) {
+  const { doc } = t;
+  if (doc !== S.doc || !(await settle())) return;
+  const name = `${doc.info.name.replace(/\.pdf$/i, '')}, ${e.look.to}.pdf`;
+  const all = byPage(e);
+  const left = [...e.left, ...missing(e)];
+  let put = 0;
+  const info = await progress('Making the translated copy', async (tell, stopped) => {
+    const go = () => { if (stopped()) throw CANCELLED; };
+    // Each page is a step of its own in this copy. What the user gets is a second one, without all these steps.
+    const { id } = await call('ai_twin', { doc: doc.id, name });
+    try {
+      for (const [k, [page, wordings]] of all.entries()) {
+        go();
+        tell(k, all.length, `Page ${page + 1}, ${k + 1} of ${all.length}…`);
+        const r = await call('ai_place', { doc: id, page, wordings });
+        put += wordings.length - r.left.length;
+        left.push(...r.left.map((x) => ({ page, ...x })));
+      }
+      go();
+      if (!put) return null;
+      if (e.look.all && LANGUAGES[e.look.to]) await call('ai_language', { doc: id, code: LANGUAGES[e.look.to] });
+      return await call('ai_twin', { doc: id, name });
+    } finally { await call('close', { doc: id }); }
+  });
+  const report = { left: left.sort((a, b) => a.page - b.page), empty: e.empty };
+  if (!info) {
+    e.report = report;
+    e.draw();
+    throw new Error('None of the new words could be put in their places, so no copy was made. The assistant says why.');
+  }
+  e.copied = name;
+  e.draw();
+  const made = await new Promise((done) => { emit('open-at', { info, done }); });
+  if (!made) return;
+  entry(talkOf(made), `Translated into ${e.look.to}`, { report, pages: new Set([...e.pages]) });
+  await fill();
 }
 
 // ---- Ways to it

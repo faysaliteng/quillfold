@@ -17,6 +17,11 @@ if FRESH:
     w.write(str(D / "nocopy.pdf"))
     w = pypdf.PdfWriter(); w.add_blank_page(300, 300); w.write(str(D / "empty.pdf"))
     w = pypdf.PdfWriter(); font = w._add_object(DictionaryObject({N("/Type"): N("/Font"), N("/Subtype"): N("/Type1"), N("/BaseFont"): N("/Helvetica")}))
+    many = pypdf.PdfWriter(); font2 = many._add_object(font.get_object().clone(many))
+    for k in range(120):
+        p = many.add_blank_page(595, 842); p[N("/Resources")] = DictionaryObject({N("/Font"): DictionaryObject({N("/F1"): font2})}); s = DecodedStreamObject()
+        s.set_data(b"BT /F1 12 Tf 40 800 Td 40 TL " + b" ".join(b"(Page %d, note %d) '" % (k + 1, n + 1) for n in range(12)) + b" ET"); p[N("/Contents")] = many._add_object(s)
+    many.write(str(D / "many.pdf"))
     for k in range(9):
         p = w.add_blank_page(595, 842); p[N("/Resources")] = DictionaryObject({N("/Font"): DictionaryObject({N("/F1"): font})}); s = DecodedStreamObject()
         s.set_data(b"BT /F1 9 Tf 40 800 Td 12 TL " + b" ".join(b"(Page %d line %d tells about the harbour, the boats and the people who mend the nets there.) '" % (k + 1, n + 1) for n in range(60)) + b" ET"); p[N("/Contents")] = w._add_object(s)
@@ -165,4 +170,31 @@ ai("rewrite-arabic", [["tap", 0, [520, 215], {"clicks": 3}], OPEN, *suggest("Wri
 ai("rewrite-covers-other-text", [["dragtext", 0, "Justified", "content"], OPEN, *suggest("Longer"), ["click", "Put In"], ["done"]], lambda o, p: must(raw(p, 0).count("Justified text is common") == 2, raw(p, 0)), file="report.pdf", toast="now cover other text")
 ai("nothing-to-correct", [["dragtext", 0, "This", "sentences"], OPEN, ["hitit", "Change this text"], ["menuitem", "Correct"], ["answered"], ["see"]], lambda o, p: (quiet(o), must("would change nothing" in side(o) and "Compare" not in side(o), side(o))), file="report.pdf")
 ai("closed-while-waiting", [OPEN, ["field", "Question", "What?"], ["hitit", "Send"], ["hears", "Es"], ["open", str(SAMPLES / "report.pdf")], ["pause", 400], ["see"]], lambda o, p: must("What?" not in side(o), side(o)), how="slow", free=True)
+
+# ---- Pages in another language that look as they did
+def look(*then, how="look", scope="page"): return [OPEN, ["pause", 200], ["field", "What goes along", scope], ["pause", 200], ["hitit", "Translate…"], ["dialog", "Translate"], ["set", {"as": how}], ["ok"], *then, ["answered"]]
+def bag(path, page, change=str): return sorted(change(raw(path, page)).split())
+def placed(o, p):
+    f = CHECKS[o["name"]]["file"]; must(bag(p, 0) == bag(f, 0, str.upper), raw(p, 0))
+    for i in range(1, 8): must(raw(f, i) == raw(p, i), f"page {i + 1} has changed")
+    must("Nothing is changed yet" in side(o, 0) and "Undo takes it back" in side(o, 1) and "All paragraphs have their new words" in side(o, 1) and "are not translated" in side(o, 1), side(o))
+ai("translate-page", [*look(), ["see"], ["hitit", "Put it on this page"], ["rest"], ["see"]], placed, toast="translation is on the page", undo="Translate")
+def copied(o, p):
+    f = CHECKS[o["name"]]["file"]; n = len(reader(f).pages); must(len(reader(p).pages) == n, "the number of pages")
+    must(words(p) == ["".join(sorted(w.upper())) for w in words(f)], words(p))
+    must(reader(p).trailer["/Root"].get("/Lang") == "de", "the language of the copy")
+    must(o["see"][0]["tabs"] == ["Start", "report.pdf", "report, German.pdf*!"], o["see"][0]["tabs"])
+    must("All paragraphs have their new words" in side(o), side(o)); must(o["see"][0]["undo"] is None and o["see"][0]["path"] is None, "the copy is not new")
+COPY = [["hitit", "Make a translated copy"], ["pause", 300], ["rest"], ["see"]]
+ai("translate-copy", [*look(scope="all"), *COPY], copied, file="report.pdf", last=True)
+def forgotten(o, p):
+    t = raw(p, 0); must("important" in t and "JUSTIFIED" in t, t); s = side(o); must("1 paragraph stayed as it was" in s and "“This is an important paragraph" in s and "The model gave no translation." in s, s)
+ai("translate-one-missing", [*look(scope="all"), *COPY], forgotten, how="forgetful", file="report.pdf", last=True)
+ai("translate-no-room", [*look(), ["hitit", "Put it on this page"], ["rest"], ["see"]], lambda o, p: (quiet(o), must("not enough room" in side(o) and "stayed as" in side(o), side(o))), how="wide", toast="nothing was changed")
+ai("translate-stop", [OPEN, ["hitit", "Translate…"], ["dialog", "Translate"], ["set", {"as": "look"}], ["ok"], ["hears", "Translate into German"], ["hitit", "Stop"], ["answered"], ["see"]], lambda o, p: (quiet(o), must("Stopped." in side(o) and "Put it on" not in side(o), side(o))), how="endless")
+ai("translate-broken-off", [*look(), ["see"]], lambda o, p: (quiet(o), must("broke off" in side(o) and "nothing was changed" in side(o) and "Put it on" not in side(o), side(o))), how="half")
+ai("translate-copy-stopped", [*look(["dialog", "Give this text"], ["ok"], scope="all"), ["halt", "Make a translated copy"], ["see"]], lambda o, p: (quiet(o), must(len(o["see"][0]["tabs"]) == 2 and "Make a translated copy" in side(o), o["see"][0]["tabs"])), file="ai/many.pdf")
+ai("translate-too-late", [*look(), ["run", "delete_block", {"page": 0, "id": 1}], ["hitit", "Put it on this page"], ["rest"], ["see"]], lambda o, p: must("has changed in the meantime" in side(o) and "SHEET 1" in raw(p, 0) and "PLAIN" not in raw(p, 0), side(o)), changes=2)
+ai("translate-not-allowed", [OPEN, ["hitit", "Translate…"], ["dialog", "Translate"], ["set", {"as": "look"}], ["ok"], ["pause", 200]], lambda o, p: nothing("translate-not-allowed")(o, p), file="restricted.pdf", toast="does not allow")
+ai("translate-no-text", [OPEN, ["hitit", "Translate…"], ["dialog", "Translate"], ["set", {"as": "look"}], ["ok"], ["pause", 200]], lambda o, p: nothing("translate-no-text")(o, p), file="ai/empty.pdf", toast="no text in page 1")
 main()
