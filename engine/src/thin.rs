@@ -241,7 +241,9 @@ fn simple_shapes(d: &Document, font: &Dictionary, face: &ttf_parser::Face, codes
         for v in [0, 0xf000, 0xf100, 0xf200] {
             look(v + c as u32);
         }
-        let letters = enc.bytes_to_string(&[c]).unwrap_or_default();
+        let mut letters = enc.bytes_to_string(&[c]).unwrap_or_default();
+        // Many fonts do not hold the names of their letters, so it has to be known what the name means.
+        letters.extend(differences.get(&c).and_then(|n| crate::glyphs::text_of(n)));
         for u in letters.chars() {
             look(u as u32);
             if let Some(i) = MAC.chars().position(|m| m == u) {
@@ -249,9 +251,6 @@ fn simple_shapes(d: &Document, font: &Dictionary, face: &ttf_parser::Face, codes
             }
         }
         if let Some(n) = differences.get(&c) {
-            if let Some(v) = n.strip_prefix("uni").and_then(|h| u32::from_str_radix(h.get(..4)?, 16).ok()) {
-                look(v);
-            }
             found.extend(face.glyph_index_by_name(n).map(|g| g.0));
         }
         found.remove(&0);

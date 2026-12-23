@@ -131,7 +131,9 @@ fn whole_font() -> Vec<u8> {
 }
 /// Three pages with the font: by single bytes, by the numbers of its letters, and in a form that is drawn turned.
 fn lettered(typed: bool, xmp: &str, more: &str) -> Vec<u8> {
-    let data = whole_font();
+    lettered_with(whole_font(), typed, xmp, more)
+}
+fn lettered_with(data: Vec<u8>, typed: bool, xmp: &str, more: &str) -> Vec<u8> {
     let face = ttf_parser::Face::parse(&data, 0).unwrap();
     let mut m = Mk::new();
     let n = data.len() as i64;
@@ -168,6 +170,25 @@ fn thinned(b: &[u8]) -> (Shrunk, Doc) {
     while d.shrink_step().unwrap() < n {}
     let s = d.shrink_end().unwrap();
     (s, d)
+}
+/// The same font without the names of its letters, as Windows has it.
+fn nameless_font() -> Vec<u8> {
+    let mut data = whole_font();
+    let post = (12..).step_by(16).find(|&i| &data[i..i + 4] == b"post").unwrap();
+    let at = u32::from_be_bytes(data[post + 8..post + 12].try_into().unwrap()) as usize;
+    data[at..at + 4].copy_from_slice(&[0, 3, 0, 0]);
+    assert!(ttf_parser::Face::parse(&data, 0).unwrap().glyph_index_by_name("eacute").is_none());
+    data
+}
+#[test]
+fn letters_that_only_the_document_names_are_found() {
+    let b = lettered_with(nameless_font(), false, "", "");
+    let (s, mut d) = thinned(&b);
+    assert_eq!(s.fonts, 1);
+    let mut o = open(&b);
+    for i in 0..3 {
+        assert_eq!(d.render(i, 1.0, None).unwrap(), o.render(i, 1.0, None).unwrap(), "page {i}");
+    }
 }
 #[test]
 fn unused_letters_go_out_of_fonts() {
