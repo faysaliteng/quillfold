@@ -90,6 +90,7 @@ const TABS = [
   ['share', 'Share', [
     ['Cloud', 'cloud cloud-save', ''],
     ['Send', 'send-mail', ''],
+    ['Signatures from others', 'sign-send sign-sent', ''],
   ], 'Share'],
   ['check', 'Accessibility', [
     ['Check', 'access-setup access-check', ''],

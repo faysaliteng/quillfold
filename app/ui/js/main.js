@@ -16,6 +16,7 @@ import './features/archive.js';
 import './features/secure.js';
 import './features/places.js';
 import { saveBack } from './features/cloud.js';
+import './features/signing.js';
 import './features/layers.js';
 import './features/panels.js';
 import './features/findfiles.js';
@@ -198,6 +199,11 @@ async function unlock() {
   }
 }
 function notice() {
+  // Another program has put the real document into this one, locked.
+  if (S.doc?.folio?.cover != null) {
+    $('notice').hidden = false;
+    return void $('notice').replaceChildren(icon('lock'), h('span', {}, S.doc.folio.cover === 'MicrosoftIRMServices' ? 'This is only a cover. The real document inside is protected by Microsoft’s rights service, and Quillfold cannot open it. Microsoft Edge can, if you were given the right to read it.' : 'This is only a cover. The real document inside is protected in a way that Quillfold cannot open.'));
+  }
   $('notice').hidden = !S.doc?.info.restricted;
   $('notice').replaceChildren(icon('lock'), h('span', {}, 'The author of this PDF does not allow changes.'), button({ text: 'Enter owner’s password…', onclick: safely(unlock) }));
 }
@@ -266,6 +272,7 @@ on('open-files', safely(async (paths) => {
 // Documents that a tool has made.
 on('new-doc', safely((info) => activate(show(info))));
 on('show-doc', safely(activate));
+on('cover', notice);
 // A place in a file. `done` gets the document, or null if it did not open.
 on('open-at', async ({ path, info, doc, done }) => {
   await safely(async () => { if (path) await openPaths([path]); else await activate(doc ?? show(info)); })();

@@ -300,10 +300,83 @@ def box(a):
             f.put(data)
         w.keep(f); a.say(201, {"total_count": 1, "entries": [crate(f)]})
 
+# ---- DocuSign and Foxit eSign. What the subject says is what the people do: "finished", "declined"; "full" is refused by the service.
+
+class Post:
+    def __init__(self, id, asked): self.id, self.asked, self.status = id, asked, "draft"
+def noted(w, name, v): (w.place / name).write_text(json.dumps(v))
+def docusign_door(a):
+    if a.at == "/oauth/auth": return a.page()
+    if a.at == "/oauth/token": return a.tokens("signature extended")
+    if a.at == "/oauth/userinfo": return a.say(200, {"sub": "1", "email": "omar@example.org", "accounts": [{"account_id": "A", "is_default": True, "base_uri": "https://eu.docusign.net"}]})
+def docusign(a):
+    p = a.at.removeprefix("/restapi/v2.1/accounts/A")
+    with LOCK:
+        w = a.world()
+        if not w: return a.say(401, {"errorCode": "USER_AUTHENTICATION_FAILED"})
+        if not hasattr(w, "post"): w.post = []
+        def envelope(e):
+            r = e.asked["recipients"]; signers = []
+            for n, s in enumerate(r["signers"]):
+                state = {"completed": "completed", "declined": "declined" if n == 0 else "created"}.get(e.status, "delivered" if n == 0 else "created")
+                signers.append({"recipientId": s["recipientId"], "name": s["name"], "email": s["email"], "status": state, "signedDateTime": NOW, "deliveredDateTime": NOW, "declinedReason": "Wrong date" if state == "declined" else ""})
+            return {"envelopeId": e.id, "emailSubject": e.asked["emailSubject"], "status": e.status, "sentDateTime": NOW, "recipients": {"signers": signers, "carbonCopies": [{**c, "status": "created"} for c in r.get("carbonCopies", [])]}}
+        if p == "/envelopes" and a.command == "POST":
+            v = json.loads(a.body)
+            if "full" in v["emailSubject"]: return a.say(400, {"errorCode": "ENVELOPE_ALLOWANCE_EXCEEDED", "message": "words of the service"})
+            e = Post(f"E{len(w.post) + 1}", v); w.post.append(e); return a.say(201, {"envelopeId": e.id, "status": "created"})
+        if p == "/envelopes": return a.say(200, {"envelopes": [envelope(e) for e in reversed(w.post) if e.status != "draft"]})
+        m = re.fullmatch("/envelopes/([^/]+)(/documents/combined)?", p); e = m and next((e for e in w.post if e.id == m[1]), None)
+        if not e: return a.say(404, {"errorCode": "ENVELOPE_DOES_NOT_EXIST"})
+        if m[2]: return a.say(200, body=PDF, kind="application/pdf")
+        if a.command == "PUT":
+            v = json.loads(a.body)
+            if v["status"] == "sent": e.status = "completed" if "finished" in e.asked["emailSubject"] else "declined" if "declined" in e.asked["emailSubject"] else "sent"; noted(w, "sent.json", e.asked)
+            else: e.status = v["status"]; noted(w, "back.json", v)
+        a.say(200, envelope(e))
+WIDE = 4 / 3  # So many pixels are a point here. The guide does not say it, so the app has to find out.
+def esign(a):
+    p = a.at.removeprefix("/api/")
+    with LOCK:
+        if p == "oauth2/access_token":
+            c = a.form["client_id"]
+            if a.form["client_secret"] != "made-up": return a.say(401, {"error": "invalid_client"})
+            w = WORLDS.get(c)
+            if not w: w = WORLDS[c] = World(c)
+            w.token += 1; return a.say(200, {"access_token": f"ACCESS-{c}-{w.token}", "expires_in": 31536000})
+        w = a.world()
+        if not w: return a.say(401, {"error": "invalid_token"})
+        if not hasattr(w, "post"): w.post = []
+        v = json.loads(a.body) if a.body else {}
+        def folder(e):
+            b = e.asked; pages = reader_pages()
+            fields = [{"documentPageNumber": f["pageNumber"], "coordinateXRatio": f["x"] / WIDE / pages[f["pageNumber"] - 1][0], "coordinateYRatio": f["y"] / WIDE / pages[f["pageNumber"] - 1][1], "elementWidthRatio": f["width"] / WIDE / pages[f["pageNumber"] - 1][0], "elementHeightRatio": f["height"] / WIDE / pages[f["pageNumber"] - 1][1]} for f in b["fields"]]
+            people = [{"partyId": 20 + n, "partySequence": n + 1, "contractPermissions": q["permission"], "partyDetails": {"firstName": q["firstName"], "lastName": q["lastName"], "emailId": q["emailId"]}} for n, q in enumerate(b["parties"])]
+            return {"result": "success", "folder": {"folderId": e.id, "folderName": b["folderName"], "folderStatus": e.status, "folderSentDate": 1766397600000, "folderRecipientParties": people}, "allFields": fields, "Folder History": []}
+        if p == "folders/createfolder": e = Post(179 + len(w.post), v); e.status = "DRAFT"; w.post.append(e); return a.say(200, folder(e))
+        if p == "folders/getAllFolderIdsByStatus": return a.say(200, {"result": "success", "allFolderIds": [e.id for e in w.post if e.status != "DRAFT"]})
+        ids = v.get("folderIds") or [v.get("folderId") or a.q.get("folderId")]; e = next((e for e in w.post if str(e.id) == str(ids[0])), None)
+        if not e: return a.say(200, {"result": "error", "error_description": "no such folder"})
+        if p == "folders/myfolder": return a.say(200, folder(e))
+        if p == "folders/sendDraftFolder": e.status = "EXECUTED" if "finished" in e.asked["folderName"] else "SHARED"; noted(w, "sent.json", e.asked)
+        elif p == "folders/delete": w.post.remove(e)
+        elif p == "folders/cancelFolder": e.status = "CANCELLED"; noted(w, "back.json", v)
+        elif p == "folders/document/download": return a.say(200, body=PDF, kind="application/pdf")
+        a.say(200, {"result": "success"})
+def reader_pages():
+    """How large the pages of the sample are, as they are seen."""
+    global SIZES
+    if not SIZES:
+        import io, pypdf
+        for q in pypdf.PdfReader(io.BytesIO(PDF)).pages: b = q.cropbox; s = (float(b.width), float(b.height)); SIZES.append(s[::-1] if q.rotation % 180 else s)
+    return SIZES
+SIZES = []
+
 HOSTS = {r"login\.microsoftonline\.com": login, r"graph\.microsoft\.com": graph, r"up\.example": up, r"down\.example": down,
     r"accounts\.google\.com|oauth2\.googleapis\.com": google_door, r"www\.googleapis\.com": google,
     r"www\.dropbox\.com": dropbox_door, r"(api|content)\.dropboxapi\.com": dropbox,
-    r"account\.box\.com": box_door, r"(api|upload)\.box\.com|dl\.boxcloud\.com": box}
+    r"account\.box\.com": box_door, r"(api|upload)\.box\.com|dl\.boxcloud\.com": box,
+    r"account-d\.docusign\.com": docusign_door, r"eu\.docusign\.net": docusign, r"eu1\.foxitesign\.foxit\.com": esign}
 
 class Server(http.server.ThreadingHTTPServer):
     daemon_threads, request_queue_size = True, 64

@@ -148,7 +148,7 @@ const state = () => {
 const STEPS = {
   // For cloud.py.
   /** Forgets all connections and names the world that the server is to play. */
-  clouds: async (o, client) => { for (const a of (await call('cloud_state')).accounts) await call('cloud_disconnect', { account: a.id }); for (const app of ['microsoft', 'google', 'dropbox', 'box']) await call('cloud_setup', { app, client, secret: client && (app === 'google' || app === 'box') ? 'made-up' : null }); },
+  clouds: async (o, client) => { for (const a of (await call('cloud_state')).accounts) await call('cloud_disconnect', { account: a.id }); for (const app of ['microsoft', 'google', 'dropbox', 'box', 'docusign', 'esign']) await call('cloud_setup', { app, client, secret: client && ['google', 'box', 'esign'].includes(app) ? 'made-up' : null, place: { docusign: 'account-d.docusign.com', esign: 'eu1.foxitesign.foxit.com' }[app] ?? null }); },
   /** Waits until a list has been read. */
   cloudlist: async () => { await until('the list', () => top()?.querySelector('.cloud-list') && !/Looking…/.test(top().innerText)); await rest(); },
   cloudrow: async (o, name) => { const b = await until(name, () => [...document.querySelectorAll('.cloud-row > button:first-child')].find((x) => x.title === name)); await tap(middle(b)); await sleep(20); },
@@ -256,7 +256,7 @@ const STEPS = {
   dialog: async (o, title) => { await until(`the window “${title}”`, () => top()?.getAttribute('aria-label').startsWith(title)); },
   set: async (o, fields) => {
     const d = await until('a window', top);
-    for (const [id, v] of Object.entries(fields)) put(d.querySelector(`#f-${id}`) ?? d.querySelector(`[aria-label="${id}"]`), v);
+    for (const [id, v] of Object.entries(fields)) { const el = d.querySelector(`[id="f-${id}"]`) ?? d.querySelector(`[aria-label="${id}"]`); if (!el) throw new Error(`no field ${id}`); put(el, v); }
   },
   tick: async (o, values) => { for (const i of (await until('a window', top)).querySelectorAll('input[type=checkbox]')) if (i.checked !== values.includes(i.value)) i.click(); },
   click: async (o, text) => { const d = await until('a window', top); const b = named(d, text); if (!b) throw new Error(`no button ${text}`); await hit(d, b); await sleep(20); },

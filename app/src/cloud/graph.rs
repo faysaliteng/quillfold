@@ -1,6 +1,6 @@
 //! OneDrive, OneDrive for Business and SharePoint, through Microsoft Graph.
 //! https://learn.microsoft.com/en-us/graph/api/resources/onedrive
-use super::drive::{pieces, Between, Client, Drive, Item, Listing, Person, Step, Way};
+use super::drive::{pieces, Between, Client, Drive, Item, Listing, Person, Place, Step, Way};
 use super::net::{enc, plain, Answer, Ask, Res, Trouble};
 use super::signin::{Back, Door, Tokens};
 use base64::{prelude::BASE64_STANDARD, Engine as _};
@@ -22,8 +22,9 @@ const fn door(scope: &'static str) -> Door {
         back: Back::Any { host: "localhost", path: "" },
         scope,
         extra: &[("prompt", "select_account"), ("response_mode", "query")],
-        pkce: true,
+        pkce: Some("S256"),
         secret: false,
+        browser: true,
     }
 }
 static ONEDRIVE: Door = door("openid profile offline_access Files.ReadWrite");
@@ -240,9 +241,6 @@ fn fetch(c: &Client, i: &Item) -> Res<Vec<u8>> {
 
 macro_rules! same {
     () => {
-        fn hosts(&self) -> &'static [&'static str] {
-            HOSTS
-        }
         fn look(&self, c: &Client, id: &str) -> Res<Item> {
             Ok(look(c, id)?.0)
         }
@@ -258,7 +256,7 @@ macro_rules! same {
     };
 }
 
-impl Drive for OneDrive {
+impl Place for OneDrive {
     fn door(&self) -> &Door {
         &ONEDRIVE
     }
@@ -266,6 +264,11 @@ impl Drive for OneDrive {
         allowed(t, "Files.ReadWrite")?;
         person(t)
     }
+    fn hosts(&self) -> &'static [&'static str] {
+        HOSTS
+    }
+}
+impl Drive for OneDrive {
     fn list(&self, c: &Client, id: Option<&str>, next: Option<&str>) -> Res<Listing> {
         match (id, next) {
             (_, Some(n)) => Ok(page(&get(c, n)?, id.map(Into::into))),
@@ -290,7 +293,7 @@ fn own(c: &Client) -> Res<String> {
 }
 
 /// Folders above the files: `site:` and the id of a site, and `drive:` and that of one of its libraries.
-impl Drive for SharePoint {
+impl Place for SharePoint {
     fn door(&self) -> &Door {
         &SHAREPOINT
     }
@@ -298,6 +301,11 @@ impl Drive for SharePoint {
         allowed(t, "Files.ReadWrite.All")?;
         person(t)
     }
+    fn hosts(&self) -> &'static [&'static str] {
+        HOSTS
+    }
+}
+impl Drive for SharePoint {
     fn list(&self, c: &Client, id: Option<&str>, next: Option<&str>) -> Res<Listing> {
         let kind = |i: Option<&str>| i.and_then(|i| i.split_once(':')).map(|(k, i)| (k.to_string(), i.to_string()));
         let v = |url: String| get(c, next.unwrap_or(&url));

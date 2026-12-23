@@ -25,15 +25,20 @@ pub struct Door {
     pub back: Back,
     pub scope: &'static str,
     pub extra: &'static [(&'static str, &'static str)],
-    pub pkce: bool,
+    /// The name that the service has for the method of the check, which is SHA-256 everywhere.
+    pub pkce: Option<&'static str>,
     /// The service lets no program in without a secret of its own.
     pub secret: bool,
+    /// People sign in with the browser. Otherwise the key and the secret of the account are all there is.
+    pub browser: bool,
 }
 /// The program as the service knows it.
 #[derive(Clone, Debug, Default)]
 pub struct Program {
     pub client: String,
     pub secret: Option<Secret>,
+    /// Stands for `{place}` in the addresses.
+    pub place: String,
 }
 
 pub struct Tokens {
@@ -73,12 +78,12 @@ pub fn sign_in(net: &Net, job: &Arc<Job>, door: &Door, program: &Program, extra:
     if !door.scope.is_empty() {
         ask.push(("scope", door.scope));
     }
-    if door.pkce {
-        ask.extend([("code_challenge", challenge.as_str()), ("code_challenge_method", "S256")]);
+    if let Some(method) = door.pkce {
+        ask.extend([("code_challenge", challenge.as_str()), ("code_challenge_method", method)]);
     }
     ask.extend(door.extra.iter().chain(extra));
     job.tell("Sign in with your browser. Quillfold waits for you.");
-    open(&format!("{}?{}", door.authorize, ask.iter().map(|(k, v)| format!("{k}={}", enc(v))).collect::<Vec<_>>().join("&")))?;
+    open(&format!("{}?{}", door.authorize.replace("{place}", &program.place), ask.iter().map(|(k, v)| format!("{k}={}", enc(v))).collect::<Vec<_>>().join("&")))?;
 
     let mut answer = wait(listener, job, port, path)?;
     let mut take = |name: &str| answer.iter().position(|(k, _)| k == name).map(|i| answer.swap_remove(i).1);
@@ -91,12 +96,17 @@ pub fn sign_in(net: &Net, job: &Arc<Job>, door: &Door, program: &Program, extra:
     let code = take("code").map(Secret::new).ok_or_else(|| Trouble::other("The service sent no permission, so nothing was connected."))?;
     job.tell("Connecting…");
     let mut form = vec![("grant_type", "authorization_code"), ("code", code.show()), ("redirect_uri", &back)];
-    if door.pkce {
+    if door.pkce.is_some() {
         form.push(("code_verifier", &verifier));
     }
     let mut t = tokens(net, job, door, program, form)?;
     t.more = answer;
     Ok(t)
+}
+
+/// Gets a token for the key of an account, without a person who signs in.
+pub fn by_key(net: &Net, job: &Arc<Job>, door: &Door, program: &Program) -> Res<Tokens> {
+    tokens(net, job, door, program, vec![("grant_type", "client_credentials"), ("scope", door.scope)])
 }
 
 /// Gets a new token when the old one has run out.
@@ -111,7 +121,7 @@ fn tokens<'a>(net: &Net, job: &Arc<Job>, door: &Door, program: &'a Program, mut 
     }
     // The old token may be good for one use only, so that getting a new one is neither stopped nor asked twice.
     let last = form[0].1 == "refresh_token";
-    let ask = Ask::post(door.token).head("Accept", "application/json").form(&form);
+    let ask = Ask::post(door.token.replace("{place}", &program.place)).head("Accept", "application/json").form(&form);
     let a = net.ask(if last { ask.commits() } else { ask }, job)?;
     let v = a.json();
     let text = |k: &str| v[k].as_str().filter(|s| !s.is_empty());

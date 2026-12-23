@@ -1,6 +1,6 @@
 //! Google Drive. Quillfold asks for the smallest right there is: it sees only files that it has made, or that the person has
 //! chosen for it on Google's own page. https://developers.google.com/workspace/drive/api/guides/api-specific-auth
-use super::drive::{pieces, Between, Client, Drive, Item, Listing, Person, Step, Way};
+use super::drive::{pieces, Between, Client, Drive, Item, Listing, Person, Place, Step, Way};
 use super::net::{enc, plain, Answer, Ask, Res, Trouble};
 use super::signin::{Back, Door, Tokens};
 use md5::{Digest, Md5};
@@ -21,9 +21,10 @@ static DOOR: Door = Door {
     back: Back::Any { host: "127.0.0.1", path: "" },
     scope: "https://www.googleapis.com/auth/drive.file",
     extra: &[("access_type", "offline"), ("prompt", "consent")],
-    pkce: true,
+    pkce: Some("S256"),
     // Google hands one out for desktop programs and wants to see it.
     secret: true,
+    browser: true,
 };
 /// Shows Google's own page for choosing files, right after the sign-in. The answer names them.
 /// https://developers.google.com/workspace/drive/picker/guides/overview-desktop
@@ -163,7 +164,7 @@ fn between(c: &Client, base: &Item, now: &Item) -> Option<Between> {
     since.last().map(|r| Between { by: r["lastModifyingUser"]["displayName"].as_str().unwrap_or_default().into(), when: s(r, "modifiedTime"), version: s(r, "id") })
 }
 
-impl Drive for Google {
+impl Place for Google {
     fn door(&self) -> &Door {
         &DOOR
     }
@@ -180,6 +181,12 @@ impl Drive for Google {
         let id = u["permissionId"].as_str().ok_or_else(|| Trouble::other("Google did not say who signed in, so nothing was connected."))?;
         Ok(Person { id: id.into(), name: u["emailAddress"].as_str().or(u["displayName"].as_str()).unwrap_or("Google account").into() })
     }
+    fn revoke(&self, c: &Client) -> Res<()> {
+        let Some(t) = c.token() else { return Ok(()) };
+        good(c.net().ask(Ask::post("https://oauth2.googleapis.com/revoke").form(&[("token", t.show())]), c.job)?).map(drop)
+    }
+}
+impl Drive for Google {
     fn list(&self, c: &Client, folder: Option<&str>, next: Option<&str>) -> Res<Listing> {
         match folder {
             Some(f) => ask(c, &format!(" and {} in parents", quoted(f)), Some(f.into()), next),
@@ -223,9 +230,5 @@ impl Drive for Google {
     }
     fn fetch_version(&self, c: &Client, id: &str, version: &str) -> Res<Vec<u8>> {
         c.file(|| Ask::get(format!("{API}/files/{}/revisions/{}?alt=media", enc(id), enc(version))))
-    }
-    fn revoke(&self, c: &Client) -> Res<()> {
-        let Some(t) = c.token() else { return Ok(()) };
-        good(c.net().ask(Ask::post("https://oauth2.googleapis.com/revoke").form(&[("token", t.show())]), c.job)?).map(drop)
     }
 }

@@ -70,6 +70,7 @@ mod press;
 mod retune;
 mod safety;
 mod seal;
+mod sensitivity;
 mod shapes;
 mod show;
 mod shrink;
@@ -387,6 +388,7 @@ impl Raw {
             if doc.is_null() {
                 match p.FPDF_GetLastError() as u32 {
                     4 => bail!(NEED_PASSWORD),
+                    _ if sensitivity::rights(&data) => bail!(sensitivity::RIGHTS),
                     5 => bail!("This PDF uses a kind of encryption that is not supported."),
                     _ => bail!("This file is damaged or is not a PDF."),
                 }
