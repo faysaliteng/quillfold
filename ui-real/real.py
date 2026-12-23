@@ -230,6 +230,22 @@ def drawing():
     ok("a signature is drawn with the mouse", len(lines) == 2 and all(x > 20 and y < -5 and n > 5 for x, y, n in lines), lines)
 
 @part
+def copied_comments():
+    """Comments go by the real clipboard, and what another program puts there later is newer. Judged by the saved file."""
+    from pypdf import PdfReader
+    f = file("copied"); fresh(f)
+    def lines(): return sum(a.get_object()["/Subtype"] == "/Line" for a in PdfReader(f).pages[0].get("/Annots") or [])
+    pc.setclip("Older words"); tool("Arrow"); s = Sheet(exact=True); pc.drag(*s.at(300, 80), *s.at(480, 90)); time.sleep(1.2)
+    tool("Select"); s = Sheet(exact=True); pc.click(*s.at(390, 85)); time.sleep(0.8); shot("chosen")
+    key("mod+c"); time.sleep(0.6); key("mod+v"); time.sleep(1.2); shot("pasted")
+    saved(f); ok("a comment is copied and pasted by key", lines() == 2 and not pc.find("New Document"), lines())
+    pc.setclip("Words of another program"); key("esc"); key("mod+v"); time.sleep(1.2); shot("newer")
+    ok("newer words of another program are not taken for the comment", there("New Document")); key("esc"); time.sleep(0.5)
+    # A change makes sure that there is something to save.
+    tool("Arrow"); s = Sheet(exact=True); pc.drag(*s.at(300, 330), *s.at(480, 340)); time.sleep(1.2); saved(f)
+    ok("and nothing was put on the page but the next arrow", lines() == 3, lines())
+
+@part
 def crash():
     f = file("crash"); fresh(f); tool("Edit text"); s = Sheet()
     s.word("Lavender"); key("mod+enter")
