@@ -175,13 +175,13 @@ case("note rectangle", [["press", "mark-square"], *W, ["drag", 0, [100, 500], [2
 case("note ellipse", [["press", "mark-circle"], *W, ["drag", 0, [100, 500], [220, 560]]], lambda o, p: one(o, p, "/Circle", (0, 68, 204), 4, (98, 498, 222, 562), by=2.5))
 case("note rectangle drawn backwards", [["press", "mark-square"], *W, ["drag", 0, [220, 560], [100, 500]]], lambda o, p: one(o, p, "/Square", (0, 68, 204), 4, (98, 498, 222, 562), by=2.5))
 case("note square with shift", [["press", "mark-square"], *W, ["drag", 0, [100, 500], [220, 540], ["Shift"]]], lambda o, p: one(o, p, "/Square", box=(98, 498, 222, 622), by=2.5))
-case("note line", [["press", "mark-line"], *W, ["drag", 0, [100, 500], [220, 560]]], lambda o, p: one(o, p, "/Ink", (0, 68, 204), 4, (98, 498, 222, 562), by=2.5))
-case("note straight line with shift", [["press", "mark-line"], *W, ["drag", 0, [100, 500], [220, 512], ["Shift"]]], lambda o, p: one(o, p, "/Ink", box=(98, 498, 222, 502), by=2.5))
+case("note line", [["press", "mark-line"], *W, ["drag", 0, [100, 500], [220, 560]]], lambda o, p: must([str(x) for x in one(o, p, "/Line", (0, 68, 204), 4, (98, 498, 222, 562), by=2.5)["/LE"]] == ["/None", "/None"]))
+case("note straight line with shift", [["press", "mark-line"], *W, ["drag", 0, [100, 500], [220, 512], ["Shift"]]], lambda o, p: one(o, p, "/Line", box=(98, 498, 222, 502), by=2.5))
 def arrow(o, p):
-    a = one(o, p, "/Ink", (0, 68, 204), 4); m = Mark(shots(S0, 72)[0], shots(p, 72)[0], 72); assert m.box[2] < 226 and m.box[3] - m.box[1] > 12, m.box
+    a = one(o, p, "/Line", (0, 68, 204), 4); assert str(a["/LE"][1]) == "/OpenArrow"; m = Mark(shots(S0, 72)[0], shots(p, 72)[0], 72); assert m.box[2] < 226 and m.box[3] - m.box[1] > 12, m.box
 case("note arrow", [["press", "mark-arrow"], *W, ["drag", 0, [100, 520], [220, 520]]], arrow)
 case("note pen", [["press", "mark-pen"], *W, ["drag", 0, [100, 500], [220, 560]]], lambda o, p: one(o, p, "/Ink", (0, 68, 204), 4, (98, 498, 222, 562), by=2.5))
-for w in ("0.5", "30"): case(f"note line width {w}", [["press", "mark-line"], ["panel", "Line width", w], ["drag", 0, [100, 520], [220, 520]]], lambda o, p, w=w: one(o, p, "/Ink", width=float(w)))
+for w in ("0.5", "30"): case(f"note line width {w}", [["press", "mark-line"], ["panel", "Line width", w], ["drag", 0, [100, 520], [220, 520]]], lambda o, p, w=w: one(o, p, "/Line", width=float(w)))
 NOTE = [["press", "mark-note"], ["panel", "Colour", "#ff8800"], ["tap", 0, [400, 150]], ["write", "Look here"], ["hitit", ".card .primary"]]
 case("note text", NOTE, lambda o, p: must(one(o, p, "/Text", (255, 136, 0))["/Contents"] == "Look here"))
 case("note by its key", NOTE[:-1] + [["key", "Enter", ["Mod"]]], lambda o, p: must(one(o, p, "/Text")["/Contents"] == "Look here"))

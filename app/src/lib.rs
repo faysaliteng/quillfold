@@ -1,6 +1,8 @@
 //! Runs editor commands on the one thread that owns the PDF engine.
 //! Both front doors use it: the Tauri window (main.rs) and the test server (bin/devserver.rs).
+mod cloud;
 mod features;
+pub mod ai;
 pub mod keys;
 pub mod mail;
 pub mod outside;
@@ -12,7 +14,7 @@ pub mod webpage;
 
 use anyhow::{anyhow, bail, Context, Result};
 use base64::{prelude::BASE64_STANDARD, Engine as _};
-use engine::{read_pictures, Doc, Engine, FontStore, NewAnnot, Rect, Restyle};
+use engine::{read_pictures, Doc, Engine, FontStore, Look, NewAnnot, Rect, Restyle};
 use recovery::Shelf;
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::{json, Value};
@@ -20,7 +22,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::env::consts::{DLL_PREFIX, DLL_SUFFIX};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::{mpsc, Arc};
 
 pub enum Reply {
     Json(Value),
@@ -35,14 +37,21 @@ struct Job {
 
 /// A handle to the engine thread. Commands run one at a time, in the order they were sent.
 #[derive(Clone)]
-pub struct Worker(mpsc::Sender<Job>);
+pub struct Worker {
+    engine: mpsc::Sender<Job>,
+    cloud: Arc<cloud::Cloud>,
+}
 
 impl Worker {
     pub fn start(lib: PathBuf) -> Worker {
+        Worker::with(lib, Arc::default())
+    }
+    fn with(lib: PathBuf, cloud: Arc<cloud::Cloud>) -> Worker {
         let (tx, rx) = mpsc::channel::<Job>();
         FontStore::warm();
+        let shared = cloud.clone();
         std::thread::spawn(move || {
-            let mut session = Engine::new(&lib).map(Session::new).map_err(|e| format!("{e:#}"));
+            let mut session = Engine::new(&lib).map(|e| Session::new(e, shared)).map_err(|e| format!("{e:#}"));
             for job in rx {
                 (job.done)(match &mut session {
                     Ok(s) => catch_unwind(AssertUnwindSafe(|| s.dispatch(&job.cmd, job.args)))
@@ -52,11 +61,28 @@ impl Worker {
                 });
             }
         });
-        Worker(tx)
+        Worker { engine: tx, cloud }
     }
     pub fn send(&self, cmd: String, args: Value, done: impl FnOnce(Result<Reply, String>) + Send + 'static) {
+        // Waiting for a model must not hold up the document.
+        if ai::knows(&cmd) {
+            std::thread::spawn(move || {
+                let told = catch_unwind(AssertUnwindSafe(|| ai::run(&cmd, &args))).unwrap_or_else(|_| Err(anyhow!("internal error")));
+                done(told.map(Reply::Json).map_err(|e| format!("{e:#}")));
+            });
+            return;
+        }
+        // What waits for the network must not hold up the engine.
+        if cmd.starts_with("cloud_") && cmd != "cloud_open" {
+            let me = self.clone();
+            std::thread::spawn(move || {
+                let r = catch_unwind(AssertUnwindSafe(|| me.cloud.command(&me, &cmd, &args)));
+                done(r.unwrap_or_else(|_| Err(anyhow!("Something went wrong with the cloud. Your document is still open. Try again."))).map_err(|e| format!("{e:#}")));
+            });
+            return;
+        }
         // The engine thread only ends together with the app.
-        let _ = self.0.send(Job { cmd, args, done: Box::new(done) });
+        let _ = self.engine.send(Job { cmd, args, done: Box::new(done) });
     }
 }
 
@@ -108,8 +134,25 @@ fn info(d: &mut Doc, extra: Value) -> Result<Reply> {
     json(v)
 }
 
+/// Shows an address in the program that the system uses for it.
+pub fn open_address(url: &str) -> std::io::Result<()> {
+    let mut c = if cfg!(target_os = "macos") {
+        std::process::Command::new("/usr/bin/open")
+    } else if cfg!(windows) {
+        let mut c = std::process::Command::new("rundll32");
+        c.arg("url.dll,FileProtocolHandler");
+        c
+    } else {
+        std::process::Command::new("xdg-open")
+    };
+    // The address cannot be taken for an option: it starts with http, https or mailto.
+    let url = engine::web_address(url).map_err(std::io::Error::other)?;
+    c.arg(url).spawn().map(drop)
+}
+
 struct Session {
     engine: Engine,
+    cloud: Arc<cloud::Cloud>,
     docs: HashMap<u32, Doc>,
     next: u32,
     /// Where unsaved work is kept for after a crash. Opened when it is first needed.
@@ -125,8 +168,8 @@ fn open_file(engine: &Engine, path: &PathBuf, a: &Value) -> Result<Doc> {
 }
 
 impl Session {
-    fn new(engine: Engine) -> Session {
-        Session { engine, docs: HashMap::new(), next: 1, shelf: None }
+    fn new(engine: Engine, cloud: Arc<cloud::Cloud>) -> Session {
+        Session { engine, cloud, docs: HashMap::new(), next: 1, shelf: None }
     }
 
     fn shelf(&mut self) -> Result<&mut Shelf> {
@@ -137,10 +180,14 @@ impl Session {
         self.shelf.as_mut().context("There is no folder for unsaved work.")
     }
 
-    fn add(&mut self, mut d: Doc) -> Result<Reply> {
+    fn add(&mut self, d: Doc) -> Result<Reply> {
+        self.add_from(d, json!({}))
+    }
+    fn add_from(&mut self, mut d: Doc, mut extra: Value) -> Result<Reply> {
         let id = self.next;
         self.next += 1;
-        let reply = info(&mut d, json!({ "id": id }));
+        extra["id"] = json!(id);
+        let reply = info(&mut d, extra);
         self.docs.insert(id, d);
         reply
     }
@@ -155,6 +202,18 @@ impl Session {
                     d.path = None;
                 }
                 return self.add(d);
+            }
+            // A file that was fetched from the cloud. It stays there until it opens, for the case that it needs a password.
+            "cloud_open" => {
+                let ticket = arg::<u32>(&a, "ticket")?;
+                let (data, name) = self.cloud.take(ticket)?;
+                let mut d = match features::secure::with_id(&a)? {
+                    Some(id) => self.engine.open_bytes_for(data, &id),
+                    None => self.engine.open_bytes(data, arg::<Option<String>>(&a, "password")?.as_deref()),
+                }?;
+                d.call_it(&name);
+                let from = self.cloud.opened(ticket, self.next);
+                return self.add_from(d, json!({ "cloud": from }));
             }
             // To look into an attached document, or to go on with it as a file of its own.
             "open_attachment" => {
@@ -182,6 +241,7 @@ impl Session {
                 if let Some(s) = &mut self.shelf {
                     s.drop(id);
                 }
+                self.cloud.closed(id);
                 return json(());
             }
             "unsaved_left" => return json(self.shelf()?.left()?),
@@ -236,6 +296,7 @@ impl Session {
                 let (scale, clip) = (arg(&a, "scale")?, arg(&a, "clip")?);
                 let (w, h, mut px) = match arg::<Option<Vec<usize>>>(&a, "without")? {
                     Some(ids) => d.as_seen(|d| d.render_without(page()?, &ids, scale, clip))?,
+                    None if arg::<Option<bool>>(&a, "bare")? == Some(true) => d.as_seen(|d| d.render_bare(page()?, scale, clip))?,
                     None => d.as_seen(|d| d.render(page()?, scale, clip))?,
                 };
                 // The size follows the pixels, so that they do not have to be moved.
@@ -264,6 +325,18 @@ impl Session {
             "save" => {
                 let to = arg::<Option<PathBuf>>(&a, "path")?.or(d.path.clone()).context("Choose where to save this document.")?;
                 d.save(&to)?;
+            }
+            // For saving somewhere else than on this computer: the file, then the number of the state that it holds.
+            "document_bytes" => {
+                let mut b = d.checked_bytes()?;
+                b.extend(d.revision().to_le_bytes());
+                return Ok(Reply::Bytes(b));
+            }
+            "document_stored" => {
+                d.stored(arg(&a, "rev")?);
+                if let Some(name) = arg::<Option<String>>(&a, "name")? {
+                    d.call_it(&name);
+                }
             }
             "undo" => drop(d.undo()?),
             "redo" => drop(d.redo()?),
@@ -308,6 +381,10 @@ impl Session {
                 Some(features::Done::Changed(v)) => extra = v,
                 None => bail!("unknown command: {cmd}"),
             },
+        }
+        // How a new comment looks beyond what its kind asks for, as part of the same step.
+        if let Some(look) = arg::<Option<Look>>(&a, "dress")? {
+            d.dress_last(page()?, &look)?;
         }
         // Saved, signed or undone: there is nothing left to keep.
         if let (false, Some(s)) = (d.dirty(), &mut self.shelf) {

@@ -14,7 +14,9 @@ import './features/output.js';
 import './features/portfolio.js';
 import './features/archive.js';
 import './features/secure.js';
+import './features/ai.js';
 import './features/places.js';
+import { saveBack } from './features/cloud.js';
 import './features/layers.js';
 import './features/panels.js';
 import './features/findfiles.js';
@@ -94,6 +96,8 @@ async function save(as) {
   if (!S.doc || !(await settle())) return false;
   const { doc } = S;
   await doc.last;
+  // What came from the cloud goes back there, as long as it was not saved on this computer.
+  if (!as && !doc.info.path && doc.cloud) return saveBack(doc);
   const path = as || !doc.info.path ? await pickSave('pdf', doc.info.path ?? doc.info.name) : null;
   if (!path && (as || !doc.info.path)) return false;
   await doc.save(path);
@@ -105,6 +109,8 @@ async function close(doc) {
   if (!doc) return true;
   if (doc === S.doc && !(await settle())) return false;
   await doc.last; // A change that is still being made counts too.
+  await doc.saving?.catch(() => {});
+  await doc.last;
   if (doc.info.dirty) {
     await activate(doc);
     const r = await dialog({
@@ -199,6 +205,8 @@ function notice() {
 
 // ---- Commands, shared by the menu bar, the buttons and the keyboard
 
+/** Whether it lies somewhere as it is now. */
+const saved = (doc) => !doc.info.dirty && !!(doc.info.path || doc.cloud);
 const editable = () => document.activeElement?.closest('input:not([type=color]), textarea, [contenteditable]');
 /** Undo inside a text field belongs to the field, everywhere else to the document. */
 const history = (cmd) => async () => {
@@ -258,6 +266,7 @@ on('open-files', safely(async (paths) => {
 }));
 // Documents that a tool has made.
 on('new-doc', safely((info) => activate(show(info))));
+on('show-doc', safely(activate));
 // A place in a file. `done` gets the document, or null if it did not open.
 on('open-at', async ({ path, info, doc, done }) => {
   await safely(async () => { if (path) await openPaths([path]); else await activate(doc ?? show(info)); })();
@@ -276,7 +285,7 @@ document.addEventListener('keydown', (e) => {
 
 addCommands({
   open: { icon: 'open', label: 'Open', title: 'Open a PDF', off: () => false },
-  save: { icon: 'save', label: 'Save', off: () => !S.doc || (!S.doc.info.dirty && !!S.doc.info.path) },
+  save: { icon: 'save', label: 'Save', off: () => !S.doc || saved(S.doc) },
   'save-as': { icon: 'copy', label: 'Save as', title: 'Save under another name' },
   close: { icon: 'close', label: 'Close', title: 'Close this document' },
   combine: { icon: 'combine', label: 'Combine PDFs', title: 'Make one PDF from several', off: () => false },
@@ -344,7 +353,7 @@ function toolbar() {
   const doc = S.doc?.info;
   const cmd = (name, ic, label, disabled, title = label) => button({ icon: ic, label, title, disabled, onclick: () => command(name) });
   $('quick').replaceChildren(
-    cmd('open', 'open', 'Open', false), cmd('save', 'save', 'Save', !doc || (!doc.dirty && !!doc.path)),
+    cmd('open', 'open', 'Open', false), cmd('save', 'save', 'Save', !doc || saved(S.doc)),
     cmd('print', 'print', 'Print', !doc),
     cmd('undo', 'undo', 'Undo', !doc?.undo, doc?.undo ? `Undo ${doc.undo}` : 'Nothing to undo'), cmd('redo', 'redo', 'Redo', !doc?.redo, doc?.redo ? `Redo ${doc.redo}` : 'Nothing to redo'),
   );
@@ -365,7 +374,7 @@ const seek = h('input', { type: 'search', placeholder: 'Search tools or the docu
   const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
   if (step && rows.length) rows.forEach((r, i) => r.setAttribute('aria-selected', String(i === (at + step + rows.length) % rows.length)));
   else if (e.key === 'Enter') (rows[at] ?? rows[0])?.click();
-  else if (e.key === 'Escape') seek.blur();
+  else if (e.key === 'Escape') { seek.value = ''; seek.blur(); }
   else return;
   e.preventDefault();
   e.stopPropagation();
@@ -377,10 +386,10 @@ function seekNow() {
   const words = text.toLowerCase().split(/\s+/);
   const has = (t) => words.every((w) => t.toLowerCase().includes(w));
   // Names count more than descriptions.
-  const found = everything().filter((c) => has(`${c.label} ${c.title ?? ''} ${c.tab}`)).sort((a, b) => has(b.label) - has(a.label)).slice(0, 9);
+  const found = everything(true).filter((c) => has(`${c.label} ${c.title ?? ''} ${c.tab}`)).sort((a, b) => has(b.label) - has(a.label)).slice(0, 9);
   const row = (face, run, off, tab) => h('button', { type: 'button', role: 'option', 'aria-selected': 'false', disabled: off, onclick: () => { seekList.hidePopover(); seek.value = ''; seek.blur(); run(); } }, icon(face[0]), h('span', {}, face[1]), tab && h('small', {}, tab));
   seekList.replaceChildren(
-    ...found.map((c) => row([c.icon, c.label], c.run, c.off, c.tab)),
+    ...found.map((c) => row([c.icon, c.label], () => c.run($('seek')), c.off, c.tab)),
     ...(S.doc ? [row(['find', `Find “${text}” in the document`], () => { showSide('find'); findText(text); })] : []),
   );
   if (!seekList.childElementCount) seekList.append(h('p', { class: 'small' }, 'No tool has that name.'));
@@ -399,12 +408,12 @@ async function shortcuts() {
   if (r) await settings('keyboard');
 }
 async function about() {
-  await dialog({ title: `About ${APP}`, body: [h('img', { src: 'icon.svg', alt: '', class: 'logo' }), h('p', {}, 'A free, open-source PDF editor. Everything stays on your computer: no account, no upload, no subscription.')], actions: [{ text: 'Close', value: '', primary: true }] });
+  await dialog({ title: `About ${APP}`, body: [h('img', { src: 'icon.svg', alt: '', class: 'logo' }), h('p', {}, 'A free, open-source PDF editor. Your documents stay on your computer: no account, no subscription. Something of them only leaves it when you ask for it, for example by saving to a cloud drive or by asking the assistant that you set up.')], actions: [{ text: 'Close', value: '', primary: true }] });
 }
 
 function tabs() {
   $('tabs').replaceChildren(h('div', { class: 'tab start', dataset: { active: !S.doc } }, h('button', { type: 'button', role: 'tab', 'aria-selected': String(!S.doc), onclick: safely(() => activate(null)) }, 'Start')), ...docs.map((d) => h('div', { class: 'tab', dataset: { active: d === S.doc } },
-    h('button', { type: 'button', role: 'tab', 'aria-selected': String(d === S.doc), title: d.info.path ?? 'Not saved yet', onclick: safely(() => activate(d)) }, d.info.dirty && h('i', { class: 'dirty', title: 'Not saved' }), d.info.password && h('span', { class: 'locked-file', role: 'img', 'aria-label': 'Protected with a password', title: 'Protected with a password' }, icon('lock')), d.info.name),
+    h('button', { type: 'button', role: 'tab', 'aria-selected': String(d === S.doc), title: d.info.path ?? (d.cloud ? `In ${d.cloud.where}` : 'Not saved yet'), onclick: safely(() => activate(d)) }, d.info.dirty && h('i', { class: 'dirty', title: 'Not saved' }), d.info.password && h('span', { class: 'locked-file', role: 'img', 'aria-label': 'Protected with a password', title: 'Protected with a password' }, icon('lock')), d.info.name),
     button({ icon: 'close', label: `Close ${d.info.name}`, onclick: safely(() => close(d)) }))));
 }
 function refresh() {

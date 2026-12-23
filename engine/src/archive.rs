@@ -111,7 +111,7 @@ impl Doc {
                 before.render(i, 0.1, None)?;
             }
             before.raw.drop_pages();
-            before.raw.clean = false;
+            before.raw.touch();
             f = before.parsed()?;
         }
         let w = self.work.as_mut().context(CHANGED)?;
