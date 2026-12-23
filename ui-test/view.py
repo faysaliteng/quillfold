@@ -111,6 +111,8 @@ V("tabs by mouse", [["open", str(SAMPLES / "report.pdf")], ["hitit", "#tabs .tab
 
 # ---- Search field and help
 SEEK = lambda t: [["hitit", "#seek input"], ["write", t]]
+V("search puts the tool with that very name first", [["seekall"]], lambda o: must(o["seekall"][0] > 150 and not o["seekall"][1], o["seekall"]))
+V("search: pen is the pen", SEEK("pen") + [["key", "Enter"], ["see"]], lambda o: must(see(o)["status_hint"] == "Draw on the page.", see(o)["status_hint"]))
 V("search finds a tool that has a menu", SEEK("edit objects") + [["key", "Enter"], ["hitit", ".menu:popover-open:not(.seek-list) button", 1], ["see"]], lambda o: must(see(o)["tool"] == "edit", see(o)["tool"]))
 V("search a tool", SEEK("watermark") + [["key", "Enter"], ["see"]], lambda o: must("Watermark" in see(o)["dialog"], see(o)["dialog"][:80]), keepsOpen=True)
 V("search with arrow keys", SEEK("rotate") + [["key", "ArrowDown"], ["key", "Escape"], ["see"]], lambda o: must(see(o)["dialog"] == ""))

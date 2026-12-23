@@ -409,8 +409,10 @@ function seekNow() {
   if (!text) return seekList.hidePopover();
   const words = text.toLowerCase().split(/\s+/);
   const has = (t) => words.every((w) => t.toLowerCase().includes(w));
-  // Names count more than descriptions.
-  const found = everything(true).filter((c) => has(`${c.label} ${c.title ?? ''} ${c.tab}`)).sort((a, b) => has(b.label) - has(a.label)).slice(0, 9);
+  // Names count more than descriptions: first that very name, then what begins like it, then a word in it that does.
+  const all = words.join(' ');
+  const rank = (c) => { const n = c.label.toLowerCase(); return n === all ? 4 : n.startsWith(all) ? 3 : ` ${n}`.includes(` ${all}`) ? 2 : +has(c.label); };
+  const found = everything(true).filter((c) => has(`${c.label} ${c.title ?? ''} ${c.tab}`)).sort((a, b) => rank(b) - rank(a)).slice(0, 9);
   const row = (face, run, off, tab) => h('button', { type: 'button', role: 'option', 'aria-selected': 'false', disabled: off, onclick: () => { seekList.hidePopover(); seek.value = ''; seek.blur(); run(); } }, icon(face[0]), h('span', {}, face[1]), tab && h('small', {}, tab));
   seekList.replaceChildren(
     ...found.map((c) => row([c.icon, c.label], () => c.run($('seek')), c.off, c.tab)),

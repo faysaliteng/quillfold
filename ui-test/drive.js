@@ -4,6 +4,7 @@ import { emit, prefs, toast } from '/js/ui.js';
 import { call } from '/js/host.js';
 import { S, setTool } from '/js/tools.js';
 import { grid } from '/js/pages.js';
+import { everything } from '/js/ribbon.js';
 
 const clock = new Worker('/test/clock.js');
 const waiting = new Map();
@@ -274,6 +275,13 @@ const STEPS = {
   passw: async (o, text) => { const d = await until('the password', () => top()?.querySelector('input[type=password]') && top()); put(d.querySelector('input'), text); await hit(d, main(d)); await rest(); },
   open2: async (o, path, words) => { const old = S.doc; emit('open-files', [path]); for (const w of words) { await STEPS.passw(o, w); } await until('the file', () => S.doc !== old); },
   scribble: async () => { const r = (await until('the pad', () => document.querySelector('.pad'))).getBoundingClientRect(); await pull([r.left + r.width * 0.2, r.top + r.height * 0.7], [r.left + r.width * 0.7, r.top + r.height * 0.3]); await sleep(20); },
+  /** Types the name of every tool into the field at the top, and keeps those that are not found first. */
+  seekall: async (o) => {
+    const f = document.querySelector('#seek input'); f.focus();
+    const names = [...new Set(everything(true).filter((c) => !c.off).map((c) => c.label))];
+    o.seekall = [names.length, names.filter((n) => { f.value = n; f.dispatchEvent(new Event('input')); return document.querySelector('#seek-list [aria-selected=true] span')?.textContent !== n; })];
+    f.value = ''; f.dispatchEvent(new Event('input')); f.blur(); await rest();
+  },
   /** A click on the pad, which leaves a dot. */
   paddot: async (o, x, y) => { const r = (await until('the pad', () => document.querySelector('.pad'))).getBoundingClientRect(); await tap([r.left + r.width * x, r.top + r.height * y]); await sleep(20); },
   /** The same as `scribble`, with a device that never says which button is held. */
