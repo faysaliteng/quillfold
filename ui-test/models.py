@@ -10,7 +10,7 @@ EVIL = """Look <img src=x onerror="document.title='owned'"> <script>document.tit
 See https://evil.example/login?next=%%2Fbank.
 On [p. 1], [p. 7] and [p. 99]. `code <b>` **bold <i>**""" % port
 
-def pieces(system, text):
+def pieces(how, system, text):
     mark = re.search(r"<<(\w+) begin>>", text)[1]
     out = []
     for n, t in re.findall(rf"<<{mark} (\d+)>>\n(.*?)\n(?=<<{mark} )", text, re.S):
@@ -19,12 +19,14 @@ def pieces(system, text):
         elif "half as long again" in system: t = t + " " + t
         elif "half as long." in system: t = " ".join(t.split()[:3])
         else: t = t.replace("Plain words", "Simple words").replace("stay", "remain").replace("several sentences", "many sentences").replace("Justified text", "Straight text").replace("مرحبا", "أهلا").replace("שלום", "ברכה")
+        if how == "wide": t = " ".join([t] * 400)
+        if how == "forgetful" and "important" in t.lower(): continue
         out.append(f"<<{mark} {n}>>\n{t}\n")
     return "".join(out) + f"<<{mark} end>>"
 
 def reply(how, system, text):
     if how == "evil": return EVIL
-    if "You work on pieces" in system: return pieces(system, text)
+    if "You work on pieces" in system: return pieces(how, system, text)
     if "Answer as briefly" in system: return "OK"
     if "Write notes on everything" in text: return "A note [p. 1]"
     return "Es sind **acht** Blätter 😀 [p. 1].\n\n## Punkte\n- eins\n- zwei [p. 2, 3]"

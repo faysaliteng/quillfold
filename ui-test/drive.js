@@ -628,6 +628,8 @@ const STEPS = {
 // The assistant.
 Object.assign(STEPS, {
   /** Waits until the newest answer has come to its end. */
+  // Starts long work and stops it at once, before it can come to an end.
+  halt: async (o, name) => { named(document, name).click(); (await until('the window with Stop', () => top() && named(top(), 'Stop'))).click(); await until('the work to end', () => !dialogs().length, 60000); await rest(); },
   answered: async () => { await until('the answer', () => { const all = document.querySelectorAll('.assistant .entry'); return all.length && !all[all.length - 1].querySelector('.waiting') && [...document.querySelectorAll('.assistant button.primary')].some((b) => b.textContent === 'Send'); }, 60000); await rest(); },
   /** Waits until the newest answer says this. */
   hears: async (o, words) => { await until(words, () => [...document.querySelectorAll('.assistant .entry')].at(-1)?.innerText.includes(words), 20000); },
