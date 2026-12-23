@@ -800,6 +800,12 @@ case("group deleted", [["tap", 1, [260, 305]], ["hitit", ".card >> Delete"]], la
 # ---- Copies
 COPY = [["tap", 1, [170, 300]], ["key", "c", ["Mod"]]]
 case("comment copied and pasted beside it", COPY + [["press", "comments-paste"]], lambda o, p: must(boxes(p) == [[100, 260, 240, 340], [112, 272, 252, 352]] and len({a["/NM"] for a in annots(p, 1)}) == 2, boxes(p)), before=SQUARE)
+case("comment copied, then words copied elsewhere", COPY + [["paste", {"text": "Words of another program"}], ["dialog", "From clipboard"], ["click", "Cancel"], ["rest"]], lambda o, p: must(not o["changed"]), before=SQUARE)
+case("comment copied with the button, then words copied elsewhere", [["tap", 1, [170, 300]], ["press", "comments-copy"], ["paste", {"text": "Words of another program"}], ["dialog", "From clipboard"], ["click", "Cancel"], ["rest"]], lambda o, p: must(not o["changed"]), before=SQUARE)
+case("comment copied, then a picture copied elsewhere", COPY + [["pastepicture", "png"], ["dialog", "From clipboard"], ["click", "Cancel"], ["rest"]], lambda o, p: must(not o["changed"]), before=SQUARE)
+case("comment copied and pasted by the clipboard", [["tap", 1, [170, 300]], ["quickcopy", 1]], lambda o, p: must(boxes(p) == [[100, 260, 240, 340], [112, 272, 252, 352]], boxes(p)), before=SQUARE)
+case("comment copied and pasted twice at once", [["tap", 1, [170, 300]], ["slowly", "copy_annots", 400], ["quickcopy", 2]], lambda o, p: must(sorted(boxes(p)) == [[100, 260, 240, 340], [112, 272, 252, 352], [124, 284, 264, 364]], boxes(p)), before=SQUARE, changes=2)
+case("comment copied again after words from elsewhere", COPY + [["paste", {"text": "Words of another program"}], ["dialog", "From clipboard"], ["click", "Cancel"], ["rest"], ["tap", 1, [170, 300]], ["quickcopy", 1]], lambda o, p: must(len(boxes(p)) == 2, boxes(p)), before=SQUARE)
 case("comment copied with the button", [["tap", 1, [170, 300]], ["hitit", "#ribbon-tabs >> Comment"], ["hitit", ".ribbon-more"], ["hitit", "#ribbon-rest [data-id=comments-copy]"], ["rest"], ["press", "comments-paste"]], lambda o, p: must(len(boxes(p)) == 2 and rgb(annots(p, 1)[1]) == RED, boxes(p)), before=SQUARE)
 case("comment pasted twice", COPY + [["press", "comments-paste"], ["press", "comments-paste"]], lambda o, p: must(boxes(p)[2] == [124, 284, 264, 364], boxes(p)), before=SQUARE, changes=2)
 case("comment pasted by the paste event", COPY + [["pasteclip", ""]], lambda o, p: must(len(boxes(p)) == 2), before=SQUARE)

@@ -1,4 +1,5 @@
 // Several comments at once: lining up, groups, copies. And looking at all of them, or at none.
+import { tellClipboard } from '../../arrange.js';
 import { byLine, cardParts, groupOf, keep, nameOf, pick, picked, threadOf } from '../../comment.js';
 import { feature } from '../../features.js';
 import { call } from '../../host.js';
@@ -68,7 +69,14 @@ document.addEventListener('keydown', safely(async (e) => {
 let copied = null;
 /** Copying that is still going on. */
 let busy = null;
-const copy = (cut) => (busy = (async () => { try { await copyNow(cut); } finally { busy = null; } })());
+/** Whether the clipboard of the computer knows of the last copy. Then words or pictures on it are newer. */
+let told = false;
+/** Comments have no words for other programs. A blank says that whatever was copied before is not the newest any more. */
+const BLANK = ' ';
+const copy = (cut, known = !!picked() && tellClipboard(BLANK)) => {
+  if (picked()) told = known;
+  return (busy = (async () => { try { await copyNow(cut); } finally { busy = null; } })());
+};
 const copyNow = async (cut = false) => {
   const now = picked();
   if (!now) return toast('Click the comment that should be copied first. With Shift held, clicks choose several.');
@@ -105,10 +113,13 @@ const ours = (e) => S.doc && ['select', 'comment'].includes(S.tool) && getSelect
 for (const type of ['copy', 'cut']) document.addEventListener(type, (e) => {
   if (!ours(e) || !picked()) return;
   e.preventDefault();
-  copy(type === 'cut').catch(report);
+  e.clipboardData.setData('text/plain', BLANK);
+  copy(type === 'cut', true).catch(report);
 });
 document.addEventListener('paste', (e) => {
-  if (!copied || !ours(e)) return;
+  if (!(copied || busy) || !ours(e)) return;
+  const d = e.clipboardData;
+  if (told && (d?.files.length || d?.getData('text/plain').trim() || d?.getData('text/html'))) return;
   e.preventDefault();
   paste(false).catch(report);
 });

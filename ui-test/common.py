@@ -1,5 +1,5 @@
 """What all checks share: a sample document, and ways to look at a PDF that do not use Quillfold's own engine."""
-import collections, functools, hashlib, io, json, multiprocessing, os, random, re, shutil, subprocess, sys, time, zlib
+import collections, functools, hashlib, io, json, multiprocessing, os, random, re, shutil, subprocess, sys, time, zlib, threading
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from pathlib import Path
 from PIL import Image, ImageChops, ImageDraw, ImageFont
@@ -146,8 +146,11 @@ def sheets(path):
     """Which sheets of the sample are in the file, in order. 0 for a page without one."""
     return [int(m[1]) if (m := re.search(r"Sheet (\d+)", raw(path, i))) else 0 for i in range(len(reader(path).pages))]
 
-@functools.lru_cache(1024)
 def reader(path):
+    """One for each thread: pypdf empties its list of pages before it fills it, so another thread could find a page missing."""
+    return _reader(path, threading.get_ident())
+@functools.lru_cache(1024)
+def _reader(path, _thread):
     return pypdf.PdfReader(path)
 @functools.lru_cache(8192)
 def raw(path, i):

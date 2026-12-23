@@ -273,10 +273,10 @@ async function keep(cut) {
     if (cut) await removePick();
   });
 }
-/** Copying from a button or a menu. The clipboard learns of it as it does from the keys. */
-export function copyPick(cut) {
-  if (!chosen().length) return;
-  const put = (e) => { e.preventDefault(); e.stopImmediatePropagation(); e.clipboardData.setData('text/plain', wordsOf(chosen())); };
+/** Tells the clipboard of a copy made with a button or a menu, as the keys do. False if it does not listen. */
+export function tellClipboard(words) {
+  let told = false;
+  const put = (e) => { e.preventDefault(); e.stopImmediatePropagation(); e.clipboardData.setData('text/plain', words); told = true; };
   // Without marked words, WebKit only copies for those who say beforehand that they have something.
   const ready = (e) => e.preventDefault();
   document.addEventListener('copy', put, true);
@@ -285,6 +285,11 @@ export function copyPick(cut) {
     document.removeEventListener('copy', put, true);
     document.removeEventListener('beforecopy', ready, true);
   }
+  return told;
+}
+export function copyPick(cut) {
+  if (!chosen().length) return;
+  tellClipboard(wordsOf(chosen()));
   return keep(cut);
 }
 copyPick.has = null;

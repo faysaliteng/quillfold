@@ -92,6 +92,11 @@ def whole(o, p): quiet(o); t = text(asked("whole")[0]); must(all(f"Sheet {k}" in
 ai("whole", [OPEN, ["field", "What goes along", "all"], ["hitit", "Key points"], ["answered"]], whole)
 def chosen(o, p): quiet(o); t = text(asked("chosen")[0]); must("Plain words on this shee" in t and "Sheet 1" not in t and "stay" not in t, t)
 ai("chosen", [["dragtext", 0, "Plain", "sheet"], OPEN, ["hitit", "Explain"], ["answered"]], chosen)
+def plain(name): return re.sub(r"<<[0-9a-f]{12} ", "<<", text(asked(name)[0]))  # Without the mark that is new for each question.
+# The buttons at the top ask the same as those in the panel: the same case is done with both, and what arrives must be alike.
+for id_, name_, more_ in (("ai-explain", "Explain", []), ("ai-points", "Key points", []), ("ai-translate", "Translate…", [["dialog", "Translate"], ["ok"]])):
+    ai(f"panel-{id_}", [OPEN, ["hitit", name_], *more_, ["answered"]], quiet)
+    ai(f"ribbon-{id_}", [["press", id_], *more_, ["answered"]], lambda o, p, n=id_: (quiet(o), must(len(asked(f"ribbon-{n}")) == 1 and "Sheet 1" in text(asked(f"ribbon-{n}")[0]) and plain(f"ribbon-{n}") == plain(f"panel-{n}"), "asks something else")))
 ai("earlier-questions", [*ask("First one"), ["field", "Question", "Second one"], ["hitit", "Send"], ["hears", "Second one"], ["answered"], ["hitit", "New talk"], ["see"], ["field", "Question", "Third one"], ["hitit", "Send"], ["hears", "Third one"], ["answered"]],
    lambda o, p: (quiet(o), must([[m["role"] for m in r["body"]["messages"]] for r in asked("earlier-questions")] == [["system", "user"], ["system", "user", "assistant", "user"], ["system", "user"]], "the talk"), must("First one" not in side(o), side(o))))
 ai("scope-of-each-document", [OPEN, ["field", "What goes along", "all"], ["pause", 400], ["see"], ["open", str(SAMPLES / "report.pdf")], ["pause", 500], ["see"]], lambda o, p: must("Next: the whole document" in side(o, 0) and "Next: page 1," in side(o, 1), (side(o, 0), side(o, 1))), free=True)
