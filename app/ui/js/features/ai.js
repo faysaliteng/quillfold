@@ -647,7 +647,7 @@ async function compare(doc, e) {
   const r = await dialog({
     title: 'Old and new', wide: 'compare-words',
     body: [h('div', { class: 'words', style: { gridTemplateColumns: '1fr 1fr' } }, h('b', {}, 'Now in the document'), h('b', {}, 'New'), both),
-      rows.length > 1 && h('div', { class: 'row ticks' }, 'Put in:', rows.map((x, i) => h('label', { class: 'row' }, x.tick, `Part ${i + 1}`))),
+      rows.length > 1 && h('div', { class: 'row which-parts' }, 'Put in:', rows.map((x, i) => h('label', { class: 'row' }, x.tick, `Part ${i + 1}`))),
       h('p', { class: 'small' }, 'Read the new words before you put them in. A model can change the meaning.')].filter(Boolean),
     actions: [{ text: 'Copy the new text', value: 'copy', apart: true }, { text: 'Cancel', value: '' }, { text: 'Put In', value: 'ok', primary: true }],
   });

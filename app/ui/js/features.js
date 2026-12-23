@@ -9,12 +9,13 @@ export const all = [];
 /**
  * Adds a tool: {id, group, title, text, icon, run, always}.
  * `text` is one short sentence. `always` means that it also works without an open document.
+ * `keeps` means that it works with what is open, so that is not finished first.
  */
 export const feature = (f) => all.push(f);
 
 export async function runFeature(id) {
   const f = all.find((x) => x.id === id);
-  if (!f || (!S.doc && !f.always) || (S.doc && !(await settle()))) return;
+  if (!f || (!S.doc && !f.always) || (S.doc && !f.keeps && !(await settle()))) return;
   await f.run();
 }
 
