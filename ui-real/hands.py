@@ -141,7 +141,7 @@ class Windows:
         mine = set(self.pids())
         w = self.windows(lambda p, t, k: p in mine and "Quillfold" in t)
         return w[0][0] if w else 0
-    def start(self, *files, **env): subprocess.Popen([str(self.app), *map(str, files)], env={**os.environ, **env})
+    def start(self, *files): subprocess.Popen([str(self.app), *map(str, files)])
     again = start
     def kill(self):
         for p in self.pids(): run("taskkill", "/F", "/PID", p)

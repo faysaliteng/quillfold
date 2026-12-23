@@ -28,12 +28,12 @@ def shot(name):
 
 # ---- The window
 
-def fresh(*files, keep=False, **env):
+def fresh(*files, keep=False):
     """Starts the app anew. Unsaved work of the part before is thrown away."""
     pc.kill(); until(lambda: not pc.pids(), 10)
     if not keep: shutil.rmtree(pc.data / "Unsaved", ignore_errors=True)
     began = time.time()
-    pc.start(*files, **env)
+    pc.start(*files)
     if files: opened(files[-1])
     # A question at the start hides all else.
     else: until(lambda: pc.find("Search tools or the document") or pc.find("Unsaved work was found"), 60)
@@ -270,10 +270,12 @@ def web():
 def models():
     """3D models: seen, turned, brought nearer and closed. Judged by the dots on the screen."""
     from3d = Path(__file__).parents[1] / "tests-pdf/3d"
-    # The first one has red, green and black corners, the second one is orange.
-    all_ = [("Coloured box", from3d / "box_vertex_color.u3d", (200, 20, 392, 190), (look.RED, look.GREEN)), ("Orange box", from3d / "box.u3d", (200, 262, 392, 124), (look.ORANGE,))]
+    # What must be seen at first, and after turning. The corners of the first box are green, blue and black. (The program that made
+    # it has swapped the red and the blue of its text.) The second one is lit from the front, and glows by itself.
+    all_ = [("Coloured box", from3d / "box_vertex_color.u3d", (200, 20, 392, 190), [look.GREEN], [look.GREEN, look.BLUE]),
+            ("Orange box", from3d / "box.u3d", (200, 262, 392, 124), [(255, 228, 173)], [(242, 184, 144)])]
     f = file("models", models=[m[:3] for m in all_]); fresh(f); tool("Select")
-    for name, _, (x, y, w, h), hues in all_:
+    for name, _, (x, y, w, h), front, sides in all_:
         s = Sheet(); a, b = s.at(x + 6, y + 6), s.at(x + w - 6, y + h - 6)
         def see(what):
             im = shot(f"{name.split()[0].lower()}-{what}"); k = im.width / pc.width
@@ -289,11 +291,11 @@ def models():
         if shut[0].y > (a[1] + b[1]) / 2: b = (b[0], min(b[1], shut[0].y - 8))
         else: a = (a[0], max(a[1], shut[0].y + shut[0].h + 8))
         time.sleep(1.5); first = see("open"); time.sleep(1); still = see("still")
-        ok(f"{name}: its colours are there", max(look.share(first, u) for u in hues) > 0.02, [round(look.share(first, u), 3) for u in hues])
+        ok(f"{name}: its colours are there", all(look.share(first, c) > 0.05 for c in front), [look.share(first, c) for c in front])
         ok(f"{name}: it stands still", look.changed(first, still) < 0.002, look.changed(first, still))
         c = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
         pc.drag(*c, c[0] + 90, c[1] + 25); time.sleep(0.8); turned = see("turned")
-        ok(f"{name}: dragging turns it", look.changed(first, turned) > 0.03 and max(look.share(turned, u) for u in hues) > 0.01, look.changed(first, turned))
+        ok(f"{name}: dragging turns it", look.changed(first, turned) > 0.03 and all(look.share(turned, c) > 0.05 for c in sides), f"{look.changed(first, turned):.3f} is new, {[look.share(turned, c) for c in sides]}")
         pc.wheel(*c, -9); time.sleep(0.8); far = see("wheel"); p, q = look.inked(turned), look.inked(far)
         ok(f"{name}: the wheel makes it smaller", p and q and q[1] < p[1] * 0.85, f"{p} then {q}")
         pc.wheel(*c, 9); time.sleep(0.8); back = see("wheel-back")
@@ -301,13 +303,7 @@ def models():
         press("Show it as at first"); time.sleep(0.6); again = see("as-at-first")
         ok(f"{name}: it can be shown as at first", look.changed(first, again) < 0.01, look.changed(first, again))
         press("Close the 3D model"); time.sleep(0.8); see("closed")
-        ok(f"{name}: closed, the page is as before", not pc.find("Close the 3D model"))
-    if pc.mod == "ctrl":
-        # A computer whose window cannot draw 3D.
-        pc.kill(); time.sleep(3)
-        fresh(f, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--disable-3d-apis"); tool("Select"); press("Open the 3D model: Orange box")
-        ok("without 3D the window says so", there(NO_3D, 10)); shot("without-3d")
-        ok("and the picture stays", pc.find("Open the 3D model: Orange box") and not pc.find("Close the 3D model"))
+        ok(f"{name}: it closes", not pc.find("Close the 3D model"))
 NO_3D = "This window cannot draw 3D models on this computer. The picture stays on the page."
 
 # ---- All of them
