@@ -70,7 +70,7 @@ fn name(t: i32) -> Option<&'static str> {
 }
 
 /// Closes the annotation handle when dropped.
-pub(crate) struct A(crate::P, FPDF_ANNOTATION);
+pub(crate) struct A(pub(crate) crate::P, pub(crate) FPDF_ANNOTATION);
 impl Drop for A {
     fn drop(&mut self) {
         unsafe { self.0.FPDFPage_CloseAnnot(self.1) }
@@ -323,10 +323,18 @@ impl Doc {
 
     /// Also removes the replies to the comment, and their pop-up windows.
     pub fn delete_annot(&mut self, page: usize, id: usize) -> Result<()> {
-        self.change("Delete comment", crate::lock::COMMENT, |d| {
+        self.delete_annots(page, &[id])
+    }
+    pub fn delete_annots(&mut self, page: usize, ids: &[usize]) -> Result<()> {
+        self.change(if ids.len() > 1 { "Delete comments" } else { "Delete comment" }, crate::lock::COMMENT, |d| {
             let (h, p) = (d.raw.page(page)?, d.p);
-            let mut gone = vec![id as c_int];
-            d.annot(page, id)?;
+            let mut gone: Vec<c_int> = vec![];
+            for &id in ids {
+                d.annot(page, id)?;
+                if !gone.contains(&(id as c_int)) {
+                    gone.push(id as c_int);
+                }
+            }
             unsafe {
                 let n = p.FPDFPage_GetAnnotCount(h);
                 let linked = |k: c_int, key: &std::ffi::CStr| {
@@ -361,30 +369,48 @@ impl Doc {
     /// Moves or resizes a comment. Its picture stretches with it; shapes are drawn again.
     pub fn move_annot(&mut self, page: usize, id: usize, to: Rect) -> Result<()> {
         self.change("Move comment", crate::lock::COMMENT, |d| {
-            let up = unsafe { d.p.FPDFAnnot_GetFlags(d.annot(page, id)?.1) } & UPRIGHT != 0;
-            let geo = d.geo(page)?;
-            let (l, b, r, t) = if up { upright(&geo, to) } else { geo.page_rect(to) };
-            d.surgery(|f| {
-                let a = annot_dict(f, page, id)?;
-                let old: Vec<f32> = a.get(b"Rect").and_then(Object::as_array)?.iter().filter_map(|v| v.as_float().ok()).collect();
-                let &[x0, y0, x1, y1] = &old[..] else { bail!("The comment could not be moved.") };
-                let (x0, x1, y0, y1) = (x0.min(x1), x0.max(x1), y0.min(y1), y0.max(y1));
-                let k = |new: f32, old: f32| if old < 0.01 { 1.0 } else { new / old };
-                let (sx, sy) = (k(r - l, x1 - x0), k(t - b, y1 - y0));
-                for key in ["InkList", "L", "Vertices", "QuadPoints", "CL"] {
-                    if let Ok(o) = a.get_mut(key.as_bytes()) {
-                        shift(o, &mut 0, &|x| l + (x - x0) * sx, &|y| b + (y - y0) * sy);
-                    }
-                }
-                a.set("Rect", [l, b, r, t].map(|v| Object::Real(v.into())).to_vec());
-                if a.has(b"PDFIUM_HasGeneratedAP") {
-                    a.remove(b"AP");
-                    a.remove(b"PDFIUM_HasGeneratedAP");
-                }
-                a.set("M", Object::string_literal(crate::drawn::now()));
-                Ok(())
-            })?;
+            d.shift_annot(page, id, to)?;
             d.draw_annots(page)
+        })
+    }
+    /// The same as part of a larger change. New pictures still have to be drawn.
+    pub(crate) fn shift_annot(&mut self, page: usize, id: usize, to: Rect) -> Result<()> {
+        let d = self;
+        let up = unsafe { d.p.FPDFAnnot_GetFlags(d.annot(page, id)?.1) } & UPRIGHT != 0;
+        let geo = d.geo(page)?;
+        let (l, b, r, t) = if up { upright(&geo, to) } else { geo.page_rect(to) };
+        d.surgery(|f| {
+            // Comments that are drawn again keep the room around their lines, so only the lines are stretched.
+            let at = crate::drawn::annot_id(f, page, id)?;
+            let again = crate::looks::drawn_here(f, f.get_dictionary(at)?);
+            let core = if again { crate::looks::core_of(f, f.get_dictionary(at)?) } else { None };
+            let a = annot_dict(f, page, id)?;
+            let old: Vec<f32> = a.get(b"Rect").and_then(Object::as_array)?.iter().filter_map(|v| v.as_float().ok()).collect();
+            let &[x0, y0, x1, y1] = &old[..] else { bail!("The comment could not be moved.") };
+            let (x0, x1, y0, y1) = (x0.min(x1), x0.max(x1), y0.min(y1), y0.max(y1));
+            let k = |new: f32, old: f32| if old < 0.01 { 1.0 } else { new / old };
+            let resized = (r - l - x1 + x0).abs() > 0.01 || (t - b - y1 + y0).abs() > 0.01;
+            let ((l0, b0, r0, t0), (x0, y0, x1, y1)) = match core {
+                Some(c) if resized => ((l + c.0 - x0, b + c.1 - y0, r + c.2 - x1, t + c.3 - y1), c),
+                _ => ((l, b, r, t), (x0, y0, x1, y1)),
+            };
+            let (sx, sy) = (k((r0 - l0).max(0.0), x1 - x0), k((t0 - b0).max(0.0), y1 - y0));
+            for key in ["InkList", "L", "Vertices", "QuadPoints", "CL"] {
+                if let Ok(o) = a.get_mut(key.as_bytes()) {
+                    shift(o, &mut 0, &|x| l0 + (x - x0) * sx, &|y| b0 + (y - y0) * sy);
+                }
+            }
+            a.set("Rect", [l, b, r, t].map(|v| Object::Real(v.into())).to_vec());
+            if a.has(b"PDFIUM_HasGeneratedAP") {
+                a.remove(b"AP");
+                a.remove(b"PDFIUM_HasGeneratedAP");
+            }
+            a.set("M", Object::string_literal(crate::drawn::now()));
+            // Lines keep their width.
+            if resized && again {
+                crate::looks::paint(f, at, &geo)?;
+            }
+            Ok(())
         })
     }
 

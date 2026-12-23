@@ -176,7 +176,7 @@ impl Doc {
                 let p = f.page_iter().nth(page).unwrap();
                 for (i, strokes) in left.iter().filter(|l| !l.1.is_empty()) {
                     let id = annot_id(f, page, *i)?;
-                    redraw_ink(f, id, strokes)?;
+                    redraw_ink(f, id, strokes, &geo)?;
                 }
                 let empty: Vec<usize> = left.iter().filter(|l| l.1.is_empty()).map(|l| l.0).collect();
                 let mut gone = Ids::new();
@@ -247,8 +247,14 @@ fn rubbed(s: &[Pt], hit: &dyn Fn(Pt) -> bool, radius: f32) -> (Vec<Vec<Pt>>, boo
     (out, cut)
 }
 /// Gives a drawing new strokes, in the measure of the file.
-fn redraw_ink(f: &mut lopdf::Document, id: lopdf::ObjectId, strokes: &[Vec<Pt>]) -> Result<()> {
+fn redraw_ink(f: &mut lopdf::Document, id: lopdf::ObjectId, strokes: &[Vec<Pt>], geo: &crate::Geo) -> Result<()> {
     let x = f.get_dictionary(id)?.clone();
+    if crate::looks::drawn_here(f, &x) {
+        let x = f.get_dictionary_mut(id)?;
+        x.set("InkList", strokes.iter().map(|s| reals(s.iter().flat_map(|p| [p.0, p.1]))).collect::<Vec<Object>>());
+        x.set("M", Object::string_literal(now()));
+        return crate::looks::paint(f, id, geo);
+    }
     let width = line_width(f, &x);
     let c = floats(f, &x, "C");
     let ink = match c[..] {

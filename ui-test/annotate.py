@@ -137,7 +137,7 @@ def words_are(w, kind="/FreeText"): return lambda o, p: must(one(o, p, kind)["/C
 case("textbox changed by a double click", [["double", 1, [110, 268]], ["key", "End"], ["write", " now"], OUTSIDE], words_are("Seen by Kim now"), before=PUTBOX)
 case("textbox changed by its card", [["tap", 1, [110, 268]], ["hitit", ".card >> Edit text"], ["key", "End"], ["write", " again"], OUTSIDE], words_are("Seen by Kim again"), before=PUTBOX)
 case("textbox moved", [["tap", 1, [110, 268]], ["drag", 1, [110, 268], [160, 318]]], lambda o, p: must(close(one(o, p, "/FreeText")["/Rect"][:1] + [H - float(annots(p, 1)[0]["/Rect"][3])], [130, 310], 1.5), annots(p, 1)[0]["/Rect"]), before=PUTBOX)
-case("textbox resized", [["tap", 1, [110, 268]], ["shift", ".picked .corner.se", [80, 40], ["Shift"]]], lambda o, p: (lambda a, b: must(" 12 Tf" in inside(a)[0] and near(b[2] - b[0], 160 + 80, 2) and near(b[3] - b[1], 30 + 40, 2), (b, a["/Rect"])))(one(o, p, "/FreeText"), drawn(p, 1)), before=PUTBOX)
+case("textbox resized", [["tap", 1, [110, 268]], ["shift", ".picked .corner.se", [80, 40]]], lambda o, p: (lambda a, b: must(" 12 Tf" in inside(a)[0] and near(b[2] - b[0], 160 + 80, 2) and near(b[3] - b[1], 30 + 40, 2), (b, a["/Rect"])))(one(o, p, "/FreeText"), drawn(p, 1)), before=PUTBOX)
 case("textbox deleted", [["tap", 1, [110, 268]], ["hitit", ".card >> Delete"]], lambda o, p: must(not annots(p, 1)), before=PUTBOX)
 def CALLOUT(a, b, i=1): return TB() + [["press", "mark-callout"], ["drag", i, a, b], ["write", "Look here"], ["tap", i, [540, 60 if i == 2 else 780]]]
 for name, a, b in [("right", [100, 500], [260, 520]), ("left", [480, 560], [300, 580]), ("up", [300, 640], [260, 480]), ("down", [300, 460], [260, 640])]:
@@ -364,7 +364,7 @@ case("link changed", [["tap", 0, [180, 580]], ["dialog", "Change link"], *PAGE(3
 case("link changed to an address", [["tap", 0, [180, 580]], ["dialog", "Change link"], *WEB("https://example.org/x")], lambda o, p: must(target(p, links(p)[0]) == "https://example.org/x"), before=MADE_LINK)
 case("link changed back to a page", [["tap", 0, [180, 580]], ["dialog", "Change link"], *PAGE(2)], to_page(1), before=LINK() + WEB("https://example.org/x"))
 case("link moved", [["drag", 0, [180, 580], [230, 610]]], to_page(1, (150, 212, 310, 252)), before=MADE_LINK)
-case("link resized", [["hover", 0, [180, 580]], ["shift", ".linked .corner.se", [40, 20], ["Shift"]]], to_page(1, (100, 222, 300, 282)), before=MADE_LINK)
+case("link resized", [["hover", 0, [180, 580]], ["shift", ".linked .corner.se", [40, 20]]], to_page(1, (100, 222, 300, 282)), before=MADE_LINK)
 case("link deleted by key", [["drag", 0, [180, 580], [200, 590]], ["key", "Delete"]], lambda o, p: must(not links(p)), before=MADE_LINK, changes=2)
 case("link from selected text", [SELECT] + MORE("gravel", "gravel", "Link") + [["dialog", "Add link"], *PAGE(2)], lambda o, p: (lambda l: must(len(l) == 1 and target(p, l[0])[0] == 1 and close(l[0]["/Rect"][::2], [175, 205], 4), l))(links(p)))
 FOLLOW = [["tap", 0, [180, 580]], ["pause", 200], ["see"]]
@@ -668,4 +668,183 @@ for way, back in (("right", "left"), ("left", "right")):
     turned("distance", SC("distance") + [TWOIN], lambda o, p: (dist(one(o, p, "/Line"), 2), must(close(annots(p, 1)[0]["/L"], [100, 542, 244, 542]))))
     turned("video moved", [["press", "media-add"], ["rest"], ["drag", 1, [220, 280], [260, 330]]], media(look=RED, r=[140, 310, 380, 445]), before=HAVE)
     turned("article box", ART + DRAW(A1, A4), art([[A1, A4]]), changes=2)
+
+# ---- The look of comments that are there
+RED, INK = (210, 45, 45), (30, 120, 200)
+def BOXED(a=(100, 260), b=(240, 340), kind="square", i=1): return [["press", f"mark-{kind}"], ["field", "Colour", "#d22d2d"], ["field", "Line width", 2], ["drag", i, list(a), list(b)]]
+SQUARE = BOXED() + [SELECT]
+LOOK = lambda at=(170, 300): [["tap", 1, list(at)], ["hitit", ".card summary"]]
+def lk(name, steps, check, before=SQUARE, at=(170, 300), **more): case(f"look {name}", LOOK(at) + steps, check, before=before, **more)
+def half(c): return tuple(round((v + 255) / 2) for v in c)
+def wide(a): return float(a["/BS"]["/W"] if "/BS" in a else a["/Border"][2])
+def sq(o, p): return one(o, p, "/Square")
+lk("colour by a click", [["hitit", ".card >> Blue"]], lambda o, p: must(rgb(sq(o, p)) == INK and has(p, 1, (98, 258, 242, 342), INK, least=300) and not has(p, 1, (98, 258, 242, 342), RED, least=1), rgb(sq(o, p))))
+lk("another colour", [["field", "Another colour", "#00aa55"]], lambda o, p: must(rgb(sq(o, p)) == (0, 170, 85) and has(p, 1, (98, 258, 242, 342), (0, 170, 85), least=300)))
+lk("fill", [["field", "Fill, on or off", True], ["field", "Fill", "#ffcc00"]], lambda o, p: must(rgb(sq(o, p), "/IC") == (255, 204, 0) and has(p, 1, (150, 280, 200, 320), (255, 204, 0), least=1500)), changes=2)
+lk("fill taken away", [["field", "Fill, on or off", False]], lambda o, p: must(not sq(o, p).get("/IC") and has(p, 1, (150, 280, 200, 320), (255, 255, 255), least=1500)), before=SQUARE + LOOK() + [["field", "Fill, on or off", True], ["press", "hand"], SELECT], at=(101, 300))
+lk("opacity", [["field", "Opacity in percent", 50]], lambda o, p: must(near(float(sq(o, p)["/CA"]), .5, .001) and has(p, 1, (98, 258, 242, 342), half(RED), 6, 300) and not has(p, 1, (98, 258, 242, 342), RED, least=1)))
+for v, want in [(8, 8), (0, .5), (99, 30)]: lk(f"line width {v}", [["field", "Line width", v]], lambda o, p, want=want: must(float(sq(o, p)["/BS"]["/W"]) == want and close(drawn(p, 1), [100, 260, 240, 340], 2), (annots(p, 1)[0]["/BS"], drawn(p, 1))))
+def share(p, y=261): return sum(close(c, RED, 40) for c in [shots(p, 72)[1].getpixel((x, y)) for x in range(106, 234)]) / 128
+for v, lo, hi in [("dashed", .4, .75), ("long", .5, .85), ("dotted", .25, .65), ("mixed", .4, .8)]: lk(f"line {v}", [["field", "Line", v]], lambda o, p, lo=lo, hi=hi: must(sq(o, p)["/BS"]["/S"] == "/D" and len(annots(p, 1)[0]["/BS"]["/D"]) and lo < share(p) < hi, share(p)))
+lk("cloud", [["field", "Line", "cloud"]], lambda o, p: must(sq(o, p)["/BE"]["/S"] == "/C" and "/RD" in annots(p, 1)[0]))
+lk("back to a solid line", [["field", "Line", "solid"]], lambda o, p: must(share(p) == 1 and "/BE" not in sq(o, p) and close(drawn(p, 1), [100, 260, 240, 340], 1.5)), before=SQUARE + LOOK() + [["field", "Line", "cloud"], ["press", "hand"], SELECT])
+LINE = BOXED((100, 300), (240, 300), "line") + [SELECT]
+for v in ("OpenArrow", "ClosedArrow", "Butt", "Square", "Circle", "Diamond"): lk(f"end {v}", [["field", "End", v]], lambda o, p, v=v: must([str(x) for x in one(o, p, "/Line")["/LE"]] == ["/None", "/" + v] and drawn(p, 1)[3] - drawn(p, 1)[1] > 6, (annots(p, 1)[0]["/LE"], drawn(p, 1))), before=LINE)
+lk("both ends", [["field", "Start", "Circle"], ["field", "End", "ClosedArrow"]], lambda o, p: must([str(x) for x in one(o, p, "/Line")["/LE"]] == ["/Circle", "/ClosedArrow"]), before=LINE, changes=2)
+lk("pen line", [["field", "Line", "dashed"], ["field", "Opacity in percent", 40], ["hitit", ".card >> Green"]], lambda o, p: (lambda a: must(rgb(a) == (30, 135, 60) and a["/BS"]["/S"] == "/D" and near(float(a["/CA"]), .4, .001)))(one(o, p, "/Ink")), before=[*PEN, SELECT], at=(250, 300), changes=3)
+lk("text box", [["field", "Size of the letters", 18], ["field", "Bold", True], ["field", "Font", "Times New Roman"], ["field", "Fill, on or off", True], ["field", "Frame", "#00aa00"], ["field", "Line", "dashed"]],
+    lambda o, p: (lambda a: must(a["/Contents"] == "Seen by Kim" and " 18 Tf" in inside(a)[0] and all("Times" in f and "Bold" in f for f in inside(a)[1]) and a["/BS"]["/S"] == "/D" and has(p, 1, (75, 255, 260, 300), (0, 170, 0), 40, 60) and has(p, 1, (75, 255, 260, 300), (255, 240, 170), least=300), (inside(a), a["/BS"])))(one(o, p, "/FreeText")), before=PUTBOX, at=(110, 268), changes=6)
+lk("text box see-through", [["field", "Opacity in percent", 50]], lambda o, p: must(near(float(one(o, p, "/FreeText")["/CA"]), .5, .001) and has(p, 1, (75, 255, 260, 300), half(RED), 6, 60)), before=PUTBOX, at=(110, 268))
+NOTED = [["press", "mark-note"], ["field", "Colour", "#ff8800"], ["tap", 1, [300, 300]], ["write", "Look"], ["hitit", ".card .primary"], SELECT]
+for v, name in [("Star", "Star"), ("Question", "Help"), ("Key", "Key"), ("Speech bubble", "Comment")]: lk(f"note picture {v}", [["hitit", f".card >> {v}"]], lambda o, p, name=name: must(one(o, p, "/Text")["/Name"] == "/" + name and annots(p, 1)[0]["/Contents"] == "Look" and has(p, 1, (300, 300, 320, 320), (255, 136, 0), 30, 25)), before=NOTED, at=(310, 310))
+def stamped(o, p): a = one(o, p, "/Stamp"); must(near(float(a["/CA"]), .5, .001) and not has(p, 1, (100, 250, 400, 350), (34, 120, 60), 3, 1) and has(p, 1, (100, 250, 400, 350), half((34, 120, 60)), 6, 100))
+lk("stamp see-through", [["field", "Opacity in percent", 50]], stamped, before=PUTSTAMP, at=(250, 300))
+lk("words typed before a change of colour are kept", [["hitit", "[aria-label='Comment text']"], ["write", "Typed first"], ["hitit", ".card >> Blue"]], lambda o, p: must(sq(o, p)["/Contents"] == "Typed first" and rgb(sq(o, p)) == INK), changes=2)
+case("look of a suggestion to replace", [["tap", 0, [208, 246]], ["hitit", ".card >> Blue"]], lambda o, p: must(all(rgb(a) == INK for a in pair(o, p).values())), before=SUGGEST + [SELECT])
+case("look of a distance", [["tap", 1, [170, 300]], ["hitit", ".card summary"], ["hitit", ".card >> Blue"], ["field", "Line width", 3]], lambda o, p: (lambda a: must(a["/IT"] == "/LineDimension" and rgb(a) == INK and float(a["/BS"]["/W"]) == 3 and a["/Contents"], a))(one(o, p, "/Line")), before=SC("distance") + [TWOIN, SELECT], changes=2)
+
+# What was made the usual look is that of the next one.
+USUALLY = lambda *steps: LOOK() + list(steps) + [["hitit", ".card >> Make this the usual look"]]
+case("usual look taken from a rectangle", USUALLY(["hitit", ".card >> Violet"], ["field", "Line width", 5], ["field", "Line", "dashed"], ["field", "Opacity in percent", 60]) + [["press", "mark-square"], ["drag", 1, [300, 260], [420, 340]]],
+    lambda o, p: (lambda a, b: must(all(rgb(x) == (120, 70, 190) and float(x["/BS"]["/W"]) == 5 and x["/BS"]["/S"] == "/D" and near(float(x["/CA"]), .6, .001) for x in (a, b)) and close(b["/Rect"], [300, H - 340, 420, H - 260], 4)))(*annots(p, 1)), before=SQUARE, changes=5)
+case("usual look taken from a text box", [["tap", 1, [110, 268]], ["hitit", ".card summary"], ["field", "Size of the letters", 20], ["hitit", ".card >> Make this the usual look"], ["press", "mark-textbox"], ["tap", 1, [300, 400]], ["write", "Next"], OUTSIDE], lambda o, p: must(all(" 20 Tf" in inside(a)[0] for a in annots(p, 1)) and len(annots(p, 1)) == 2), before=PUTBOX, changes=2)
+for id, kind in [("square", "/Square"), ("circle", "/Circle"), ("line", "/Line"), ("pen", "/Ink")]: case(f"opacity of a new {id}", BOXED(kind=id)[:-1] + [["field", "Opacity in percent", 30], ["drag", 1, [100, 260], [240, 340]]], lambda o, p, k=kind: must(near(float(one(o, p, k)["/CA"]), .3, .001) and not has(p, 1, (98, 258, 242, 342), RED, 20, 1)))
+case("opacity of a new highlight", [["press", "mark-highlight"], ["field", "Colour", "#ffe26e"], ["field", "Opacity in percent", 50], ["dragtext", 0, "gravel", "gravel"]], lambda o, p: must(near(float(one(o, p, "/Highlight", 0)["/CA"]), .5, .001) and has(p, 0, (170, 238, 210, 252), half((255, 226, 110)), 6, 60)))
+case("opacity of a new polygon", SHAPE("polygon") + [["field", "Opacity in percent", 50]] + taps(PTS) + [["key", "Enter"]], lambda o, p: must(near(float(one(o, p, "/Polygon")["/CA"]), .5, .001)))
+case("arrow with a full tip from the panel", BOXED(kind="arrow")[:-1] + [["field", "End", "ClosedArrow"], ["drag", 1, [100, 300], [240, 300]]], lambda o, p: must([str(x) for x in one(o, p, "/Line")["/LE"]] == ["/None", "/ClosedArrow"]))
+case("new note with a star", [["press", "mark-note"], ["hitit", "#props >> Star"], ["tap", 1, [300, 300]], ["write", "Look"], ["hitit", ".card .primary"]], lambda o, p: must(one(o, p, "/Text")["/Name"] == "/Star"))
+
+# ---- The words that a mark covers
+def covers(p, i=0): return min(floats(annots(p, i)[0]["/QuadPoints"])[::2]), max(floats(annots(p, i)[0]["/QuadPoints"])[::2])
+def MARKED(id="highlight", a="gravel", b="gravel", i=0): return [["press", f"mark-{id}"], ["field", "Colour", "#ffe26e" if id == "highlight" else "#d22d2d"], ["dragtext", i, a, b], SELECT]
+GRAVEL = ["tap", 0, [190, 243]]
+for id, kind in [("highlight", "/Highlight"), ("underline", "/Underline"), ("strikeout", "/StrikeOut"), ("squiggly", "/Squiggly")]:
+    case(f"{id} made longer by its end", [GRAVEL, ["shift", ".mark-end[data-end=last]", [80, 0]]], lambda o, p, k=kind: must(one(o, p, k, 0) and near(covers(p)[0], 177, 4) and 275 < covers(p)[1] < 300, covers(p)), before=MARKED(id))
+    case(f"{id} made longer by its beginning", [GRAVEL, ["shift", ".mark-end[data-end=first]", [-60, 0]]], lambda o, p, k=kind: must(one(o, p, k, 0) and 108 < covers(p)[0] < 126 and near(covers(p)[1], 206, 4), covers(p)), before=MARKED(id))
+case("highlight made longer by a line", [GRAVEL, ["shift", ".mark-end[data-end=last]", [0, 15]]], lambda o, p: must(len(one(o, p, "/Highlight", 0)["/QuadPoints"]) == 16), before=MARKED())
+case("highlight made shorter", [["tap", 0, [190, 243]], ["shift", ".mark-end[data-end=last]", [-60, 0]]], lambda o, p: must(near(covers(p)[0], 177, 4) and 206 < covers(p)[1] < 285, covers(p)), before=MARKED(b="wide"))
+case("highlight changed where the text runs down", [["tap", 2, [749, 70]], ["shift", ".mark-end[data-end=last]", [0, 60]]], lambda o, p: (lambda a, q: must(max(q[1::2]) - min(q[1::2]) < 25 and max(q[::2]) - min(q[::2]) > 70, q))(one(o, p, "/Highlight", 2), floats(annots(p, 2)[0]["/QuadPoints"])), before=MARKED(a="Pick", b="Pick", i=2))
+NEWMARK = [["press", "mark-highlight"], ["field", "Colour", "#ffe26e"], ["dragtext", 0, "gravel", "gravel"]]
+case("new mark given another colour", NEWMARK + [["hitit", ".mark-bar >> Green"]], lambda o, p: must(rgb(one(o, p, "/Highlight", 0)) == (160, 228, 150)))
+case("new mark given two colours is one step", NEWMARK + [["hitit", ".mark-bar >> Green"], ["hitit", ".mark-bar >> Pink"], ["key", "z", ["Mod"]]], nothing)
+case("new mark deleted", NEWMARK + [["hitit", ".mark-bar >> Delete the mark"]], lambda o, p: must(not annots(p)), changes=2)
+case("new mark with a comment", NEWMARK + [["hitit", ".mark-bar >> Write a comment to it"], ["write", "Which kind?"], ["hitit", ".card .primary"]], lambda o, p: must(one(o, p, "/Highlight", 0)["/Contents"] == "Which kind?"), changes=2)
+case("area highlight made larger", [["tap", 1, [200, 460]], ["shift", ".picked .corner.se", [40, 20]]], lambda o, p: must(close(one(o, p, "/Highlight")["/Rect"], [100, H - 520, 340, H - 430], 1.5), annots(p, 1)[0]["/Rect"]), before=AREA + [["drag", 1, [100, 430], [300, 500]], SELECT])
+
+# ---- Handles
+for c, by, want in [("e", [40, 9], [100, 260, 280, 340]), ("w", [-30, 9], [70, 260, 240, 340]), ("s", [9, 30], [100, 260, 240, 370]), ("n", [9, -20], [100, 240, 240, 340]), ("se", [40, 10], [100, 260, 280, 350])]:
+    case(f"rectangle pulled at {c}", [["tap", 1, [170, 300]], ["shift", f".picked .corner.{c}", by]], lambda o, p, want=want: must(wide(sq(o, p)) == 2 and close(drawn(p, 1), want, 1.6), drawn(p, 1)), before=SQUARE)
+case("rectangle pulled at a corner with Shift", [["tap", 1, [170, 300]], ["shift", ".picked .corner.se", [70, 3], ["Shift"]]], lambda o, p: must(close(drawn(p, 1), [100, 260, 310, 380], 2), drawn(p, 1)), before=SQUARE)
+case("rectangle pulled at a side with Shift", [["tap", 1, [170, 300]], ["shift", ".picked .corner.e", [70, 3], ["Shift"]]], lambda o, p: must(close(drawn(p, 1), [100, 240, 310, 360], 2), drawn(p, 1)), before=SQUARE)
+case("drawing pulled at a corner", [["tap", 1, [170, 300]], ["shift", ".picked .corner.se", [40, 20]]], lambda o, p: must(wide(one(o, p, "/Ink")) == 2 and close(drawn(p, 1), [99, 259, 281, 361], 3), drawn(p, 1)), before=BOXED(kind="pen") + [SELECT])
+GUIDE = lambda way, at: [["press", "ruler"], ["rest"], ["lead", way, 1, at], ["leads"], ["tap", 1, [170, 300]]]
+case("left side snaps to a guide", GUIDE("down", [60, 500]) + [["shift", ".picked .corner.w", [-37, 0]]], lambda o, p: must(near(drawn(p, 1)[0], o["leads"][0][0][2], 1.2) and near(drawn(p, 1)[2], 240, 1.2), (drawn(p, 1), o["leads"])), before=SQUARE)
+case("upper side snaps to a guide", GUIDE("across", [400, 220]) + [["shift", ".picked .corner.n", [0, -37]]], lambda o, p: must(near(drawn(p, 1)[1], o["leads"][0][0][2], 1.2) and near(drawn(p, 1)[3], 340, 1.2), (drawn(p, 1), o["leads"])), before=SQUARE)
+case("text box pulled at a side", [["tap", 1, [110, 268]], ["shift", ".picked .corner.e", [60, 0]]], lambda o, p: must(" 12 Tf" in inside(one(o, p, "/FreeText"))[0] and near(drawn(p, 1)[2] - drawn(p, 1)[0], 220, 2), drawn(p, 1)), before=PUTBOX)
+for c, by, want in [("e", [40, 5], (100, 242, 300, 282)), ("n", [5, -20], (100, 242, 260, 302))]: case(f"link pulled at {c}", [["hover", 0, [180, 580]], ["shift", f".linked .corner.{c}", by]], to_page(1, want), before=MADE_LINK)
+
+# ---- Several at once
+def boxes(p, i=1): return [[round(float(v)) for v in (a["/Rect"][0], H - float(a["/Rect"][3]), a["/Rect"][2], H - float(a["/Rect"][1]))] for a in annots(p, i)]
+THREEBOX = BOXED((100, 260), (160, 300)) + [["drag", 1, [220, 280], [300, 330]], ["drag", 1, [420, 360], [460, 380]], SELECT]
+ADD = lambda *l: [["tap", 1, list(l[0])]] + [["tap", 1, list(p), {"held": ["Shift"]}] for p in l[1:]]
+ALL3 = ADD((130, 280), (260, 305), (440, 370))
+def several(name, steps, check, pick=ALL3, before=THREEBOX, **more): case(f"several {name}", pick + steps, check, before=before, **more)
+def places(want, by=1.2): return lambda o, p: must(all(close(a, b, by) for a, b in zip(boxes(p), want)), boxes(p))
+several("all have a frame", [["looks", ".picked", "boxShadow"], ["hitit", ".card summary"], ["looks", ".picked", "boxShadow"]], lambda o, p: must(all(len(l) == 3 and "none" not in l for l in o["looks"]) and not o["changed"], o["looks"]))
+several("given a colour", [["hitit", ".card >> Blue"]], lambda o, p: must([rgb(a) for a in annots(p, 1)] == [INK] * 3))
+several("given a line width and a fill", [["hitit", ".card summary"], ["field", "Line width", 4], ["field", "Fill, on or off", True]], lambda o, p: must(all(float(a["/BS"]["/W"]) == 4 and rgb(a, "/IC") == (255, 240, 170) for a in annots(p, 1))), changes=2)
+several("moved", [["drag", 1, [130, 280], [150, 320]]], places([[120, 300, 180, 340], [240, 320, 320, 370], [440, 400, 480, 420]], 1.6))
+several("moved by keys", [["key", "ArrowDown", ["Shift"], 2], ["pause", 700]], places([[100, 280, 160, 320], [220, 300, 300, 350], [420, 380, 460, 400]]))
+several("deleted", [["hitit", ".card >> Delete"]], lambda o, p: must(not annots(p, 1)))
+several("deleted by key", [["key", "Delete"]], lambda o, p: must(not annots(p, 1)))
+several("one taken away again", [["tap", 1, [260, 305], {"held": ["Shift"]}], ["hitit", ".card >> Blue"]], lambda o, p: must([rgb(a) for a in annots(p, 1)] == [INK, RED, INK]))
+several("all of the page by keys", [["key", "a", ["Mod"]], ["hitit", ".card >> Blue"]], lambda o, p: must([rgb(a) for a in annots(p, 1)] == [INK] * 3), pick=ADD((130, 280)))
+for b, want in {"Left sides in line": [[100, 260, 160, 300], [100, 280, 180, 330], [100, 360, 140, 380]], "Right sides in line": [[100, 260, 160, 300], [80, 280, 160, 330], [120, 360, 160, 380]], "Middles in line, one above the other": [[100, 260, 160, 300], [90, 280, 170, 330], [110, 360, 150, 380]],
+    "Tops in line": [[100, 260, 160, 300], [220, 260, 300, 310], [420, 260, 460, 280]], "Bottoms in line": [[100, 260, 160, 300], [220, 250, 300, 300], [420, 280, 460, 300]], "Middles in line, side by side": [[100, 260, 160, 300], [220, 255, 300, 305], [420, 270, 460, 290]],
+    "Same room between them, side by side": [[100, 260, 160, 300], [250, 280, 330, 330], [420, 360, 460, 380]], "Same room between them, one above the other": [[100, 260, 160, 300], [220, 305, 300, 355], [420, 360, 460, 380]],
+    "As wide as the first one": [[100, 260, 160, 300], [220, 280, 280, 330], [420, 360, 480, 380]], "As high as the first one": [[100, 260, 160, 300], [220, 280, 300, 320], [420, 360, 460, 400]], "As large as the first one": [[100, 260, 160, 300], [220, 280, 280, 320], [420, 360, 480, 400]]}.items():
+    several(b.lower(), [["hitit", f".card >> {b}"]], places(want))
+def grouped(o, p): a, b, c = annots(p, 1); must("/IRT" not in a and all(x["/RT"] == "/Group" and x["/IRT"].get_object()["/NM"] == a["/NM"] for x in (b, c)))
+GROUP = ALL3 + [["hitit", ".card >> Group"]]
+case("group made", GROUP, grouped, before=THREEBOX)
+GROUPED = THREEBOX + GROUP + [["press", "hand"], SELECT]
+case("group moved by one of them", [["tap", 1, [440, 370]], ["drag", 1, [440, 370], [450, 400]]], places([[110, 290, 170, 330], [230, 310, 310, 360], [430, 390, 470, 410]], 1.6), before=GROUPED)
+case("group given a colour", [["tap", 1, [260, 305]], ["hitit", ".card >> Blue"]], lambda o, p: (grouped(o, p), must([rgb(a) for a in annots(p, 1)] == [INK] * 3)), before=GROUPED)
+case("group with a text", [["tap", 1, [260, 305]], ["hitit", "[aria-label='Comment text']"], ["write", "All of them"], ["hitit", ".card .primary"]], lambda o, p: (grouped(o, p), must(annots(p, 1)[0]["/Contents"] == "All of them")), before=GROUPED)
+case("group taken apart", [["tap", 1, [260, 305]], ["hitit", ".card >> Ungroup"]], lambda o, p: must(not any("/IRT" in a for a in annots(p, 1)) and len(annots(p, 1)) == 3), before=GROUPED)
+case("group deleted", [["tap", 1, [260, 305]], ["hitit", ".card >> Delete"]], lambda o, p: must(not annots(p, 1)), before=GROUPED)
+
+# ---- Copies
+COPY = [["tap", 1, [170, 300]], ["key", "c", ["Mod"]]]
+case("comment copied and pasted beside it", COPY + [["press", "comments-paste"]], lambda o, p: must(boxes(p) == [[100, 260, 240, 340], [112, 272, 252, 352]] and len({a["/NM"] for a in annots(p, 1)}) == 2, boxes(p)), before=SQUARE)
+case("comment copied with the button", [["tap", 1, [170, 300]], ["hitit", "#ribbon-tabs >> Comment"], ["hitit", ".ribbon-more"], ["hitit", "#ribbon-rest [data-id=comments-copy]"], ["rest"], ["press", "comments-paste"]], lambda o, p: must(len(boxes(p)) == 2 and rgb(annots(p, 1)[1]) == RED, boxes(p)), before=SQUARE)
+case("comment pasted twice", COPY + [["press", "comments-paste"], ["press", "comments-paste"]], lambda o, p: must(boxes(p)[2] == [124, 284, 264, 364], boxes(p)), before=SQUARE, changes=2)
+case("comment pasted by the paste event", COPY + [["pasteclip", ""]], lambda o, p: must(len(boxes(p)) == 2), before=SQUARE)
+case("comment pasted in the same place of a turned page", COPY + [["goto", 2], ["rest"], ["press", "comments-paste-same"]], lambda o, p: must(close(drawn(p, 2), [100, 260, 240, 340], 1.5) and len(annots(p, 1)) == 1, drawn(p, 2)), before=SQUARE)
+case("comment pasted in the same place by keys", COPY + [["goto", 0], ["rest"], ["key", "v", ["Mod", "Shift"]]], lambda o, p: must(boxes(p, 0) == [[100, 260, 240, 340]], boxes(p, 0)), before=SQUARE)
+case("text box pasted on a turned page", [["tap", 1, [110, 268]], ["press", "comments-copy"], ["goto", 2], ["rest"], ["press", "comments-paste-same"]], lambda o, p: (lambda a, b: must(a["/Contents"] == "Seen by Kim" and close(b, [80, 260, 240, b[3]], 2) and b[3] < 295, b))(annots(p, 2)[0], drawn(p, 2)), before=PUTBOX)
+case("several comments copied", ALL3 + [["press", "comments-copy"], ["press", "comments-paste"]], lambda o, p: must([[a - 12 for a in b] for b in boxes(p)[3:]] == boxes(p)[:3], boxes(p)), before=THREEBOX)
+case("comment cut", [["tap", 1, [170, 300]], ["cutclip"], ["rest"], ["press", "comments-paste-same"]], lambda o, p: must(boxes(p) == [[100, 260, 240, 340]], boxes(p)), before=SQUARE, changes=2)
+case("comment pasted into another document", COPY + [["open", str(OUT / "talk.pdf")], ["press", "comments-paste-same"]], lambda o, p: must(len(annots(p)) == len(annots(str(OUT / "talk.pdf"))) + 1 and annots(p)[-1]["/Subtype"] == "/Square", len(annots(p))), before=SQUARE, last=True)
+case("nothing chosen to copy", [["press", "comments-copy"], ["pause", 100], ["see"]], says("Click the comment"))
+
+# ---- Looking at all, or at none
+def red(o, k=-1): return o["ink"][k]
+INKS = ["ink", 1, [98, 258, 242, 342], [210, 45, 45]]
+case("comments hidden and shown", [INKS, ["press", "comments-hide"], INKS, ["press", "comments-hide"], INKS], lambda o, p: must(red(o, 0) > 100 and red(o, 1) == 0 and red(o, 2) > 400 and not o["changed"], o["ink"]), before=SQUARE)
+case("hidden comments are not opened", [["press", "comments-hide"], ["tap", 1, [170, 300]], ["key", "Delete"]], nothing, before=SQUARE)
+case("a new comment shows the hidden ones", [["press", "comments-hide"], *BOXED((300, 400), (400, 450)), INKS], lambda o, p: must(red(o) > 100 and len(annots(p, 1)) == 2, o["ink"]), before=SQUARE)
+WITHTEXT = SQUARE + [["tap", 1, [170, 300]], ["hitit", "[aria-label='Comment text']"], ["write", "Mind the pipes"], ["hitit", ".card .primary"]]
+case("all notes opened and closed", [["press", "notes-open"], ["count", ".note-paper"], ["hitit", ".note-paper"], ["count", ".card"], ["press", "notes-open"], ["count", ".note-paper"]], lambda o, p: must(o["count"] == [[1, "Mind the pipes"], [1, "Mind the pipes"], [0, ""]] or (o["count"][0][0] == 1 and "Mind the pipes" in o["count"][0][1] and o["count"][1][0] == 1 and o["count"][2][0] == 0), o["count"]), before=WITHTEXT)
+case("open notes have the colour of their comment", [["press", "notes-open"], ["looks", ".note-paper", "borderLeftColor"], ["looks", ".note-paper", "justifyContent"], ["press", "notes-open"]], lambda o, p: must(o["looks"] == [["rgb(210, 45, 45)"], ["start"]], o["looks"]), before=WITHTEXT)
+FILTERED = lambda label, v: [["hitit", "Comments"], ["field", label, v], ["see"]]
+MIXED = SQUARE + [["press", "mark-circle"], ["field", "Colour", "#1e78c8"], ["drag", 1, [300, 400], [400, 450]], SELECT]
+case("list only of one kind", FILTERED("Kind of comment", "Ellipse"), lambda o, p: must(".remark" and "Ellipse" in see(o)["side"].split("Any colour")[-1] and see(o)["side"].count("Rectangle") <= 1, see(o)["side"]), before=MIXED)
+case("list only of one colour", FILTERED("Colour of the comment", "Red") + [["count", "#side .remark"]], lambda o, p: must(o["count"][0][0] == 1 and "Rectangle" in o["count"][0][1], o["count"]), before=MIXED)
+
+# ---- Links with frames, files, views and steps
+def FRAME(kind, colour="#d22d2d", width=2): return [["set", {"frame": kind}], ["set", {"color": colour, "width": width}]]
+GOES = [["set", {"kind": "page"}], ["set", {"page": 2}]]
+def ringed(o, p): a, = links(p); must(rgb(a) == RED and float(a["/BS"]["/W"]) == 2 and has(p, 0, (100, 560, 260, 600), RED, least=300) and target(p, a)[0] == 1, a); return a
+case("link with a frame", LINK() + GOES + FRAME("solid") + [["ok"]], ringed)
+case("link with a dashed frame", LINK() + GOES + FRAME("dashed") + [["ok"]], lambda o, p: must(ringed(o, p)["/BS"]["/S"] == "/D"))
+case("link with a line below", LINK() + GOES + FRAME("under") + [["ok"]], lambda o, p: (lambda a: must(a["/BS"]["/S"] == "/U" and has(p, 0, (110, 597, 250, 601), RED, least=200) and not has(p, 0, (100, 560, 260, 590), RED, least=1)))(links(p)[0]))
+case("link given a frame later", [["tap", 0, [180, 580]], ["dialog", "Change link"], *FRAME("solid"), ["ok"]], ringed, before=MADE_LINK)
+case("link without its frame again", [["tap", 0, [180, 580]], ["dialog", "Change link"], ["set", {"frame": "none"}], ["ok"]], lambda o, p: must(not has(p, 0, (90, 550, 270, 610), RED, least=1)), before=LINK() + GOES + FRAME("solid") + [["ok"]])
+def act(a): return a["/A"].get_object()
+def fname(x): f = x["/F"].get_object(); return str(f["/UF"] if hasattr(f, "keys") else f)
+case("link to another file", LINK() + [["set", {"kind": "file"}], ["set", {"file": str(OUT / "talk.pdf")}], ["ok"]], lambda o, p: must(act(links(p)[0])["/S"] == "/GoToR" and fname(act(links(p)[0])).endswith("talk.pdf"), act(links(p)[0])))
+case("link to no file", LINK() + [["set", {"kind": "file"}], ["ok"]], refused="file")
+TOFILE = LINK() + [["set", {"kind": "file"}], ["set", {"file": str(OUT / "talk.pdf")}], ["ok"]]
+case("link to another file followed", [["press", "select"], ["tap", 0, [180, 580]], ["dialog", "Open this file"], ["click", "Open"], ["pause", 300], ["see"]], lambda o, p: must(see(o)["name"] == "talk.pdf", see(o)["name"]), before=TOFILE, last=True)
+case("link to a file that is gone", [["press", "select"], ["tap", 0, [180, 580]], ["dialog", "This file is not there"], ["shut"]], nothing, before=LINK() + [["set", {"kind": "file"}], ["set", {"file": str(OUT / "never.pdf")}], ["ok"]])
+case("link to a file that is no PDF", [["press", "select"], ["tap", 0, [180, 580]], ["dialog", "This file is not opened"], ["shut"]], nothing, before=LINK() + [["set", {"kind": "file"}], ["set", {"file": str(OUT / "bad.fdf")}], ["ok"]])
+def view(p, a): d = a["/Dest"]; return target(p, a)[0], [float(v) for v in d[2:5]]
+TOVIEW = LINK() + [["set", {"kind": "view"}], ["ok"], ["goto", 1], ["view", 2.6667], ["rest"], ["hitit", ".aim-bar >> Use This View"], ["rest"]]
+case("link to a view", TOVIEW, lambda o, p: must(view(p, links(p)[0])[0] == 1 and near(view(p, links(p)[0])[1][2], 2, .01), view(p, links(p)[0])))
+case("link to a view followed", [["press", "zoom-100"], ["goto", 0], ["press", "select"], ["tap", 0, [180, 580]], ["pause", 200], ["see"]], lambda o, p: must(see(o)["page"] == 1 and near(see(o)["zoom"], 200, 1), (see(o)["page"], see(o)["zoom"])), before=TOVIEW)
+case("link to a view given up", LINK() + [["set", {"kind": "view"}], ["ok"], ["hitit", ".aim-bar >> Cancel"], ["rest"]], nothing)
+MORESTEPS = LINK() + GOES + [["hitit", "Then also open…"], ["dialog", "And then"], ["set", {"kind": "web"}], ["set", {"url": "https://example.org/next"}], ["click", "Add Step"], ["rest"], ["dialog", "Add link"], ["ok"]]
+case("link with two steps", MORESTEPS, lambda o, p: (lambda x: must(x["/S"] == "/GoTo" and x["/Next"].get_object()["/URI"] == "https://example.org/next", x))(act(links(p)[0])))
+case("link with two steps followed", [["press", "select"], ["tap", 0, [180, 580]], ["dialog", "Open this web page"], ["see"], ["click", "Cancel"]], lambda o, p: must(see(o)["page"] == 1 and "example.org/next" in see(o)["dialog"], see(o)["page"]), before=MORESTEPS)
+case("link with a step taken away", [["tap", 0, [180, 580]], ["dialog", "Change link"], ["hitit", "[aria-label='Remove this step']"], ["ok"]], lambda o, p: must(target(p, links(p)[0])[0] == 1 and "/A" not in links(p)[0], links(p)[0]), before=MORESTEPS)
+
+# ---- Bookmarks: finding, and from a sample
+bm("searched", [["setit", "[aria-label='Find a bookmark']", "wat"], ["count", ".leaf"], ["setit", "[aria-label='Find a bookmark']", "zzz"], ["count", ".leaf"], ["setit", "[aria-label='Find a bookmark']", ""], ["count", ".leaf"]], lambda o, p: must([n for n, _ in o["count"]] == [1, 0, 5] and "3. Watering" in o["count"][0][1] and not o["changed"], o["count"]))
+HERE = lambda *go: [["hitit", "[aria-label='Fold all']"], *go, ["rest"], ["hitit", "[aria-label='Find the bookmark for this place']"], ["rest"], ["count", ".leaf[aria-selected=true]"]]
+bm("for the place on the screen", HERE(["goto", 1]), lambda o, p: must("3. Watering" in o["count"][0][1] and not o["changed"], o["count"]))
+bm("for the last page is the last one", HERE(["goto", 2]), lambda o, p: must("4. Tools" in o["count"][0][1], o["count"]))
+SAMPLE = MORE("The", "beds", "Bookmarks like this") + [["dialog", "Bookmarks like this text"]]
+case("bookmarks like a sample", SAMPLE + [["click", "Make Bookmarks"], ["rest"]], books("1. The beds | 2. The paths | 3. Watering | 4. Tools"))
+case("bookmarks like a sample without some words", SAMPLE + [["field", "Words to leave out", "paths, TOOLS"], ["pause", 100], ["click", "Make Bookmarks"], ["rest"]], books("1. The beds | 3. Watering"))
+case("bookmarks like two samples", MORE("Garden", "plan", "Bookmarks like this") + [["dialog", "Bookmarks like this text"], ["click", "Add Another Sample"], ["rest"], *SAMPLE, ["click", "Make Bookmarks"], ["rest"]], books("Garden plan(1. The beds | 2. The paths | 3. Watering | 4. Tools)"))
+case("bookmarks like a sample without a selection", [["press", "bookmark-sample"], ["pause", 100], ["see"]], says("Select some words"))
+
+# ---- Single keys for the tools
+DRAWN = ["drag", 1, [100, 260], [240, 340]]
+for k, kind in [("r", "/Square"), ("o", "/Circle"), ("l", "/Line"), ("a", "/Line"), ("d", "/Ink")]: case(f"key {k}", [SELECT, ["focusview"], ["key", k], DRAWN], lambda o, p, kind=kind: one(o, p, kind))
+case("key h marks what is selected", [SELECT, ["dragtext", 0, "gravel", "gravel"], ["key", "h"]], lambda o, p: one(o, p, "/Highlight", 0))
+case("key v goes back", [["press", "mark-square"], ["focusview"], ["key", "v"], ["see"]], lambda o, p: must(see(o)["tool"] == "select" and not o["changed"], see(o)["tool"]))
+case("keys while writing are letters", [["press", "mark-note"], ["tap", 1, [300, 300]], ["write", "h"], ["key", "r"], ["hitit", ".card .primary"]], lambda o, p: must(one(o, p, "/Text")["/Contents"].startswith("h")))
+case("keys switched off", [["press", "single-keys"], ["dialog", "Keys for comment tools"], ["field", "Use single keys", False], ["click", "Save"], SELECT, ["focusview"], ["key", "r"], ["see"]], lambda o, p: must(see(o)["tool"] == "select" and not o["changed"], see(o)["tool"]))
 main()

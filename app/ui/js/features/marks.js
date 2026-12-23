@@ -1,4 +1,4 @@
-// Bookmarks, links, articles, sound and video, attachments, stamps, text boxes, shapes, measuring, proof marks, reports, comparing and reading aloud.
+// Bookmarks, links, articles, sound and video, attachments, stamps, text boxes, shapes, measuring, proof marks, looks, groups, reports, comparing and reading aloud.
 import './marks/bookmarks.js';
 import './marks/links.js';
 import './marks/articles.js';
@@ -10,5 +10,8 @@ import './marks/proof.js';
 import './marks/stamps.js';
 import './marks/measure.js';
 import './marks/talk.js';
+import './marks/looks.js';
+import './marks/several.js';
+import './marks/keys.js';
 import './marks/compare.js';
 import './marks/speak.js';

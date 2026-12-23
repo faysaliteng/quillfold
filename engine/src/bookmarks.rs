@@ -32,6 +32,21 @@ pub struct Passage {
     pub size: f32,
     pub bold: bool,
     pub lines: usize,
+    #[serde(default)]
+    pub family: String,
+    #[serde(default)]
+    pub color: [u8; 3],
+}
+
+/// Text that shows how the headings of one level look.
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct TextSample {
+    pub size: f32,
+    pub bold: bool,
+    pub family: String,
+    pub color: [u8; 3],
+    /// 0 for the highest.
+    pub level: usize,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -242,7 +257,7 @@ impl Doc {
     /// The paragraphs of a page, for finding headings.
     pub fn passages(&mut self, page: usize) -> Result<Vec<Passage>> {
         let level = self.blocks(page)?.into_iter().filter(|b| b.angle.abs() < 1.0);
-        Ok(level.map(|b| Passage { page, y: b.rect.y, text: b.lines.iter().map(|l| l.text.trim()).collect::<Vec<_>>().join(" "), size: b.size, bold: b.bold, lines: b.lines.len() }).collect())
+        Ok(level.map(|b| Passage { page, y: b.rect.y, text: b.lines.iter().map(|l| l.text.trim()).collect::<Vec<_>>().join(" "), size: b.size, bold: b.bold, lines: b.lines.len(), family: b.family, color: b.color }).collect())
     }
     /// Makes bookmarks for headings, after the ones that are there or instead of them.
     pub fn make_bookmarks(&mut self, items: &[Heading], replace: bool) -> Result<()> {
@@ -317,6 +332,30 @@ pub fn headings(all: &[Passage]) -> Vec<Heading> {
         }
         out.push(Heading { title: p.text.split_whitespace().collect::<Vec<_>>().join(" "), level: around.len(), page: p.page, y: p.y });
         around.push(r);
+    }
+    out
+}
+
+/// Finds the paragraphs that look like one of the samples. Those with one of the words in `without` are passed over.
+pub fn like_samples(all: &[Passage], samples: &[TextSample], without: &[String]) -> Vec<Heading> {
+    let split = |t: &str| t.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_owned).collect::<Vec<_>>();
+    let without: Vec<Vec<String>> = without.iter().map(|w| split(w)).filter(|w| !w.is_empty()).collect();
+    let mut out: Vec<Heading> = vec![];
+    // The levels of the samples around the present one. One that is left out in between does not count.
+    let mut around: Vec<usize> = vec![];
+    for p in all {
+        let title = p.text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let near = |s: &&TextSample| (s.size - p.size).abs() <= (s.size * 0.03).max(0.2) && s.bold == p.bold && s.family == p.family && (0..3).all(|i| s.color[i].abs_diff(p.color[i]) <= 6);
+        let Some(s) = samples.iter().find(near) else { continue };
+        let words = split(&title);
+        if words.is_empty() || without.iter().any(|w| words.windows(w.len()).any(|x| x == &w[..])) {
+            continue;
+        }
+        while around.last().is_some_and(|&a| a >= s.level) {
+            around.pop();
+        }
+        out.push(Heading { title, level: around.len(), page: p.page, y: p.y });
+        around.push(s.level);
     }
     out
 }
