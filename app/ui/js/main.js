@@ -225,10 +225,13 @@ const COMMANDS = {
   combine, pictures,
   quit: async () => {
     freeze(true);
+    let ends = false;
     try {
       for (const d of [...docs]) if (!(await close(d))) return;
+      ends = true;
       await quit();
-    } finally { freeze(false); }
+    // The window lives a moment longer. It must not note then that nothing was open.
+    } finally { if (!ends) freeze(false); }
   },
 };
 /** These need an open document. */
@@ -280,6 +283,13 @@ document.addEventListener('keydown', (e) => {
   if (name && !(inApp && isMac && inMenu.has(name)) && (mod(e) || e.ctrlKey || /^F\d/.test(e.key) || !editable())) { e.preventDefault(); command(name); return; }
   if (e.key === 'Escape' && S.doc && !editable() && !e.defaultPrevented && !document.querySelector(':popover-open, dialog[open]')) setTool('select');
 });
+
+// What a browser does by itself has no place here. Its menu and its keys could load the window anew, and the work would be lost.
+document.addEventListener('contextmenu', (e) => {
+  const marked = e.target.closest?.('.page') && String(getSelection()).trim();
+  if (!marked && !e.target.closest?.('input, textarea, [contenteditable]')) e.preventDefault();
+});
+document.addEventListener('keydown', (e) => { if ((e.ctrlKey || e.metaKey) && (e.code === 'KeyR' || /^(r|F5)$/i.test(e.key))) e.preventDefault(); });
 
 // ---- Quick buttons, ribbon, tabs and status bar
 

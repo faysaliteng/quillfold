@@ -44,11 +44,17 @@ V("open again zoomed", [["press", "zoom-100"], ["view", 3], ["goto", 3], ["wheel
 V("open again turned", [["press", "view-right"], ["goto", 2], ["pause", 400], ["see"]] + AGAIN, left, last=True)
 V("open again as a book", [["press", "cover"], ["press", "one-page"], ["press", "fit-page"], ["goto", 3], ["pause", 400], ["see"]] + AGAIN, lambda o: (left(o), must(see(o)["shown"] == [3, 4], see(o)["shown"])), last=True)
 V("open again several", [["goto", 4], ["pause", 400], ["open", REPORT], ["pause", 400], ["hitit", "sample.pdf"], ["see"]] + AGAIN, left, last=True)
+V("open again after the app was ended", [["goto", 4], ["pause", 400], ["open", REPORT], ["pause", 400], ["see"], ["key", "q", ["Mod"]], ["pause", 400]] + AGAIN, lambda o: must(see(o)["tabs"] == see(o, 0)["tabs"], (see(o, 0)["tabs"], see(o)["tabs"])), last=True)
 V("open again not when switched off", [["goto", 4], ["pause", 400]] + AGAIN, lambda o: must(see(o)["tabs"] == ["Start*"], see(o)["tabs"]), prefs={"reopen": False}, last=True)
 V("open again what is protected", [["pause", 400]] + AGAIN, lambda o: must(see(o)["tabs"] == ["Start*"] and "locked-rc4.pdf" in see(o)["toast"], (see(o)["tabs"], see(o)["toast"])), file="locked-rc4.pdf", password="reader", last=True)
 V("a document opens where it was left", [["goto", 5], ["pause", 400], ["close"], ["rest"], ["open", S0], ["see"]], lambda o: must(see(o)["page"] == 5, see(o)["page"]), last=True)
 V("a document opens at the start when switched off", [["goto", 5], ["pause", 400], ["close"], ["rest"], ["open", S0], ["see"]], lambda o: must(see(o)["page"] == 0, see(o)["page"]), prefs={"remember-places": False}, last=True)
 
+
+# ---- What a browser does by itself has no place in an app: its menu, and loading the page anew, which would lose the work
+V("no menu of the browser", [["byitself", s_] for s_ in ("#stage .page", "#ribbon", "#side", "#tabs", "#status")], lambda o: must(o["byitself"] == [False] * 5, o["byitself"]))
+V("the menu for writing stays", [["byitself", "#seek input"]], lambda o: must(o["byitself"] == [True], o["byitself"]))
+V("the window is never loaded anew", [["byitself", "", *k_] for k_ in (("r", ["Control"]), ("R", ["Control", "Shift"]), ("r", ["Meta"]), ("F5", ["Control"]))], lambda o: must(o["byitself"] == [False] * 4, o["byitself"]))
 
 # ---- Settings, and keys of one's own
 def text(o, k=-1): return o["texts"][k]

@@ -399,6 +399,18 @@ const STEPS = {
     const at = middle(await until(sel, () => document.querySelector(sel)));
     await robot([['move', ...at], ['text', text], ...(key ? [['down', key], ['up', key]] : []), ['press', ...at], ['wait', 250], ['release', ...at]]); await sleep(60); await rest();
   },
+  /** Whether the browser would now do something of its own, such as showing its menu or loading the page anew. `keys` or a right click on `sel`. */
+  byitself: async (o, sel, ...keys) => {
+    let does = null;
+    const type = keys.length ? 'keydown' : 'contextmenu';
+    const look = (e) => { does = !e.defaultPrevented; e.preventDefault(); };
+    addEventListener(type, look);
+    if (keys.length) await robot([['down', ...keys], ['up', ...keys]]);
+    else { const at = middle(await until(sel, () => document.querySelector(sel))); await robot([['move', ...at], ['press', ...at, { button: 'right' }], ['release', ...at, { button: 'right' }]]); }
+    await sleep(60);
+    removeEventListener(type, look);
+    (o.byitself ??= []).push(does);
+  },
   /** Scrolls the panel on the right by the wheel. */
   panelwheel: async (o, dy) => { const r = document.querySelector('.props-list').getBoundingClientRect(); await robot([['wheel', r.left + 6, r.top + r.height / 2, dy], ['wait', 150]]); await rest(); },
   /** How far the panel is scrolled, and how far it could be. */
