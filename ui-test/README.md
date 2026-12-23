@@ -11,7 +11,7 @@ which ends by itself after a quiet hour. All its certificates and passwords are 
 
 ```sh
 (cd app && cargo build --profile checks --features devserver --bin devserver)
-node ui-test/run.mjs marks order files batch core view window cloud secure annotate edit objects convert forms output archive     # everything
+node ui-test/run.mjs marks order files batch core view window cloud secure annotate edit objects convert forms output archive ai     # everything
 node ui-test/run.mjs --parts=1 speed                       # how smooth editing is, alone, so that nothing else slows it
 node ui-test/run.mjs --only='^redact' core                 # only cases whose name fits
 ```
@@ -30,6 +30,7 @@ node ui-test/run.mjs --only='^redact' core                 # only cases whose na
 | `secure.py` | Digital IDs, certificate signatures, time stamps, permissions, encryption for people, private data, whole pages, safety check |
 | `annotate.py` | Text boxes, shapes, marks on text, stamps, measuring, answers, links, bookmarks, attached files, reports, comparing, articles, sound and video |
 | `convert.py` | Text recognition, saving as Word, Excel, PowerPoint, web page, Markdown, rich and plain text, files of other kinds to PDF, new documents, the clipboard, the file check. LibreOffice reads and makes the office files, and `openpyxl` is needed for the sheets |
+| `ai.py` | The assistant: setting it up, what is sent and when, answers, new words for chosen text. The models are played by `models.py`, a small server on this computer only |
 | `cloud.py` | Files in the cloud: signing in, folders, search, opening, saving back, conflicts, copies, breaks and refusals. Sending for signature, and sensitivity labels. `clouds.py` plays all services on this computer; no real one is asked |
 | `output.py` | Printing: the finished sheets and what the printer would be told, portfolios, the message with the file attached, pages of the web. Nothing is sent to a printer or a mail program. The web page comes from the test server itself |
 | `archive.py` | Copies for archiving (PDF/A), the check for a standard, for print and for screen readers, putting fonts inside, thin lines, where the paper is cut |

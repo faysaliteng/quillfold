@@ -40,7 +40,7 @@ const TABS = [
     ['Use', 'hand select', ''],
     ['Change', 'edit-text edit-objects edit-join spelling find', ''],
     ['Add', 'text picture shapes article-draw', 'barcode'],
-    ['Links and bookmarks', 'web-links link-add bookmark-add link-cross bookmark-headings', ''],
+    ['Links and bookmarks', 'web-links link-add bookmark-add link-cross bookmark-headings', 'bookmark-sample bookmark-here'],
     ['Insert', 'insert', ''],
     ['Chosen object', '', 'object-order object-align object-turn object-clip object-outside'],
   ], 'Edit'],
@@ -60,7 +60,9 @@ const TABS = [
     ['Draw', MARKS[2], 'mark-polygon mark-cloud mark-polyline mark-eraser'],
     ['Stamp', 'stamps ticks', ''],
     ['Measure', 'measure-distance measure-path measure-area', ''],
-    ['Manage', 'compare', 'comments-report comments-export comments-import comments-name keep-tool'],
+    ['Look at', '', 'comments-hide notes-open'],
+    ['Copies', '', 'comments-copy comments-paste comments-paste-same'],
+    ['Manage', 'compare', 'comments-report comments-export comments-import comments-name keep-tool single-keys'],
   ], 'Comment and mark'],
   ['view', 'View', [
     ['Layout', 'one-page scrolled two-pages cover split-view', ''],
@@ -97,6 +99,12 @@ const TABS = [
     ['Tags', 'access-tag access-order access-pictures access-tables', ''],
     ['Document', 'check-file check-standard properties word-count', 'space'],
   ], 'Check'],
+  ['assistant', 'Assistant', [
+    ['Use', 'hand select', ''],
+    ['Ask', 'assistant-open ai-summary ai-explain ai-points', ''],
+    ['Other words', 'ai-change ai-translate', ''],
+    ['Set up', 'ai-settings', ''],
+  ], 'Assistant'],
   ['help', 'Help', [['Help', 'tools shortcuts settings about', '']]],
 ];
 
@@ -235,12 +243,12 @@ function tabs() {
   }, name)), button({ icon: folded ? 'down' : 'up', class: 'fold', label: folded ? 'Show the tools' : 'Hide the tools', onclick: fold }));
 }
 
-/** Every tool and command that has a button, for the search: [{id, label, title, icon, tab, off, run}]. */
-export function everything() {
+/** Every tool and command that has a button, for the search: [{id, label, title, icon, tab, off, run}]. Those that open a menu need a place for it: `run(el)`. */
+export function everything(menus = false) {
   const seen = new Map();
   for (const t of TABS) for (const id of groupsOf(t).flatMap((g) => g.slice(1).flat()).flatMap((x) => [x, ...(commands[x]?.holds ?? [])])) {
     const c = find(id);
-    if (c && !c.menu && !seen.has(id)) seen.set(id, { ...c, id, tab: t[1] });
+    if (c && (menus || !c.menu) && !seen.has(id)) seen.set(id, { ...c, id, tab: t[1] });
   }
   return [...seen.values()];
 }

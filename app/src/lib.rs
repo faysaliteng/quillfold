@@ -2,6 +2,7 @@
 //! Both front doors use it: the Tauri window (main.rs) and the test server (bin/devserver.rs).
 mod cloud;
 mod features;
+pub mod ai;
 pub mod keys;
 pub mod mail;
 pub mod outside;
@@ -12,7 +13,7 @@ pub mod webpage;
 
 use anyhow::{anyhow, bail, Context, Result};
 use base64::{prelude::BASE64_STANDARD, Engine as _};
-use engine::{read_pictures, Doc, Engine, FontStore, NewAnnot, Rect, Restyle};
+use engine::{read_pictures, Doc, Engine, FontStore, Look, NewAnnot, Rect, Restyle};
 use recovery::Shelf;
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::{json, Value};
@@ -62,6 +63,14 @@ impl Worker {
         Worker { engine: tx, cloud }
     }
     pub fn send(&self, cmd: String, args: Value, done: impl FnOnce(Result<Reply, String>) + Send + 'static) {
+        // Waiting for a model must not hold up the document.
+        if ai::knows(&cmd) {
+            std::thread::spawn(move || {
+                let told = catch_unwind(AssertUnwindSafe(|| ai::run(&cmd, &args))).unwrap_or_else(|_| Err(anyhow!("internal error")));
+                done(told.map(Reply::Json).map_err(|e| format!("{e:#}")));
+            });
+            return;
+        }
         // What waits for the network must not hold up the engine.
         if cmd.starts_with("cloud_") && cmd != "cloud_open" {
             let me = self.clone();
@@ -291,6 +300,7 @@ impl Session {
                 let (scale, clip) = (arg(&a, "scale")?, arg(&a, "clip")?);
                 let (w, h, mut px) = match arg::<Option<Vec<usize>>>(&a, "without")? {
                     Some(ids) => d.as_seen(|d| d.render_without(page()?, &ids, scale, clip))?,
+                    None if arg::<Option<bool>>(&a, "bare")? == Some(true) => d.as_seen(|d| d.render_bare(page()?, scale, clip))?,
                     None => d.as_seen(|d| d.render(page()?, scale, clip))?,
                 };
                 // The size follows the pixels, so that they do not have to be moved.
@@ -376,6 +386,10 @@ impl Session {
                 Some(features::Done::Changed(v)) => extra = v,
                 None => bail!("unknown command: {cmd}"),
             },
+        }
+        // How a new comment looks beyond what its kind asks for, as part of the same step.
+        if let Some(look) = arg::<Option<Look>>(&a, "dress")? {
+            d.dress_last(page()?, &look)?;
         }
         // Saved, signed or undone: there is nothing left to keep.
         if let (false, Some(s)) = (d.dirty(), &mut self.shelf) {

@@ -489,6 +489,20 @@ const STEPS = {
   handle: async (o, sel, by, held) => { const el = await until(sel, () => document.querySelector(sel)); const r = el.getBoundingClientRect(); const a = [r.left + r.width / 2, r.top + r.height / 2]; await pull(a, [a[0] + by[0] * S.view.scale, a[1] + by[1] * S.view.scale], hold(held)); await sleep(60); await rest(); },
   path: async (o, i, points) => { const q = await pageOf(i, ...points); await robot([['move', ...q[0]], ['press', ...q[0]], ...q.map((p) => ['move', ...p, { button: 'held' }]), ['release', ...q.at(-1)]]); await sleep(60); await rest(); },
   chosen: async (o) => { const { pick } = await import('/js/arrange.js'); (o.chosen ??= []).push((pick?.items ?? []).map((x) => [x.kind, x.rect.x, x.rect.y, x.rect.w, x.rect.h, x.shape ?? null])); },
+  /** How many things there are for a selector, and what they say. */
+  count: async (o, sel) => { await rest(); const all = [...document.querySelectorAll(sel)].filter((e) => e.getClientRects().length); (o.count ??= []).push([all.length, all.map((e) => [e.innerText, ...[...e.querySelectorAll('textarea')].map((t) => t.value)].join(' ').trim()).join(' | ')]); },
+  /** How the things for a selector look: one property, as the browser has worked it out. */
+  looks: async (o, sel, prop) => { await rest(); (o.looks ??= []).push([...document.querySelectorAll(sel)].map((e) => getComputedStyle(e)[prop])); },
+  /** How many points of a colour the picture of a page has in an area. */
+  ink: async (o, i, [x0, y0, x1, y1], [r, g, b]) => {
+    await pageOf(i, [x0, y0], [x1, y1]);
+    const { base, page } = S.view.mounted.get(S.doc.pages[i]);
+    const k = base.width / page.w;
+    const d = base.getContext('2d').getImageData(Math.round(x0 * k), Math.round(y0 * k), Math.round((x1 - x0) * k), Math.round((y1 - y0) * k)).data;
+    let n = 0;
+    for (let q = 0; q < d.length; q += 4) if (Math.abs(d[q] - r) + Math.abs(d[q + 1] - g) + Math.abs(d[q + 2] - b) < 12) n++;
+    (o.ink ??= []).push(Math.round(n / k / k));
+  },
   view: async (o, zoom) => { S.view.zoomTo(zoom); await rest(); },
   /** Presses twice at a place. */
   /** Chooses from the menu that is open. */
@@ -518,7 +532,14 @@ const STEPS = {
   },
   later: async (o) => { const b = top() && named(top(), 'Later'); if (b) { await STEPS.read(o); await hit(top(), b); } },
   /** Presses “Stop” as soon as the window with the bar says this. */
-  halt: async (o, words) => { const d = await until(words, () => dialogs().find((x) => x.querySelector('progress') && x.innerText.includes(words)), 60000); named(d, 'Stop').click(); },
+  halt: async (o, words) => {
+    // Looking now and then is not enough: on a quick computer the words stand there for a moment only.
+    const look = () => { const d = dialogs().find((x) => x.querySelector('progress') && x.textContent.includes(words)); if (d) named(d, 'Stop').click(); return !!d; };
+    let done = look();
+    const eye = new MutationObserver(() => { done ||= look(); });
+    if (!done) eye.observe(document.body, { childList: true, subtree: true, characterData: true });
+    try { await until(words, () => done, 60000); } finally { eye.disconnect(); }
+  },
   /** A paste of our own making. The clipboard of the computer is left alone. */
   paste: async (o, { text, html, file }) => {
     const data = new DataTransfer();
@@ -531,6 +552,17 @@ const STEPS = {
   /** Which buttons of the window can be pressed, and what is hidden. */
   buttons: async (o) => { const d = top(); (o.buttons ??= []).push({ on: [...d.querySelectorAll('button:enabled')].map((b) => b.innerText.trim() || b.ariaLabel), off: [...d.querySelectorAll('button:disabled')].map((b) => b.innerText.trim() || b.ariaLabel), fields: [...d.querySelectorAll('.field')].filter((f) => !f.closest('[hidden]')).map((f) => f.querySelector('input, select')?.id.slice(2)), value: d.querySelector('input[type=text]')?.value }); },
 };
+// The assistant.
+Object.assign(STEPS, {
+  /** Waits until the newest answer has come to its end. */
+  answered: async () => { await until('the answer', () => { const all = document.querySelectorAll('.assistant .entry'); return all.length && !all[all.length - 1].querySelector('.waiting') && [...document.querySelectorAll('.assistant button.primary')].some((b) => b.textContent === 'Send'); }, 60000); await rest(); },
+  /** Waits until the newest answer says this. */
+  hears: async (o, words) => { await until(words, () => [...document.querySelectorAll('.assistant .entry')].at(-1)?.innerText.includes(words), 20000); },
+  /** Waits until the window for the settings says this. */
+  tells: async (o, words) => { await until(words, () => top()?.querySelector('.ai-result').textContent.includes(words), 20000); },
+  /** What the answers are made of. */
+  parts: async (o) => { await rest(); o.parts = [...document.querySelectorAll('.assistant .entry *')].map((e) => [e.localName, e.textContent]); },
+});
 const fieldBoxes = (name) => [...document.querySelectorAll('.fbox')].filter((b) => (b.querySelector('.tag')?.textContent ?? b.title) === name);
 
 /** Runs one case. `half` is a case that has restarted the server or the window: what it has seen, and the step to go on with. */
@@ -596,7 +628,7 @@ async function rest_of(c, out, o, first) {
   if (document.querySelector('.glass')) press('loupe');
   if (localStorage.getItem('props-folded') === 'true') document.getElementById('props-handle').click();
   if (document.body.classList.contains('present')) await robot([['down', 'Escape'], ['up', 'Escape']]);
-  for (const k of ['effect', 'layout', 'paper', 'theme', 'ruler', 'gridlines', 'signature', 'comment-colors', 'pen-width', 'text-style', 'stamp-date', 'stamp-name', 'speech-rate', 'stamp-server', 'keep-every', 'reopen', 'remember-places', 'keys', 'open-fit', 'form-tint', 'form-hello', 'recent-count', 'snap-grid', 'grid-step', 'guides', 'guide-lines', 'heed-opening', 'heed-turns', 'advance', 'advance-loop', 'find-files', 'glide', 'author', 'keep-tool', 'print', 'print-sets', 'web', 'smaller', 'page-pictures']) if (!(c.keep ?? []).includes(k)) prefs.set(k, undefined);
+  for (const k of ['effect', 'layout', 'paper', 'theme', 'ruler', 'gridlines', 'signature', 'comment-colors', 'pen-width', 'text-style', 'stamp-date', 'stamp-name', 'speech-rate', 'stamp-server', 'keep-every', 'reopen', 'remember-places', 'keys', 'open-fit', 'form-tint', 'form-hello', 'recent-count', 'snap-grid', 'grid-step', 'guides', 'guide-lines', 'heed-opening', 'heed-turns', 'advance', 'advance-loop', 'find-files', 'glide', 'author', 'keep-tool', 'print', 'print-sets', 'web', 'smaller', 'page-pictures', 'usual-looks', 'look-open', 'shape-width', 'shape-fill', 'textbox', 'measure-color', 'measure-width', 'single-keys']) if (!(c.keep ?? []).includes(k)) prefs.set(k, undefined);
   // Every part of the app reads them again.
   emit('settings', '');
   if (S.doc) await STEPS.sidepages();

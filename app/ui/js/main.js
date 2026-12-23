@@ -14,6 +14,7 @@ import './features/output.js';
 import './features/portfolio.js';
 import './features/archive.js';
 import './features/secure.js';
+import './features/ai.js';
 import './features/places.js';
 import { saveBack } from './features/cloud.js';
 import './features/signing.js';
@@ -380,7 +381,7 @@ const seek = h('input', { type: 'search', placeholder: 'Search tools or the docu
   const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
   if (step && rows.length) rows.forEach((r, i) => r.setAttribute('aria-selected', String(i === (at + step + rows.length) % rows.length)));
   else if (e.key === 'Enter') (rows[at] ?? rows[0])?.click();
-  else if (e.key === 'Escape') seek.blur();
+  else if (e.key === 'Escape') { seek.value = ''; seek.blur(); }
   else return;
   e.preventDefault();
   e.stopPropagation();
@@ -392,10 +393,10 @@ function seekNow() {
   const words = text.toLowerCase().split(/\s+/);
   const has = (t) => words.every((w) => t.toLowerCase().includes(w));
   // Names count more than descriptions.
-  const found = everything().filter((c) => has(`${c.label} ${c.title ?? ''} ${c.tab}`)).sort((a, b) => has(b.label) - has(a.label)).slice(0, 9);
+  const found = everything(true).filter((c) => has(`${c.label} ${c.title ?? ''} ${c.tab}`)).sort((a, b) => has(b.label) - has(a.label)).slice(0, 9);
   const row = (face, run, off, tab) => h('button', { type: 'button', role: 'option', 'aria-selected': 'false', disabled: off, onclick: () => { seekList.hidePopover(); seek.value = ''; seek.blur(); run(); } }, icon(face[0]), h('span', {}, face[1]), tab && h('small', {}, tab));
   seekList.replaceChildren(
-    ...found.map((c) => row([c.icon, c.label], c.run, c.off, c.tab)),
+    ...found.map((c) => row([c.icon, c.label], () => c.run($('seek')), c.off, c.tab)),
     ...(S.doc ? [row(['find', `Find “${text}” in the document`], () => { showSide('find'); findText(text); })] : []),
   );
   if (!seekList.childElementCount) seekList.append(h('p', { class: 'small' }, 'No tool has that name.'));
@@ -414,7 +415,7 @@ async function shortcuts() {
   if (r) await settings('keyboard');
 }
 async function about() {
-  await dialog({ title: `About ${APP}`, body: [h('img', { src: 'icon.svg', alt: '', class: 'logo' }), h('p', {}, 'A free, open-source PDF editor. Your documents stay on your computer: no account, no subscription, and nothing is uploaded unless you send it to the cloud yourself.')], actions: [{ text: 'Close', value: '', primary: true }] });
+  await dialog({ title: `About ${APP}`, body: [h('img', { src: 'icon.svg', alt: '', class: 'logo' }), h('p', {}, 'A free, open-source PDF editor. Your documents stay on your computer: no account, no subscription. Something of them only leaves it when you ask for it, for example by saving to a cloud drive or by asking the assistant that you set up.')], actions: [{ text: 'Close', value: '', primary: true }] });
 }
 
 function tabs() {

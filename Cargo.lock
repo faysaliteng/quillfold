@@ -3694,6 +3694,7 @@ dependencies = [
  "getrandom 0.4.4",
  "image",
  "keyring-core",
+ "log",
  "md-5",
  "objc2",
  "objc2-foundation",

@@ -114,7 +114,7 @@ impl Engine {
         }
         let mut d = out.context("This picture has no pages.")?;
         d.raw.drop_pages();
-        d.raw.clean = false;
+        d.raw.touch();
         Ok(d)
     }
     /// A new document with empty pages, or pages with a pattern.
