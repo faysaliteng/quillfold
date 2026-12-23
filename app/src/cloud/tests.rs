@@ -145,12 +145,12 @@ fn login(r: &Req) -> Option<Resp> {
 /// Connects one account and returns its id.
 fn connected(c: &Cloud, name: &str) -> String {
     let s = service(name).unwrap();
-    c.set_up(s.app, "test-client", s.drive.door().secret.then_some("from-the-form")).unwrap();
+    c.set_up(s.app, "test-client", s.place().door().secret.then_some("from-the-form"), None).unwrap();
     c.connect(s, &job(), &[]).unwrap()["account"].as_str().unwrap().into()
 }
 fn client<'a>(cloud: &'a Cloud, account: &'a str, job: &'a Arc<Job>) -> Client<'a> {
     let s = service(&cloud.account(account).unwrap().service).unwrap();
-    Client { cloud, account, hosts: s.drive.hosts(), job }
+    Client { cloud, account, service: s, job }
 }
 
 // ---- Signing in
@@ -190,7 +190,7 @@ fn a_refused_or_forged_answer_connects_nothing() {
             false => login(r).unwrap(),
         });
         let c = f.cloud();
-        c.set_up("microsoft", "test-client", None).unwrap();
+        c.set_up("microsoft", "test-client", None, None).unwrap();
         let e = c.connect(service("onedrive").unwrap(), &job(), &[]).unwrap_err().to_string();
         assert!(e.contains(says), "{answer}: {e}");
         assert_eq!(f.seen.lock().unwrap().len(), 1, "{answer}: no token may be asked for");
@@ -229,7 +229,7 @@ fn waiting_for_the_browser_can_be_stopped_and_ends_by_itself() {
     let f = Fake::new(|r| login(r).unwrap());
     let mut c = f.cloud();
     c.browser = Box::new(|_| Ok(()));
-    c.set_up("microsoft", "test-client", None).unwrap();
+    c.set_up("microsoft", "test-client", None, None).unwrap();
     let j = job();
     let stop = j.clone();
     std::thread::spawn(move || (std::thread::sleep(Duration::from_millis(100)), stop.stop()));
@@ -243,7 +243,7 @@ fn without_a_client_id_nothing_goes_online() {
     let f = Fake::new(|r| login(r).unwrap());
     let c = f.cloud();
     assert!(c.connect(service("onedrive").unwrap(), &job(), &[]).unwrap_err().to_string().contains("needs setting up"));
-    assert!(c.set_up("microsoft", "two words", None).is_err());
+    assert!(c.set_up("microsoft", "two words", None, None).is_err());
     c.state().unwrap();
     assert!(f.paths().is_empty());
 }
@@ -273,7 +273,7 @@ fn a_withdrawn_permission_asks_to_sign_in_again() {
     let c = f.cloud();
     let id = connected(&c, "onedrive");
     let j = job();
-    let e = service("onedrive").unwrap().drive.list(&client(&c, &id, &j), None, None).err().unwrap();
+    let e = service("onedrive").unwrap().drive().unwrap().list(&client(&c, &id, &j), None, None).err().unwrap();
     assert_eq!(e, Trouble::SignIn);
     assert_eq!(c.state().unwrap()["accounts"][0]["asleep"], true);
     // Signing in again wakes the same connection.
@@ -289,7 +289,7 @@ fn no_connection_keeps_the_sign_in() {
     c.net.test = Some("http://127.0.0.1:9".into());
     c.passes.lock().unwrap().clear();
     let j = job();
-    assert_eq!(service("onedrive").unwrap().drive.list(&client(&c, &id, &j), None, None).err().unwrap(), Trouble::Offline);
+    assert_eq!(service("onedrive").unwrap().drive().unwrap().list(&client(&c, &id, &j), None, None).err().unwrap(), Trouble::Offline);
     assert_eq!(c.account(&id).unwrap().refresh.as_deref(), Some("REFRESH-1"));
 }
 #[test]
@@ -314,7 +314,7 @@ fn a_permission_never_goes_to_another_host() {
     let n = seen.len();
     for url in ["https://evil.example/next", "https://graph.microsoft.com.evil.example/", "https://graph.microsoft.com@evil.example/", "http://graph.microsoft.com/v1.0/"] {
         assert!(c.ask(|| Ask::get(url)).is_err(), "{url}");
-        assert!(service("onedrive").unwrap().drive.list(&c, Some("D|1"), Some(url)).is_err());
+        assert!(service("onedrive").unwrap().drive().unwrap().list(&c, Some("D|1"), Some(url)).is_err());
     }
     assert_eq!(f.seen.lock().unwrap().len(), n);
     assert_eq!(host("https://a.example:1/x"), Some("a.example:1"));
@@ -553,7 +553,7 @@ fn onedrive_lists_every_page_and_only_what_can_be_opened() {
     let f = graph_fake(Store::new("", 0));
     let (c, j) = (f.cloud(), job());
     let id = connected(&c, "onedrive");
-    let (c, d) = (client(&c, &id, &j), service("onedrive").unwrap().drive);
+    let (c, d) = (client(&c, &id, &j), service("onedrive").unwrap().drive().unwrap());
     let one = d.list(&c, None, None).unwrap();
     let names = |l: &drive::Listing| l.items.iter().map(|i| i.name.clone()).collect::<Vec<_>>();
     assert_eq!(names(&one), ["চুক্তি", "Same.pdf", "Same.pdf", "Shared.pdf"]);
@@ -570,7 +570,7 @@ fn onedrive_saves_back_in_pieces_and_survives_breaks() {
         let f = graph_fake(s.clone());
         let (c, j) = (f.cloud(), job());
         let id = connected(&c, "onedrive");
-        let (c, d) = (client(&c, &id, &j), service("onedrive").unwrap().drive);
+        let (c, d) = (client(&c, &id, &j), service("onedrive").unwrap().drive().unwrap());
         let i = d.look(&c, FILE).unwrap();
         assert_eq!(d.fetch(&c, &i).unwrap(), b"%PDF old");
         let (now, _) = d.replace(&c, FILE, &i.version, &big(1)).unwrap_or_else(|e| panic!("{fault}: {e:?}"));
@@ -588,7 +588,7 @@ fn onedrive_never_replaces_what_somebody_else_has_saved() {
         let f = graph_fake(s.clone());
         let (c, j) = (f.cloud(), job());
         let id = connected(&c, "onedrive");
-        let (c, d) = (client(&c, &id, &j), service("onedrive").unwrap().drive);
+        let (c, d) = (client(&c, &id, &j), service("onedrive").unwrap().drive().unwrap());
         if fault.is_empty() {
             s.lock().unwrap().put("Rita Sample", b"%PDF hers".to_vec());
         }
@@ -607,7 +607,7 @@ fn onedrive_says_why_it_cannot_save() {
         let f = graph_fake(s.clone());
         let (c, j) = (f.cloud(), job());
         let id = connected(&c, "onedrive");
-        let (c, d) = (client(&c, &id, &j), service("onedrive").unwrap().drive);
+        let (c, d) = (client(&c, &id, &j), service("onedrive").unwrap().drive().unwrap());
         assert_eq!(d.replace(&c, FILE, "c1", &big(3)).unwrap_err(), want);
         assert_eq!(s.lock().unwrap().data, b"%PDF old");
     }
@@ -618,7 +618,7 @@ fn onedrive_makes_a_new_file_and_never_takes_a_used_name() {
     let f = graph_fake(s.clone());
     let (cloud, j) = (f.cloud(), job());
     let id = connected(&cloud, "onedrive");
-    let (c, d) = (client(&cloud, &id, &j), service("onedrive").unwrap().drive);
+    let (c, d) = (client(&cloud, &id, &j), service("onedrive").unwrap().drive().unwrap());
     let data = Arc::new(b"%PDF new".to_vec());
     assert_eq!(d.create(&c, "D 1|P", "Contract.pdf", &data).unwrap_err(), Trouble::Taken);
     assert_eq!(d.create(&c, "D 1|P", "চুক্তি #1 & 100%.pdf", &data).unwrap().id, "D 1|F!2");
@@ -631,7 +631,7 @@ fn stopping_leaves_the_old_file() {
     let f = graph_fake(s.clone());
     let (c, j) = (f.cloud(), job());
     let id = connected(&c, "onedrive");
-    let (c, d) = (client(&c, &id, &j), service("onedrive").unwrap().drive);
+    let (c, d) = (client(&c, &id, &j), service("onedrive").unwrap().drive().unwrap());
     let watch = j.clone();
     std::thread::spawn(move || {
         while watch.done.load(SeqCst) < 1_000_000 {
@@ -778,7 +778,7 @@ fn sharepoint_shows_sites_and_libraries_and_checks_files_out() {
     });
     let (c, j) = (f.cloud(), job());
     let id = connected(&c, "sharepoint");
-    let (c, d) = (client(&c, &id, &j), service("sharepoint").unwrap().drive);
+    let (c, d) = (client(&c, &id, &j), service("sharepoint").unwrap().drive().unwrap());
     let names = |l: &drive::Listing| l.items.iter().map(|i| i.name.clone()).collect::<Vec<_>>();
     let sites = d.list(&c, None, None).unwrap();
     assert_eq!((names(&sites), sites.here.clone()), (vec!["Office".to_string()], None));
@@ -936,7 +936,7 @@ fn google_fake(fault: &'static str, times: u32) -> (Fake, Arc<Mutex<Shelf>>) {
     (f, s)
 }
 fn google_account(c: &Cloud) -> String {
-    c.set_up("google", "test-client", Some("from-the-form")).unwrap();
+    c.set_up("google", "test-client", Some("from-the-form"), None).unwrap();
     c.connect(service("google").unwrap(), &job(), &[]).unwrap()["account"].as_str().unwrap().into()
 }
 #[test]
@@ -947,7 +947,7 @@ fn google_shows_what_was_chosen_and_names_the_choice() {
     let again = cloud.connect(service("google").unwrap(), &j, google::CHOOSE).unwrap();
     assert_eq!((again["account"].as_str(), again["chosen"].clone()), (Some(&id[..]), json!(["G1", "G2"])));
     assert_eq!(cloud.state().unwrap()["accounts"][0]["name"], "omar@example.org");
-    let (c, d) = (client(&cloud, &id, &j), service("google").unwrap().drive);
+    let (c, d) = (client(&cloud, &id, &j), service("google").unwrap().drive().unwrap());
     let one = d.list(&c, None, None).unwrap();
     assert_eq!(one.items.iter().map(|i| (i.name.as_str(), i.folder)).collect::<Vec<_>>(), [("চুক্তি", true), ("Contract", false)]);
     assert_eq!(d.list(&c, None, one.next.as_deref()).unwrap().items.len(), 1);
@@ -963,7 +963,7 @@ fn google_saves_back_in_pieces_and_survives_breaks() {
         let (f, s) = google_fake(fault, times);
         let (cloud, j) = (f.cloud(), job());
         let id = google_account(&cloud);
-        let (c, d) = (client(&cloud, &id, &j), service("google").unwrap().drive);
+        let (c, d) = (client(&cloud, &id, &j), service("google").unwrap().drive().unwrap());
         let (now, between) = d.replace(&c, "G1", "r1", &big(1)).unwrap_or_else(|e| panic!("{fault}: {e:?}"));
         assert_eq!((now.version.as_str(), between.is_none()), ("r2", true), "{fault}");
         let s = s.lock().unwrap();
@@ -976,7 +976,7 @@ fn google_never_replaces_what_somebody_else_has_saved() {
         let (f, s) = google_fake(fault, 1);
         let (cloud, j) = (f.cloud(), job());
         let id = google_account(&cloud);
-        let (c, d) = (client(&cloud, &id, &j), service("google").unwrap().drive);
+        let (c, d) = (client(&cloud, &id, &j), service("google").unwrap().drive().unwrap());
         if fault.is_empty() {
             s.lock().unwrap().versions.push(("Rita Sample", b"%PDF hers".to_vec()));
         }
@@ -991,7 +991,7 @@ fn google_tells_when_somebody_saved_at_the_same_moment() {
     let (f, s) = google_fake("same moment", 1);
     let (cloud, j) = (f.cloud(), job());
     let id = google_account(&cloud);
-    let (c, d) = (client(&cloud, &id, &j), service("google").unwrap().drive);
+    let (c, d) = (client(&cloud, &id, &j), service("google").unwrap().drive().unwrap());
     let (now, b) = d.replace(&c, "G1", "r1", &big(1)).unwrap();
     let b = b.unwrap();
     assert_eq!((now.version.as_str(), b.by.as_str(), b.version.as_str()), ("r3", "Rita Sample", "r2"));
@@ -1014,7 +1014,7 @@ fn google_says_why_it_cannot_save_and_asks_about_a_taken_name() {
         let (f, s) = google_fake(fault, 99);
         let (cloud, j) = (f.cloud(), job());
         let id = google_account(&cloud);
-        let (c, d) = (client(&cloud, &id, &j), service("google").unwrap().drive);
+        let (c, d) = (client(&cloud, &id, &j), service("google").unwrap().drive().unwrap());
         let e = d.replace(&c, "G1", "r1", &big(3)).unwrap_err().say("Google Drive");
         assert!(e.contains(want), "{fault}: {e}");
         assert_eq!(s.lock().unwrap().versions.len(), 1, "{fault}");
@@ -1162,7 +1162,7 @@ fn dropbox_lists_searches_and_opens() {
     let (f, _) = dropbox_fake("", 0);
     let (cloud, j) = (f.cloud(), job());
     let id = dropbox_account(&cloud);
-    let (c, d) = (client(&cloud, &id, &j), service("dropbox").unwrap().drive);
+    let (c, d) = (client(&cloud, &id, &j), service("dropbox").unwrap().drive().unwrap());
     let one = d.list(&c, None, None).unwrap();
     assert_eq!(one.items.iter().map(|i| (i.name.as_str(), i.folder)).collect::<Vec<_>>(), [("চুক্তি", true), ("Contract.pdf", false)]);
     assert_eq!((one.others, one.here.as_deref(), one.items[1].parent.as_deref()), (1, Some("/"), Some("/Work")));
@@ -1179,7 +1179,7 @@ fn dropbox_saves_back_at_once_or_in_pieces_and_survives_breaks() {
             let (f, s) = dropbox_fake(fault, times);
             let (cloud, j) = (f.cloud(), job());
             let id = dropbox_account(&cloud);
-            let (c, d) = (client(&cloud, &id, &j), service("dropbox").unwrap().drive);
+            let (c, d) = (client(&cloud, &id, &j), service("dropbox").unwrap().drive().unwrap());
             let (now, _) = d.replace(&c, "id:one", "rev1", &data).unwrap_or_else(|e| panic!("{fault}: {e:?}"));
             assert_eq!((now.version.as_str(), s.lock().unwrap().data == *data), ("rev2", true), "{fault}");
         }
@@ -1191,7 +1191,7 @@ fn dropbox_never_replaces_what_somebody_else_has_saved() {
         let (f, s) = dropbox_fake(fault, 1);
         let (cloud, j) = (f.cloud(), job());
         let id = dropbox_account(&cloud);
-        let (c, d) = (client(&cloud, &id, &j), service("dropbox").unwrap().drive);
+        let (c, d) = (client(&cloud, &id, &j), service("dropbox").unwrap().drive().unwrap());
         if fault.is_empty() {
             let mut s = s.lock().unwrap();
             (s.data, s.version) = (b"%PDF hers".to_vec(), 2);
@@ -1208,7 +1208,7 @@ fn dropbox_says_why_and_never_takes_a_used_name() {
         let (f, s) = dropbox_fake(fault, 99);
         let (cloud, j) = (f.cloud(), job());
         let id = dropbox_account(&cloud);
-        let (c, d) = (client(&cloud, &id, &j), service("dropbox").unwrap().drive);
+        let (c, d) = (client(&cloud, &id, &j), service("dropbox").unwrap().drive().unwrap());
         assert_eq!(d.replace(&c, "id:one", "rev1", &big(3)).unwrap_err(), want);
         assert_eq!(s.lock().unwrap().data, b"%PDF old");
     }
@@ -1216,7 +1216,7 @@ fn dropbox_says_why_and_never_takes_a_used_name() {
     let (f, s) = dropbox_fake("answer", 1);
     let (cloud, j) = (f.cloud(), job());
     let id = dropbox_account(&cloud);
-    let (c, d) = (client(&cloud, &id, &j), service("dropbox").unwrap().drive);
+    let (c, d) = (client(&cloud, &id, &j), service("dropbox").unwrap().drive().unwrap());
     let data = Arc::new(b"%PDF new".to_vec());
     assert_eq!(d.create(&c, "/Work", "Contract.pdf", &data).unwrap_err(), Trouble::Taken);
     assert_eq!(d.create(&c, "/", "চুক্তি \u{1F4C4}.pdf", &data).unwrap().id, "id:two");
@@ -1383,11 +1383,11 @@ fn box_lists_searches_and_opens() {
     let (f, s) = box_fake("", 0);
     let (cloud, j) = (f.cloud(), job());
     // Without its secret, Box does not even start.
-    cloud.set_up("box", "test-client", None).unwrap();
+    cloud.set_up("box", "test-client", None, None).unwrap();
     assert!(cloud.connect(service("box").unwrap(), &j, &[]).unwrap_err().to_string().contains("secret"));
     assert!(f.paths().is_empty());
     let id = box_account(&cloud);
-    let (c, d) = (client(&cloud, &id, &j), service("box").unwrap().drive);
+    let (c, d) = (client(&cloud, &id, &j), service("box").unwrap().drive().unwrap());
     s.lock().unwrap().fault = ("ran out", 1);
     let one = d.list(&c, None, None).unwrap();
     assert_eq!(one.items.iter().map(|i| (i.name.as_str(), i.folder)).collect::<Vec<_>>(), [("চুক্তি", true), ("Contract.pdf", false)]);
@@ -1406,7 +1406,7 @@ fn box_saves_back_at_once_or_in_pieces_and_survives_breaks() {
             let (f, s) = box_fake(fault, times);
             let (cloud, j) = (f.cloud(), job());
             let id = box_account(&cloud);
-            let (c, d) = (client(&cloud, &id, &j), service("box").unwrap().drive);
+            let (c, d) = (client(&cloud, &id, &j), service("box").unwrap().drive().unwrap());
             let (now, _) = d.replace(&c, "11", "1", &data).unwrap_or_else(|e| panic!("{fault}: {e:?}"));
             assert_eq!((now.version.as_str(), s.lock().unwrap().data == *data), ("2", true), "{fault}");
         }
@@ -1418,7 +1418,7 @@ fn box_never_replaces_what_somebody_else_has_saved() {
         let (f, s) = box_fake(fault, 1);
         let (cloud, j) = (f.cloud(), job());
         let id = box_account(&cloud);
-        let (c, d) = (client(&cloud, &id, &j), service("box").unwrap().drive);
+        let (c, d) = (client(&cloud, &id, &j), service("box").unwrap().drive().unwrap());
         if fault.is_empty() {
             let mut s = s.lock().unwrap();
             (s.data, s.version) = (b"%PDF hers".to_vec(), 2);
@@ -1434,17 +1434,323 @@ fn box_says_why_and_never_takes_a_used_name() {
         let (f, s) = box_fake(fault, 99);
         let (cloud, j) = (f.cloud(), job());
         let id = box_account(&cloud);
-        let (c, d) = (client(&cloud, &id, &j), service("box").unwrap().drive);
+        let (c, d) = (client(&cloud, &id, &j), service("box").unwrap().drive().unwrap());
         assert_eq!(d.replace(&c, "11", "1", &big(3)).unwrap_err(), want);
         assert_eq!(s.lock().unwrap().data, b"%PDF old");
     }
     let (f, s) = box_fake("", 0);
     let (cloud, j) = (f.cloud(), job());
     let id = box_account(&cloud);
-    let (c, d) = (client(&cloud, &id, &j), service("box").unwrap().drive);
+    let (c, d) = (client(&cloud, &id, &j), service("box").unwrap().drive().unwrap());
     let data = Arc::new(b"%PDF new".to_vec());
     assert_eq!(d.create(&c, "5", "Contract.pdf", &data).unwrap_err(), Trouble::Taken);
     assert_eq!(d.create(&c, "5", "\u{1F4C4}.pdf", &data).unwrap_err(), Trouble::BadName);
     assert_eq!(d.create(&c, "5", "চুক্তি.pdf", &data).unwrap().id, "12");
     assert_eq!(s.lock().unwrap().made, [("চুক্তি.pdf".to_string(), data.to_vec())]);
+}
+
+// ---- Sending documents for signature
+
+use super::signing::{Doing, Letter, Stage};
+fn letter() -> Letter {
+    serde_json::from_value(json!({
+        "subject": " Please  sign ", "message": "Thank you", "ordered": true, "pages": [[612.0, 792.0], [842.0, 595.0]],
+        "people": [{ "name": "Rita Sample", "email": "rita@example.org", "signs": true }, { "name": "আনিস রহমান", "email": "anis@example.org", "signs": true }, { "name": "Omar Sample", "email": "omar@example.org", "signs": false }],
+        "marks": [
+            { "kind": "signature", "person": 0, "page": 0, "x": 100.0, "y": 200.0, "w": 150.0, "h": 40.0 },
+            { "kind": "date", "person": 0, "page": 0, "x": 300.0, "y": 210.0, "w": 90.0, "h": 18.0 },
+            { "kind": "signature", "person": 1, "page": 1, "x": 0.0, "y": 555.0, "w": 150.0, "h": 40.0 },
+            { "kind": "text", "person": 1, "page": 1, "x": 400.0, "y": 300.0, "w": 160.0, "h": 18.0 }
+        ]
+    }))
+    .unwrap()
+}
+#[test]
+fn a_letter_is_looked_over_before_anything_goes_online() {
+    let wrong = |f: fn(&mut Letter)| {
+        let mut l = letter();
+        f(&mut l);
+        l.check().unwrap_err().say("")
+    };
+    assert!(letter().check().is_ok());
+    assert!(wrong(|l| l.subject = "  ".into()).contains("subject"));
+    assert!(wrong(|l| l.people[1].name.clear()).contains("no name"));
+    for bad in ["", "rita", "rita@", "@example.org", "rita@example", "a b@example.org", "rita@example.org, omar@example.org", "rita@example.org\nBcc: x@example.org"] {
+        let mut l = letter();
+        l.people[0].email = bad.into();
+        assert!(l.check().unwrap_err().say("").contains("not complete"), "{bad}");
+    }
+    assert!(wrong(|l| l.marks.retain(|m| m.person != 1)).contains("আনিস রহমান has no place to sign"));
+    assert!(wrong(|l| l.marks[0].x = 500.0).contains("does not lie on a page"));
+    assert!(wrong(|l| l.marks[0].page = 7).contains("does not lie on a page"));
+    assert!(wrong(|l| l.marks[1].person = 2).contains("belongs to nobody"));
+    assert!(wrong(|l| l.people.iter_mut().for_each(|p| p.signs = false)).contains("at least one person"));
+}
+
+/// One document at a signing service.
+#[derive(Default)]
+struct Post {
+    body: Value,
+    drafts: u32,
+    status: &'static str,
+    /// How often the people were told of it.
+    told: u32,
+    thrown: u32,
+    fault: (&'static str, u32),
+}
+impl Post {
+    fn trips(&mut self, name: &str) -> bool {
+        let yes = self.fault.0 == name && self.fault.1 > 0;
+        self.fault.1 -= yes as u32;
+        yes
+    }
+}
+fn docusign_fake(fault: &'static str) -> (Fake, Arc<Mutex<Post>>) {
+    let s = Arc::new(Mutex::new(Post { fault: (fault, 1), ..Default::default() }));
+    let shared = s.clone();
+    let f = Fake::new(move |r| {
+        let mut s = shared.lock().unwrap();
+        const BASE: &str = "eu.docusign.net/restapi/v2.1/accounts/A%201";
+        if r.path == "account-d.docusign.com/oauth/auth" {
+            assert_eq!((r.field("code_challenge_method"), r.field("scope")), ("s256".into(), "signature extended".into()));
+            return head(say(302, json!(null)), "Location", format!("{}?code=CODE-1&state={}", r.field("redirect_uri"), r.field("state")));
+        }
+        if r.path == "account-d.docusign.com/oauth/token" {
+            assert!(r.field("client_secret").is_empty());
+            return say(200, json!({ "access_token": "ACCESS-1", "refresh_token": "REFRESH-1", "expires_in": 28800 }));
+        }
+        assert_eq!(r.header("authorization"), "Bearer ACCESS-1");
+        if r.path == "account-d.docusign.com/oauth/userinfo" {
+            let other = json!({ "account_id": "B", "is_default": false, "base_uri": "https://na3.docusign.net" });
+            let host = if s.trips("elsewhere") { "https://evil.example" } else { "https://eu.docusign.net" };
+            return say(200, json!({ "sub": "1", "email": "omar@example.org", "accounts": [other, { "account_id": "A 1", "is_default": true, "base_uri": host }] }));
+        }
+        let what = r.path.strip_prefix(BASE).unwrap_or_else(|| panic!("nobody asks for {}", r.path));
+        let people = |s: &Post| json!({ "signers": [
+            { "recipientId": "1", "name": "Rita Sample", "email": "rita@example.org", "status": if s.status == "completed" { "completed" } else { "delivered" }, "deliveredDateTime": "2026-12-22T10:00:00Z", "signedDateTime": "2026-12-22T11:00:00Z" },
+            { "recipientId": "2", "name": "আনিস রহমান", "email": "anis@example.org", "status": if s.status == "declined" { "declined" } else { "created" }, "declinedReason": if s.status == "declined" { "Wrong date" } else { "" } }],
+            "carbonCopies": [{ "recipientId": "3", "name": "Omar Sample", "email": "omar@example.org", "status": "created" }] });
+        match (r.method.as_str(), what) {
+            ("POST", "/envelopes") => {
+                if s.trips("refused") {
+                    return say(400, json!({ "errorCode": "ENVELOPE_ALLOWANCE_EXCEEDED", "message": "words" }));
+                }
+                (s.body, s.status) = (r.json(), "created");
+                s.drafts += 1;
+                say(201, json!({ "envelopeId": "E", "status": "created" }))
+            }
+            ("PUT", "/envelopes/E") if r.json()["status"] == "sent" => {
+                if s.trips("lost before") {
+                    return say(502, json!({}));
+                }
+                if s.trips("denied") {
+                    return say(400, json!({ "errorCode": "USER_LACKS_PERMISSIONS" }));
+                }
+                s.status = "sent";
+                s.told += 1;
+                if s.trips("lost after") { say(502, json!({})) } else { say(200, json!({ "envelopeId": "E" })) }
+            }
+            ("PUT", "/envelopes/E") => {
+                assert_eq!(r.json(), json!({ "status": "voided", "voidedReason": "A mistake" }));
+                s.status = "voided";
+                say(200, json!({}))
+            }
+            ("PUT", "/folders/recyclebin") => {
+                assert_eq!(r.json()["envelopeIds"], json!(["E"]));
+                s.thrown += 1;
+                say(200, json!({}))
+            }
+            ("GET", "/envelopes/E") => say(200, json!({ "envelopeId": "E", "emailSubject": "Please sign", "status": s.status, "sentDateTime": "2026-12-22T09:00:00Z", "recipients": people(&s) })),
+            ("GET", "/envelopes") => {
+                assert_eq!((r.field("include"), r.field("user_filter")), ("recipients".into(), "sender".into()));
+                let mut v = json!({ "envelopes": [{ "envelopeId": "E", "emailSubject": "Please sign", "status": s.status, "recipients": people(&s) }] });
+                if r.field("start_position") == "0" {
+                    v["nextUri"] = json!("/more");
+                }
+                say(200, v)
+            }
+            ("GET", "/envelopes/E/documents/combined") => Resp { status: 200, body: b"%PDF signed".to_vec(), ..Default::default() },
+            (m, p) => panic!("nobody asks for {m} {p}"),
+        }
+    });
+    (f, s)
+}
+fn docusign_account(c: &Cloud) -> Result<String> {
+    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+    c.set_up("docusign", "test-client", None, Some("account-d.docusign.com")).unwrap();
+    Ok(c.connect(service("docusign").unwrap(), &job(), &[])?["account"].as_str().unwrap().into())
+}
+#[test]
+fn docusign_sends_a_document_and_tells_how_far_it_is() {
+    let (f, s) = docusign_fake("");
+    let (cloud, j) = (f.cloud(), job());
+    let id = docusign_account(&cloud).unwrap();
+    let (c, d) = (client(&cloud, &id, &j), service("docusign").unwrap().desk().unwrap());
+    let pdf = Arc::new(b"%PDF contract".to_vec());
+    let sent = signing::send(d, &c, letter(), "চুক্তি.pdf", &pdf).unwrap();
+    assert_eq!((sent.stage, sent.id.as_str()), (Stage::Waiting, "E"));
+    assert_eq!(sent.people.iter().map(|p| p.doing).collect::<Vec<_>>(), [Doing::Seen, Doing::Later, Doing::Copy]);
+    {
+        let s = s.lock().unwrap();
+        assert_eq!((s.told, s.drafts, s.thrown), (1, 1, 0));
+        let b = &s.body;
+        assert_eq!((b["status"].as_str(), b["emailSubject"].as_str(), b["emailBlurb"].as_str()), (Some("created"), Some("Please sign"), Some("Thank you")));
+        assert_eq!(b["documents"][0]["documentBase64"], base64::prelude::BASE64_STANDARD.encode(&*pdf));
+        assert_eq!(b["documents"][0]["name"], "চুক্তি.pdf");
+        let r = &b["recipients"];
+        assert_eq!((&r["signers"][1]["name"], &r["signers"][1]["routingOrder"], &r["carbonCopies"][0]["recipientId"]), (&json!("আনিস রহমান"), &json!("2"), &json!("3")));
+        assert_eq!(r["signers"][0]["tabs"]["signHereTabs"], json!([{ "documentId": "1", "pageNumber": "1", "xPosition": "101", "yPosition": "193" }]));
+        assert_eq!(r["signers"][1]["tabs"]["textTabs"][0]["width"], "160");
+        assert_eq!(r["signers"][1]["tabs"]["signHereTabs"][0]["pageNumber"], "2");
+    }
+    let (one, next) = d.list(&c, None).unwrap();
+    assert_eq!((one.len(), next.as_deref()), (1, Some("25")));
+    assert_eq!(d.list(&c, next.as_deref()).unwrap().1, None);
+    s.lock().unwrap().status = "declined";
+    let now = d.look(&c, "E").unwrap();
+    assert_eq!((now.stage, now.why.as_deref(), now.people[1].doing), (Stage::Declined, Some("Wrong date"), Doing::Declined));
+    s.lock().unwrap().status = "completed";
+    assert_eq!(d.look(&c, "E").unwrap().stage, Stage::Done);
+    assert_eq!(d.fetch(&c, "E").unwrap(), b"%PDF signed");
+    d.cancel(&c, "E", "A mistake").unwrap();
+    assert_eq!(d.look(&c, "E").unwrap().stage, Stage::Cancelled);
+    assert!(f.paths().iter().all(|p| !p.contains("ACCESS") && !p.contains("REFRESH")));
+}
+#[test]
+fn nobody_gets_a_document_twice_or_without_our_saying_so() {
+    // What goes wrong, how often people are told, whether the draft is thrown away, and what is said.
+    for (fault, told, thrown, says) in [("refused", 0, 0, "no more documents left"), ("denied", 0, 1, "Nothing was sent"), ("lost before", 0, 1, "Nothing was sent"), ("lost after", 1, 0, "")] {
+        let (f, s) = docusign_fake(fault);
+        let (cloud, j) = (f.cloud(), job());
+        let id = docusign_account(&cloud).unwrap();
+        let (c, d) = (client(&cloud, &id, &j), service("docusign").unwrap().desk().unwrap());
+        let r = signing::send(d, &c, letter(), "a.pdf", &Arc::new(b"%PDF".to_vec()));
+        let s = s.lock().unwrap();
+        assert_eq!((s.told, s.thrown), (told, thrown), "{fault}");
+        match r {
+            Ok(v) => assert!(says.is_empty() && v.stage == Stage::Waiting, "{fault}"),
+            Err(e) => assert!(!says.is_empty() && e.say("DocuSign").contains(says), "{fault}: {e:?}"),
+        }
+    }
+    // An account on a host that is not DocuSign's gets no permission.
+    let (f, _) = docusign_fake("elsewhere");
+    assert!(docusign_account(&f.cloud()).unwrap_err().to_string().contains("did not say where"));
+    assert!(f.paths().iter().all(|p| !p.contains("evil")));
+}
+
+/// Foxit eSign, whose pages are `wide` pixels for each point.
+fn esign_fake(wide: f64, fault: &'static str) -> (Fake, Arc<Mutex<Post>>) {
+    let s = Arc::new(Mutex::new(Post { fault: (fault, 99), status: "DRAFT", ..Default::default() }));
+    let shared = s.clone();
+    let f = Fake::new(move |r| {
+        let mut s = shared.lock().unwrap();
+        let what = r.path.strip_prefix("eu1.foxitesign.foxit.com/api/").unwrap_or_else(|| panic!("nobody asks for {}", r.path));
+        if what == "oauth2/access_token" {
+            assert_eq!((r.field("grant_type"), r.field("scope"), r.field("client_id")), ("client_credentials".into(), "read-write".into(), "test-client".into()));
+            return if r.field("client_secret") == "from-the-form" { say(200, json!({ "access_token": "ACCESS-1", "expires_in": 31536000 })) } else { say(401, json!({ "error": "invalid_client" })) };
+        }
+        assert_eq!(r.header("authorization"), "Bearer ACCESS-1");
+        let folder = |s: &Post| {
+            let pages = [(612.0, 792.0), (842.0, 595.0)];
+            let fields = s.body["fields"].as_array().unwrap().iter().map(|f| {
+                let (w, h) = pages[f["pageNumber"].as_u64().unwrap() as usize - 1];
+                let part = |k: &str, of: f64| f[k].as_f64().unwrap() / wide / of;
+                json!({ "documentPageNumber": f["pageNumber"], "coordinateXRatio": part("x", w), "coordinateYRatio": part("y", h), "elementWidthRatio": part("width", w), "elementHeightRatio": part("height", h) })
+            });
+            let fields = if s.fault.0 == "blind" { vec![] } else { fields.collect::<Vec<_>>() };
+            let who = |id: u32, n: usize| { let p = &s.body["parties"][n]; json!({ "partyId": id, "partySequence": n + 1, "contractPermissions": p["permission"], "partyDetails": { "firstName": p["firstName"], "lastName": p["lastName"], "emailId": p["emailId"] } }) };
+            json!({ "result": "success", "folder": { "folderId": 179, "folderName": s.body["folderName"], "folderStatus": s.status, "folderSentDate": 1766397600000i64, "folderRecipientParties": [who(28, 1), who(52, 0), who(5, 2)] }, "allFields": fields,
+                "Folder History": [{ "changeDoneByParty": 52, "action": "InviteSentTo", "dateChanged": 1 }, { "changeDoneByParty": 52, "action": "Signed", "dateChanged": 1766397600000i64 }, { "changeDoneByParty": 52, "action": "Viewed", "dateChanged": 3 }, { "changeDoneByParty": 28, "action": "InviteSentTo", "dateChanged": 4 }] })
+        };
+        match what {
+            "folders/createfolder" => {
+                s.body = r.json();
+                assert_eq!((&s.body["sendNow"], &s.body["inputType"]), (&json!(false), &json!("base64")));
+                if s.fault.0 == "refused" {
+                    return say(200, json!({ "result": "error", "error_description": "Cannot add 1 more document(s) to your accounts max document limit of 5" }));
+                }
+                s.drafts += 1;
+                say(200, json!({ "result": "success", "folder": { "folderId": 179 } }))
+            }
+            "folders/myfolder" => say(200, folder(&s)),
+            "folders/sendDraftFolder" => {
+                assert_eq!((&r.json()["folderId"], &r.json()["sendNow"], &r.json()["signInSequence"]), (&json!(179), &json!(true), &json!(true)));
+                (s.status, s.told) = ("SHARED", s.told + 1);
+                say(200, json!({ "result": "success" }))
+            }
+            "folders/delete" => {
+                assert_eq!(r.json(), json!({ "folderIds": [179] }));
+                s.thrown += 1;
+                say(200, json!({ "result": "success" }))
+            }
+            "folders/cancelFolder" => {
+                s.status = "CANCELLED";
+                say(200, json!({ "result": "success" }))
+            }
+            "folders/getAllFolderIdsByStatus" => say(200, json!({ "result": "success", "allFolderIds": (100..112).collect::<Vec<_>>() })),
+            "folders/document/download" => Resp { status: 200, body: b"%PDF signed".to_vec(), ..Default::default() },
+            p => panic!("nobody asks for {p}"),
+        }
+    });
+    (f, s)
+}
+fn esign_account(c: &Cloud) -> String {
+    c.set_up("esign", "test-client", Some("from-the-form"), Some("eu1.foxitesign.foxit.com")).unwrap();
+    c.connect(service("esign").unwrap(), &job(), &[]).unwrap()["account"].as_str().unwrap().into()
+}
+#[test]
+fn foxit_esign_puts_the_fields_where_they_belong_however_it_counts() {
+    // It does as it was told at once, or after one correction.
+    for (wide, drafts) in [(1.0, 1), (4.0 / 3.0, 2), (940.0 / 612.0, 2), (2.0, 2)] {
+        let (f, s) = esign_fake(wide, "");
+        let (cloud, j) = (f.cloud(), job());
+        let id = esign_account(&cloud);
+        let (c, d) = (client(&cloud, &id, &j), service("esign").unwrap().desk().unwrap());
+        let sent = signing::send(d, &c, letter(), "a.pdf", &Arc::new(b"%PDF".to_vec())).unwrap();
+        assert_eq!(sent.stage, Stage::Waiting);
+        assert_eq!(sent.people.iter().map(|p| (p.name.as_str(), p.doing)).collect::<Vec<_>>(), [("Rita Sample", Doing::Signed), ("আনিস রহমান", Doing::Asked), ("Omar Sample", Doing::Copy)]);
+        let s = s.lock().unwrap();
+        assert_eq!((s.drafts, s.thrown, s.told), (drafts, drafts - 1, 1), "{wide}");
+        let x = s.body["fields"][1]["x"].as_f64().unwrap() / wide;
+        assert!((x - 300.0).abs() < 2.0, "{wide}: {x}");
+        assert_eq!((&s.body["fields"][1]["type"], &s.body["parties"][2]["permission"]), (&json!("date"), &json!("VIEW_ONLY")));
+    }
+}
+#[test]
+fn foxit_esign_sends_nothing_that_it_is_not_sure_of() {
+    for (fault, says, thrown) in [("blind", "cannot see where", 1), ("refused", "Foxit eSign says: Cannot add 1 more", 0)] {
+        let (f, s) = esign_fake(1.0, fault);
+        let (cloud, j) = (f.cloud(), job());
+        let id = esign_account(&cloud);
+        let (c, d) = (client(&cloud, &id, &j), service("esign").unwrap().desk().unwrap());
+        let e = signing::send(d, &c, letter(), "a.pdf", &Arc::new(b"%PDF".to_vec())).unwrap_err();
+        assert!(e.say("Foxit eSign").contains(says), "{e:?}");
+        let s = s.lock().unwrap();
+        assert_eq!((s.told, s.thrown), (0, thrown), "{fault}");
+    }
+    let (f, s) = esign_fake(1.0, "");
+    let (cloud, j) = (f.cloud(), job());
+    let id = esign_account(&cloud);
+    let (c, d) = (client(&cloud, &id, &j), service("esign").unwrap().desk().unwrap());
+    let mut l = letter();
+    l.people[0].name = "Rita".into();
+    assert!(signing::send(d, &c, l, "a.pdf", &Arc::new(vec![])).unwrap_err().say("").contains("first and a last name"));
+    signing::send(d, &c, letter(), "a.pdf", &Arc::new(b"%PDF".to_vec())).unwrap();
+    let (one, next) = d.list(&c, None).unwrap();
+    assert_eq!((one.len(), next.as_deref()), (10, Some("10")));
+    assert_eq!(d.list(&c, next.as_deref()).unwrap().0.len(), 2);
+    assert_eq!(d.fetch(&c, "179").unwrap(), b"%PDF signed");
+    d.cancel(&c, "179", "A mistake").unwrap();
+    assert_eq!(s.lock().unwrap().status, "CANCELLED");
+    // A wrong secret is told at once, and nothing is connected.
+    cloud.disconnect(&id).unwrap();
+    cloud.set_up("esign", "test-client", Some("wrong"), Some("eu1.foxitesign.foxit.com")).unwrap();
+    assert!(cloud.connect(service("esign").unwrap(), &j, &[]).unwrap_err().to_string().contains("secret is wrong"));
+    assert!(cloud.set_up("esign", "test-client", Some("x"), Some("evil.example")).is_err());
+    assert!(f.paths().iter().all(|p| !p.contains("ACCESS") && !p.contains("from-the-form")));
+}
+#[test]
+fn protected_files_are_known_before_they_are_sent() {
+    assert!(locked(b"%PDF-1.7 trailer <</Encrypt 9 0 R/Root 1 0 R>>"));
+    assert!(!locked(b"%PDF-1.7 (all about /Encrypt and so on) trailer <</Root 1 0 R>>"));
 }

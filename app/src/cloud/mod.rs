@@ -3,12 +3,15 @@
 #[path = "box.rs"]
 mod box_com;
 mod chest;
+mod docusign;
 mod drive;
 mod dropbox;
+mod esign;
 mod google;
 mod graph;
 mod net;
 mod signin;
+mod signing;
 #[cfg(test)]
 mod tests;
 
@@ -16,11 +19,12 @@ use crate::keys::Secret;
 use crate::{arg, Reply, Worker};
 use anyhow::{anyhow, bail, Context, Result};
 use chest::Store;
-use drive::{Client, Drive, Item};
+use drive::{Client, Drive, Item, Place};
 use net::{Job, Net, Res, Trouble};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use signin::Program;
+use signing::Desk;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::Ordering::SeqCst;
 use std::sync::{Arc, Mutex};
@@ -32,14 +36,54 @@ struct Service {
     name: &'static str,
     /// Services of one company share the registration of the program.
     app: &'static str,
-    drive: &'static dyn Drive,
+    kind: Kind,
+    /// Hosts to choose from in Set Up, with their names. The first one counts if none is chosen.
+    places: &'static [(&'static str, &'static str)],
+}
+enum Kind {
+    Drive(&'static dyn Drive),
+    Desk(&'static dyn Desk),
+}
+impl Service {
+    fn place(&self) -> &'static dyn Place {
+        match self.kind {
+            Kind::Drive(d) => d,
+            Kind::Desk(d) => d,
+        }
+    }
+    fn drive(&self) -> Result<&'static dyn Drive> {
+        match self.kind {
+            Kind::Drive(d) => Ok(d),
+            Kind::Desk(_) => bail!("{} is no place for files.", self.name),
+        }
+    }
+    fn desk(&self) -> Result<&'static dyn Desk> {
+        match self.kind {
+            Kind::Desk(d) => Ok(d),
+            Kind::Drive(_) => bail!("Documents cannot be sent for signature with {}.", self.name),
+        }
+    }
 }
 static SERVICES: &[Service] = &[
-    Service { id: "onedrive", name: "OneDrive", app: "microsoft", drive: &graph::OneDrive },
-    Service { id: "sharepoint", name: "SharePoint", app: "microsoft", drive: &graph::SharePoint },
-    Service { id: "google", name: "Google Drive", app: "google", drive: &google::Google },
-    Service { id: "dropbox", name: "Dropbox", app: "dropbox", drive: &dropbox::Dropbox },
-    Service { id: "box", name: "Box", app: "box", drive: &box_com::BoxCom },
+    Service { id: "onedrive", name: "OneDrive", app: "microsoft", kind: Kind::Drive(&graph::OneDrive), places: &[] },
+    Service { id: "sharepoint", name: "SharePoint", app: "microsoft", kind: Kind::Drive(&graph::SharePoint), places: &[] },
+    Service { id: "google", name: "Google Drive", app: "google", kind: Kind::Drive(&google::Google), places: &[] },
+    Service { id: "dropbox", name: "Dropbox", app: "dropbox", kind: Kind::Drive(&dropbox::Dropbox), places: &[] },
+    Service { id: "box", name: "Box", app: "box", kind: Kind::Drive(&box_com::BoxCom), places: &[] },
+    Service {
+        id: "docusign",
+        name: "DocuSign",
+        app: "docusign",
+        kind: Kind::Desk(&docusign::DocuSign),
+        places: &[("account.docusign.com", "Real documents"), ("account-d.docusign.com", "Developer account, for trying out")],
+    },
+    Service {
+        id: "esign",
+        name: "Foxit eSign",
+        app: "esign",
+        kind: Kind::Desk(&esign::ESign),
+        places: &[("na1.foxitesign.foxit.com", "United States"), ("eu1.foxitesign.foxit.com", "European Union"), ("na2.foxitesign.foxit.com", "Canada"), ("au1.foxitesign.foxit.com", "Australia")],
+    },
 ];
 fn service(id: &str) -> Result<&'static Service> {
     SERVICES.iter().find(|s| s.id == id).context("There is no such service.")
@@ -50,12 +94,19 @@ fn service(id: &str) -> Result<&'static Service> {
 fn built_in(app: &str) -> Option<Program> {
     let (client, secret) = match app {
         "microsoft" => (option_env!("QUILLFOLD_MICROSOFT_CLIENT"), None),
+        "docusign" => (option_env!("QUILLFOLD_DOCUSIGN_CLIENT"), None),
         "dropbox" => (option_env!("QUILLFOLD_DROPBOX_CLIENT"), None),
         "google" => (option_env!("QUILLFOLD_GOOGLE_CLIENT"), option_env!("QUILLFOLD_GOOGLE_SECRET")),
         _ => (None, None),
     };
     let some = |s: Option<&str>| s.filter(|s| !s.is_empty()).map(String::from);
-    Some(Program { client: some(client)?, secret: some(secret).map(Secret::new) })
+    Some(Program { client: some(client)?, secret: some(secret).map(Secret::new), place: first_place(app).into() })
+}
+fn places(app: &str) -> &'static [(&'static str, &'static str)] {
+    SERVICES.iter().find(|s| s.app == app).map_or(&[], |s| s.places)
+}
+fn first_place(app: &str) -> &'static str {
+    places(app).first().map_or("", |p| p.0)
 }
 
 /// All that is remembered. It lies in the key store of the system, with an entry for each account, and nowhere else.
@@ -69,6 +120,8 @@ struct App {
     client: String,
     #[serde(default)]
     secret: Option<String>,
+    #[serde(default)]
+    place: String,
 }
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 struct Account {
@@ -88,6 +141,13 @@ struct Link {
     item: Item,
 }
 
+/// A file that is about to be opened. What was signed belongs to no folder, so that it has no link.
+struct Fetched {
+    data: Vec<u8>,
+    name: String,
+    link: Option<Link>,
+}
+
 pub struct Cloud {
     net: Net,
     programs: Store,
@@ -100,7 +160,7 @@ pub struct Cloud {
     jobs: Mutex<HashMap<String, Arc<Job>>>,
     links: Mutex<HashMap<u32, Link>>,
     /// Files that were fetched and are about to be opened.
-    waiting: Mutex<HashMap<u32, (Vec<u8>, Link)>>,
+    waiting: Mutex<HashMap<u32, Fetched>>,
     browser: Box<dyn Fn(&str) -> Res<()> + Send + Sync>,
 }
 static COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -222,7 +282,7 @@ impl Cloud {
     fn program(&self, app: &str) -> Result<Option<Program>> {
         let own = self.saved(|s| s.apps.get(app).cloned())?;
         Ok(match own {
-            Some(a) => Some(Program { client: a.client, secret: a.secret.map(Secret::new) }),
+            Some(a) => Some(Program { client: a.client, secret: a.secret.map(Secret::new), place: if a.place.is_empty() { first_place(app).into() } else { a.place } }),
             None => built_in(app),
         })
     }
@@ -240,7 +300,8 @@ impl Cloud {
         let s = service(&a.service).map_err(text)?;
         let program = self.program(s.app).map_err(text)?.ok_or_else(|| Trouble::other(format!("{} needs setting up first. Open Cloud and choose Set Up.", s.name)))?;
         let refresh = a.refresh.map(Secret::new).ok_or(Trouble::SignIn)?;
-        match signin::renew(&self.net, job, s.drive.door(), &program, &refresh) {
+        let door = s.place().door();
+        match if door.browser { signin::renew(&self.net, job, door, &program, &refresh) } else { signin::by_key(&self.net, job, door, &program) } {
             Ok(t) => {
                 self.keep(account, &t);
                 if let Some(r) = t.refresh {
@@ -269,22 +330,24 @@ impl Cloud {
     fn connect(&self, service: &'static Service, job: &Arc<Job>, extra: &[(&str, &str)]) -> Result<Value> {
         let say = |t: Trouble| anyhow!(t.say(service.name));
         let program = self.program(service.app)?.with_context(|| format!("{} needs setting up first.", service.name))?;
-        if service.drive.door().secret && program.secret.is_none() {
-            bail!("{} wants to see the client secret as well. Enter it in Set Up.", service.name);
+        let door = service.place().door();
+        if door.secret && program.secret.is_none() {
+            bail!("{} wants to see the secret as well. Enter it in Set Up.", service.name);
         }
-        let t = signin::sign_in(&self.net, job, service.drive.door(), &program, extra, &*self.browser).map_err(say)?;
+        let t = if door.browser { signin::sign_in(&self.net, job, door, &program, extra, &*self.browser) } else { signin::by_key(&self.net, job, door, &program) }.map_err(say)?;
         // The account is new as long as nobody knows who it is.
         let id = format!("{}-{}", service.id, chrono::Utc::now().timestamp_micros());
         self.keep(&id, &t);
-        let c = Client { cloud: self, account: &id, hosts: service.drive.hosts(), job };
-        let who = match service.drive.who(&c, &t) {
+        let c = Client { cloud: self, account: &id, service, job };
+        let who = match service.place().who(&c, &t) {
             Ok(w) => w,
             Err(e) => {
                 self.passes.lock().unwrap().remove(&id);
                 return Err(say(e));
             }
         };
-        let refresh = t.refresh.as_ref().map(|r| r.show().to_string());
+        // An account with a key of its own needs nothing else to be asked again.
+        let refresh = if door.browser { t.refresh.as_ref().map(|r| r.show().to_string()) } else { Some(String::new()) };
         let name = who.name.clone();
         // The same person again: the old entry stays, with its open documents.
         let used = self.saved(|s| {
@@ -312,7 +375,7 @@ impl Cloud {
         let s = service(&a.service)?;
         let job = Arc::default();
         // The entry goes in any case, also if the service cannot be reached.
-        let told = a.refresh.is_some() && s.drive.revoke(&Client { cloud: self, account: id, hosts: s.drive.hosts(), job: &job }).is_ok();
+        let told = a.refresh.is_some() && s.place().revoke(&Client { cloud: self, account: id, service: s, job: &job }).is_ok();
         self.saved(|s| s.accounts.retain(|a| a.id != id))?;
         self.passes.lock().unwrap().remove(id);
         Ok(json!({ "told": told }))
@@ -323,12 +386,13 @@ impl Cloud {
         Ok(json!({
             "services": SERVICES.iter().map(|s| {
                 let own = saved.apps.get(s.app);
-                json!({ "id": s.id, "name": s.name, "app": s.app, "ready": own.is_some() || built_in(s.app).is_some(), "client": own.map(|a| &a.client), "secret": own.is_some_and(|a| a.secret.is_some()), "built": built_in(s.app).is_some() })
+                json!({ "id": s.id, "name": s.name, "app": s.app, "ready": own.is_some() || built_in(s.app).is_some(), "client": own.map(|a| &a.client), "secret": own.is_some_and(|a| a.secret.is_some()), "built": built_in(s.app).is_some(),
+                    "signs": matches!(s.kind, Kind::Desk(_)), "message": s.desk().is_ok_and(|d| d.message()), "places": s.places, "place": own.map(|a| &a.place) })
             }).collect::<Vec<_>>(),
             "accounts": saved.accounts.iter().map(|a| json!({ "id": a.id, "service": a.service, "name": a.name, "asleep": a.refresh.is_none() && !self.passes.lock().unwrap().contains_key(&a.id) })).collect::<Vec<_>>(),
         }))
     }
-    fn set_up(&self, app: &str, client: &str, secret: Option<&str>) -> Result<Value> {
+    fn set_up(&self, app: &str, client: &str, secret: Option<&str>, place: Option<&str>) -> Result<Value> {
         let client = client.trim();
         if !SERVICES.iter().any(|s| s.app == app) {
             bail!("There is no such service.");
@@ -336,12 +400,16 @@ impl Cloud {
         if client.len() > 300 || client.chars().any(|c| c.is_whitespace() || c.is_control()) {
             bail!("This is not a client ID. Copy it from the page of the service, without spaces.");
         }
+        let place = place.filter(|p| !p.is_empty()).unwrap_or(first_place(app)).to_string();
+        if !place.is_empty() && !places(app).iter().any(|p| p.0 == place) {
+            bail!("There is no such region.");
+        }
         self.saved(|s| {
             let old = s.apps.remove(app).and_then(|a| a.secret);
             if !client.is_empty() {
                 // An empty field for the secret means that the old one stays.
                 let secret = secret.map(str::trim).filter(|s| !s.is_empty()).map(String::from).or(old);
-                s.apps.insert(app.into(), App { client: client.into(), secret });
+                s.apps.insert(app.into(), App { client: client.into(), secret, place });
             }
         })?;
         Ok(Value::Null)
@@ -350,12 +418,12 @@ impl Cloud {
     /// The fetched file with this number, for the editor to open.
     pub fn take(&self, ticket: u32) -> Result<(Vec<u8>, String)> {
         let w = self.waiting.lock().unwrap();
-        let (b, l) = w.get(&ticket).context("This file is no longer there. Open it from the cloud again.")?;
-        Ok((b.clone(), tidy(&l.item.name)))
+        let f = w.get(&ticket).context("This file is no longer there. Open it from the cloud again.")?;
+        Ok((f.data.clone(), tidy(&f.name)))
     }
     /// It was opened as this document.
     pub fn opened(&self, ticket: u32, doc: u32) -> Value {
-        let Some((_, link)) = self.waiting.lock().unwrap().remove(&ticket) else { return Value::Null };
+        let Some(link) = self.waiting.lock().unwrap().remove(&ticket).and_then(|f| f.link) else { return Value::Null };
         let v = self.about(&link);
         self.links.lock().unwrap().insert(doc, link);
         v
@@ -376,7 +444,7 @@ impl Cloud {
         let maybe = |k: &str| arg::<Option<String>>(a, k);
         let v = match cmd {
             "cloud_state" => self.state()?,
-            "cloud_setup" => self.set_up(&text("app")?, &text("client")?, maybe("secret")?.as_deref())?,
+            "cloud_setup" => self.set_up(&text("app")?, &text("client")?, maybe("secret")?.as_deref(), maybe("place")?.as_deref())?,
             "cloud_disconnect" => self.disconnect(&text("account")?)?,
             "cloud_progress" => match self.jobs.lock().unwrap().get(&text("job")?) {
                 Some(j) => json!({ "done": j.done.load(SeqCst), "total": j.total.load(SeqCst), "say": j.told() }),
@@ -417,11 +485,11 @@ impl Cloud {
         let link = || self.links.lock().unwrap().get(&doc()?).cloned().context("This document does not come from the cloud.");
         let account = if cmd == "cloud_save" { link()?.account } else { text("account")? };
         let s = service(&self.account(&account)?.service)?;
-        let c = Client { cloud: self, account: &account, hosts: s.drive.hosts(), job };
+        let c = Client { cloud: self, account: &account, service: s, job };
         let say = |t: Trouble| anyhow!(t.say(s.name));
         Ok(match cmd {
-            "cloud_list" => json!(s.drive.list(&c, maybe("folder")?.as_deref(), maybe("next")?.as_deref()).map_err(say)?),
-            "cloud_search" => json!(s.drive.search(&c, maybe("folder")?.as_deref(), &text("text")?, maybe("next")?.as_deref()).map_err(say)?),
+            "cloud_list" => json!(s.drive()?.list(&c, maybe("folder")?.as_deref(), maybe("next")?.as_deref()).map_err(say)?),
+            "cloud_search" => json!(s.drive()?.search(&c, maybe("folder")?.as_deref(), &text("text")?, maybe("next")?.as_deref()).map_err(say)?),
             "cloud_check" => {
                 if s.id != "sharepoint" {
                     bail!("Only SharePoint can check files out.");
@@ -430,14 +498,10 @@ impl Cloud {
             }
             "cloud_fetch" => {
                 job.tell("Opening…");
-                let item = s.drive.look(&c, &text("id")?).map_err(say)?;
+                let item = s.drive()?.look(&c, &text("id")?).map_err(say)?;
                 job.total.store(item.size.unwrap_or(0), SeqCst);
-                let data = s.drive.fetch(&c, &item).map_err(say)?;
-                let mut w = self.waiting.lock().unwrap();
-                let ticket = w.keys().max().map_or(1, |k| k + 1);
-                let name = item.name.clone();
-                w.insert(ticket, (data, Link { account: account.clone(), item }));
-                json!({ "ticket": ticket, "name": name })
+                let data = s.drive()?.fetch(&c, &item).map_err(say)?;
+                self.lay_ready(Fetched { data, name: item.name.clone(), link: Some(Link { account: account.clone(), item }) })
             }
             "cloud_save" => {
                 let doc = doc()?;
@@ -446,7 +510,7 @@ impl Cloud {
                 job.tell("Saving…");
                 job.total.store(data.len() as u64, SeqCst);
                 let over = maybe("over")?.unwrap_or(link.item.version.clone());
-                match s.drive.replace(&c, &link.item.id, &over, &Arc::new(data)) {
+                match s.drive()?.replace(&c, &link.item.id, &over, &Arc::new(data)) {
                     Ok((item, between)) => {
                         // The folder is known from the time it was opened, and the answer may lack it.
                         link.item = Item { parent: item.parent.clone().or(link.item.parent), ..item };
@@ -465,7 +529,7 @@ impl Cloud {
                 job.tell("Saving a copy…");
                 job.total.store(data.len() as u64, SeqCst);
                 let (folder, name, data) = (text("folder")?, tidy(&text("name")?), Arc::new(data));
-                match self.new_file(s.drive, &c, &folder, &name, &data, arg::<Option<bool>>(a, "free")? == Some(true)) {
+                match self.new_file(s.drive()?, &c, &folder, &name, &data, arg::<Option<bool>>(a, "free")? == Some(true)) {
                     Err(Trouble::Taken) => json!({ "taken": name }),
                     Err(e) => return Err(say(e)),
                     // The document lives there from now on, if it is to.
@@ -481,11 +545,41 @@ impl Cloud {
             }
             // Puts a version of somebody else, that came in between, next to the file.
             "cloud_keep" => {
-                let data = Arc::new(s.drive.fetch_version(&c, &text("id")?, &text("version")?).map_err(say)?);
-                json!({ "name": self.new_file(s.drive, &c, &text("folder")?, &tidy(&text("name")?), &data, true).map_err(say)?.name })
+                let data = Arc::new(s.drive()?.fetch_version(&c, &text("id")?, &text("version")?).map_err(say)?);
+                json!({ "name": self.new_file(s.drive()?, &c, &text("folder")?, &tidy(&text("name")?), &data, true).map_err(say)?.name })
+            }
+            "cloud_sign_send" => {
+                let (_, data) = document(worker, doc()?)?;
+                if locked(&data) {
+                    bail!("The signing services cannot open a PDF that is protected. Take the protection off a copy first.");
+                }
+                job.total.store(data.len() as u64 * 4 / 3, SeqCst);
+                let name = tidy(&text("name")?);
+                json!(signing::send(s.desk()?, &c, arg(a, "letter")?, &name, &Arc::new(data)).map_err(say)?)
+            }
+            "cloud_sign_list" => {
+                let (items, next) = s.desk()?.list(&c, maybe("next")?.as_deref()).map_err(say)?;
+                json!({ "items": items, "next": next })
+            }
+            "cloud_sign_fetch" => {
+                job.tell("Fetching…");
+                let data = s.desk()?.fetch(&c, &text("id")?).map_err(say)?;
+                self.lay_ready(Fetched { data, name: tidy(&format!("{} (signed).pdf", text("subject")?)), link: None })
+            }
+            "cloud_sign_cancel" => {
+                s.desk()?.cancel(&c, &text("id")?, &text("why")?).map_err(say)?;
+                Value::Null
             }
             _ => bail!("unknown command: {cmd}"),
         })
+    }
+    /// Keeps a file until the editor opens it, and tells the window under which number.
+    fn lay_ready(&self, f: Fetched) -> Value {
+        let mut w = self.waiting.lock().unwrap();
+        let ticket = w.keys().max().map_or(1, |k| k + 1);
+        let v = json!({ "ticket": ticket, "name": f.name });
+        w.insert(ticket, f);
+        v
     }
     /// Makes a new file. With `free` it gets a number if the name is taken.
     fn new_file(&self, d: &dyn Drive, c: &Client, folder: &str, name: &str, data: &Arc<Vec<u8>>, free: bool) -> Res<Item> {
@@ -498,6 +592,11 @@ impl Cloud {
         }
         Err(Trouble::Taken)
     }
+}
+
+/// Whether a file is encrypted. The entry stands in plain text even then.
+fn locked(data: &[u8]) -> bool {
+    data.windows(9).enumerate().any(|(i, w)| w == b"/Encrypt " && data.get(i + 9).is_some_and(u8::is_ascii_digit))
 }
 
 /// Asks the engine thread and waits.

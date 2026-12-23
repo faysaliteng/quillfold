@@ -2,7 +2,7 @@
 use crate::keys::Secret;
 use super::net::{Answer, Ask, Job, Net, Res, Trouble};
 use super::signin::{Door, Tokens};
-use super::Cloud;
+use super::{Cloud, Service};
 use serde::Serialize;
 use std::sync::atomic::Ordering::SeqCst;
 use std::sync::Arc;
@@ -57,7 +57,7 @@ pub struct Between {
 pub struct Client<'a> {
     pub cloud: &'a Cloud,
     pub account: &'a str,
-    pub hosts: &'static [&'static str],
+    pub service: &'static Service,
     pub job: &'a Arc<Job>,
 }
 impl Client<'_> {
@@ -66,7 +66,11 @@ impl Client<'_> {
     }
     /// Whether a host belongs to the service. A name that begins with a dot stands for all hosts below it.
     fn knows(&self, host: &str) -> bool {
-        self.hosts.iter().any(|h| if h.starts_with('.') { host.ends_with(h) } else { host == *h })
+        self.service.place().hosts().iter().any(|h| if h.starts_with('.') { host.ends_with(h) } else { host == *h })
+    }
+    /// The host that was chosen in Set Up, for a service that has several.
+    pub fn place(&self) -> String {
+        self.cloud.program(self.service.app).ok().flatten().map(|p| p.place).unwrap_or_default()
     }
     /// The lasting permission, to withdraw it.
     pub fn token(&self) -> Option<Secret> {
@@ -182,11 +186,19 @@ pub struct Person {
     pub name: String,
 }
 
-pub trait Drive: Sync {
+/// Any service that can be connected.
+pub trait Place: Sync {
     fn door(&self) -> &Door;
     /// The hosts that get the permission of the person.
     fn hosts(&self) -> &'static [&'static str];
     fn who(&self, c: &Client, t: &Tokens) -> Res<Person>;
+    /// Withdraws the permission at the service, where it has a way for that.
+    fn revoke(&self, _c: &Client) -> Res<()> {
+        Ok(())
+    }
+}
+/// A place for files.
+pub trait Drive: Place {
     /// What is in a folder. Without one, where everything begins.
     fn list(&self, c: &Client, folder: Option<&str>, next: Option<&str>) -> Res<Listing>;
     fn search(&self, c: &Client, folder: Option<&str>, text: &str, next: Option<&str>) -> Res<Listing>;
@@ -199,9 +211,5 @@ pub trait Drive: Sync {
     /// Fetches an older version, where `replace` can report one that came in between.
     fn fetch_version(&self, _c: &Client, _id: &str, _version: &str) -> Res<Vec<u8>> {
         Err(Trouble::Gone)
-    }
-    /// Withdraws the permission at the service, where it has a way for that.
-    fn revoke(&self, _c: &Client) -> Res<()> {
-        Ok(())
     }
 }

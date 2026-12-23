@@ -1111,6 +1111,45 @@ button.ms img { width: 215px; height: 41px; }
 .places button { display: inline-flex; align-items: baseline; gap: 5px; min-height: 24px; padding: 1px 8px; font-size: 12px; border: 1px solid var(--line); background: var(--raised); }
 .places small { font-size: 11px; }
 
+/* Sending documents to people who sign them. */
+dialog.sign-who { width: min(720px, 94vw); }
+.cloud-main > .row:not(.cloud-find) button { border-color: var(--line); }
+dialog.sign-who .tick { display: flex; margin: 0 0 12px; }
+dialog.sign-where { width: min(820px, 96vw); }
+.signers { display: grid; gap: 6px; margin-bottom: 8px; }
+dialog .signer.row { margin: 0; }
+.signer input { flex: 1; min-width: 0; }
+.who { --mark: light-dark(var(--who), color-mix(in srgb, var(--who) 45%, white)); }
+.signer b { flex: none; width: 24px; height: 24px; line-height: 24px; text-align: center; border-radius: 12px; color: #fff; background: var(--who); }
+.sign-place { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 12px; }
+.sign-tools { display: flex; flex-direction: column; gap: 4px; align-items: stretch; }
+.sign-tools h3 { margin: 6px 0 2px; font-size: 12px; color: var(--soft); }
+.sign-tools button { justify-content: flex-start; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+.sign-tools button.who { border-left: 4px solid var(--mark); }
+.sign-tools [aria-pressed=true] { background: var(--tint); }
+.sign-desk { display: grid; gap: 8px; justify-items: center; min-width: 0; padding: 10px; border-radius: 8px; background: var(--desk); }
+dialog .sign-desk .row { margin: 0; }
+.sign-desk .small { margin: 0; }
+.sign-paper { position: relative; background: #fff; box-shadow: 0 1px 6px #0004; }
+.sign-paper canvas { width: 100%; height: 100%; display: block; }
+.sign-over { position: absolute; inset: 0; cursor: crosshair; overflow: hidden; }
+.sign-over .sign-field { position: absolute; display: block; min-width: 0; min-height: 0; margin: 0; padding: 0 3px; overflow: hidden; border: 1.5px solid var(--who); border-radius: 3px; color: var(--who); background: color-mix(in srgb, var(--who) 14%, #ffffffd0); line-height: 1; text-align: left; white-space: nowrap; text-overflow: ellipsis; cursor: move; touch-action: none; }
+.sign-over .sign-field:focus-visible { outline: 2px solid var(--who); outline-offset: 1px; }
+.sign-list { width: 100%; border-collapse: collapse; margin: 4px 0 12px; }
+.sign-list th { text-align: left; font-weight: 600; color: var(--soft); }
+.sign-list th, .sign-list td { padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; }
+.sign-words { white-space: pre-wrap; }
+.sent-list { max-height: min(52vh, 460px); overflow: auto; border-top: 1px solid var(--line); }
+.sent-row { padding: 10px 4px; border-bottom: 1px solid var(--line); }
+.sent-row ul { margin: 6px 0; padding-left: 18px; }
+dialog .sent-row .row { margin: 6px 0 0; }
+dialog.sign-who .row > button:not(.icon-only):not([aria-label]), .sign-tools > button:last-child { border-color: var(--line); }
+.sent-head { display: flex; align-items: baseline; gap: 8px; }
+.sent-head b { min-width: 0; overflow-wrap: anywhere; }
+.sent-head small { margin-left: auto; flex: none; }
+.sent-head [data-stage=done] { color: var(--good); }
+.sent-head [data-stage=declined], .sent-head [data-stage=expired] { color: var(--danger); }
+
 /* The assistant */
 .assistant { display: flex; flex-direction: column; }
 .assistant > .list { user-select: text; -webkit-user-select: text; }

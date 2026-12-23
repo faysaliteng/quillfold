@@ -160,8 +160,9 @@ const refresh = safely(async (doc = S.doc) => {
   const turns = [doc.info.undo, doc.info.redo].some((t) => /^Make (portfolio|ordinary PDF)$/.test(t));
   if (!doc.folio || (doc.folio.rev !== doc.info.rev && (doc.folio.on || turns))) {
     const { rev } = doc.info;
-    const { on: yes, files } = await call('portfolio', { doc: doc.id });
-    doc.folio = { ...doc.folio, rev, on: yes, files };
+    const { on: yes, files, cover } = await call('portfolio', { doc: doc.id });
+    doc.folio = { ...doc.folio, rev, on: yes, files, cover };
+    if (cover != null) emit('cover');
   }
   if (doc === S.doc) show();
 });

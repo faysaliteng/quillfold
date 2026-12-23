@@ -727,7 +727,11 @@ async function properties() {
   };
   const more = (list, n) => [...list.slice(0, n), ...(list.length > n ? [`and ${list.length - n} more`] : [])];
   const lines = (list) => list.map((t) => h('div', {}, t));
-  const [mine, readMine] = ownFacts(f.custom);
+  // The entries of sensitivity labels are not facts of one's own. They stay in the file as they are.
+  const [others, own] = [f.custom.filter(([k]) => /^MSIP_Label_/.test(k)), f.custom.filter(([k]) => !/^MSIP_Label_/.test(k))];
+  f.custom = [...own, ...others];
+  const [mine, readMine] = ownFacts(own);
+  const label = (l) => [l.name || 'A label without a name', [l.since && `set on ${new Date(`${l.since}T12:00`).toLocaleDateString(undefined, { dateStyle: 'medium' })}`, { hand: 'by a person', rule: 'by a rule' }[l.by], l.marks.length && `with a ${l.marks.join(', ')}`, l.protected && 'protects the file'].filter(Boolean).join(', ')].filter(Boolean).join(': ');
   const v = await askForm({
     title: 'Properties', ok: 'Save Changes', wide: 'wide properties',
     fields: [
@@ -748,6 +752,7 @@ async function properties() {
     ],
     check: () => { const names = readMine().map(([k]) => k); return names.includes('') ? 'Each fact of your own needs a name.' : new Set(names).size < names.length && 'Two facts of your own have the same name.'; },
     extra: h('div', { class: 'about-file' }, mine, facts([
+      ['Sensitivity label', f.sensitivity.length > 0 && lines(f.sensitivity.map(label))],
       ['File', S.doc.info.path ?? 'Not saved yet'], ['Size on disk', f.bytes != null && `${size(f.bytes)} (${f.bytes.toLocaleString()} bytes)`],
       ['Pages', String(S.doc.pages.length)], ['Page size', lines(more(f.sizes.map(paper), 5))],
       ['Created', f.created], ['Changed', f.modified], ['Written with', f.creator], ['Made by', f.producer], ['PDF version', f.version],
@@ -755,7 +760,7 @@ async function properties() {
       ['Fonts', f.fonts.length ? lines(f.fonts.map((x) => `${x.name} (${x.kind}${x.embedded ? ', in the file' : ', not in the file'})`)) : 'None'],
     ])),
   });
-  const props = { ...Object.fromEntries(['title', 'author', 'subject', 'keywords', 'language', 'panel', 'layout', 'zoom'].map((k) => [k, v[k]])), page: (v.page ?? 1) - 1, show_title: !!v.title_bar, ...Object.fromEntries(['full_screen', 'fit_window', 'center_window', 'hide_tools', 'hide_menu', 'hide_window'].map((k) => [k, !!v[k]])), custom: readMine() };
+  const props = { ...Object.fromEntries(['title', 'author', 'subject', 'keywords', 'language', 'panel', 'layout', 'zoom'].map((k) => [k, v[k]])), page: (v.page ?? 1) - 1, show_title: !!v.title_bar, ...Object.fromEntries(['full_screen', 'fit_window', 'center_window', 'hide_tools', 'hide_menu', 'hide_window'].map((k) => [k, !!v[k]])), custom: [...readMine(), ...others] };
   if (Object.entries(props).every(([k, x]) => JSON.stringify(x) === JSON.stringify(f[k]))) return;
   await S.doc.run('set_props', { props }, { pages: [] });
   toast('Properties changed.');
