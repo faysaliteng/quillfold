@@ -122,7 +122,8 @@ addDecorator(async (pv, ok) => {
     move: (to) => S.doc.run('move_media', { page: pv.i, id: m.id, to }, { pages: [pv.i] }),
     remove: () => S.doc.run('delete_media', { page: pv.i, id: m.id }, { pages: [pv.i] }),
   }) : h('button', { type: 'button', class: 'media-spot', 'aria-label': `Play ${m.name}`, title: m.play.about || `Play ${m.name}`, style: { left: `${m.rect.x}px`, top: `${m.rect.y}px`, width: `${m.rect.w}px`, height: `${m.rect.h}px` }, onpointerdown: (e) => e.stopPropagation(), onclick: safely(() => play(pv, m)) })));
-  const old = [...pv.over.querySelectorAll('.media, .media-spot')];
+  // The buttons of 3D models look the same, but are not from here.
+  const old = [...pv.over.querySelectorAll('.media, .media-spot:not(.model-spot)')];
   const held = old.indexOf(document.activeElement);
   old.forEach((el) => el.remove());
   pv.over.prepend(...mine);

@@ -78,6 +78,8 @@ def a_missing(a, b): return Counter(a) - Counter(b)
 # The newest copy is the one that is pasted, wherever it was made. The clipboard is one of the driver's own.
 box("box copied and pasted by key", [["chosen"], ["key", "c", ["Mod"]], ["pasteclip"], ["pause", 200], ["chosen"]], pasted(12, 12))
 box("box copied by button and pasted by key", [["chosen"], button("Copy ("), ["pasteclip", None, True], ["pause", 200], ["chosen"]], pasted(12, 12))
+# Nobody waits for the end of the copying before pasting.
+box("box copied and pasted at once", [["chosen"], ["slowly", "copy_objects", 400], ["quickcopy"], ["pause", 200], ["chosen"]], pasted(12, 12))
 ELSEWHERE = [["pasteclip", "Words from elsewhere"], ["dialog", "From clipboard"], ["read"], ["click", "Cancel"], ["pause", 60]]
 def asked(o, p, *a): must("Words from elsewhere" in o["read"][0], o["read"]); must(not o["changed"])
 box("words copied elsewhere after a box", [["key", "c", ["Mod"]], *ELSEWHERE], asked, files=["report.pdf"])
@@ -236,6 +238,9 @@ def twice(o, p, r, n): a, b = rect(o, 0), rect(o); must(near(b[0] - a[0], 12, 0.
 obj("duplicate button", [button("Duplicate")], twice); obj("duplicate by key", [["key", "d", ["Mod"]]], twice)
 obj("copied and pasted by key", [["key", "c", ["Mod"]], ["pasteclip", ""], ["pause", 100]], twice); obj("cut and pasted by key", [["cutclip"], ["pasteclip", ""], ["pause", 100]], lambda o, p, r, n: outside(o, p, r, rect(o)), changes=2)
 obj("copied by button and pasted by key", [button("Copy ("), ["pasteclip"], ["pause", 100]], twice)
+obj("copied and pasted at once", [["slowly", "copy_objects", 400], ["quickcopy"], ["pause", 100]], twice)
+def thrice(o, p, r, n): a, b = rect(o, 0), rect(o); must(near(b[0] - a[0], 24, 0.5) and near(b[1] - a[1], 24, 0.5) and near(b[2], a[2], 1), (a, b))
+obj("copied and pasted twice at once", [["slowly", "copy_objects", 400], ["quickcopy", 2], ["pause", 100]], thrice, only=["picture", "drawing"], changes=2)
 obj("words copied elsewhere after it", [["key", "c", ["Mod"]], *ELSEWHERE], asked, only=["picture", "drawing"])
 obj("menu Duplicate", lambda r: [["context", 0, [r[0] + r[2] / 2, r[1] + r[3] / 2], "Duplicate"]], twice, only=["picture", "form box"]); obj("menu Delete", lambda r: [["context", 0, [r[0] + r[2] / 2, r[1] + r[3] / 2], "Delete"]], one_less, only=["picture", "drawing"]); obj("menu Cut", lambda r: [["context", 0, [r[0] + r[2] / 2, r[1] + r[3] / 2], "Cut"]], one_less, only=["picture"])
 obj("menu Copy and Paste", lambda r: [["context", 0, [r[0] + r[2] / 2, r[1] + r[3] / 2], "Copy"], ["context", 0, [r[0] + r[2] / 2, r[1] + r[3] / 2], "Paste what was copied in Quillfold"], ["pause", 100]], twice, only=["picture"])

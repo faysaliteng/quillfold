@@ -24,6 +24,8 @@ async function until(what, get, ms = 8000) {
 // The window is at rest when the engine has answered everything, no picture is still being read, no short timer runs, and
 // two frames later nothing new has begun and nothing in the window has changed. Long timers wait for the person, not for the window.
 let [asked, begun, moved] = [0, 0, 0];
+/** Questions to the engine whose answers a case holds back, and for how long. */
+let slow = {};
 const ask = window.fetch.bind(window);
 // While the assistant waits for a model it asks again and again how far that is. The window is not busy with that.
 let polled = -1e9;
@@ -36,6 +38,7 @@ window.fetch = async (...a) => {
     // The whole answer has to be here, not only its beginning.
     const body = await r.arrayBuffer();
     if (window.LATE) await sleep(Math.random() * window.LATE);
+    if (slow[a[0]]) await sleep(slow[a[0]]);
     // Read at once. Else the window would seem to be at rest between the end of the answer and the moment the app has read it.
     const said = () => new TextDecoder().decode(body);
     return Object.assign(new Response(null, { status: r.status, headers: r.headers }), { arrayBuffer: async () => body, text: async () => said(), json: async () => JSON.parse(said()) });
@@ -608,6 +611,15 @@ const STEPS = {
   // The panel follows once the typing pauses.
   values: async (o) => { await rest(); if (document.querySelector('.ed')) await sleep(120); (o.values ??= []).push(Object.fromEntries([...document.querySelectorAll('#props :is(input, button, select)[aria-label]')].map((e) => [e.ariaLabel, e.value !== undefined && e.tagName !== 'BUTTON' ? e.value : e.disabled ? 'off' : e.ariaPressed]))); },
   typed: async (o) => { (o.typed ??= []).push(document.querySelector('.ed')?.innerText ?? null); },
+  /** The engine takes this long to answer one kind of question. */
+  slowly: async (o, what, ms) => { slow[`/api/${what}`] = ms; },
+  /** Copies and pastes as fast as fingers can: nothing is waited for in between. */
+  quickcopy: async (o, times = 1) => {
+    const d = new DataTransfer(), at = document.activeElement;
+    at.dispatchEvent(new ClipboardEvent('copy', { clipboardData: d, bubbles: true, cancelable: true }));
+    for (let n = 0; n < times; n++) at.dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true }));
+    await rest();
+  },
   cutclip: async () => { const e = new ClipboardEvent('cut', { clipboardData: new DataTransfer(), bubbles: true, cancelable: true }); document.activeElement.dispatchEvent(e); clip = new Blob([e.clipboardData.getData('text/plain')], { type: 'text/plain' }); await rest(); },
   pasteclip: async (o, text, windows) => { const d = new DataTransfer(); const t = text ?? (await clip.text()); d.setData('text/plain', windows ? t.replaceAll('\n', '\r\n') : t); (document.activeElement ?? document.body).dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); await sleep(50); await rest(); },
   pastepicture: async (o, kind) => {
@@ -712,6 +724,7 @@ export async function one(c, out, half) {
 async function run(c, out, o, half) {
   folder = out;
   clip = null;
+  slow = {};
   if (half) return rest_of(c, out, o, half.step);
   const old = S.doc;
   // A menu that a case left open belongs to that case.

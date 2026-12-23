@@ -1,4 +1,5 @@
 // Choosing things on a page (paragraphs, pictures, drawings), and moving, sizing, turning and lining them up.
+import { call } from './host.js';
 import { snapArea, snapPoint } from './snap.js';
 import { S, addDecorator, redecorate, refreshBar, tools } from './tools.js';
 import { clamp, emit, h, mod, on, report, safely, svg, toast } from './ui.js';
@@ -241,7 +242,11 @@ export async function removePick() {
   told();
 }
 const objects = () => chosen().filter((i) => i.kind !== 'text');
-let pasted = 0;
+/** Copying and pasting go one after the other, as nobody waits for the end of one before asking for the next. */
+let line = Promise.resolve();
+const inTurn = (fn) => { const job = line.then(fn); line = job.catch(() => {}); return job; };
+/** What was copied last: its place, its page, and how often it was pasted there. */
+let copy = null;
 const those = (list) => ({ ids: list.filter((i) => i.kind !== 'text').map((i) => i.id), texts: list.filter((i) => i.kind === 'text').map((i) => i.id) });
 /** Other programs get the words. A picture has none, but a blank says that whatever was copied before is not the newest any more. */
 const wordsOf = (list) => list.filter((i) => i.kind === 'text').flatMap((i) => i.block.lines.map((l) => l.text)).join('\n') || ' ';
@@ -251,17 +256,22 @@ async function keep(cut) {
   const list = chosen();
   if (!list.length) return;
   if (list.some((i) => i.locked)) return toast('This text cannot be copied as a box.');
+  const { doc } = S;
   const pv = viewOf(pick.page);
-  await S.doc.last;
-  const { call } = await import('./host.js');
-  await call('copy_objects', { doc: S.doc.id, page: pv.i, ...those(list) });
+  const mine = copy = { rect: union(list.map((i) => i.rect)), from: pick.page, times: 0, failed: false };
   copyPick.has = list.map((i) => i.kind);
   copyPick.words = plain(wordsOf(list));
-  copyPick.rect = union(list.map((i) => i.rect));
-  copyPick.from = pick.page;
-  pasted = 0;
-  emit('copied');
-  if (cut) await removePick();
+  await inTurn(async () => {
+    try {
+      await doc.last;
+      await call('copy_objects', { doc: doc.id, page: pv.i, ...those(list) });
+    } catch (e) {
+      mine.failed = true;
+      if (copy === mine) copyPick.has = null;
+      throw e;
+    } finally { emit('copied'); }
+    if (cut) await removePick();
+  });
 }
 /** Copying from a button or a menu. The clipboard learns of it as it does from the keys. */
 export function copyPick(cut) {
@@ -290,12 +300,16 @@ async function added(pv, cmd, args) {
 /** `same`: exactly where the original is, also on another page. */
 export async function pastePick(same = false) {
   if (!copyPick.has) return;
+  const mine = copy;
+  return inTurn(() => !mine.failed && pasteNow(mine, same));
+}
+async function pasteNow(mine, same) {
   const { pv, x, y } = S.view.middle();
   // Next to the original on the same page, otherwise in the middle of what is on screen.
-  const r = copyPick.rect;
-  if (!same) pasted++;
-  const near = pv.page === copyPick.from;
-  const [dx, dy] = same ? [0, 0] : near ? [12 * pasted, 12 * pasted] : [clamp(x - r.w / 2, 0, Math.max(0, pv.page.w - r.w)) - r.x, clamp(y - r.h / 2, 0, Math.max(0, pv.page.h - r.h)) - r.y];
+  const r = mine.rect;
+  if (!same) mine.times++;
+  const near = pv.page === mine.from;
+  const [dx, dy] = same ? [0, 0] : near ? [12 * mine.times, 12 * mine.times] : [clamp(x - r.w / 2, 0, Math.max(0, pv.page.w - r.w)) - r.x, clamp(y - r.h / 2, 0, Math.max(0, pv.page.h - r.h)) - r.y];
   await added(pv, 'paste', { dx, dy });
 }
 export async function duplicate() {
