@@ -34,6 +34,8 @@ impl Doc {
     pub fn twin(&mut self, name: &str) -> Result<Doc> {
         let mut new = Engine { p: self.p, fonts: self.fonts.clone() }.open_bytes(self.bytes()?.to_vec(), None)?.as_new(name, true);
         (new.lock, new.rights, new.scrub, new.author) = (self.lock.clone(), self.rights, self.scrub, self.author.clone());
+        // It is not the file that somebody signed, so nothing of that one has to stay in front.
+        new.rewrite = true;
         Ok(new)
     }
     /// Says in which language the document is, such as "de". Programs that read it aloud go by that.

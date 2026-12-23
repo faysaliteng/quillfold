@@ -232,3 +232,28 @@ fn lines_of_their_own_keep_their_look() {
     };
     assert!(red(0) > 20 && red(1) == 0 && red(2) == 0, "{} {} {}", red(0), red(1), red(2));
 }
+
+#[test]
+fn a_twin_keeps_the_password_and_no_signature() {
+    let locked = std::fs::read(root().join("tests-pdf/locked-aes256.pdf")).unwrap();
+    let mut t = eng().open_bytes(locked, Some("reader")).unwrap().twin("copy.pdf").unwrap();
+    let b = t.to_bytes().unwrap();
+    assert!(eng().open_bytes(b.clone(), None).is_err());
+    let mut d = eng().open_bytes(b, Some("reader")).unwrap();
+    find(&mut d, 0, "Invoice 2041");
+
+    let who = DigitalId::create(&NewId { name: "Rita Sample".into(), organisation: "Test Office".into(), email: "test@example.org".into(), years: 2, curve: true }).unwrap();
+    let f = root().join("tmp").join(format!("twin-{}.pdf", std::process::id()));
+    sample("report.pdf").sign(&who, &Signing::default(), &f).unwrap();
+    let signed = std::fs::read(&f).unwrap();
+    std::fs::remove_file(&f).unwrap();
+    let valid = |b: &[u8]| open(b).check_signatures(&[]).unwrap().iter().filter(|s| s.state == State::Whole).count();
+    assert_eq!(valid(&signed), 1);
+    let mut t = open(&signed).twin("report, German.pdf").unwrap();
+    let i = id(&mut t, "Quarterly");
+    assert!(put(&mut t, &[(i, "Quartalsbericht".into())]).unwrap().is_empty());
+    let b = t.to_bytes().unwrap();
+    // The signed file does not stand in front any more, and the signature says that it does not hold.
+    assert!(!b.starts_with(&signed) && valid(&b) == 0);
+    assert!(words(&b).contains("Quartalsbericht"));
+}

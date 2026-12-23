@@ -1108,6 +1108,8 @@ button.ms img { width: 215px; height: 41px; }
 .entry .web { background: none; text-decoration: underline; }
 .no-page { color: var(--soft); text-decoration: line-through; }
 .entry .used { display: block; }
+.entry .row { flex-wrap: wrap; }
+.entry .row + p { margin-top: 6px; }
 .waiting::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: var(--accent); animation: waiting 1s ease-in-out infinite alternate; }
 @keyframes waiting { from { opacity: .2; } }
 @media (prefers-reduced-motion: reduce) { .waiting::before { animation: none; } }

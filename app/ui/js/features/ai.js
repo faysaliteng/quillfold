@@ -354,7 +354,7 @@ function clear() {
   fill();
 }
 /** The talk so far, as far as it was answered. A few turns are enough to understand the next question. */
-const before = (t) => t.entries.filter((e) => e.talk && e.text && !e.job).slice(-4).flatMap((e) => [{ theirs: false, text: e.said }, { theirs: true, text: e.text }]);
+const before = (t) => t.entries.filter((e) => e.talk && e.text && !e.busy).slice(-4).flatMap((e) => [{ theirs: false, text: e.said }, { theirs: true, text: e.text }]);
 
 // ---- Asking
 
@@ -407,6 +407,8 @@ const ask = single(async (t, task) => {
   await answer(t, e, { ...args, basket: g.basket, before: task === 'translate' ? [] : before(t) });
 });
 async function answer(t, e, args) {
+  e.busy = true;
+  e.draw();
   try {
     e.job = t.job = await call('ai_ask', args);
     running.add(t);
@@ -417,6 +419,7 @@ async function answer(t, e, args) {
     e.error = { kind: 'other', text: x.message };
   } finally {
     e.job = t.job = null;
+    e.busy = false;
     running.delete(t);
     e.draw();
     if (t.doc === S.doc) fill();
@@ -465,17 +468,17 @@ const fresh = (e) => e.made?.some((m) => m.new && m.new !== m.old);
 function drawn(t, e) {
   const [k, n] = e.step;
   const busy = e.thinking ? 'The model is thinking…' : n > 1 ? (e.pieces || e.look ? `${k} of ${n} parts of the text are done…` : k === n && !e.text ? 'Putting it together…' : `Reading part ${k} of ${n}…`) : 'Waiting for the answer…';
-  const facts = [e.used && `${plural(e.used.in, 'token')} sent, ${e.used.out} received`, !e.used && !e.job && e.text && 'The provider gave no number of tokens'].filter(Boolean).join('');
-  const done = !e.job && e.text;
+  const facts = [e.used && `${plural(e.used.in, 'token')} sent, ${e.used.out} received`, !e.used && !e.busy && e.text && 'The provider gave no number of tokens'].filter(Boolean).join('');
+  const done = !e.busy && e.text;
   return [
     h('h3', {}, e.said),
     e.text && h('div', { class: 'told' }, format(e.text, (i) => cite(t.doc, e, i))),
-    ...(e.look && !e.job ? pagesDrawn(t, e) : []),
+    ...(e.look && !e.busy ? pagesDrawn(t, e) : []),
     e.report && kept(t.doc, e, e.report),
     !e.look && e.made && h('p', {}, e.put ? 'The new words were put in.' : fresh(e) ? 'The new words are ready. Nothing is changed yet.' : e.made.some((m) => m.new) ? 'The model would change nothing in this text.' : 'No new words came back.'),
-    e.job && (!e.text || n > 1 || e.thinking) && h('p', { class: 'small waiting' }, busy),
+    e.busy && (!e.text || n > 1 || e.thinking) && h('p', { class: 'small waiting' }, busy),
     e.error && h('p', { class: e.error.kind === 'stopped' ? 'small' : 'complaint', role: 'alert' }, e.error.text, e.text && e.error.kind !== 'stopped' ? ' The answer above is not complete.' : ''),
-    ...(e.job ? [] : e.notes.map((x) => h('p', { class: 'small' }, x))),
+    ...(e.busy ? [] : e.notes.map((x) => h('p', { class: 'small' }, x))),
     !e.look && fresh(e) && h('div', { class: 'row' }, button({ text: 'Compare old and new…', class: 'primary', onclick: safely(() => compare(t.doc, e)) })),
     done && h('div', { class: 'row' },
       button({ icon: 'copy', label: 'Copy the answer', onclick: safely(async () => { await navigator.clipboard.writeText(e.text); toast('Answer copied.'); }) }),
@@ -722,6 +725,7 @@ function kept(doc, e, { left, empty }) {
   return h('div', {},
     left.length ? h('details', { open: left.length < 6 }, h('summary', {}, left.length === 1 ? '1 paragraph stayed as it was' : `${left.length} paragraphs stayed as they were`),
       h('ul', {}, shown.map((x) => h('li', {}, cite(doc, e, x.page), ` “${[...x.text].slice(0, 80).join('')}${[...x.text].length > 80 ? '…' : ''}” `, h('small', {}, x.why))), left.length > shown.length && h('li', {}, `And ${left.length - shown.length} more.`))) : h('p', {}, 'All paragraphs have their new words.'),
+    e.copy && doc.info.signed ? h('p', { class: 'small' }, 'The original is signed. Its signatures do not hold for this copy.') : '',
     empty.length ? h('p', { class: 'small' }, `No text was found on ${range(empty)}.`) : '',
     h('p', { class: 'small' }, STAYS, ' Read the translation before you rely on it.'));
 }
@@ -772,7 +776,7 @@ async function makeCopy(t, e) {
   e.draw();
   const made = await new Promise((done) => { emit('open-at', { info, done }); });
   if (!made) return;
-  entry(talkOf(made), `Translated into ${e.look.to}`, { report, pages: new Set([...e.pages]) });
+  entry(talkOf(made), `Translated into ${e.look.to}`, { report, copy: true, pages: e.pages });
   await fill();
 }
 
