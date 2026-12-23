@@ -512,6 +512,21 @@ const STEPS = {
     removeEventListener(type, look);
     (o.byitself ??= []).push(does);
   },
+  /** Whether a menu is open while the right button is still down on `sel`, and after it was let go. */
+  rightheld: async (o, sel) => {
+    const at = middle(await until(sel, () => document.querySelector(sel)));
+    const open = () => !!document.querySelector('.menu:popover-open');
+    await robot([['move', ...at], ['press', ...at, { button: 'right' }], ['wait', 150]]);
+    const first = open();
+    await robot([['release', ...at, { button: 'right' }], ['wait', 150]]);
+    (o.rightheld ??= []).push([first, open()]);
+  },
+  /** Whether copying is kept from the system, which would empty the clipboard if nothing was given to it. */
+  copykept: async (o, sel) => {
+    const e = new ClipboardEvent('copy', { bubbles: true, cancelable: true, clipboardData: new DataTransfer() });
+    (sel ? document.querySelector(sel) : document.body).dispatchEvent(e);
+    (o.copykept ??= []).push(e.defaultPrevented);
+  },
   /** Scrolls the panel on the right by the wheel. */
   panelwheel: async (o, dy) => { const r = document.querySelector('.props-list').getBoundingClientRect(); await robot([['wheel', r.left + 6, r.top + r.height / 2, dy], ['wait', 150]]); await rest(); },
   /** How far the panel is scrolled, and how far it could be. */

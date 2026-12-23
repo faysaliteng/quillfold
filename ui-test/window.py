@@ -55,6 +55,10 @@ V("a document opens at the start when switched off", [["goto", 5], ["pause", 400
 V("no menu of the browser", [["byitself", s_] for s_ in ("#stage .page", "#ribbon", "#side", "#tabs", "#status")], lambda o: must(o["byitself"] == [False] * 5, o["byitself"]))
 V("the menu for writing stays", [["byitself", "#seek input"]], lambda o: must(o["byitself"] == [True], o["byitself"]))
 V("the window is never loaded anew", [["byitself", "", *k_] for k_ in (("r", ["Control"]), ("R", ["Control", "Shift"]), ("r", ["Meta"]), ("F5", ["Control"]))], lambda o: must(o["byitself"] == [False] * 4, o["byitself"]))
+# WebKit closes a menu that is opened by pressing the right button as soon as the button is let go.
+V("a menu opens when the right button is let go", [["press", "edit-all"], ["rest"], ["rightheld", "#stage .page"]], lambda o: must(o["rightheld"] == [[False, True]], o["rightheld"]))
+# WebKit, which only a Mac has, empties the clipboard when nothing is chosen and nobody says that there is nothing to copy.
+V("copying nothing keeps the clipboard", [["copykept"], ["hitit", "#seek input"], ["copykept", "#seek input"], ["write", "abc"], ["key", "a", ["Mod"]], ["copykept", "#seek input"]], lambda o: must(o["copykept"] == [sys.platform == "darwin"] * 2 + [False], o["copykept"]))
 
 # ---- Settings, and keys of one's own
 def text(o, k=-1): return o["texts"][k]

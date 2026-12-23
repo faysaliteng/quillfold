@@ -301,6 +301,12 @@ document.addEventListener('contextmenu', (e) => {
   if (!marked && !e.target.closest?.('input, textarea, [contenteditable]')) e.preventDefault();
 });
 document.addEventListener('keydown', (e) => { if ((e.ctrlKey || e.metaKey) && (e.code === 'KeyR' || /^(r|F5)$/i.test(e.key))) e.preventDefault(); });
+// With nothing to copy, WebKit empties the clipboard. What was copied elsewhere is to stay. Windows leaves it alone by itself.
+if (isMac) for (const type of ['copy', 'cut']) document.addEventListener(type, (e) => {
+  const { selectionStart: a, selectionEnd: b } = e.target;
+  // A field for numbers does not say what is marked in it.
+  if (a == null ? !e.target.matches?.('[type=number], [type=email]') && getSelection().isCollapsed : a === b) e.preventDefault();
+});
 
 // ---- Quick buttons, ribbon, tabs and status bar
 

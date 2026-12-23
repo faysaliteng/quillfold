@@ -516,6 +516,9 @@ export async function progress(title, work) {
   } finally { box.close(); await closed; }
 }
 
+// Whether a button of the mouse is down.
+let held = false;
+for (const [type, down] of Object.entries({ pointerdown: true, pointerup: false, pointercancel: false, keydown: false })) addEventListener(type, (e) => { held = down && e.pointerType === 'mouse'; }, true);
 /** A menu under a button. Items: {text, run, disabled} or null for a line. */
 export function popupMenu(anchor, items) {
   const m = h('div', { class: 'menu', role: 'menu', popover: 'auto' }, items.map((i) => i
@@ -536,11 +539,15 @@ export function popupMenu(anchor, items) {
   });
   // Measured first: opening this may close the popup that the button is in.
   const r = anchor.getBoundingClientRect();
-  m.showPopover();
-  m.style.left = `${clamp(r.left, 6, innerWidth - m.offsetWidth - 6)}px`;
-  // Below it, or above where the window ends too soon.
-  const [top, last] = [r.bottom + 4, innerHeight - m.offsetHeight - 6];
-  const above = (r.top ?? r.bottom + 4) - m.offsetHeight - 4;
-  m.style.top = `${top <= last ? top : above >= 6 ? above : Math.max(6, last)}px`;
-  m.querySelector('button:enabled')?.focus();
+  const open = () => {
+    m.showPopover();
+    m.style.left = `${clamp(r.left, 6, innerWidth - m.offsetWidth - 6)}px`;
+    // Below it, or above where the window ends too soon.
+    const [top, last] = [r.bottom + 4, innerHeight - m.offsetHeight - 6];
+    const above = (r.top ?? r.bottom + 4) - m.offsetHeight - 4;
+    m.style.top = `${top <= last ? top : above >= 6 ? above : Math.max(6, last)}px`;
+    m.querySelector('button:enabled')?.focus();
+  };
+  // On a Mac the right button asks for its menu when it goes down. WebKit would close it again when the button is let go.
+  if (held) addEventListener('pointerup', () => setTimeout(open), { once: true, capture: true }); else open();
 }

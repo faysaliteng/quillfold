@@ -232,7 +232,7 @@ button.primary .second, .welcome .second { stroke: currentColor; }
 .card { width: 250px; padding: 10px; display: grid; gap: 8px; }
 .card textarea { width: 100%; }
 .card footer { display: flex; justify-content: space-between; gap: 6px; }
-.menu { position: fixed; inset: auto; margin: 0; padding: 5px; color: inherit; min-width: 180px; max-height: calc(100vh - 12px); overflow-y: auto; }
+.menu { position: fixed; inset: auto; height: auto; margin: 0; padding: 5px; color: inherit; min-width: 180px; max-height: calc(100vh - 12px); overflow-y: auto; }
 .menu:popover-open { display: grid; }
 .menu button { justify-content: flex-start; }
 .menu button[aria-checked=true] { background: var(--tint); font-weight: 600; }
