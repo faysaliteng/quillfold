@@ -396,6 +396,37 @@ const STEPS = {
   patch: async (o, i, [x, y, w, hh]) => { await rest(); const pv = S.view.mounted.get(S.doc.pages[i]); await pv.painted(); const k = pv.base.width / pv.page.w; let sum = 0; for (const v of pv.base.getContext('2d').getImageData(Math.round(x * k), Math.round(y * k), Math.round(w * k), Math.round(hh * k)).data) sum = (sum * 31 + v) >>> 0; (o.patch ??= []).push(sum); },
   until_bar: async (o, text) => { await until(`the setup to say “${text}”`, () => document.querySelector('.setup-bar')?.innerText.includes(text)); await rest(); },
   gone: async (o, sel) => { await rest(); if (document.querySelector(sel)) throw new Error(`${sel} is still there`); },
+  // What a 3D model looks like: the sides of everything that is not background, as parts of its area, the share of it, and its mean colour.
+  // With a page, the model on it is opened first.
+  model: async (o, page) => {
+    if (page != null) {
+      if (S.view.current !== page) S.view.goTo(page);
+      await rest();
+      const spot = await until('the 3D model', () => [...S.view.mounted.values()].find((v) => v.i === page)?.el.querySelector('.model-spot'));
+      const said = document.getElementById('toast'); said.className = 'off';
+      await tap(middle(spot));
+      await until('the 3D model to open', () => document.querySelector('.model-bar') || said.className !== 'off', 30000);
+    }
+    await rest(); await new Promise((r) => { requestAnimationFrame(() => requestAnimationFrame(r)); });
+    const c = document.querySelector('.model canvas'), bar = document.querySelector('.model-bar');
+    if (!c || !bar) return void (o.model ??= []).push(null);
+    const k = document.createElement('canvas'), g = k.getContext('2d', { willReadFrequently: true });
+    [k.width, k.height] = [c.width, c.height]; g.drawImage(c, 0, 0);
+    const { data } = g.getImageData(0, 0, k.width, k.height), back = [...data.subarray(0, 3)], sum = [0, 0, 0];
+    let [n, x0, y0, x1, y1] = [0, 1e9, 1e9, -1, -1];
+    for (let i = 0; i < data.length; i += 4) {
+      if (Math.max(...back.map((v, j) => Math.abs(v - data[i + j]))) < 12) continue;
+      const x = (i / 4) % k.width, y = Math.floor(i / 4 / k.width);
+      n++; sum.forEach((v, j) => { sum[j] = v + data[i + j]; });
+      [x0, y0, x1, y1] = [Math.min(x0, x), Math.min(y0, y), Math.max(x1, x), Math.max(y1, y)];
+    }
+    const r = c.getBoundingClientRect(), views = bar.querySelector('.model-views');
+    (o.model ??= []).push({ sides: [x0 / k.width, y0 / k.height, (x1 + 1) / k.width, (y1 + 1) / k.height], share: n / (k.width * k.height), scale: S.view.scale, tone: sum.map((v) => v / (n || 1)), back, size: [r.width / S.view.scale, r.height / S.view.scale], views: views && [...views.options].map((v) => v.text), view: views?.selectedOptions[0].text, mode: bar.querySelector('select:not(.model-views)').value });
+  },
+  // Dragging over a model, in parts of its area.
+  spin: async (o, dx, dy, held) => { const r = document.querySelector('.model canvas').getBoundingClientRect(); const p = [r.left + r.width / 2, r.top + r.height / 2]; await pull(p, [p[0] + dx * r.width, p[1] + dy * r.height], hold(held)); await rest(); },
+  // As on a computer that cannot draw in three dimensions.
+  flat: async (o, on) => { const p = HTMLCanvasElement.prototype; p.usual ??= p.getContext; p.getContext = on ? function (kind, ...a) { return kind === 'webgl2' ? null : p.usual.call(this, kind, ...a); } : p.usual; },
   units: async (o) => { await rest(); (o.units ??= []).push([...document.querySelectorAll('.units li')].map((l) => l.innerText.replace(/\s+/g, ' ').trim())); },
   /** The one thing that a small window asks for. */
   setone: async (o, value) => { put((await until('a window', top)).querySelector('input, select, textarea'), value); },

@@ -79,6 +79,10 @@ impl Drop for A {
 
 impl A {
     /// How many pieces of text it marks.
+    /// What kind it is, as a number of PDFium.
+    pub(crate) fn kind(&self) -> u32 {
+        unsafe { self.0.FPDFAnnot_GetSubtype(self.1) as u32 }
+    }
     pub(crate) fn quads(&self) -> usize {
         unsafe { self.0.FPDFAnnot_CountAttachmentPoints(self.1) }
     }
