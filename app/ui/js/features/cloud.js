@@ -219,7 +219,7 @@ async function cloud() {
   const again = async () => { state = await call('cloud_state'); };
 
   function start() {
-    show(null, h('h3', {}, 'Your files in the cloud'), h('p', {}, 'Open PDFs from a service that you use, and save them back or put copies there. Choose a service on the left.'), h('p', {}, 'Nothing goes online before you press a button for it, and only what you send yourself leaves this computer.'));
+    show(null, h('h3', {}, 'Your files in the cloud'), h('p', {}, 'Open PDFs from a service that you use, and save them back or put copies there. Or send them to people who sign them. Choose a service on the left.'), h('p', {}, 'Nothing goes online before you press a button for it, and only what you send yourself leaves this computer.'));
   }
 
   // -- Connecting
@@ -317,7 +317,7 @@ async function cloud() {
   function desk(a, s) {
     place = { account: a.id, path: [] };
     const go = (id) => safely(() => leave(() => runFeature(id)));
-    show(a.id, h('h3', {}, s.name), h('p', {}, `Connected as ${a.name}.`), h('p', {}, 'You find both of these in the Share tab as well:'),
+    show(a.id, h('h3', {}, s.name), h('p', {}, `Connected as ${a.name}.`), h('p', {}, 'You find this in the Share tab as well:'),
       h('div', { class: 'row' }, S.doc && button({ class: 'primary', text: 'Send for Signature…', onclick: go('sign-send') }), button({ text: 'Sent for Signature', onclick: go('sign-sent') })),
       h('div', { class: 'row' }, button({ text: 'Disconnect…', onclick: safely(() => disconnect(a, s)) })),
       a.asleep && h('p', {}, `${s.name} asks you to sign in again.`), a.asleep && h('div', { class: 'row' }, signIn(s, 'Sign In Again…')));

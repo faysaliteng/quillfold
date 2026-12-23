@@ -157,7 +157,7 @@ const STEPS = {
   transfer: async (o, words, stop = true) => { const t = await until(words, () => [...document.querySelectorAll('.transfer')].find((x) => x.innerText.includes(words))); await sleep(400); if (stop) await tap(middle(t.querySelector('button'))); },
   quick: async (o, cmd, args) => { const t = performance.now(); await S.doc.run(cmd, args); (o.quick ??= []).push(performance.now() - t); },
   rowmark: async (o, name) => { const b = [...document.querySelectorAll('.cloud-row > button:first-child')].find((x) => x.title === name); (o.rowmarks ??= []).push(b.querySelector('.badge')?.title ?? null); },
-  hears: async (o, cmd) => { (o.hears ??= []).push(await call(cmd)); },
+  answers: async (o, cmd) => { (o.hears ??= []).push(await call(cmd)); },
   ribbon: async (o, id) => { for (const t of document.querySelectorAll('#ribbon-tabs [role=tab]')) { t.click(); const b = document.querySelector(`#ribbon [data-id="${id}"]`); if (b) { (o.ribbon ??= []).push(!b.disabled); return; } } },
   // With mouse and keyboard. Places are in points from the top left of a page, counted from 0.
   drag: async (o, i, a, b, held) => { const [p, q] = await pageOf(i, a, b); await pull(p, q, hold(held)); await rest(); },

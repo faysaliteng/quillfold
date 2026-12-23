@@ -180,6 +180,6 @@ case("only a cover", [["open", str(D / "cover.pdf")], ["rest"], ["texts", "#noti
 def quiet(o, p):
     said = json.dumps(o) + "".join(f.read_text(errors="replace") for f in [D / "asked.txt", *OUT.glob("results-cloud-*.json")])
     must("ACCESS-" not in said and "REFRESH-" not in said and "SECRET IN THE ADDRESS" not in said and "SIGNED" not in said, "a secret shows itself")
-cloud("nothing secret in the window", [*OPEN("Contract.pdf"), ["stored"], ["press", "cloud"], ["cloudlist"], ["read"], ["hears", "cloud_state"], ["click", "Close"]], quiet)
+cloud("nothing secret in the window", [*OPEN("Contract.pdf"), ["stored"], ["press", "cloud"], ["cloudlist"], ["read"], ["answers", "cloud_state"], ["click", "Close"]], quiet)
 
 if __name__ == "__main__": main()

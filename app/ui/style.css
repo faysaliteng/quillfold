@@ -1089,6 +1089,8 @@ button.ms img { width: 215px; height: 41px; }
 
 /* Sending documents to people who sign them. */
 dialog.sign-who { width: min(720px, 94vw); }
+.cloud-main > .row:not(.cloud-find) button { border-color: var(--line); }
+dialog.sign-who .tick { display: flex; margin: 0 0 12px; }
 dialog.sign-where { width: min(820px, 96vw); }
 .signers { display: grid; gap: 6px; margin-bottom: 8px; }
 dialog .signer.row { margin: 0; }
@@ -1107,7 +1109,7 @@ dialog .sign-desk .row { margin: 0; }
 .sign-paper { position: relative; background: #fff; box-shadow: 0 1px 6px #0004; }
 .sign-paper canvas { width: 100%; height: 100%; display: block; }
 .sign-over { position: absolute; inset: 0; cursor: crosshair; overflow: hidden; }
-.sign-over .sign-field { position: absolute; display: block; min-width: 0; min-height: 0; margin: 0; padding: 0 3px; overflow: hidden; border: 1.5px solid var(--who); border-radius: 3px; color: var(--who); background: color-mix(in srgb, var(--who) 14%, #ffffffd0); font-size: 10px; line-height: 1.2; text-align: left; white-space: nowrap; text-overflow: ellipsis; cursor: move; touch-action: none; }
+.sign-over .sign-field { position: absolute; display: block; min-width: 0; min-height: 0; margin: 0; padding: 0 3px; overflow: hidden; border: 1.5px solid var(--who); border-radius: 3px; color: var(--who); background: color-mix(in srgb, var(--who) 14%, #ffffffd0); line-height: 1; text-align: left; white-space: nowrap; text-overflow: ellipsis; cursor: move; touch-action: none; }
 .sign-over .sign-field:focus-visible { outline: 2px solid var(--who); outline-offset: 1px; }
 .sign-list { width: 100%; border-collapse: collapse; margin: 4px 0 12px; }
 .sign-list th { text-align: left; font-weight: 600; color: var(--soft); }
@@ -1117,6 +1119,7 @@ dialog .sign-desk .row { margin: 0; }
 .sent-row { padding: 10px 4px; border-bottom: 1px solid var(--line); }
 .sent-row ul { margin: 6px 0; padding-left: 18px; }
 dialog .sent-row .row { margin: 6px 0 0; }
+dialog.sign-who .row > button:not(.icon-only):not([aria-label]), .sign-tools > button:last-child { border-color: var(--line); }
 .sent-head { display: flex; align-items: baseline; gap: 8px; }
 .sent-head b { min-width: 0; overflow-wrap: anywhere; }
 .sent-head small { margin-left: auto; flex: none; }

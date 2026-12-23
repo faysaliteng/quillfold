@@ -136,7 +136,7 @@ async function place(doc, plan) {
     const label = `${KINDS[m.kind].name} of ${plan.people[m.person].name}`;
     const el = h('button', { type: 'button', class: 'sign-field', 'aria-label': label, title: `${label}. Drag it, or move it with the arrow keys. Delete removes it.` }, `${KINDS[m.kind].name}, ${plan.people[m.person].name}`);
     tint(el, m.person);
-    const lay = () => Object.assign(el.style, { left: `${m.x * scale}px`, top: `${m.y * scale}px`, width: `${m.w * scale}px`, height: `${m.h * scale}px` });
+    const lay = () => Object.assign(el.style, { left: `${m.x * scale}px`, top: `${m.y * scale}px`, width: `${m.w * scale}px`, height: `${m.h * scale}px`, fontSize: `${Math.max(6, Math.min(10, m.h * scale * 0.7))}px` });
     lay();
     el.addEventListener('pointerdown', (e) => {
       if (e.button) return;
