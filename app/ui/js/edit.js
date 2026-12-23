@@ -1,10 +1,12 @@
 // The Edit tool: opening paragraphs, the Format panel for text and objects, and the tools that add text and pictures.
 import { align, apply, choose, chooseLater, chosen, clearPick, copyPick, distribute, duplicate, filter, follow, hit, hooks, pastePick, pick, reachAlso, removePick, reorder, rotation, setRect, setShape, slide, turnAll, union, viewOf } from './arrange.js';
 import { makeBox } from './box.js';
+import { FOOT, carryOn, link, unlink } from './flow.js';
+import { SIGNS, signOf } from './layout.js';
 import { call, pickFiles, pickSave } from './host.js';
 import { addCommands } from './ribbon.js';
-import { Editor, editor, newStyle, prepare, read } from './rich.js';
-import { S, hint, redecorate, refreshBar, setTool, setUnfinished, settle, tools } from './tools.js';
+import { Editor, LINKED, editor, newStyle, prepare, read } from './rich.js';
+import { S, hint, redecorate, refreshBar, setTool, setUnfinished, settle, swatch, tools } from './tools.js';
 import { $, button, clamp, emit, h, icon, isMac, on, popupMenu, prefs, report, safely, toast } from './ui.js';
 
 // ---- Small controls of the panel
@@ -151,7 +153,9 @@ function liveText(now) {
   const set = (c) => change((e) => e.style(c));
   const format = (c) => change((e) => e.format(c));
   const tight = Math.round(now.textSize ?? 12) / 10;
-  const list = (kind) => () => format({ list: now.list === kind ? null : kind, num: undefined });
+  const list = (kind) => () => format({ list: now.list === kind ? null : kind, num: undefined, sign: prefs.get('list-signs', {})[kind] });
+  // The next list looks the same.
+  const signed = (sign) => { prefs.set('list-signs', { ...prefs.get('list-signs', {}), [now.list]: sign }); return format({ sign }); };
   return [
     fontSection(now, set, (up) => change((e) => e.script(up))),
     ['Paragraph', [
@@ -159,6 +163,8 @@ function liveText(now) {
       row('Direction', [[false, 'ltr', 'Left to right'], [true, 'rtl', 'Right to left']].map(([rtl, name, label]) => tool(name, label, () => format(turned(rtl)), { pressed: now.rtl === rtl }))),
       row('Lists', tool('bullets', 'Bullets', list('bullet'), { pressed: now.list === 'bullet' }), tool('numbers', 'Numbers', list('number'), { pressed: now.list === 'number' }),
         tool('outdent', 'Indent less', () => format((p) => ({ left: Math.max(0, p.left - 18) }))), tool('indent', 'Indent more', () => format((p) => ({ left: p.left + 18 })))),
+      now.list && row('In front of each entry', Object.keys(SIGNS[now.list]).map((k) => button({ text: signOf(now.list, k), class: 'sign', title: `${now.list === 'number' ? 'Numbers' : 'Bullets'} like ${signOf(now.list, k)}`, pressed: now.sign === k, onclick: safely(() => signed(k)) }))),
+      now.list === 'number' && amount('Begin with', now.from, { min: 1, max: 9999, digits: 0 }, (from) => { let first = true; return format(() => { const c = { num: first ? from : undefined }; first = false; return c; }); }),
       h('div', { class: 'pair' }, amount('Indent', now.left, { min: 0, max: 400, unit: 'pt' }, (left) => format({ left })), amount('First line', now.first, { min: -200, max: 400, unit: 'pt' }, (first) => format({ first }))),
     ]],
     ['Spacing', [
@@ -182,18 +188,41 @@ function boxSection() {
   ]];
 }
 /** Gives the paragraphs of the chosen boxes, or even their lines, boxes of their own. */
-const takeApart = (lines) => () => change((e) => { if ((lines ? e.layout.rows() : e.layout.pars).length > 1) e.layout.apart(lines); });
+const takeApart = (lines) => () => (behind?.list?.some((e) => e.layout.flows) ? toast(LINKED) : change((e) => { if ((lines ? e.layout.rows() : e.layout.pars).length > 1) e.layout.apart(lines); }));
 function joinSection() {
   const texts = chosen('text').filter((i) => !i.locked);
   const list = texts.length ? quietly() : null;
+  const far = (pick?.far ?? []).flatMap((f) => f.items).length;
+  const count = texts.length + far;
   const most = (get) => Math.max(0, ...(list ?? []).map(get));
   return ['Text boxes', [
-    h('p', { class: 'small' }, texts.length ? `${texts.length} text ${texts.length === 1 ? 'box is' : 'boxes are'} chosen. Click a box to add it or to leave it out.` : 'Click the text boxes that belong together, or drag a frame around them.'),
-    wide('joinbox', 'Join as one paragraph', () => join(true), { disabled: texts.length < 2, title: 'The words run on from one box into the next' }),
-    wide('linkbox', 'Link as one box', () => join(false), { disabled: texts.length < 2, title: 'The paragraphs stay apart but move and wrap together' }),
+    h('p', { class: 'small' }, count ? `${count} text ${count === 1 ? 'box is' : 'boxes are'} chosen${far ? ' on several pages' : ''}. Click a box to add it or to leave it out.` : 'Click the text boxes that belong together, or drag a frame around them.'),
+    wide('joinbox', 'Join as one paragraph', () => join(true), { disabled: !!far || texts.length < 2, title: 'The words run on from one box into the next' }),
+    wide('linkbox', 'Link as one box', () => join(false), { disabled: !!far || texts.length < 2, title: 'The paragraphs stay apart but move and wrap together' }),
     wide('unlinkbox', 'Unlink the paragraphs', takeApart(false), { disabled: most((e) => e.layout.pars.length) < 2, title: 'Every paragraph becomes a box of its own' }),
     wide('linesbox', 'Split into lines', takeApart(true), { disabled: most((e) => e.layout.rows().length) < 2, title: 'Every line becomes a box of its own' }),
+    h('span', { class: 'cap-text' }, 'Over several pages'),
+    wide('flowbox', 'Let the text run on', flowOn, { disabled: !far, title: 'Choose a box on each page. What has no room in one box goes on in the next' }),
+    wide('stopbox', 'Stop running on', () => stopFlow(list.find((e) => e.layout.flows)), { disabled: !!far || !most((e) => (e.layout.flows ? 1 : 0)), title: 'Every box keeps the words that are in it now' }),
   ]];
+}
+/** Links the chosen boxes of several pages, in the order of the pages. */
+async function flowOn() {
+  const list = [pick, ...pick.far].map(({ page, items }) => {
+    const all = [...items].sort((a, b) => a.rect.y - b.rect.y || a.rect.x - b.rect.x);
+    return { page: S.doc.pages.indexOf(page), ids: all.map((i) => i.id), w: Math.max(...all.map((i) => i.rect.x + i.rect.w)) - all[0].rect.x };
+  }).sort((a, b) => a.page - b.page);
+  await link(list);
+  behind = null;
+  clearPick();
+  toast(`The text now runs on over ${list.length} pages. Change it in one box, and the others follow.`);
+}
+async function stopFlow(e) {
+  const [flow] = e.layout.flows;
+  behind = null;
+  clearPick();
+  await unlink(flow);
+  toast('Every box now stands for itself.');
 }
 /** Makes one text box of several. */
 async function join(unite) {
@@ -202,7 +231,9 @@ async function join(unite) {
   const list = chosen('text').filter((i) => !i.locked).sort((a, b) => a.rect.y - b.rect.y || a.rect.x - b.rect.x);
   if (list.some((i) => Math.abs(i.block.angle - list[0].block.angle) > 1)) return toast('Only text with the same direction can be joined.');
   const ids = list.map((i) => i.id);
-  const e = new Editor(pv, { ids, sheet: await read(pv, ids) }, { quiet: true });
+  const sheet = await read(pv, ids);
+  if (sheet.lines.some((l) => l.note?.includes('"c":'))) return toast(LINKED);
+  const e = new Editor(pv, { ids, sheet }, { quiet: true });
   // The widest of them decides where lines end.
   if (Math.abs(list[0].block.angle) < 1) e.layout.w = Math.max(e.layout.w, ...list.map((i) => i.rect.x + i.rect.w - list[0].rect.x));
   if (unite) e.layout.unite(); else e.layout.noted = true;
@@ -227,6 +258,7 @@ const EDGES = [['left', 'alignl', 'left edges'], ['center', 'alignc', 'centres, 
 const NOTHING = [{ kind: 'image', id: -1, rect: { x: 0, y: 0, w: 2, h: 2 }, alpha: 1, clip: '' }];
 function asleep(sections) {
   for (const n of sections.flatMap((s) => s[1]).flat(3)) for (const el of n?.querySelectorAll?.('button, input, select') ?? []) {
+    if (el.dataset.awake) continue;
     el.disabled = true;
     if (el.type === 'number') Object.assign(el, { value: '', placeholder: '' });
     if (el.ariaPressed) el.ariaPressed = 'false';
@@ -258,10 +290,14 @@ function clipSection(objects) {
     : objects.some((o) => o.clip === 'fixed') ? `${loose ? 'One' : 'This'} clipping belongs to a group in the file. Other things need it, so it cannot be removed.` : null;
   return ['Clipping', [
     row('Clip to a shape', CLIPS.map(([k, name, label]) => tool(name, `Clip to a shape: ${label}`, () => hooks.clip(k)))),
+    wide('crop', 'Change clipping…', () => startCrop(viewOf(pick.page), objects[0], true), { disabled: objects.length > 1 || !objects[0].part, title: 'Moves and sizes the shape that decides what can be seen' }),
     wide('unclip', 'Remove clipping', unclip, { disabled: !loose, title: 'Shows all of it again' }),
     why && h('p', { class: 'small' }, why),
   ]];
 }
+/** Works with nothing chosen, too. */
+const pasteTool = (name, label, same) => { const b = tool(name, label, () => pastePick(same), { disabled: !copyPick.has }); b.dataset.awake = copyPick.has ? 'yes' : ''; return b; };
+on('copied', refreshBar);
 function arrangePanel(items) {
   const objects = items.filter((i) => i.kind !== 'text');
   const mixed = objects.length < items.length;
@@ -270,9 +306,11 @@ function arrangePanel(items) {
   const [one] = objects;
   if (items.length === 1 && one?.kind === 'image') list.push(['Picture', [h('div', { class: 'pair' }, wide('swapfile', 'Replace…', replacePicture, { title: 'Puts another picture in the same place' }), wide('save', 'Save…', savePicture, { title: 'Saves the picture as a file' })), hooks.outside?.()]]);
   if (items.length === 1 && one?.shape) list.push(shapeSection(one.shape, one.alpha, (c) => setShape(c)));
+  if (items.length === 1 && one && !one.shape && one.id >= 0 && (one.filled || one.kind === 'shading')) list.push(paintSection(one));
   list.push(['Arrange', [
-    row('Order', tool('tofront', 'Bring to front', () => reorder(true), { disabled: !one }), tool('toback', 'Send to back', () => reorder(false), { disabled: !one }),
-      tool('duplicate', `Duplicate (${key('D')})`, duplicate, { disabled: !one }), tool('trash', 'Delete', removePick)),
+    row('Order', tool('tofront', 'Bring to front', () => reorder(true), { disabled: !one }), tool('stepup', 'One step forward', () => reorder(true, true), { disabled: !one }), tool('stepdown', 'One step back', () => reorder(false, true), { disabled: !one }), tool('toback', 'Send to back', () => reorder(false), { disabled: !one }),
+      tool('duplicate', `Duplicate (${key('D')})`, duplicate), tool('trash', 'Delete', removePick)),
+    row('Clipboard', tool('cut', `Cut (${key('X')})`, () => copyPick(true)), tool('copy', `Copy (${key('C')})`, () => copyPick()), pasteTool('paste', 'Paste what was copied in Quillfold', false), pasteTool('pasteplace', `Paste it in the same place (${isMac ? '⇧⌘V' : 'Ctrl+Shift+V'})`, true)),
     !mixed && row('Turn and mirror', tool('left', 'Turn left', () => turnAll(rotation(-90))), tool('right', 'Turn right', () => turnAll(rotation(90))),
       tool('mirror', 'Mirror left to right', () => turnAll([-1, 0, 0, 1])), tool('flip', 'Mirror top to bottom', () => turnAll([1, 0, 0, -1]))),
     h('div', { class: 'pair' },
@@ -300,15 +338,51 @@ function arrangePanel(items) {
   return list;
 }
 
+/** The colours of an area. With a second one they run into each other, straight or from the middle, over as many others as one likes. */
+function fillControls(s, set, { none, one }) {
+  const more = s.more ?? [];
+  const put = (i, v) => set({ more: more.flatMap((m, k) => (k === i ? (v ? [v] : []) : [m])) });
+  const add = () => {
+    // In the middle of the widest gap, with the colour that is there now.
+    const all = [[0, s.fill], ...[...more].sort((a, b) => a[0] - b[0]), [1, s.fill2]];
+    const [a, b] = all.slice(1).map((q, i) => [all[i], q]).reduce((x, y) => (y[1][0] - y[0][0] > x[1][0] - x[0][0] + 1e-6 ? y : x));
+    return set({ more: [...more, [(a[0] + b[0]) / 2, a[1].map((v, i) => Math.round((v + b[1][i]) / 2))]].sort((p, q) => p[0] - q[0]) });
+  };
+  return [
+    colours('Fill', s.fill, (fill) => set({ fill, ...(!fill && { fill2: null, more: [], radial: false }) }), none),
+    s.fill && colours('Second colour', s.fill2, (fill2) => set({ fill2, ...(!fill2 && { more: [], radial: false }) }), one),
+    s.fill && s.fill2 && [
+      row('How the colours run', tool('blend', 'Straight', () => set({ radial: false }), { pressed: !s.radial }), tool('blendround', 'From the middle', () => set({ radial: true }), { pressed: !!s.radial })),
+      !s.radial && amount('Direction', s.angle, { min: -360, max: 360, step: 15, unit: '°' }, (angle) => set({ angle })),
+      more.map(([at, c], i) => h('div', { class: 'between' }, swatch(`Colour between ${i + 1}`, c, safely((v) => put(i, [at, v]))), amount(`Place of colour ${i + 1}`, at * 100, { min: 1, max: 99, step: 5, unit: '%', digits: 0 }, (v) => put(i, [v / 100, c])), tool('trash', `Remove colour ${i + 1}`, () => put(i, null)))),
+      more.length < 8 && wide('plus', 'Add a colour between', add),
+    ],
+  ].flat(2);
+}
+/** The fill of a drawing or a shading that is part of the file. */
+function paintSection(one) {
+  if (!one.filled) return ['Fill', [h('p', { class: 'small' }, 'The colours of this shading are made in a way that cannot be changed here.')]];
+  const now = one.paint ?? { fill: undefined, fill2: null, angle: 0, radial: false, more: [] };
+  const set = async (change) => {
+    const { page } = pick;
+    const paint = { ...now, ...change };
+    const i = say().page;
+    await S.doc.run('set_paint', { page: i, id: one.id, paint }, { pages: [i] });
+    // An area with several colours is a shading from now on. It has the same number.
+    const o = (await S.doc.get('objects', i)).find((x) => x.id === one.id);
+    if (o) chooseLater(page, [{ kind: o.kind, id: o.id, rect: o.rect }]);
+    await viewOf(page)?.painted();
+  };
+  return ['Fill', [fillControls(now, set, { none: null, one: 'One colour only' })]];
+}
+
 const DASHES = [['solid', 'Solid'], ['dashed', 'Dashed'], ['dotted', 'Dotted']];
 /** The controls for the look of a shape, for one that is chosen and for the next one to be drawn. */
 export function shapeSection(s, alpha, set, setAlpha) {
   const open = ['line', 'polyline', 'curve'].includes(s.kind);
   if (s.cover) return ['White-out', [colours('Colour', s.fill, (fill) => set({ fill })), h('p', { class: 'small' }, 'This only covers what is under it. The words are still in the file. Use Redact to remove them.')]];
   return ['Shape', [
-    !open && colours('Fill', s.fill, (fill) => set({ fill, ...(!fill && { fill2: null }) }), 'No fill'),
-    !open && s.fill && colours('Second colour', s.fill2, (fill2) => set({ fill2 }), 'One colour only'),
-    !open && s.fill2 && amount('Direction', s.angle, { min: -360, max: 360, step: 15, unit: '°' }, (angle) => set({ angle })),
+    !open && fillControls(s, set, { none: 'No fill', one: 'One colour only' }),
     colours(open ? 'Line' : 'Border', s.border, (border) => set({ border }), open ? null : 'No border'),
     s.border && h('div', { class: 'pair' }, amount('Thickness', s.width, { min: 0.1, max: 100, step: 0.5, unit: 'pt' }, (width) => set({ width })),
       cap('Pattern', h('select', { 'aria-label': 'Pattern', onchange: safely((e) => set({ dash: e.target.value })) }, DASHES.map(([v, t]) => h('option', { value: v, selected: v === s.dash }, t))))),
@@ -334,17 +408,21 @@ async function savePicture() {
 // ---- Cropping
 
 let crop = null;
-async function startCrop(pv, item) {
+/** `clip`: moves and sizes the clipping that is there, instead of cutting more away. */
+async function startCrop(pv, item, clip = false) {
   if (!(await settle())) return;
-  const r = item.rect;
-  const [x, y] = [Math.max(r.x, 0), Math.max(r.y, 0)];
-  const full = { x, y, w: Math.min(r.x + r.w, pv.page.w) - x, h: Math.min(r.y + r.h, pv.page.h) - y };
-  const box = makeBox(pv, full, { class: 'cropping', label: 'Part to keep. Drag the corners. Enter crops.', resize: true, free: true, move: async (to) => {
+  const r = clip ? union([item.whole, item.part]) : item.rect;
+  const [x, y] = clip ? [r.x, r.y] : [Math.max(r.x, 0), Math.max(r.y, 0)];
+  const full = { x, y, w: Math.min(r.x + r.w, clip ? Infinity : pv.page.w) - x, h: Math.min(r.y + r.h, clip ? Infinity : pv.page.h) - y };
+  const start = clip ? item.part : full;
+  const box = makeBox(pv, start, { class: 'cropping', label: clip ? 'Clipping. Drag it or its corners. Enter applies.' : 'Part to keep. Drag the corners. Enter crops.', resize: true, free: true, move: async (to) => {
     const [x0, y0] = [clamp(to.x, x, x + full.w - 2), clamp(to.y, y, y + full.h - 2)];
     crop.rect = { x: x0, y: y0, w: Math.max(2, Math.min(to.x + to.w, x + full.w) - x0), h: Math.max(2, Math.min(to.y + to.h, y + full.h) - y0) };
   } });
   box.addEventListener('keydown', (e) => { if (e.key === 'Enter') safely(endCrop)(true); else if (e.key === 'Escape') endCrop(false); else return; e.preventDefault(); e.stopPropagation(); });
-  crop = { pv, item, rect: full, el: h('div', { class: 'crop-area' }, box) };
+  // All of the object, so that one sees how far the clipping can go.
+  const all = clip && h('div', { class: 'part', style: { left: `${r.x}px`, top: `${r.y}px`, width: `${r.w}px`, height: `${r.h}px` } });
+  crop = { pv, item, clip, rect: start, el: h('div', { class: 'crop-area' }, all, box) };
   pv.over.replaceChildren();
   pv.live.append(crop.el);
   box.focus({ preventScroll: true });
@@ -352,13 +430,19 @@ async function startCrop(pv, item) {
   refreshBar();
 }
 async function endCrop(yes) {
-  const { pv, item, rect, el } = crop;
+  const { pv, item, rect, el, clip } = crop;
   crop = null;
   setUnfinished(null);
   el.remove();
   if (yes) {
     chooseLater(pv.page, [{ kind: item.kind, id: item.id, rect }]);
-    await S.doc.run('crop_object', { page: pv.i, id: item.id, keep: rect }, { pages: [pv.i] });
+    if (clip) await S.doc.run('move_clip', { page: pv.i, id: item.id, to: rect }, { pages: [pv.i] });
+    else await S.doc.run('crop_object', { page: pv.i, id: item.id, keep: rect }, { pages: [pv.i] });
+    if (clip) {
+      const now = (await S.doc.get('objects', pv.i)).find((o) => o.id === item.id);
+      if (now) chooseLater(pv.page, [{ kind: now.kind, id: now.id, rect: now.rect }]);
+      await pv.painted();
+    }
   } else choose(pv, [item]);
   refreshBar();
 }
@@ -387,47 +471,70 @@ hooks.openText = safely(async (pv, block, at) => {
   } finally { opening = false; }
 });
 
-/** If a paragraph has grown over what comes next, offers to push that down. */
+/** If a paragraph has grown over what comes next, offers to push that down, or to go on on another page. */
 async function afterEdit(e) {
   const { pv, rect: was } = e;
   if (!was || e.angle || e.turn || !e.layout.text().trim()) return;
   // The document may be closed while this looks at it.
   const { doc } = S;
   if (!doc || doc !== pv.view.doc) return;
+  if (e.beyond) await makeRoom(doc, e.beyond.i, e.beyond.was, e.flow, true);
+  else await makeRoom(doc, pv.i, { ...was, x: was.x + e.shift.x, y: was.y + e.shift.y }, e.flow);
+}
+/** Looks at the text on page `i` that was at `at`. `far`: it was changed from another page. */
+async function makeRoom(doc, i, at, flow, far) {
   const { rev } = doc.info;
-  const blocks = await doc.get('blocks', pv.i);
-  const objects = await doc.get('objects', pv.i);
+  const page = doc.pages[i];
+  const blocks = await doc.get('blocks', i);
+  const objects = await doc.get('objects', i);
   if (S.doc !== doc) return;
-  const at = { ...was, x: was.x + e.shift.x, y: was.y + e.shift.y };
   const me = nearest(blocks, at);
   if (!me) return;
   const [oldEnd, end] = [at.y + at.h, me.rect.y + me.rect.h];
   if (end < oldEnd + 1) return;
   const column = (r) => Math.min(r.x + r.w, me.rect.x + me.rect.w) - Math.max(r.x, me.rect.x) > 0.25 * Math.min(r.w, me.rect.w);
   const below = [
-    ...blocks.filter((b) => b.id !== me.id).map((b) => ({ kind: 'text', id: b.id, rect: b.rect, ok: b.editable })),
-    ...objects.filter((o) => o.rect.h < pv.page.h * 0.5).map((o) => ({ kind: o.kind, id: o.id, rect: o.rect, ok: true })),
+    ...blocks.filter((b) => b.id !== me.id).map((b) => ({ kind: 'text', id: b.id, rect: b.rect, ok: b.editable, block: b })),
+    ...objects.filter((o) => o.rect.h < page.h * 0.5).map((o) => ({ kind: o.kind, id: o.id, rect: o.rect, ok: true })),
   ].filter((t) => t.rect.y > oldEnd - 3 && column(t.rect)).sort((a, b) => a.rect.y - b.rect.y);
-  if (!below.length || below[0].rect.y > end + 1) return;
+  const past = end > page.h - 4;
+  if (!past && (!below.length || below[0].rect.y > end + 1)) return;
   // Everything keeps its distance to what is above it, but wide gaps take up some of the push.
-  const gap = me.lines[0].size * 1.2;
+  const { size } = me.lines[0];
   let [oldBottom, newBottom] = [oldEnd, end];
   const moves = [];
   for (const t of below) {
-    const dy = Math.max(0, newBottom + Math.min(t.rect.y - oldBottom, gap) - t.rect.y);
+    const dy = Math.max(0, newBottom + Math.min(t.rect.y - oldBottom, size * 1.2) - t.rect.y);
     if (dy < 0.5) break;
     moves.push({ t, dy });
     oldBottom = Math.max(oldBottom, t.rect.y + t.rect.h);
     newBottom = Math.max(newBottom, t.rect.y + t.rect.h + dy);
   }
-  if (!moves.length) return;
-  const covers = 'This text now covers what comes after it';
-  if (newBottom > pv.page.h - 4) return toast(`${covers}, and there is no room below to move that down.`, 'error');
+  if (!past && !moves.length) return;
+  const where = far ? `The text on page ${i + 1}` : 'This text';
+  const covers = `${where} now ${past && !moves.length ? 'goes beyond the end of the page' : 'covers what comes after it'}`;
+  if (newBottom > page.h - 4) {
+    // The number of a page stays at its foot.
+    const last = below.at(-1);
+    const before = Math.max(oldEnd, ...below.slice(0, -1).map((t) => t.rect.y + t.rect.h));
+    const words = last?.kind === 'text' ? last.block.lines.map((l) => l.text).join(' ').trim() : '';
+    const foot = words && last.block.lines.length === 1 && last.rect.y > page.h * 0.88 && last.rect.y > before + size * (/^\D{0,12}\d+\D{0,12}$/.test(words) ? 0.5 : 2) ? last : null;
+    const all = moves.filter(({ t }) => t !== foot);
+    if (!me.editable || all.some(({ t }) => t.kind !== 'text' || !t.ok || Math.abs(t.block.angle) > 0.5)) return toast(`${covers}, and there is no room below to move that down.`, 'error');
+    const texts = [{ id: me.id, lines: me.lines.length, dy: 0 }, ...all.map(({ t, dy }) => ({ id: t.id, lines: t.block.lines.length, dy }))];
+    const stop = foot ? foot.rect.y - size : Math.max(page.h - FOOT, Math.min(oldBottom, page.h - 8));
+    const top = clamp(Math.min(...blocks.map((b) => b.rect.y)), FOOT, page.h / 4) + size;
+    return toast(`${covers}, and the page is full.`, '', { text: 'Go on on a new page', run: safely(async () => {
+      if (S.doc !== doc || doc.info.rev !== rev) return;
+      await carryOn({ page: i, texts, flow, end: stop - size * 0.25, top });
+      toast(`The text goes on on page ${i + 2}.`);
+    }) });
+  }
   if (moves.some(({ t }) => !t.ok)) return toast(`${covers}.`, 'error');
   toast(`${covers}.`, '', { text: 'Move the rest down', run: safely(async () => {
     if (S.doc !== doc || doc.info.rev !== rev) return;
     const send = (text) => moves.filter(({ t }) => (t.kind === 'text') === text).map(({ t, dy }) => ({ id: t.id, m: slide(0, dy) }));
-    await S.doc.run('arrange', { page: pv.i, objects: send(false), moved_texts: send(true), join: true }, { pages: [pv.i] });
+    await S.doc.run('arrange', { page: i, objects: send(false), moved_texts: send(true), join: true }, { pages: [i] });
   }) });
 }
 
@@ -454,7 +561,7 @@ const said = (text) => ['', [hint(text)]];
 tools.edit = {
   label: 'Edit', icon: 'edit', title: 'Edit text, pictures and drawings',
   panel() {
-    if (crop) return [['Crop', [h('p', { class: 'small' }, 'Drag the corners around the part to keep. The rest is hidden, not removed from the file.'), h('div', { class: 'pair' }, button({ class: 'primary', text: 'Crop', onclick: safely(() => endCrop(true)) }), button({ text: 'Cancel', onclick: () => endCrop(false) }))]]];
+    if (crop) return [[crop.clip ? 'Clipping' : 'Crop', [h('p', { class: 'small' }, crop.clip ? 'Drag the clipping or its corners. What lies inside can be seen.' : 'Drag the corners around the part to keep. The rest is hidden, not removed from the file.'), h('div', { class: 'pair' }, button({ class: 'primary', text: crop.clip ? 'Apply' : 'Crop', onclick: safely(() => endCrop(true)) }), button({ text: 'Cancel', onclick: () => endCrop(false) }))]]];
     if (editor) return [editing(), ...liveText(editor.now), boxSection()];
     const items = chosen();
     if (filter.mode === 'join') return [joinSection(), said('Click text boxes to choose them, then join, link or split them on the right.')];
@@ -517,11 +624,12 @@ document.addEventListener('contextmenu', (e) => {
   const item = pv?.things && hit(pv, pv.toPoint(e.clientX, e.clientY));
   const inside = pick?.page === pv?.page && e.target.closest('.pick');
   if (item && !inside && !chosen().some((i) => i.kind === item.kind && i.id === item.id)) choose(pv, [item]);
+  const any = chosen().length > 0;
   const some = chosen().some((i) => i.kind !== 'text');
   const run = safely;
   popupMenu({ getBoundingClientRect: () => ({ left: e.clientX, bottom: e.clientY - 4 }), focus: () => document.querySelector('.pick')?.focus({ preventScroll: true }) }, [
-    { text: 'Cut', disabled: !some, run: run(() => copyPick(true)) }, { text: 'Copy', disabled: !some, run: run(() => copyPick()) }, { text: 'Paste', disabled: !copyPick.has, run: run(pastePick) }, { text: 'Duplicate', disabled: !some, run: run(duplicate) }, null,
-    { text: 'Bring to front', disabled: !some, run: run(() => reorder(true)) }, { text: 'Send to back', disabled: !some, run: run(() => reorder(false)) }, null,
+    { text: 'Cut', disabled: !any, run: run(() => copyPick(true)) }, { text: 'Copy', disabled: !any, run: run(() => copyPick()) }, { text: 'Paste what was copied in Quillfold', disabled: !copyPick.has, run: run(() => pastePick()) }, { text: 'Paste it in the same place', disabled: !copyPick.has, run: run(() => pastePick(true)) }, { text: 'Duplicate', disabled: !any, run: run(duplicate) }, null,
+    { text: 'Bring to front', disabled: !some, run: run(() => reorder(true)) }, { text: 'One step forward', disabled: !some, run: run(() => reorder(true, true)) }, { text: 'One step back', disabled: !some, run: run(() => reorder(false, true)) }, { text: 'Send to back', disabled: !some, run: run(() => reorder(false)) }, null,
     ...(pick?.items.length === 1 && pick.items[0].kind === 'image' ? [{ text: 'Replace…', run: run(replacePicture) }, { text: 'Edit in another app', run: run(() => hooks.openOutside()) }] : []),
     { text: 'Remove clipping', disabled: !chosen().some((i) => i.clip === 'loose'), run: run(unclip) }, null,
     { text: 'Delete', disabled: !pick, run: run(removePick) },
@@ -540,7 +648,7 @@ addCommands({
   'edit-objects': { icon: 'editobjects', label: 'Edit objects', title: 'Choose text boxes, pictures, shapes or shadings to move and change them', on: editing2('objects'),
     menu: list(() => FILTERS.map(([k, text]) => ({ text, icon: FACES[k], on: editing2('objects')() && filter.now === k, run: () => work('objects', k) }))) },
   'edit-join': { icon: 'editjoin', label: 'Link and join text', title: 'Join, link, split and unlink text boxes', on: editing2('join'), run: () => work('join') },
-  'object-order': { icon: 'tofront', label: 'Order', title: 'What lies in front', off: none(), menu: list(() => [{ text: 'Bring to front', run: () => reorder(true) }, { text: 'Send to back', run: () => reorder(false) }]) },
+  'object-order': { icon: 'tofront', label: 'Order', title: 'What lies in front', off: none(), menu: list(() => [{ text: 'Bring to front', run: () => reorder(true) }, { text: 'One step forward', run: () => reorder(true, true) }, { text: 'One step back', run: () => reorder(false, true) }, { text: 'Send to back', run: () => reorder(false) }]) },
   'object-align': { icon: 'alignl', label: 'Align', title: 'Line up what is chosen', off: none(), menu: list(() => [
     ...EDGES.map(([k, , label]) => ({ text: `${pick.items.length > 1 ? 'To each other' : 'To the page'}: ${label}`, run: () => align(k) })), null,
     ...CENTRE.map(([k, , label]) => ({ text: `Centre on the page: ${label}`, run: () => centre(k) })), null,

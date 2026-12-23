@@ -11,12 +11,13 @@ const MARKS = ['mark-highlight mark-underline mark-strikeout', 'mark-note', 'mar
 const TABS = [
   ['file', 'File', [
     ['Document', 'open save save-as', 'print close'],
-    ['Make a PDF', 'from-files new-blank', 'combine pictures from-clipboard'],
-    ['Save in another form', 'to-word export-png', ''],
+    ['Make a PDF', 'from-files new-blank web-page', 'combine pictures from-clipboard portfolio-new'],
+    ['Save in another form', 'to-word export-png save-archive', ''],
+    ['Send', 'send-mail', 'portfolio-show'],
     ['Protect', 'password', ''],
     ['About the file', 'properties', 'word-count smaller'],
-    ['Many files', 'batch', ''],
-  ]],
+    ['Many files', 'batch print-files', ''],
+  ], 'Share'],
   ['home', 'Home', [
     ['Use', 'hand select', 'snapshot marquee loupe'],
     ['View', 'zoom', 'fit-width fit-page zoom-100'],
@@ -24,14 +25,15 @@ const TABS = [
     ['Mark', 'mark-highlight', 'mark-note mark-pen mark-arrow'],
     ['Pages', 'pages', 'insert-pdf rotate-right delete-pages'],
     ['Finish', 'sign redact', ''],
-    ['Look for', 'find', ''],
+    ['Look for', 'find find-files', ''],
   ]],
   ['convert', 'Convert', [
     ['Scans', 'ocr ocr-quick ocr-check', ''],
     ['Save in another form', 'to-word to-excel to-slides', 'to-html to-markdown to-rtf to-text page-pictures all-pictures'],
-    ['Make a PDF', 'from-files from-clipboard', 'combine pictures'],
+    ['Keep', 'save-archive', ''],
+    ['Make a PDF', 'from-files web-page from-clipboard', 'combine pictures portfolio-new'],
     ['New', 'new-blank new-template', ''],
-    ['Files', 'smaller batch', ''],
+    ['Files', 'smaller batch', 'space'],
   ], 'Convert'],
   ['edit', 'Edit', [
     ['Use', 'hand select', ''],
@@ -48,7 +50,7 @@ const TABS = [
     ['Turn', '', 'rotate-left rotate-right'],
     ['Order', 'split', 'duplicate replace-pages swap reverse interleave'],
     ['Size', 'crop resize', ''],
-    ['Page marks', 'watermark header-footer bates background', 'unmark'],
+    ['Page marks', 'watermark header-footer bates background', 'number-pages unmark'],
   ], 'Pages'],
   ['comment', 'Comment', [
     ['Use', 'hand select', ''],
@@ -62,11 +64,13 @@ const TABS = [
   ['view', 'View', [
     ['Layout', 'one-page scrolled two-pages cover split-view', ''],
     ['Turn', '', 'view-left view-right'],
-    ['Zoom', 'zoom', 'fit-width fit-page zoom-100'],
+    ['Zoom', 'zoom', 'fit-width fit-page fit-visible zoom-100'],
     ['Look closer', 'marquee loupe', ''],
-    ['Reading', 'speak autoscroll present', 'effect word-count article-read'],
-    ['Paper', 'shade', 'ruler gridlines'],
+    ['Places', '', 'view-back view-forward'],
+    ['Reading', 'speak autoscroll present', 'effect page-turns word-count article-read'],
+    ['Paper', 'shade', 'ruler gridlines snap-grid guides guides-clear'],
     ['Window', 'theme', 'sidebar format'],
+    ['Panels', 'layers', 'panel-places panel-signatures panel-security panel-tags'],
   ]],
   ['forms', 'Form', [
     ['Use', 'hand select', ''],
@@ -78,16 +82,16 @@ const TABS = [
   ['protect', 'Protect', [
     ['Use', 'hand select', ''],
     ['Remove', 'redact find-private whiteout clean-up', 'redact-pages safety-check flatten'],
-    ['Lock', 'password permissions encrypt-people', ''],
-    ['Sign', 'sign sign-certificate certify', 'time-stamp digital-ids'],
-    ['Check', 'check-signatures', ''],
+    ['Lock', 'password permissions encrypt-people', 'saved-protection'],
+    ['Sign', 'sign sign-certificate certify', 'time-stamp digital-ids signature-looks'],
+    ['Check', 'check-signatures lasting trusted-places', ''],
   ], 'Protect and sign'],
   ['check', 'Accessibility', [
     ['Check', 'access-setup access-check', ''],
     ['Tags', 'access-tag access-order access-pictures access-tables', ''],
-    ['Document', 'check-file properties word-count', ''],
+    ['Document', 'check-file check-standard properties word-count', 'space'],
   ], 'Check'],
-  ['help', 'Help', [['Help', 'tools shortcuts about', '']]],
+  ['help', 'Help', [['Help', 'tools shortcuts settings about', '']]],
 ];
 
 /**

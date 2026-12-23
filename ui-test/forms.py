@@ -548,7 +548,7 @@ def seen(points, up_, ahead, eye, k, w, h, flat=False):
         v = [a - b for a, b in zip(q, eye)]; f = k / (1 if flat else dot(v, ahead))
         out.append((.5 + dot(v, right) * f / w, .5 - dot(v, up_) * f / h))
     return [f(o_[i] for o_ in out) for f, i in ((min, 0), (min, 1), (max, 0), (max, 1))]
-BOX = corners("box"); W3, H3 = 300, 200
+CUBE = corners("box"); W3, H3 = 300, 200
 def of(up_, ahead, eye, side=(1, 0, 0)): return [*side, *up_, *ahead, *eye]
 FRONT = ((0, 0, 1), (0, 1, 0), (-20, -300, 10)); LEFT = ((0, 0, 1), (1, 0, 0), (-250, -80, 0)); TOP = ((0, 1, 0), (0, 0, -1), (-3, -63, 200))
 def nums(v): return ArrayObject([FloatObject(x) for x in v])
@@ -574,7 +574,7 @@ if FRESH:
 OPEN3 = [["press", "select"], ["model", 0]]
 def look3(k): return ["field", "View", k]
 def drawn3(m, at, k, flat=False, by=.012):
-    want = seen(BOX, *at, k, W3, H3, flat); must(m and all(near(a, b, by) for a, b in zip(m["sides"], want)), (m, want)); return m
+    want = seen(CUBE, *at, k, W3, H3, flat); must(m and all(near(a, b, by) for a, b in zip(m["sides"], want)), (m, want)); return m
 import math
 def angle(a, side): return side / 2 / math.tan(math.radians(a / 2))
 F30 = angle(30, H3)

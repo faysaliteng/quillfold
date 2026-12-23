@@ -1,4 +1,5 @@
 // A frame around something on a page that can be opened, dragged, resized, nudged with the arrow keys and deleted.
+import { snapArea, snapPoint } from './snap.js';
 import { clamp, h, report } from './ui.js';
 
 const MIN = 6;
@@ -83,10 +84,18 @@ export function makeBox(pv, rect, o) {
     let moved = false;
     // The window hears the release even if this frame has been drawn again in the meantime.
     const drag = (m) => {
-      const [dx, dy] = pv.way(e, m);
+      let [dx, dy] = pv.way(e, m);
       if (!o.move || (o.border && !grip && !corner)) return;
       if (!moved && Math.hypot(m.clientX - e.clientX, m.clientY - e.clientY) < 4) return;
       moved = true;
+      if (corner) {
+        const [x, y] = [start.x + (corner[1] === 'w' ? 0 : start.w), start.y + (corner[0] === 'n' ? 0 : start.h)];
+        const to = snapPoint(pv, { x: x + dx, y: y + dy }, m);
+        [dx, dy] = [to.x - x, to.y - y];
+      } else {
+        const [sx, sy] = snapArea(pv, { ...start, x: start.x + dx, y: start.y + dy }, m);
+        [dx, dy] = [dx + sx, dy + sy];
+      }
       show(corner ? resized(corner, dx, dy, m.shiftKey !== !!o.free) : { ...start, x: start.x + dx, y: start.y + dy });
     };
     const stop = (u) => {

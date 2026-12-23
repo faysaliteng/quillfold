@@ -3,7 +3,7 @@ use crate::append::{append, limit, load, sig_fields};
 use crate::file::{self, dict, get};
 use crate::ids::DigitalId;
 use crate::objects::Picture;
-use crate::{cms, lock, replace_file, Doc, Engine, Raw, Rect, Restyle};
+use crate::{cms, lock, replace_file, whole, Doc, Engine, Raw, Rect, Restyle};
 use anyhow::{anyhow, bail, Context, Result};
 use lopdf::{dictionary, text_string, Dictionary, Document, Object, ObjectId, Stream, StringFormat};
 use serde::{Deserialize, Serialize};
@@ -23,13 +23,41 @@ pub struct Signing {
     /// A PNG or JPEG to show.
     #[serde(skip)]
     pub picture: Option<Vec<u8>>,
-    pub only_picture: bool,
+    /// A PNG or JPEG that lies faintly behind the words.
+    #[serde(skip)]
+    pub logo: Option<Vec<u8>>,
+    pub show: Caption,
     /// Certifies the document: 1 allows no changes, 2 filling in and signing, 3 also comments.
     pub certify: Option<u8>,
     /// The format that programs from before 2010 understand too.
     pub older: bool,
     /// The address of a time stamp server.
     pub stamp: Option<String>,
+    /// Form fields that nobody may change after this.
+    pub lock: Option<Locks>,
+}
+
+/// Which words show. Reason and place show only if there are any.
+#[derive(Deserialize, Clone, Copy, Debug)]
+#[serde(default)]
+pub struct Caption {
+    pub name: bool,
+    pub date: bool,
+    pub reason: bool,
+    pub place: bool,
+}
+impl Default for Caption {
+    fn default() -> Caption {
+        Caption { name: true, date: true, reason: true, place: true }
+    }
+}
+
+#[derive(Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Locks {
+    All,
+    /// The full names of the fields.
+    Only(Vec<String>),
 }
 
 /// An empty field that waits for a signature.
@@ -38,6 +66,8 @@ pub struct EmptyField {
     pub name: String,
     /// Where it shows, if it does.
     pub at: Option<(usize, Rect)>,
+    /// Whoever made the form says that signing here locks other fields.
+    pub locks: bool,
 }
 
 /// Who signs: a person, or only a time stamp server.
@@ -54,8 +84,21 @@ pub(crate) struct Spot {
 
 const HOLE: i64 = 9_999_999_999;
 
+/// Adds what is new in a document behind the signed file that it was made from.
+pub(crate) fn behind(disk: &[u8], now: &[u8], password: &str) -> Result<Option<Vec<u8>>> {
+    let now = whole(now)?;
+    let new = append(disk, password, |d| {
+        d.max_id = d.max_id.max(now.max_id);
+        d.trailer.set("Root", now.trailer.get(b"Root")?.clone());
+        d.objects.extend(now.objects.into_iter().filter(|(_, o)| !o.as_stream().is_ok_and(|s| s.dict.has_type(b"ObjStm") || s.dict.has_type(b"XRef"))));
+        Ok(())
+    });
+    // A file that nothing can be added to is written anew, which breaks its signatures. The window warns about that.
+    Ok(new.ok().map(|n| n.0))
+}
+
 impl Doc {
-    fn password(&self) -> String {
+    pub(crate) fn password(&self) -> String {
         self.lock.as_ref().map(|l| l.password().to_owned()).unwrap_or_default()
     }
     /// The file to save if its signatures are to stay valid. None if there are none, or if a change has already broken them.
@@ -67,17 +110,17 @@ impl Doc {
         if self.rewrite || self.scrub {
             return Ok(None);
         }
-        let now = self.parsed()?;
-        let new = append(disk, &self.password(), |d| {
-            d.max_id = d.max_id.max(now.max_id);
-            d.trailer.set("Root", now.trailer.get(b"Root")?.clone());
-            d.objects.extend(now.objects.into_iter().filter(|(_, o)| !o.as_stream().is_ok_and(|s| s.dict.has_type(b"ObjStm") || s.dict.has_type(b"XRef"))));
-            Ok(())
-        });
-        // A file that nothing can be added to is written anew, which breaks its signatures. The window warns about that.
-        Ok(new.ok().map(|n| n.0))
+        behind(disk, &self.bytes()?, &self.password())
     }
 
+    /// The names of the form fields that signatures in this document lock.
+    pub(crate) fn locked_fields(&mut self) -> Rc<std::collections::BTreeSet<String>> {
+        if self.locked.is_none() {
+            let file = self.disk.as_ref().filter(|_| self.signed).and_then(|b| load(b, &self.password()).ok());
+            self.locked = Some(Rc::new(file.map(|d| crate::check::locked(&d)).unwrap_or_default()));
+        }
+        self.locked.clone().unwrap_or_default()
+    }
     /// Fields that wait for a signature.
     pub fn empty_fields(&mut self) -> Result<Vec<EmptyField>> {
         let d = self.parsed()?;
@@ -90,7 +133,7 @@ impl Doc {
                 }
                 None => None,
             };
-            out.push(EmptyField { name: f.name, at });
+            out.push(EmptyField { locks: locks_of(&d, f.id).is_some(), name: f.name, at });
         }
         Ok(out)
     }
@@ -109,7 +152,7 @@ impl Doc {
         self.finish(By::Server(server), &Signing::default(), path)
     }
     /// Refuses what cannot be signed as it is now. `field`: into a field that is there already.
-    fn ready(&self, field: bool) -> Result<()> {
+    pub(crate) fn ready(&self, field: bool) -> Result<()> {
         let need = if field { lock::FILL } else { lock::MODIFY };
         if self.rights & (need | lock::MODIFY) == 0 {
             bail!(crate::RESTRICTED);
@@ -168,7 +211,7 @@ impl Doc {
         };
         let when = chrono::Local::now();
         let sig = value(&by, o, room, when);
-        let (mut out, _) = append(&base, &password, |d| enter(d, sig, field.as_ref(), spot.as_ref(), look, o.certify))?;
+        let (mut out, _) = append(&base, &password, |d| enter(d, sig, field.as_ref(), spot.as_ref(), look, o.certify, o.lock.as_ref()))?;
 
         // The signature covers everything but the place where it is written itself.
         let hole: Vec<u8> = [&b"<"[..], &vec![b'0'; room * 2], b">"].concat();
@@ -204,6 +247,8 @@ impl Doc {
         replace_file(path, &out)?;
         let mut new = e.open_bytes(out, (!password.is_empty()).then_some(&password[..]))?;
         new.path = Some(path.to_owned());
+        new.answers = std::mem::take(&mut self.answers);
+        new.author = std::mem::take(&mut self.author);
         *self = new;
         Ok(())
     }
@@ -233,31 +278,44 @@ impl Doc {
     fn look(&self, name: &str, o: &Signing, w: f32, h: f32) -> Result<Doc> {
         let e = Engine { p: self.p, fonts: self.fonts.clone() };
         let pad = (0.04 * w.min(h)).min(4.0);
+        let mut more = vec![];
+        more.extend(o.show.date.then(|| chrono::Local::now().format("%Y-%m-%d %H:%M %:z").to_string()));
+        more.extend((o.show.reason && !o.reason.trim().is_empty()).then(|| format!("Reason: {}", o.reason.trim())));
+        more.extend((o.show.place && !o.place.trim().is_empty()).then(|| format!("Place: {}", o.place.trim())));
+        let words = o.show.name || !more.is_empty();
         let picture = o.picture.as_deref().map(Picture::read).transpose()?;
+        // The largest size that fits into a part of the width.
+        let fit = |p: &Picture, most: f32| {
+            let k = ((most - 2.0 * pad) / p.w).min((h - 2.0 * pad) / p.h).max(0.0);
+            (p.w * k, p.h * k)
+        };
         let mut left = pad;
         let at = picture.as_ref().map(|p| {
-            let (most, high) = (if o.only_picture { w } else { 0.42 * w } - 2.0 * pad, h - 2.0 * pad);
-            let k = (most / p.w).min(high / p.h).max(0.0);
-            let r = Rect { x: if o.only_picture { (w - p.w * k) / 2.0 } else { pad }, y: (h - p.h * k) / 2.0, w: p.w * k, h: p.h * k };
+            let (pw, ph) = fit(p, if words { 0.42 * w } else { w });
+            let r = Rect { x: if words { pad } else { (w - pw) / 2.0 }, y: (h - ph) / 2.0, w: pw, h: ph };
             left = r.x + r.w + 2.0 * pad.max(1.0);
             r
         });
-        let mut more = vec![chrono::Local::now().format("%Y-%m-%d %H:%M %:z").to_string()];
-        more.extend((!o.reason.trim().is_empty()).then(|| format!("Reason: {}", o.reason.trim())));
-        more.extend((!o.place.trim().is_empty()).then(|| format!("Place: {}", o.place.trim())));
+        let logo = o.logo.as_deref().map(faint).transpose()?;
+        let logo = logo.as_deref().map(Picture::read).transpose()?;
         let mut size = (h / 3.2).clamp(3.0, 14.0);
         loop {
             let mut t = e.blank(w, h)?;
+            if let Some(p) = &logo {
+                let (pw, ph) = fit(p, w);
+                t.place(0, p, Rect { x: (w - pw) / 2.0, y: (h - ph) / 2.0, w: pw, h: ph })?;
+            }
             if let (Some(p), Some(at)) = (&picture, at) {
                 t.place(0, p, at)?;
             }
-            if picture.is_some() && o.only_picture {
+            if !words {
                 return Ok(t);
             }
             let room = (w - left - pad).max(1.0);
             let mut y = pad;
             let mut wide = false;
-            for (text, size, bold) in [(name.to_owned(), size, true), (more.join("\n"), size * 0.72, false)] {
+            let lines = [(if o.show.name { name.to_owned() } else { String::new() }, size, true), (more.join("\n"), size * 0.72, false)];
+            for (text, size, bold) in lines.into_iter().filter(|l| !l.0.is_empty()) {
                 t.add_text(0, left, y, Some(room), &text, &Restyle { size: Some(size), bold: Some(bold), color: Some([25, 35, 60]), ..Default::default() })?;
                 let used = t.blocks(0)?.iter().map(|b| b.rect).filter(|r| r.y + r.h > y).reduce(Rect::union).unwrap_or_default();
                 y = used.y + used.h + size * 0.15;
@@ -269,6 +327,16 @@ impl Doc {
             size = (size * 0.9).max(3.0);
         }
     }
+}
+
+/// The same picture, but so light that words can be read on top of it.
+fn faint(data: &[u8]) -> Result<Vec<u8>> {
+    Picture::read(data)?;
+    let mut i = image::load_from_memory(data).ok().context("The logo could not be read. Use a PNG or JPEG file.")?.thumbnail(900, 900).into_rgba8();
+    i.pixels_mut().for_each(|p| p.0[3] = (p.0[3] as u16 * 22 / 100) as u8);
+    let mut out = std::io::Cursor::new(vec![]);
+    i.write_to(&mut out, image::ImageFormat::Png)?;
+    Ok(out.into_inner())
 }
 
 impl Spot {
@@ -330,20 +398,24 @@ fn value(by: &By, o: &Signing, room: usize, when: chrono::DateTime<chrono::Local
     s
 }
 /// Puts the signature into the form, and on the page if it shows.
-fn enter(d: &mut Document, mut sig: Dictionary, field: Option<&crate::append::SigField>, spot: Option<&Spot>, look: Option<(Vec<u8>, f32, f32, i32)>, certify: Option<u8>) -> Result<()> {
+fn enter(d: &mut Document, mut sig: Dictionary, field: Option<&crate::append::SigField>, spot: Option<&Spot>, look: Option<(Vec<u8>, f32, f32, i32)>, certify: Option<u8>, lock: Option<&Locks>) -> Result<()> {
     let mut rules = vec![];
     let rule = |method: &str, params: Dictionary| Object::from(dictionary! { "Type" => "SigRef", "TransformMethod" => method, "TransformParams" => params });
     if let Some(p) = certify {
         rules.push(rule("DocMDP", dictionary! { "Type" => "TransformParams", "P" => p as i64, "V" => "1.2" }));
     }
-    // The form can say that a signature locks other fields.
-    if let Some(l) = field.and_then(|f| dict(d, d.get_dictionary(f.id).ok()?, "Lock")).cloned() {
-        let mut p = dictionary! { "Type" => "TransformParams", "V" => "1.2" };
-        for k in ["Action", "Fields"] {
-            if let Some(v) = get(d, &l, k) {
-                p.set(k, v.clone());
-            }
-        }
+    // The form can say that a signature locks other fields, and so can whoever signs.
+    let lock = match (field.and_then(|f| locks_of(d, f.id)), lock) {
+        (Some(_), Some(_)) => bail!("Whoever made this form has set already what signing in this field locks."),
+        (Some(l), None) => Some(l),
+        (None, Some(Locks::All)) => Some(dictionary! { "Action" => "All" }),
+        (None, Some(Locks::Only(names))) => Some(dictionary! { "Action" => "Include", "Fields" => names.iter().map(|n| text_string(n)).collect::<Vec<_>>() }),
+        (None, None) => None,
+    };
+    if let Some(mut p) = lock {
+        p.set("Type", "TransformParams");
+        p.set("V", "1.2");
+        freeze(d, &p)?;
         rules.push(rule("FieldMDP", p));
     }
     if !rules.is_empty() {
@@ -401,6 +473,34 @@ fn enter(d: &mut Document, mut sig: Dictionary, field: Option<&crate::append::Si
     }
     if had || certify.is_some() {
         d.catalog_mut()?.set("Perms", perms);
+    }
+    Ok(())
+}
+/// What a field for a signature says about locking others.
+fn locks_of(d: &Document, field: ObjectId) -> Option<Dictionary> {
+    let l = dict(d, d.get_dictionary(field).ok()?, "Lock")?;
+    Some(["Action", "Fields"].iter().filter_map(|k| Some((k.as_bytes().to_vec(), get(d, l, k)?.clone()))).collect())
+}
+/// Marks fields as read-only, for programs that do not know that a signature locks them. Earlier signatures would take
+/// that for a change they do not allow, so behind them it is left out.
+fn freeze(d: &mut Document, rule: &Dictionary) -> Result<()> {
+    if sig_fields(d).iter().any(|f| f.value.is_some()) {
+        return Ok(());
+    }
+    let mut all = vec![];
+    crate::append::each_field(d, &mut |f| if f.kind != b"Sig" && crate::check::covers(d, rule, &f.name) { all.push(f.id) });
+    for id in all {
+        let mut at = d.get_dictionary(id).ok();
+        let mut flags = 0;
+        for _ in 0..32 {
+            let Some(x) = at else { break };
+            if let Some(f) = get(d, x, "Ff").and_then(|f| f.as_i64().ok()) {
+                flags = f;
+                break;
+            }
+            at = dict(d, x, "Parent");
+        }
+        d.get_dictionary_mut(id)?.set("Ff", flags | 1);
     }
     Ok(())
 }

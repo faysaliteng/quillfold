@@ -8,7 +8,7 @@ import { refreshRibbon } from '../../ribbon.js';
 
 const speech = window.speechSynthesis;
 /** Only voices of this computer. Others would send the text to a server. */
-const voices = () => (speech?.getVoices() ?? []).filter((v) => v.localService);
+export const voices = () => (speech?.getVoices() ?? []).filter((v) => v.localService);
 let rate = prefs.get('speech-rate', 1);
 let voice = prefs.get('speech-voice', '');
 
@@ -159,6 +159,7 @@ const start = safely(async () => {
   await next();
 });
 on('active', stop);
+on('settings', () => { rate = prefs.get('speech-rate', 1); voice = prefs.get('speech-voice', ''); });
 on('decorate', (pv) => { if (job && pv.page === job.doc.pages[job.page] && !job.marks?.isConnected) mark(); });
 on('changed', (doc) => { if (job?.doc === doc) stop(); });
 

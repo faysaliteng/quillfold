@@ -5,6 +5,7 @@ import { call, pickFiles, pickSave } from '../../host.js';
 import { addPanel, showSide } from '../../side.js';
 import { S, hint, setTool, settle, tools } from '../../tools.js';
 import { ask, button, dialog, fileName, h, icon, plural, report, safely, toast } from '../../ui.js';
+import { isTrusted } from '../places.js';
 import { sizeOf } from './parts.js';
 
 const list = h('div', { class: 'list', 'aria-label': 'Attached files' });
@@ -22,7 +23,7 @@ const add = safely(async () => {
 });
 
 const save = safely(async (a) => {
-  if (a.program) {
+  if (a.program && !(await isTrusted(S.doc))) {
     const r = await dialog({
       title: `“${a.name}” is a program`, body: 'Files like this can do harm when they are opened. Save it only if you know who made it and what it does.',
       actions: [{ text: 'Cancel', value: '', primary: true }, { text: 'Save It Anyway', value: 'ok', danger: true }],

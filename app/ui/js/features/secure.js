@@ -1,28 +1,18 @@
 // Certificate signatures, digital IDs, permissions, private data and the safety check.
 import { makeBox } from '../box.js';
 import { feature } from '../features.js';
-import { call, pickFiles, pickSave } from '../host.js';
+import { call } from '../host.js';
 import { mark } from '../redact.js';
-import { S, css, floatAt, setTool, setUnfinished } from '../tools.js';
-import { CANCELLED, ask, askForm, button, clamp, dialog, fileName, h, icon, plural, prefs, progress, report, safely, toast } from '../ui.js';
+import { asPicture } from '../sign.js';
+import { S, floatAt, setTool, setUnfinished } from '../tools.js';
+import { CANCELLED, ask, askForm, button, clamp, dialog, emit, fileName, h, icon, plural, prefs, progress, report, safely, toast } from '../ui.js';
+import { lookOptions, looks, manageLooks } from './looks.js';
+import { addProof, badServer, base, certificates, checkSignatures, confirmTrust, day, distrust, makeLasting, pickOne, saveAs, serverField, trusted } from './trust.js';
 
 const GROUP = 'Protect and sign';
-const day = (t) => new Date(t * 1000).toLocaleDateString(undefined, { dateStyle: 'medium' });
-const base = () => S.doc.info.name.replace(/\.pdf$/i, '');
-const ending = (path, end) => (new RegExp(`\\${end}$`, 'i').test(path) ? path : path + end);
-async function saveAs(kind, name, end) {
-  const path = await pickSave(kind, name + end);
-  if (!path) throw CANCELLED;
-  return ending(path, end);
-}
 /** Says at the start what would be refused at the end. */
 function needChanges() {
   if (S.doc.info.restricted) throw new Error("The author has protected this file against changes. Open it with the owner's password to do this.");
-}
-async function pickOne(kind) {
-  const [path] = await pickFiles(kind);
-  if (!path) throw CANCELLED;
-  return path;
 }
 
 // ---- Digital IDs. Only the place of the file and its certificate are remembered, never a password or a key.
@@ -97,27 +87,11 @@ export async function withId(cmd, args) {
   });
 }
 
-const trusted = () => prefs.get('trusted', []);
-function trust(c) { prefs.set('trusted', [c, ...trusted().filter((t) => t.data !== c.data)]); }
-const distrust = (data) => prefs.set('trusted', trusted().filter((t) => t.data !== data));
-async function confirmTrust(c) {
-  const r = await dialog({
-    title: `Trust the certificate of “${c.person.name}”?`, wide: true,
-    body: [
-      'Signatures made with it are then shown as trusted on this computer. Anybody can make a certificate with any name, so first compare this fingerprint with its owner, for example on the phone:',
-      h('p', { class: 'fingerprint' }, c.print),
-      `${c.person.self_signed ? 'Self-signed' : `Issued by ${c.person.issuer}`}. ${c.person.method}. Valid from ${day(c.person.from)} to ${day(c.person.to)}.`,
-    ],
-    actions: [{ text: 'Cancel', value: '' }, { text: 'Trust It', value: 'ok', primary: true }],
-  });
-  if (r) trust({ data: c.data, print: c.print, name: c.person.name, issuer: c.person.self_signed ? '' : c.person.issuer, to: c.person.to });
-  return !!r;
-}
-
 async function manageIds() {
   const box = h('div', { class: 'report' });
   const act = (run) => safely(async () => { await run(); fill(); });
   const row = (text, extra, drop) => h('div', { class: 'find-row' }, icon('idcard'), h('div', {}, text, extra), button({ icon: 'trash', label: 'Take off the list', onclick: act(drop) }));
+  const more = (c) => button({ text: 'Details…', onclick: act(() => certificates([c.data])) });
   const hand = (i) => button({ text: 'Save certificate for others…', onclick: act(async () => {
     const to = await saveAs('cer', i.name.replace(/[\\/:*?"<>|]/g, ' '), '.cer');
     await call('certificate_save', { data: i.data, to });
@@ -125,67 +99,77 @@ async function manageIds() {
   }) });
   const fill = () => box.replaceChildren(
     h('h3', {}, 'Your digital IDs'),
-    ...(ids().length ? ids().map((i) => row(idText(i), i.data && hand(i), () => prefs.set('ids', ids().filter((x) => x.path !== i.path)))) : [h('p', { class: 'small' }, 'None yet.')]),
+    ...(ids().length ? ids().map((i) => row(idText(i), i.data && [hand(i), more(i)], () => prefs.set('ids', ids().filter((x) => x.path !== i.path)))) : [h('p', { class: 'small' }, 'None yet.')]),
     h('div', { class: 'row' }, button({ text: 'Add from a file…', onclick: act(addId) }), button({ text: 'Make a new one…', onclick: act(makeId) })),
     h('h3', {}, 'Certificates of others that you trust'),
-    ...(trusted().length ? trusted().map((t) => row(idText({ ...t, path: '' }), h('p', { class: 'fingerprint' }, t.print), () => distrust(t.data))) : [h('p', { class: 'small' }, 'None yet. You can also add the certificate of a signer while you check signatures.')]),
+    ...(trusted().length ? trusted().map((t) => row(idText({ ...t, path: t.issues ? 'Certificates that it issued are trusted too' : 'Only this certificate, not others that it issued' }), [h('p', { class: 'fingerprint' }, t.print), more(t)], () => distrust(t.data))) : [h('p', { class: 'small' }, 'None yet. You can also add the certificate of a signer while you check signatures.')]),
     h('div', { class: 'row' }, button({ text: 'Add a certificate…', onclick: act(async () => confirmTrust(await call('certificate_read', { from: await pickOne('certificate') }))) })),
   );
   fill();
-  await dialog({ title: 'Digital IDs and certificates', wide: true, body: [box, h('p', { class: 'small' }, 'Only the place and the certificate of each digital ID are remembered, never a password or a private key. Taking something off a list does not delete any file.')], actions: [{ text: 'Done', value: '', primary: true }] });
+  await dialog({ title: 'Digital IDs and certificates', wide: true, body: [box, h('p', { class: 'small' }, 'A signature counts as trusted if its certificate is on this list, if somebody on this list issued it and you allowed that, or if your system trusts it. Only the place and the certificate of each digital ID are remembered, never a password or a private key. Taking something off a list does not delete any file.')], actions: [{ text: 'Done', value: '', primary: true }] });
 }
 
 // ---- Signing
 
-/** The signature that was drawn with the Sign tool, as a PNG. */
-async function drawn() {
-  const s = prefs.get('signature');
-  if (s.image) return s.image.split(',')[1];
-  const k = Math.min(4, 1200 / s.w);
-  const c = h('canvas', { width: Math.ceil((s.w + 8) * k), height: Math.ceil((s.h + 8) * k) });
-  const ctx = c.getContext('2d');
-  Object.assign(ctx, { lineWidth: 2.5 * k, lineCap: 'round', lineJoin: 'round', strokeStyle: css([20, 30, 90]) });
-  for (const l of s.strokes) {
-    ctx.beginPath();
-    l.forEach(([x, y], i) => ctx[i ? 'lineTo' : 'moveTo']((x + 4) * k, (y + 4) * k));
-    ctx.stroke();
-  }
-  return c.toDataURL('image/png').split(',')[1];
-}
-const serverField = (more) => ({ id: 'server', label: 'Address of the time stamp server', placeholder: 'https://', value: prefs.get('stamp-server', ''), ...more });
-const badServer = (s) => !/^https?:\/\/[^\s/]/i.test(s.trim()) && 'Type the address of the server. It starts with https:// or http://.';
-
 /** Asks how to sign. Returns the options for the engine, where the signature goes, and its picture. */
 async function signOptions(certify, anywhere) {
   const empty = await call('signature_fields', { doc: S.doc.id });
-  const [last, hasDrawn] = [prefs.get('sign-last', {}), !!prefs.get('signature')];
+  const [last, hasDrawn, kept] = [prefs.get('sign-last', {}), !!prefs.get('signature'), looks()];
+  const names = (await call('form_data', { doc: S.doc.id })).filter((f) => f.kind !== 'signature').map((f) => f.name);
   const shows = (v) => v.where !== 'none';
+  const plain = (v) => shows(v) && !+v.look;
+  /** The field to sign in, if it is one that is there. */
+  const field = (v) => (v.where.startsWith('field:') ? empty[+v.where.slice(6)] : null);
   const v = await askForm({
     title: certify ? 'Certify this document' : 'Sign with a certificate',
     note: certify ? 'Certifying is a signature that also says which later changes you allow. It has to be the first signature in a document.' : 'The signature shows whether the document was changed later, and whose certificate was used.',
     fields: [
       certify && { id: 'certify', label: 'Allowed after this', type: 'select', value: '2', options: [['1', 'No changes'], ['2', 'Filling in forms'], ['3', 'Filling in forms, comments and new signatures']], note: 'If only filling in forms is allowed, others can still sign in empty signature fields that are there already.' },
       { id: 'where', label: 'Where it shows', type: 'select', value: empty.length ? 'field:0' : 'page', options: [...empty.map((f, i) => [`field:${i}`, `In the field “${f.name}”${f.at ? `, page ${f.at[0] + 1}` : ''}`]), ...(anywhere ? [['page', 'On the page, where I put it'], ['none', 'Nowhere (invisible signature)']] : [])] },
-      { id: 'picture', label: 'Picture', type: 'select', value: 'none', options: [['none', 'No picture'], hasDrawn && ['drawn', 'My drawn signature'], ['file', 'From a file…']].filter(Boolean), when: shows },
-      { id: 'text', label: 'Show the name, date and reason beside the picture', type: 'check', value: true, when: (f) => shows(f) && f.picture !== 'none' },
+      kept.length > 0 && { id: 'look', label: 'Look', type: 'select', value: String(kept.find((l) => l.id === last.look)?.id ?? 0), options: [['0', 'Standard'], ...kept.map((l) => [String(l.id), l.title])], when: shows },
+      { id: 'picture', label: 'Picture', type: 'select', value: 'none', options: [['none', 'No picture'], hasDrawn && ['drawn', 'My drawn signature'], ['file', 'From a file…']].filter(Boolean), when: plain },
+      { id: 'text', label: 'Show the name, date and reason beside the picture', type: 'check', value: true, when: (f) => plain(f) && f.picture !== 'none' },
       { id: 'reason', label: 'Reason (optional)', value: '' },
       { id: 'place', label: 'Place (optional)', value: last.place },
       { id: 'contact', label: 'Contact (optional)', value: '', note: 'Kept in the signature for others to read. It is not shown on the page.' },
-      { id: 'stamp', label: 'Add a time stamp from a server', type: 'check', note: 'Proves when the document was signed. The server gets a check number of the signature, not the document. Nothing else in this tool uses the network.' },
+      names.length > 0 && { id: 'lock', label: 'Lock after signing', type: 'select', value: 'none', options: [['none', 'No form fields'], ['all', 'All form fields'], ['some', 'Form fields that I choose…']], note: 'Nobody can change a locked field any more without it being noticed.', when: (f) => !field(f)?.locks },
+      { id: 'stamp', label: 'Add a time stamp from a server', type: 'check', note: 'Proves when the document was signed. The server gets a check number of the signature, not the document.' },
       serverField({ when: (f) => f.stamp }),
+      { id: 'proof', label: 'Also keep proof in the file, so that the signature can be checked for many years', type: 'check', when: (f) => f.stamp, note: 'After signing, the servers named in the certificates are asked whether the certificates were withdrawn. You see first which servers those are.' },
       { id: 'older', label: 'Old format, for programs from before 2010', type: 'check' },
     ].filter(Boolean),
     ok: 'Continue',
     check: (f) => f.stamp && badServer(f.server),
   });
-  prefs.set('sign-last', { place: v.place });
+  const look = shows(v) ? kept.find((l) => l.id === +v.look) : null;
+  prefs.set('sign-last', { place: v.place, look: look?.id });
   if (v.stamp) prefs.set('stamp-server', v.server.trim());
-  const options = { reason: v.reason, place: v.place, contact: v.contact, only_picture: !v.text, older: v.older, stamp: v.stamp ? v.server.trim() : null, certify: certify ? +v.certify : null };
+  const options = { reason: v.reason, place: v.place, contact: v.contact, older: v.older, stamp: v.stamp ? v.server.trim() : null, certify: certify ? +v.certify : null };
   const picture = {};
-  if (shows(v) && v.picture === 'file') picture.picture = await pickOne('picture');
-  if (shows(v) && v.picture === 'drawn') picture.drawn = await drawn();
-  if (v.where.startsWith('field:')) options.field = empty[+v.where.slice(6)].name;
-  return { options, picture, place: v.where === 'page' };
+  if (look) {
+    const [o, p] = lookOptions(look);
+    Object.assign(options, o);
+    Object.assign(picture, p);
+  } else if (shows(v)) {
+    if (v.picture === 'file') picture.picture = await pickOne('picture');
+    if (v.picture === 'drawn') picture.drawn = asPicture(prefs.get('signature'));
+    if (v.picture !== 'none' && !v.text) options.show = { name: false, date: false, reason: false, place: false };
+  }
+  if (field(v)) options.field = field(v).name;
+  if (names.length && !field(v)?.locks && v.lock !== 'none') options.lock = v.lock === 'all' ? 'all' : { only: await chooseFields(names) };
+  return { options, picture, place: v.where === 'page', proof: v.stamp && v.proof };
+}
+async function chooseFields(names) {
+  const ticks = names.map((n) => h('input', { type: 'checkbox', value: n }));
+  const r = await dialog({
+    title: 'Which fields to lock?', wide: true,
+    body: [h('div', { class: 'report' }, names.map((n, i) => h('label', { class: 'find-row' }, ticks[i], h('div', {}, n))))],
+    actions: [{ text: 'Cancel', value: '' }, { text: 'Lock Ticked', value: 'ok', primary: true }],
+  });
+  if (!r) throw CANCELLED;
+  const chosen = ticks.filter((t) => t.checked).map((t) => t.value);
+  if (!chosen.length) throw new Error('No field was ticked, so nothing was signed.');
+  return chosen;
 }
 
 /** Lets the person put the signature on a page. Resolves with the page and the place. */
@@ -225,7 +209,7 @@ async function sign(certify) {
   const anywhere = await call('may_sign', { doc: doc.id });
   if (certify && doc.info.signed) throw new Error('This document is signed already. Only the first signature can certify it. Use “Sign with certificate” instead.');
   const id = await chooseId('Sign with which digital ID?', 'To sign with a certificate, you need a digital ID: a file that ends in .p12 or .pfx.', true);
-  const { options, picture, place } = await signOptions(certify, anywhere);
+  const { options, picture, place, proof } = await signOptions(certify, anywhere);
   if (place) {
     if (!(await setTool('select'))) return;
     toast('Drag the signature into place, then choose “Sign here”.');
@@ -233,6 +217,13 @@ async function sign(certify) {
   }
   const to = await saveAs('pdf', `${base()} signed`, '.pdf');
   await withSecret(id.name, 'Sign', (secret) => doc.seal('sign', { id: id.path, secret, options, ...picture, to }));
+  if (proof) {
+    // What goes wrong here does no harm to the signature.
+    try { await addProof(to); } catch (e) {
+      toast(e === CANCELLED ? `Signed and saved as ${fileName(to)}, without proof for checking it later.` : `Signed and saved as ${fileName(to)}, but the proof for checking it later was not added: ${e.message}`);
+      return;
+    }
+  }
   toast(`Signed and saved as ${fileName(to)}. That file is open now.`);
 }
 
@@ -252,51 +243,9 @@ async function stampIt() {
   toast(`Time stamp added and saved as ${fileName(to)}. That file is open now.`);
 }
 
-// ---- Checking signatures
-
-const VERDICTS = { whole: 'Unchanged', later: 'Added to later', changed: 'Changed', bad: 'Not valid', unknown: 'Could not be checked' };
-const intact = (s) => s.state === 'whole' || s.state === 'later';
-const known = (s) => s.trust === 'own' || s.trust === 'system';
-const tone = (s) => (s.state === 'bad' || s.state === 'changed' ? 'bad' : intact(s) && known(s) ? 'good' : 'warn');
-
-async function checkSignatures() {
-  const { doc } = S;
-  const box = h('div', { class: 'report' });
-  const summary = h('p');
-  const act = (run) => safely(async () => { await run(); await fill(); });
-  const fill = async () => {
-    const all = await call('signatures', { doc: doc.id, trusted: trusted().map((t) => t.data) });
-    const [n, wrong] = [all.length, all.filter((s) => tone(s) === 'bad').length];
-    const one = n === 1;
-    summary.textContent = !n ? 'This document has no certificate signatures. A drawn or pasted picture of a signature is not one, and cannot be checked.'
-      : `${plural(n, 'signature')}. ${
-        wrong ? `${one ? 'It has' : wrong === n ? 'All have' : `${wrong} of them ${wrong === 1 ? 'has' : 'have'}`} a problem.`
-          : all.some((s) => s.state === 'unknown') ? `${one ? 'It' : 'Not every one'} could ${one ? 'not ' : ''}be checked.`
-            : all.every((s) => tone(s) === 'good') ? 'No problem was found.'
-              : `What was signed is unchanged, but ${one ? 'the name of the signer is not confirmed' : 'not every signer’s name is confirmed'}.`}`;
-    box.hidden = !all.length;
-    box.replaceChildren(...all.map((s) => h('article', { class: tone(s) },
-      h('h4', {}, s.stamp ? `Time stamp${s.person ? ` from ${s.person.name}` : ''}` : s.person?.name ?? 'Unknown signer'),
-      h('p', {}, h('span', { class: 'verdict' }, `${VERDICTS[s.state]}${intact(s) && !known(s) && !s.stamp ? ', name not confirmed' : ''}. `), s.headline),
-      h('ul', {}, s.facts.map((f) => h('li', {}, f))),
-      h('div', { class: 'row' },
-        s.at && button({ text: `Show on page ${s.at[0] + 1}`, onclick: () => { box.closest('dialog').close(); S.view.goTo(...s.at); } }),
-        s.data && !trusted().some((t) => t.data === s.data) && button({ text: 'Trust this certificate…', onclick: act(() => confirmTrust(s)) }),
-        s.data && trusted().some((t) => t.data === s.data) && button({ text: 'Stop trusting it', onclick: act(() => distrust(s.data)) }),
-        s.covers && s.state !== 'whole' && button({ text: 'Save the signed version…', onclick: safely(async () => {
-          const to = await saveAs('pdf', `${base()} as signed`, '.pdf');
-          await call('signed_version', { doc: doc.id, field: s.field, to });
-          toast(`Saved as ${fileName(to)}.`);
-        }) })),
-    )));
-  };
-  await fill();
-  await dialog({ title: 'Signatures', wide: true, body: [summary, box, h('p', { class: 'small', hidden: box.hidden }, 'Nothing was asked over the network, so a certificate that was withdrawn is not noticed.')], actions: [{ text: 'Done', value: '', primary: true }] });
-}
-
 // ---- Permissions
 
-const RIGHTS = [
+export const RIGHTS = [
   ['print', 'print'], ['print_well', 'print in full quality'], ['copy', 'copy text and pictures'], ['access', 'use a screen reader'],
   ['comment', 'comment, and fill in forms'], ['fill', 'fill in forms and sign'], ['assemble', 'add, turn and remove pages'], ['change', 'change everything else'],
 ];
@@ -311,6 +260,56 @@ function pairRights() {
     }
     old = Object.fromEntries(RIGHTS.map(([k]) => [k, d.querySelector(`#f-${k}`).checked]));
   };
+}
+
+// Sets of these settings under a name. A password is never among them.
+const sets = () => prefs.get('protection-sets', []);
+const keepSet = (name, rights, locked) => prefs.set('protection-sets', [...sets().filter((s) => s.name !== name), { name, rights, locked }].sort((a, b) => a.name.localeCompare(b.name)));
+const chosenRights = (v) => Object.fromEntries(RIGHTS.map(([k]) => [k, v[k]]));
+const wordsFields = (locked) => [
+  { id: 'owner', label: 'Owner’s password', type: 'password' },
+  { id: 'again', label: 'Owner’s password again', type: 'password' },
+  { id: 'open', label: 'Password for opening', type: 'password', when: locked },
+  { id: 'open2', label: 'Password for opening again', type: 'password', when: locked },
+];
+const badWords = (f, locked) => (!f.owner ? 'Type an owner’s password.' : f.owner !== f.again ? 'The two owner’s passwords are not the same.' : locked && !f.open ? 'Type a password for opening.' : locked && f.open !== f.open2 ? 'The two passwords for opening are not the same.' : locked && f.open === f.owner && 'The password for opening has to differ from the owner’s password.');
+async function protect(doc, v, rights, locked) {
+  await doc.run('protect', { owner: v.owner, open: locked ? v.open : null, rights }, { pages: [] });
+  toast('Permissions set. Save the document to put them into the file.');
+}
+const inWords = (s) => `Readers may ${RIGHTS.filter(([k]) => s.rights[k]).map(([, t]) => t).join('; ') || 'read it, and nothing else'}. ${s.locked ? 'A password is needed to open the file.' : 'Everybody can open the file.'}`;
+
+async function savedProtection() {
+  let use = null;
+  const box = h('div', { class: 'report' });
+  const fill = () => box.replaceChildren(
+    ...(sets().length ? sets().map((s) => h('div', { class: 'find-row' }, icon('key'), h('div', {}, h('b', {}, s.name), h('small', { style: { display: 'block' } }, inWords(s))), h('div', { class: 'row' },
+      S.doc && button({ text: 'Use…', onclick: () => { use = s; box.closest('dialog').close(); } }),
+      button({ icon: 'trash', label: 'Delete this set', onclick: () => { prefs.set('protection-sets', sets().filter((x) => x.name !== s.name)); fill(); } }))))
+      : [h('p', { class: 'small' }, 'None yet.')]),
+    h('div', { class: 'row' }, button({ text: 'Make a new one…', onclick: safely(async () => { await newSet(); fill(); }) })),
+  );
+  fill();
+  await dialog({ title: 'Saved protection', wide: true, body: [box, h('p', { class: 'small' }, 'A set says what readers may do, and whether opening asks for a password. The passwords themselves are never kept: you type them each time you use a set.')], actions: [{ text: 'Done', value: '', primary: true }] });
+  if (!use) return;
+  const { doc } = S;
+  if (!(await call('protection', { doc: doc.id })).owner) throw new Error('Only the owner’s password allows changing the protection of this file. Open it with that password first.');
+  const v = await askForm({ title: `Protect like “${use.name}”`, note: inWords(use), fields: wordsFields(() => use.locked), ok: 'Set Permissions', check: (f) => badWords(f, use.locked) });
+  await protect(doc, v, use.rights, use.locked);
+}
+async function newSet() {
+  const v = await askForm({
+    title: 'New set',
+    fields: [
+      { id: 'name', label: 'What to call it' },
+      ...RIGHTS.map(([id, label]) => ({ id, label: `Readers may ${label}`, type: 'check', value: ['print', 'print_well', 'access'].includes(id) })),
+      { id: 'locked', label: 'Also ask for a password to open the file', type: 'check' },
+    ],
+    ok: 'Keep',
+    change: pairRights(),
+    check: (f) => (!f.name.trim() ? 'Type a name for this set.' : sets().some((s) => s.name === f.name.trim()) && 'There is a set with that name already.'),
+  });
+  keepSet(v.name.trim(), chosenRights(v), v.locked);
 }
 async function permissions() {
   const { doc } = S;
@@ -337,19 +336,18 @@ async function permissions() {
     title: 'Set permissions',
     note: 'Choose what readers may do without the owner’s password. Whoever knows that password can do everything, and change these settings. These limits are requests: programs that respect them, such as most PDF readers, keep to them. A program that ignores them can still do everything once the file is open. Only the password for opening really locks the content.',
     fields: [
-      { id: 'owner', label: 'Owner’s password', type: 'password' },
-      { id: 'again', label: 'Owner’s password again', type: 'password' },
+      ...wordsFields((f) => f.locked).slice(0, 2),
       ...RIGHTS.map(([id, label]) => ({ id, label: `Readers may ${label}`, type: 'check', value: now.method ? now.rights[id] : ['print', 'print_well', 'access'].includes(id) })),
       { id: 'locked', label: 'Also ask for a password to open the file', type: 'check', value: now.password },
-      { id: 'open', label: 'Password for opening', type: 'password', when: (f) => f.locked },
-      { id: 'open2', label: 'Password for opening again', type: 'password', when: (f) => f.locked },
+      ...wordsFields((f) => f.locked).slice(2),
+      { id: 'keep', label: 'Keep these settings under a name (optional)', placeholder: 'For example: Offers', note: 'You find them again in “Saved protection”. The passwords are not kept.' },
     ],
     ok: 'Set Permissions',
     change: pairRights(),
-    check: (f) => (!f.owner ? 'Type an owner’s password.' : f.owner !== f.again ? 'The two owner’s passwords are not the same.' : f.locked && !f.open ? 'Type a password for opening.' : f.locked && f.open !== f.open2 ? 'The two passwords for opening are not the same.' : f.locked && f.open === f.owner && 'The password for opening has to differ from the owner’s password.'),
+    check: (f) => badWords(f, f.locked),
   });
-  await doc.run('protect', { owner: v.owner, open: v.locked ? v.open : null, rights: Object.fromEntries(RIGHTS.map(([k]) => [k, v[k]])) }, { pages: [] });
-  toast('Permissions set. Save the document to put them into the file.');
+  await protect(doc, v, chosenRights(v), v.locked);
+  if (v.keep.trim()) keepSet(v.keep.trim(), chosenRights(v), v.locked);
 }
 
 // ---- Encrypting for chosen people
@@ -517,6 +515,7 @@ async function safetyCheck() {
   const picked = chosen().map((x) => x.id);
   if (!picked.length) { toast('Nothing was ticked, so nothing was removed.'); return; }
   await doc.run('remove_risks', { ids: picked });
+  emit('active-content', doc);
   toast(`${plural(picked.length, 'item')} removed. Save the document to update the file.`);
 }
 
@@ -528,8 +527,11 @@ tool('sign-certificate', 'Sign with certificate', 'Sign so that later changes ca
 tool('certify', 'Certify document', 'Be the first to sign, and say which later changes you allow.', 'rosette', () => sign(true));
 tool('check-signatures', 'Check signatures', 'See who signed, and whether the document was changed afterwards.', 'verify', checkSignatures);
 tool('time-stamp', 'Time stamp', 'Have a server confirm that the document exists now.', 'clock', stampIt);
+tool('lasting', 'Keep checkable', 'Put proof into the file, so that its signatures can be checked for many years.', 'lasting', makeLasting);
+tool('signature-looks', 'Signature looks', 'Make several looks for your signatures, with words, pictures and a logo.', 'looks', manageLooks);
 tool('digital-ids', 'Digital IDs', 'Make or add a digital ID, and keep a list of certificates you trust.', 'idcard', manageIds, { always: true });
 tool('permissions', 'Permissions', 'Say what readers may do: print, copy, comment, fill in or change.', 'key', permissions);
+tool('saved-protection', 'Saved protection', 'Keep sets of permissions under a name, and use them again.', 'keyset', savedProtection, { always: true });
 tool('encrypt-people', 'Encrypt for people', 'Let only chosen people open the file, without a shared password.', 'envelope', encryptFor);
 tool('find-private', 'Find private data', 'Find addresses, numbers and names, and mark them for redaction.', 'private', findPrivate);
 tool('redact-pages', 'Redact pages', 'Mark whole pages for redaction.', 'blackpage', redactPages);

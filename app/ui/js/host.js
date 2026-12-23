@@ -13,6 +13,9 @@ export async function call(cmd, args = {}) {
   return r.headers.get('content-type') === 'application/json' ? r.json() : r.arrayBuffer();
 }
 
+/** Asks the app itself, not the engine. The test server answers in its place. */
+export const askApp = (cmd, args) => (tauri ? tauri.core.invoke(cmd, args).catch((e) => { throw new Error(e); }) : call(cmd, args));
+
 // Only the Mac can read the pictures of phones by itself.
 const PICTURES = ['png', 'jpg', 'jpeg', 'gif', 'bmp', 'webp', 'tif', 'tiff', ...(isMac ? ['heic', 'heif'] : [])];
 export const WRITTEN = ['txt', 'text', 'log', 'md', 'markdown', 'html', 'htm', 'xhtml', 'csv', 'tsv'];
@@ -104,13 +107,16 @@ export async function fullScreen(yes) {
 /** Opens an address in the browser or the mail program. Ask first, and show the whole address. */
 export const openLink = (url) => (tauri ? tauri.core.invoke('open_link', { url }).catch((e) => { throw new Error(e); }) : void window.open(url, '_blank', 'noopener'));
 
+/** Shows the chosen keys in the menu bar of the app. Returns the commands that it has. */
+export const menuKeys = async (keys) => (tauri ? tauri.core.invoke('menu_keys', { keys }) : []);
+
 export const quit = () => tauri?.core.invoke('quit');
 
-/** Passes on menu choices, dropped files and files opened from the desktop. */
+/** Passes on menu choices, dropped files and files opened from the desktop. Says how many files were waiting at the start. */
 export async function connect() {
-  if (!tauri) return;
+  if (!tauri) return 0;
   const { listen } = tauri.event;
-  const openPending = async () => emit('open-files', await tauri.core.invoke('pending'));
+  const openPending = async () => { const files = await tauri.core.invoke('pending'); emit('open-files', files); return files.length; };
   await listen('menu', (e) => emit('command', e.payload));
   await listen('pending', openPending);
   await listen('tauri://drag-enter', () => document.body.classList.add('dropping'));
@@ -119,5 +125,5 @@ export async function connect() {
     document.body.classList.remove('dropping');
     emit('open-files', e.payload.paths);
   });
-  await openPending();
+  return openPending();
 }
