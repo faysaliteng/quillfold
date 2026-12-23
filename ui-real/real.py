@@ -7,6 +7,7 @@ What comes out is judged by the saved files (poppler) and by the clipboard as an
 picture of every step, the files, and results.json. A part that fails does not stop the others."""
 import functools, http.server, json, shutil, sys, threading, time, traceback
 from pathlib import Path
+from PIL import Image
 import look
 from hands import computer, until
 
@@ -66,12 +67,20 @@ def saved(path):
 class Sheet:
     """Where the page is on the screen. Found by the square, which has not been moved yet. The panel of a tool makes the page
     smaller, so the tool comes first."""
-    def __init__(self):
+    def __init__(self, exact=False):
         p = until(self._seen, 15, 0.7)
         if not p: raise RuntimeError("the page cannot be seen")
         x, y, w, _ = look.SQUARE
-        self.k = (p[2] - p[0]) / w
+        self.k = self._width(p) / look.W if exact else (p[2] - p[0]) / w
         self.x, self.y = p[0] - x * self.k, p[1] - y * self.k
+    def _width(self, p):
+        """How wide the page is, along a row above the square. The square is so small that one dot more makes everything one
+        or two per cent too large, which is too much where places on the page are compared."""
+        im = Image.open(OUT / "now.png").convert("RGB"); s = im.width / pc.width
+        y = round((p[1] - (p[2] - p[0]) / 10) * s); left = right = round((p[0] + p[2]) / 2 * s)
+        while left > 0 and im.getpixel((left - 1, y)) == (255, 255, 255): left -= 1
+        while right < im.width and im.getpixel((right, y)) == (255, 255, 255): right += 1
+        return (right - left) / s
     def _area(self, im):
         x, y, w, h = pc.frame()
         s = im.width / pc.width
@@ -207,9 +216,9 @@ def drawing():
         return [[flat(l) for l in a["/InkList"]] if kind == "/Ink" else [flat(a["/L"])] for a in found]
     def follows(line, a, b): return len(line) > 5 and close(line[0], a, 4) and close(line[-1], b, 4)
     a, b, c = (300, 80), (480, 160), (480, 90)
-    tool("Pen"); s = Sheet(); pc.drag(*s.at(*a), *s.at(*b)); time.sleep(1.2); shot("pen")
+    tool("Pen"); s = Sheet(exact=True); pc.drag(*s.at(*a), *s.at(*b)); time.sleep(1.2); shot("pen")
     got = marks("/Ink"); ok("the pen follows the mouse", len(got) == 1 and follows(got[0][0], a, b), [[l[0], l[-1], len(l)] for i in got for l in i])
-    tool("Arrow"); s = Sheet(); pc.drag(*s.at(*a), *s.at(*c)); time.sleep(1.2); pc.click(*s.at(520, 200)); time.sleep(0.6); shot("arrow")
+    tool("Arrow"); s = Sheet(exact=True); pc.drag(*s.at(*a), *s.at(*c)); time.sleep(1.2); pc.click(*s.at(520, 200)); time.sleep(0.6); shot("arrow")
     got = marks("/Line"); ok("an arrow ends where the mouse lets go", len(got) == 1 and close(got[0][0][0], a, 4) and close(got[0][0][1], c, 4), got)
     tool("Sign"); shot("pad"); pad = there("Draw your signature here")
     if not pad: return ok("the pad for a signature is there", False)
