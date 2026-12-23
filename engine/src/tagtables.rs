@@ -54,7 +54,7 @@ fn attrs(d: &Document, id: ObjectId) -> Vec<Dictionary> {
     };
     all.into_iter().filter(|a| name(d, a, "O") == "Table").collect()
 }
-fn span(d: &Document, id: ObjectId, key: &str) -> usize {
+pub(crate) fn span(d: &Document, id: ObjectId, key: &str) -> usize {
     attrs(d, id).iter().map(|a| int(d, a, key)).find(|n| *n > 0).unwrap_or(1).clamp(1, 1000) as usize
 }
 /// Whether `i` lies inside of `up`.

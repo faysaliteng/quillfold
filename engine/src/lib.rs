@@ -95,6 +95,7 @@ mod walk;
 mod webfont;
 mod wishes;
 mod withdrawn;
+mod xml;
 mod xmp;
 
 pub use access::*;
@@ -151,6 +152,7 @@ pub use show::Turn;
 pub use shrink::{Fine, Level, Limits, Shrunk};
 pub use space::Space;
 pub use wishes::PrintWish;
+pub use xml::XmlJob;
 pub use sign::*;
 pub use split::*;
 pub use standard::{Fault, Help, Standard};

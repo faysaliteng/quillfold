@@ -83,7 +83,7 @@ pub fn text_at(x: i32, y: i32, s: &str) -> String {
     format!("BT /F1 12 Tf {x} {y} Td ({s}) Tj ET\n")
 }
 
-fn file(bytes: &[u8], ext: &str) -> PathBuf {
+pub fn file(bytes: &[u8], ext: &str) -> PathBuf {
     static N: AtomicUsize = AtomicUsize::new(0);
     let dir = root().join("tmp/t");
     std::fs::create_dir_all(&dir).unwrap();

@@ -235,3 +235,48 @@ fn new_letters_come_from_another_font() {
     // Seven letters full of ink, and not seven gaps.
     assert!(ink(&mut d) * 3 > before, "{} {before}", ink(&mut d));
 }
+
+#[test]
+fn pages_as_jpeg_2000() {
+    let mut d = open(&two());
+    let png = image::load_from_memory(&d.page_picture(0, 72.0, None).unwrap()).unwrap().to_rgb8();
+    let (w, h) = png.dimensions();
+    // Poppler unpacks the picture out of a page.
+    let drawn = |jp2: &[u8]| {
+        let mut m = Mk::new();
+        let i = m.stream(dictionary! { "Type" => "XObject", "Subtype" => "Image", "Width" => w as i64, "Height" => h as i64, "Filter" => "JPXDecode" }, jp2);
+        m.page(&format!("{w} 0 0 {h} 0 0 cm /I Do"), dictionary! { "XObject" => dictionary! { "I" => i } }, dictionary! {});
+        let to = file(b"", "out");
+        tool("pdfimages", &["-png"], &m.done(), &[to.to_str().unwrap()]);
+        let made = std::path::PathBuf::from(format!("{}-000.png", to.display()));
+        let data = image::open(&made).unwrap().to_rgb8();
+        for f in [to, made] {
+            std::fs::remove_file(f).unwrap();
+        }
+        data.into_raw()
+    };
+    let exact = d.page_jp2(0, 72.0, None).unwrap();
+    assert!(drawn(&exact) == png.as_raw()[..], "every dot stays");
+    let sizes: Vec<usize> = [30, 60, 100].iter().map(|&q| {
+        let b = d.page_jp2(0, 72.0, Some(q)).unwrap();
+        // Decibels are what the quality stands for. At 40 thin letters get smudges around them.
+        let off: f64 = drawn(&b).iter().zip(png.as_raw()).map(|(a, b)| (*a as f64 - *b as f64).powi(2)).sum::<f64>() / png.as_raw().len() as f64;
+        let near = 10.0 * (255.0f64.powi(2) / off).log10();
+        assert!(near > 40.0 + q as f64 * 0.15 - 0.5, "{q}: {near}");
+        b.len()
+    }).collect();
+    assert!(sizes[0] < sizes[1] && sizes[1] < sizes[2] && sizes[2] < exact.len(), "{sizes:?} {}", exact.len());
+    // 72 dots per inch are 2835 dots per metre.
+    let at = exact.windows(4).position(|x| x == b"resc").unwrap();
+    assert_eq!(exact[at + 4..at + 14], [0x0b, 0x13, 0, 1, 0x0b, 0x13, 0, 1, 0, 0]);
+    // Very small and very large pages.
+    let small = |w: i64, h: i64| {
+        let mut m = Mk::new();
+        m.page("0 0 4 4 re f", dictionary! {}, dictionary! { "MediaBox" => ints(&[0, 0, w, h]) });
+        open(&m.done())
+    };
+    for (w, h) in [(3, 3), (4, 700), (700, 4)] {
+        assert!(small(w, h).page_jp2(0, 20.0, None).is_ok() && small(w, h).page_jp2(0, 20.0, Some(80)).is_ok(), "{w} {h}");
+    }
+    assert!(small(2400, 2400).page_jp2(0, 1200.0, None).is_err());
+}

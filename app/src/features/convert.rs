@@ -3,7 +3,7 @@ use super::{Done, Made};
 use crate::arg;
 use anyhow::{bail, Context, Result};
 use base64::{prelude::BASE64_STANDARD, Engine as _};
-use engine::{export_write, ocr_languages, Doc, Engine, Helper, Leaf, Paper, Pattern, Reading, Source, SaveAs, Way};
+use engine::{export_write, ocr_languages, Doc, Engine, Helper, Leaf, Paper, Pattern, Reading, Source, SaveAs, Way, XmlJob};
 use serde_json::{json, Value};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -16,6 +16,7 @@ struct Work {
     leaves: Vec<Leaf>,
     made: Option<Doc>,
     helper: Option<Helper>,
+    xml: Option<XmlJob>,
 }
 thread_local! {
     static WORK: RefCell<Work> = RefCell::default();
@@ -118,6 +119,19 @@ pub fn run(_engine: &Engine, d: &mut Doc, cmd: &str, a: &Value) -> Result<Option
             let title = d.info().name;
             let title = title.strip_suffix(".pdf").unwrap_or(&title);
             told(json!(export_write(WORK.take().leaves, target(a)?, &path, title)?))
+        }
+        // The structure of the document as XML. `xml_step` says how much is done, of how much.
+        "xml_start" => {
+            let job = d.xml(&arg::<Vec<usize>>(a, "pages")?)?;
+            WORK.with_borrow_mut(|w| *w = Work { xml: Some(job), ..Work::default() });
+            told(json!(null))
+        }
+        "xml_step" => WORK.with_borrow_mut(|w| told(json!(w.xml.as_mut().context("This has been stopped.")?.step(d)?))),
+        "xml_write" => {
+            let path = arg::<PathBuf>(a, "path")?;
+            let text = WORK.take().xml.context("This has been stopped.")?.finish(d)?;
+            std::fs::write(&path, text).with_context(|| format!("Could not write {}", path.display()))?;
+            told(json!({}))
         }
         // Text that was copied elsewhere, broken into lines of this width.
         "paste_text" => {

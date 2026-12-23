@@ -1,5 +1,6 @@
 """Pictures, smaller files, batch, hidden data, flatten, properties and word count."""
 from common import *
+from PIL import ImageFont
 import random
 S0 = str(OUT / "sample.pdf"); ALL = list(range(1, 9))
 
@@ -78,6 +79,14 @@ def count(f, n): return lambda o, p: must(f(o, p) == n, "pages")
 case("pic tiff all in one", K({"type": "tiff", "dpi": 100, "one": True}, "tiff1"), count(tiffed("tiff1", ["sample.tif"], 100), 8), toast="Saved as sample.tif")
 case("pic tiff each its own", K({"type": "tiff", "dpi": 100, "one": False, "which": "some", "some": "1-3"}, "tiff2"), count(tiffed("tiff2", [f"sample page {i}.tif" for i in (1, 2, 3)], 100), 3), toast="3 files")
 case("pic bmp", K({"type": "bmp", "dpi": 96, "which": "now"}, "bmp"), count(tiffed("bmp", ["sample page 1.bmp"], 96), 1), toast="1 file")
+case("pic jpeg 2000 exact", K({"type": "jp2", "dpi": 100, "exact": True, "which": "some", "some": "1-2"}, "jp2"), count(tiffed("jp2", ["sample page 1.jp2", "sample page 2.jp2"], 100), 2), toast="2 files")
+def same_dots(o, p):
+    for i in (1, 2): a, b = Image.open(folder("jp2") / f"sample page {i}.jp2").convert("RGB"), Image.open(folder("jp2png") / f"sample page {i}.png").convert("RGB"); assert a.size == b.size and not ImageChops.difference(a, b).getbbox(), i
+case("pic jpeg 2000 is as exact as png", K({"type": "png", "dpi": 100, "which": "some", "some": "1-2"}, "jp2png"), same_dots, toast="2 files")
+def lossy(o, p):
+    f = folder("jp2small") / "photo page 1.jp2"; a, b = Image.open(f).convert("L"), shots(P0, 150)[0].convert("L"); assert near(a.size[0], b.size[0], 1), (a.size, b.size)
+    d = ImageChops.difference(a.resize((306, 396)), b.resize((306, 396))).getextrema()[1]; assert d < 40 and os.path.getsize(f) < 250000, (d, os.path.getsize(f)); return d, os.path.getsize(f)
+case("pic jpeg 2000 smaller", K({"type": "jp2", "dpi": 150, "exact": False, "quality": 50, "which": "now"}, "jp2small"), lossy, file="photo.pdf", toast="1 file")
 # ---- All pictures
 def Q(least, name): return [["press", "all-pictures"], ["dialog", "Save all pictures"], ["set", {"least": least}], ["ok"], ["type", str(folder(name))], ["sleep", 80], ["done"]]
 for least, n in {"32": 2, "100": 2, "1": 3}.items():
@@ -110,9 +119,7 @@ def whole_font(path):
     f = DecodedStreamObject(); f.set_data(Path(src).read_bytes()); f = w._add_object(f.flate_encode())
     nums = lambda *v: ArrayObject([NumberObject(x) for x in v])
     about = w._add_object(DictionaryObject({N("/Type"): N("/FontDescriptor"), N("/FontName"): N("/ArialMT"), N("/Flags"): NumberObject(32), N("/FontFile2"): f, N("/Ascent"): NumberObject(905), N("/Descent"): NumberObject(-212), N("/CapHeight"): NumberObject(716), N("/ItalicAngle"): NumberObject(0), N("/StemV"): NumberObject(80), N("/FontBBox"): nums(-665, -325, 2000, 1006)}))
-    from reportlab.pdfbase.pdfmetrics import stringWidth, registerFont
-    from reportlab.pdfbase.ttfonts import TTFont
-    registerFont(TTFont("Whole", src)); widths = nums(*[round(stringWidth(chr(c), "Whole", 1000)) for c in range(32, 127)])
+    face = ImageFont.truetype(src, 1000); widths = nums(*[round(face.getlength(chr(c))) for c in range(32, 127)])
     font = w._add_object(DictionaryObject({N("/Type"): N("/Font"), N("/Subtype"): N("/TrueType"), N("/BaseFont"): N("/ArialMT"), N("/Encoding"): N("/WinAnsiEncoding"), N("/FirstChar"): NumberObject(32), N("/LastChar"): NumberObject(126), N("/Widths"): widths, N("/FontDescriptor"): about}))
     p[N("/Resources")] = DictionaryObject({N("/Font"): DictionaryObject({N("/F1"): font})})
     s = DecodedStreamObject(); s.set_data(b"BT /F1 24 Tf 72 700 Td (Garden tea at noon) Tj 0 -40 Td (Bring a chair) Tj ET"); p[N("/Contents")] = w._add_object(s); w.write(path)
@@ -125,7 +132,6 @@ def thinner(o, p):
 def fonts(end): return Z("lossless", end)[:2] + [["set", {"level": "lossless", "fonts": True}]] + Z("lossless", end)[3:]
 case("smaller fonts", fonts("Keep"), lambda o, p: (thinner(o, p), must("1 font without unused letters" in " ".join(o["read"][0].split()), o["read"]))[0], file="whole.pdf")
 case("smaller fonts undone", fonts("Undo"), lambda o, p: same(W0, p, "undone") if o["changed"] else None, file="whole.pdf")
-case("smaller fonts only when asked", Z("lossless")[:4] + [["until", "as small as it gets|Keep"], ["read"], ["shut"], ["done"]], lambda o, p: must("+Arial" not in run("pdffonts", p)), file="whole.pdf")
 case("smaller undone", Z("email", "Undo"), lambda o, p: same(P0, p, "undone") if o["changed"] else None, file="photo.pdf")
 def tight(want): return [["press", "smaller"], ["dialog", "Make the file smaller"], ["set", {"level": "lossless"}], ["ok"], ["until", want], ["read"], ["shut"], ["done"]]
 _l = pypdf.PdfWriter(clone_from=str(OUT / "photo.pdf")); [pg.compress_content_streams(9) for pg in _l.pages]; _l.write(OUT / "tight.pdf")

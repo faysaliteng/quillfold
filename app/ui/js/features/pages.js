@@ -576,16 +576,18 @@ async function split() {
 }
 
 const pictureFields = (v) => [
-  { id: 'type', label: 'Kind of picture', type: 'select', options: [['png', 'PNG, exact'], ['jpeg', 'JPEG, smaller'], ['tiff', 'TIFF, exact, can hold many pages'], ['bmp', 'BMP, exact and very large']], value: v?.type },
+  { id: 'type', label: 'Kind of picture', type: 'select', options: [['png', 'PNG, exact'], ['jpeg', 'JPEG, smaller'], ['tiff', 'TIFF, exact, can hold many pages'], ['jp2', 'JPEG 2000, for archives'], ['bmp', 'BMP, exact and very large']], value: v?.type },
   { id: 'one', label: 'All pages in one file', type: 'check', value: v?.one ?? true, when: (x) => x.type === 'tiff' },
   { id: 'dpi', label: 'Dots per inch', type: 'number', min: 10, max: 1200, step: 1, value: v?.dpi ?? 150 },
-  { id: 'quality', label: 'Quality of the JPEG', type: 'range', min: 30, max: 100, step: 5, value: v?.quality ?? 85, when: (x) => x.type === 'jpeg' },
+  { id: 'exact', label: 'Keep every dot exactly', type: 'check', value: v?.exact ?? true, when: (x) => x.type === 'jp2' },
+  { id: 'quality', label: 'Quality', type: 'range', min: 30, max: 100, step: 5, value: v?.quality ?? 85, when: (x) => x.type === 'jpeg' || (x.type === 'jp2' && !x.exact) },
 ];
 const pictureArgs = (v) => ({ dpi: v.dpi ?? 150, quality: v.type === 'jpeg' ? v.quality : null });
 const numbered = (i, n) => String(i + 1).padStart(String(n).length, '0');
 /** Writes one page as a picture into a folder. */
 async function savePage(doc, page, v, folder, name) {
   if (v.type === 'tiff') return saveTiff(doc, [page], v, folder, name);
+  if (v.type === 'jp2') return call('save_page_jp2', { doc, page, dpi: v.dpi, quality: v.exact ? null : v.quality, folder, name });
   if (v.type === 'bmp') return call('save_page_bitmap', { doc, page, dpi: v.dpi, folder, name });
   return call('save_page_picture', { doc, page, ...pictureArgs(v), folder, name });
 }
@@ -610,8 +612,8 @@ async function exportPages() {
     title: 'Save pages as pictures', ok: 'Save…', extra: say, fields: [...pictureFields(prefs.get('page-pictures')), ...pageFields(at)], check: complaint((x) => { if (!x.dpi) throw new Error('Type the dots per inch.'); pagesOf(x, at); }),
     change: (x) => { const p = S.doc.pages[at.now]; say.textContent = x.dpi ? `This page becomes ${Math.round((p.w / 72) * x.dpi)} × ${Math.round((p.h / 72) * x.dpi)} dots. 150 is good for screens, 300 for print.` : ''; },
   });
-  const { type, dpi, quality, one } = v;
-  prefs.set('page-pictures', { type, dpi, quality, one });
+  const { type, dpi, quality, one, exact } = v;
+  prefs.set('page-pictures', { type, dpi, quality, one, exact });
   const pages = pagesOf(v, at);
   const name = bare(S.doc.info.name);
   if (type === 'tiff' && one && pages.length > 1) {
@@ -1007,7 +1009,7 @@ const STEPS = {
     run: (d, v) => call('set_password', { doc: d.id, password: v.one }),
   },
   pagePictures: {
-    title: 'Save pages as pictures', extra: true, say: (v) => `${v.type.toUpperCase()}, ${v.dpi} dots per inch, ${sayPages(v)}`,
+    title: 'Save pages as pictures', extra: true, say: (v) => `${v.type === 'jp2' ? 'JPEG 2000' : v.type.toUpperCase()}, ${v.dpi} dots per inch, ${sayPages(v)}`,
     ask: (v) => askForm({ title: 'Save pages as pictures', fields: [...pictureFields(v), ...pageFields(null, v)], check: complaint((x) => { if (!x.dpi) throw new Error('Type the dots per inch.'); pagesOf(x, { n: 1e6, loose: true }); }) }),
     async run(d, v, step, stopped) {
       const pages = pagesOf(v, loose(d));
@@ -1155,7 +1157,7 @@ tool('Pages', 'reverse', 'Reverse', 'reverse', 'Put the last page first.', rever
 tool('Pages', 'interleave', 'Interleave', 'interleave', 'Mix the pages of two files, such as fronts and backs of a scan.', interleave);
 tool('Pages', 'flatten', 'Flatten', 'flatten', 'Make comments and form fields part of the page.', flatten);
 tool('Pages', 'unmark', 'Remove marks', 'unmark', 'Take off watermarks, headers, numbers and backgrounds added here.', removeMarks);
-tool('Convert', 'page-pictures', 'Pages as pictures', 'pagepictures', 'Save some or all pages as PNG, JPEG, TIFF or BMP.', exportPages);
+tool('Convert', 'page-pictures', 'Pages as pictures', 'pagepictures', 'Save some or all pages as PNG, JPEG, JPEG 2000, TIFF or BMP.', exportPages);
 tool('Convert', 'all-pictures', 'All pictures', 'allpictures', 'Save every picture in the document as a file.', exportPictures);
 tool('Convert', 'smaller', 'Make smaller', 'smaller', 'Shrink the file for sending or storing, and see how much it saves.', smaller);
 tool('Check', 'space', 'Space', 'space', 'See what makes the file large: pictures, fonts, attached files and more.', spaceReport);

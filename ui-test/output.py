@@ -190,6 +190,29 @@ def enclosed(name, want, subject):
 L("mail all", {}, enclosed("mail all", ALL, "sample")); L("mail some", {"which": "some", "some": "2, 5", "subject": "Zwölf Größen – 報告"}, enclosed("mail some", [2, 5], "Zwölf Größen – 報告"))
 case("mail with changes", [["run", "rotate_pages", {"pages": [0], "turns": 1}], ["press", "send-mail"], ["dialog", "Send by email"], ["ok"], ["done"], ["drafted", str(MADE / "changed.eml")]], lambda o, p: must(pypdf.PdfReader(io.BytesIO(next(letter("changed").iter_attachments()).get_content())).pages[0].rotation == 90))
 
+# ---- The structure as XML
+def X(name, *more): return [["press", "to-xml"], ["dialog", "To XML"], *more, ["ok"], ["work"], ["type", str(folder(name) / "out.xml")], ["work"], ["done"]]
+def xml(name, tags, want, gone=()):
+    import xml.etree.ElementTree as ET
+    def f(o, p):
+        r = ET.parse(folder(name) / "out.xml").getroot(); t = " ".join("".join(r.itertext()).split()); assert r.tag == "document" and r.get("structure") == tags and not o["changed"], r.attrib
+        for w in want: assert w in t, (w, t[:400])
+        for w in gone: assert w not in t, (w, t[:400])
+        return r
+    return f
+def outline(o, p): r = xml("xml1", "guessed", [f"Sheet {i}" for i in ALL])(o, p); assert r.get("pages") == "8" and {e.get("page") for e in r.find("content").iter() if e.get("page")} == {str(i) for i in ALL}
+case("xml all pages", X("xml1"), outline, toast="Saved as out.xml")
+case("xml some pages", X("xml2", ["set", {"which": "some"}], ["set", {"some": "2, 5"}]), xml("xml2", "guessed", ["Sheet 2", "Sheet 5"], ["Sheet 1", "Sheet 3"]), toast="Saved as out.xml")
+def with_tags(path):
+    w = pypdf.PdfWriter(clone_from=S0); [w.remove_page(w.pages[-1]) for _ in range(7)]; pg = w.pages[0]; D = pypdf.generic.DictionaryObject; A = pypdf.generic.ArrayObject; I = pypdf.generic.NumberObject
+    s = pypdf.generic.DecodedStreamObject(); s.set_data(b"/H1 <</MCID 0>> BDC BT /F1 20 Tf 72 700 Td (Tea & cake) Tj ET EMC /P <</MCID 1>> BDC BT /F1 12 Tf 72 660 Td (For two) Tj ET EMC"); pg[N("/Contents")] = w._add_object(s)
+    root = D({N("/Type"): N("/StructTreeRoot")}); r = w._add_object(root)
+    root[N("/K")] = A([w._add_object(D({N("/S"): N(k), N("/P"): r, N("/Pg"): pg.indirect_reference, N("/K"): I(i)})) for i, k in enumerate(["/H1", "/P"])])
+    w._root_object[N("/StructTreeRoot")] = r; w.write(path)
+with_tags(OUT / "structured.pdf")
+def by_tags(o, p): c = xml("xml3", "tags", ["Tea & cake", "For two"])(o, p).find("content"); assert [(e.tag, e.text) for e in c] == [("H1", "Tea & cake"), ("P", "For two")], [(e.tag, e.text) for e in c]
+case("xml of a file with tags", X("xml3"), by_tags, file="structured.pdf", toast="Saved as out.xml")
+
 # ---- A page of the web. It comes from the test server itself, and is loaded by the web view of the system.
 def W(name, f, check, *more, **kw): case(name, [["press", "web-page"], ["dialog", "PDF from a web page"], ["set", f], ["here", "/test/web/page.html"], ["ok"], ["dialog", "This address is in your own network"], ["read"], ["click", "Open It"], ["dialog", "PDF from a web page"], ["work"], ["done"], ["tabs"], *more], check, last=True, **kw)
 def links(p): return [a.get_object()["/A"]["/URI"] for q in reader(p).pages for a in q.get("/Annots", []) if "/URI" in a.get_object().get("/A", {})]
