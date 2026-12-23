@@ -5,6 +5,7 @@ use anyhow::{bail, Result};
 use zeroize::Zeroizing;
 
 /// A secret. It wipes itself, and does not show itself in messages.
+#[derive(Clone)]
 pub struct Secret(Zeroizing<String>);
 
 impl Secret {

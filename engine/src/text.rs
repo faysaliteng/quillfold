@@ -705,7 +705,7 @@ impl Doc {
                 }
             }
         }
-        self.raw.clean = false;
+        self.raw.touch();
         if told {
             self.surgery(|d| {
                 for id in d.get_pages().into_values().skip(page).take(count).collect::<Vec<_>>() {

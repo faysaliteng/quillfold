@@ -5,7 +5,9 @@ export function h(tag, props = {}, ...kids) {
   for (const [k, v] of Object.entries(props)) {
     if (v == null || (v === false && !(k in el))) continue;
     if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
-    else if (k === 'style' || k === 'dataset') Object.assign(el[k], v);
+    else if (k === 'dataset') Object.assign(el[k], v);
+    // A property of our own, such as --ink, can only be set in this way.
+    else if (k === 'style') for (const [n, x] of Object.entries(v)) n.startsWith('--') ? el.style.setProperty(n, x) : (el.style[n] = x);
     else if (k in el && !k.startsWith('aria')) el[k] = v;
     else el.setAttribute(k === 'class' ? 'class' : k, v);
   }
@@ -291,8 +293,39 @@ const PATHS = {
   polyline: 'M3 15l4.500-8 4 5.500L17 4|M3 15h.1M7.500 7h.1M11.500 12.500h.1M17 4h.1',
   curve: 'M3 14c1.500-9 5-11 6.500-6.500S14 14.500 17 5',
   whiteout: 'M2.500 4.500h15M2.500 15.500h15M2.500 10h2|M6.500 7.500h8.500v5H6.500zM17 10h.5',
+  assistant: 'M3 4.500h14v9.500H9l-4 3v-3H3z|M10 6.200l.9 2.200 2.200.9-2.200.9-.9 2.200-.9-2.200-2.200-.9 2.200-.9z',
+  summary: 'M4 2.500h12v15H4z|M7 6h6M7 9h6M7 12h3',
+  explain: 'M7.500 14.500c0-2-2.500-3-2.500-6a5 5 0 0 1 10 0c0 3-2.500 4-2.500 6zM8 17.500h4|M10 14v-4.500M8.300 8.500L10 9.700l1.700-1.200',
+  keypoints: 'M8.500 5h8.500M8.500 10h8.500M8.500 15h8.500|M3 5l1.200 1.200L6.300 4M3 10l1.200 1.200L6.300 9M3 15l1.200 1.200L6.300 14',
+  reword: 'M3 5h9M3 9h6M3 13h4|M9.500 16.500l.7-2.700 5.600-5.600 2 2-5.600 5.600z',
+  translate: 'M2.500 4.500h9M7 2.500v2M4 11.500c3-1.500 5-4 5.500-7M4.500 7.500c1 2 2.700 3.200 5 4|M10 17.500l3.500-8.500 3.500 8.500M11.200 14.700h4.600',
+  options: 'M3 5.500h6M13 5.500h4M3 14.500h2M9 14.500h8|M11 3.500a2 2 0 1 1 0 4 2 2 0 1 1 0-4zM7 12.500a2 2 0 1 1 0 4 2 2 0 1 1 0-4z',
+  clouds: 'M5.500 15.500a3.500 3.500 0 0 1-.4-7 5 5 0 0 1 9.600-.7 3.900 3.900 0 0 1-.4 7.700z',
+  cloudsave: 'M6 13.500H5a3.300 3.300 0 0 1 0-6.600 5 5 0 0 1 9.600-.7 3.700 3.700 0 0 1 .4 7.300h-1|M10 17V9.500M7 12.200l3-3 3 3',
   spelling: 'M3 11l3.200-8 3.200 8M4 8.500h4.500M12 3v8M12 7.500c0-3 4.500-3 4.500.7s-4.500 3.700-4.500.7|M7 15l2.500 2.500L15 13',
 
+  // Comments: pictures of notes, several at once, copies.
+  noteNote: 'M3 3.500h14v13H3z|M6 7.500h8M6 10.500h8M6 13.500h5',
+  noteComment: 'M4.500 4h11A1.500 1.500 0 0 1 17 5.500v6a1.500 1.500 0 0 1-1.500 1.500H9.500L6 16.500V13H4.500A1.500 1.500 0 0 1 3 11.500v-6A1.500 1.500 0 0 1 4.500 4z|M6 7.500h8M6 10h5',
+  noteHelp: 'M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14z|M7.800 8.200c0-3 4.400-3 4.400 0 0 1.700-2.200 1.900-2.200 3.600M10 14v.1',
+  noteKey: 'M7 5a4 4 0 1 0 3.700 5.500H17v3.500M14.500 10.500v2.500|M6.500 9h.1',
+  noteInsert: 'M10 4l6.500 12.500L10 13l-6.500 3.500z',
+  noteNewParagraph: 'M10 2.500l5.500 7h-11z|M5 17.500v-5l3.500 5v-5M11.500 17.500v-5h2a1.500 1.500 0 0 1 0 3h-2',
+  noteParagraph: 'M4 2.500h12v15H4z|M13 6H9a2 2 0 0 0 0 4h1M10 6v8M12.200 6v8',
+  noteCheck: 'M3.500 10.500l4.500 5 8.500-11',
+  noteCross: 'M4.500 4.500l11 11M15.500 4.500l-11 11',
+  noteStar: 'M10 3l2.200 4.800 5.200.6-3.900 3.500 1.100 5.100-4.600-2.600L5.400 17l1.100-5.100L2.600 8.400l5.200-.6z',
+  samewidth: 'M3 4h14v4H3zM3 12h14v4H3z|M3 10h14',
+  sameheight: 'M4 3h4v14H4zM12 3h4v14h-4z|M10 3v14',
+  samesize: 'M3 3h7v6H3zM10 11h7v6h-7z|M13 3h4v4M3 13v4h4',
+  group: 'M3 3h2.500M3 3v2.500M17 3h-2.500M17 3v2.500M3 17h2.500M3 17v-2.500M17 17h-2.500M17 17v-2.500|M6 6h5v4H6zM9.500 10v4H14V8h-3',
+  ungroup: 'M3 3h7v6H3z|M10 11h7v6h-7z',
+  pasteon: 'M13 4.500h2.500v12h-11v-12H7M7 3h6v3H7z|M7.500 9h5M7.500 12h5',
+  pastesame: 'M13 4.500h2.500v12h-11v-12H7M7 3h6v3H7z|M10 8.500v5M7.500 11h5',
+  hidenotes: 'M4 4h12v9h-5l-3.500 3.500V13H4z|M3 17L17 3',
+  opennotes: 'M3 4h8v6H6.500L4.500 12v-2H3z|M13 8h4v6h-1.500v2L13.500 14H9v-2',
+  findhere: 'M5 3h6v11l-3-2.500L5 14z|M17 10h-4.500M14.500 7.500L12 10l2.500 2.500',
+  sample: 'M3 15.500L7 5l4 10.500M4.500 12h5|M13 6h4M13 10h4M13 14h4',
 };
 /** What comes after a bar in a path is drawn in the accent colour. */
 export const icon = (name) => svg('svg', { viewBox: '0 0 20 20', class: 'icon', 'aria-hidden': 'true' }, ...(PATHS[name] ?? PATHS.tools).split('|').map((d, i) => svg('path', i ? { d, class: 'second' } : { d })));
@@ -463,7 +496,8 @@ export function popupMenu(anchor, items) {
   const m = h('div', { class: 'menu', role: 'menu', popover: 'auto' }, items.map((i) => i
     ? h('button', { type: 'button', role: i.on == null ? 'menuitem' : 'menuitemradio', 'aria-checked': i.on == null ? null : String(i.on), dataset: i.id ? { id: i.id } : {}, disabled: i.disabled, onclick: () => { m.hidePopover(); i.run(); } }, i.icon && icon(i.icon), i.icon ? h('span', {}, i.text) : i.text)
     : h('hr')));
-  document.body.append(m);
+  // An open window lets nothing outside of it be used.
+  (anchor.closest?.('dialog') ?? document.body).append(m);
   m.addEventListener('toggle', (e) => {
     if (e.newState !== 'closed') return;
     m.remove();

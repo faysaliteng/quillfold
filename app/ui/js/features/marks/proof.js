@@ -1,5 +1,5 @@
 // Marks of proofreaders: insert this, replace this. And the eraser for drawings.
-import { addKind, colorOf, newCard, put, setColor } from '../../comment.js';
+import { addKind, colorOf, newCard, put, setColor, usual } from '../../comment.js';
 import { clearSelection, measure, nearest, selectedAreas, selectionActions } from '../../text.js';
 import { S, numberBox, swatch } from '../../tools.js';
 import { prefs, report, svg, toast } from '../../ui.js';
@@ -40,7 +40,7 @@ addKind('caret', {
     const [c, s] = [Math.cos(angle), Math.sin(angle)];
     const at = [cx + along * c - down * s, cy + along * s + down * c];
     const tall = span.line.size;
-    newCard(pv, { x: at[0] - 4, y: at[1] - tall, w: 8, h: tall }, { title: 'Insert here', hint: 'What should be added', ok: 'Suggest', submit: (text) => put(pv, 'suggest_insert', { at, tall, text, color: colorOf('caret') }) });
+    newCard(pv, { x: at[0] - 4, y: at[1] - tall, w: 8, h: tall }, { title: 'Insert here', hint: 'What should be added', ok: 'Suggest', submit: (text) => put(pv, 'suggest_insert', { at, tall, text, color: colorOf('caret'), dress: usual('caret') }) });
   },
 });
 

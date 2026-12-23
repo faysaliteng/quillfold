@@ -19,6 +19,9 @@ const built = (p) => { try { return statSync(p).mtimeMs; } catch { return 0; } }
 const [server] = ['release', 'checks'].map((p) => join(process.env.CARGO_TARGET_DIR ?? join(root, 'target'), `${p}/devserver${process.platform === 'win32' ? '.exe' : ''}`)).sort((a, b) => built(b) - built(a));
 const FIRST = +option('port', 4840);
 process.env.STAMP_PORT = FIRST + 49;
+// The server that plays the cloud services, see clouds.py. The app asks nobody else.
+process.env.CLOUD_PORT = FIRST + 48;
+process.env.QUILLFOLD_CLOUD_TEST = `http://127.0.0.1:${FIRST + 48}`;
 const SLOW = +option('slow', 1);
 const LATE = +option('late', 0);
 

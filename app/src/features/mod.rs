@@ -3,7 +3,9 @@ use anyhow::Result;
 use engine::{Doc, Engine};
 use serde_json::Value;
 
+pub mod ai;
 pub mod archive;
+pub mod comments;
 pub mod convert;
 pub mod edit;
 pub mod forms;
@@ -45,7 +47,7 @@ pub fn make(engine: &Engine, cmd: &str, a: &Value) -> Result<Option<Made>> {
 }
 /// Runs a command on an open document. None if no area knows it.
 pub fn run(engine: &Engine, d: &mut Doc, cmd: &str, a: &Value) -> Result<Option<Done>> {
-    for area in [edit::run, pages::run, marks::run, forms::run, convert::run, secure::run, output::run, archive::run, window::run] {
+    for area in [edit::run, pages::run, marks::run, forms::run, convert::run, secure::run, output::run, archive::run, comments::run, window::run, ai::run] {
         if let Some(done) = area(engine, d, cmd, a)? {
             return Ok(Some(done));
         }

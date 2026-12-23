@@ -19,7 +19,7 @@ export const extra = Object.keys(NAMES);
 
 /** Keys that belong to the system or to writing. */
 const TAKEN = {
-  'mod+c': 'Copy', 'mod+x': 'Cut', 'mod+v': 'Paste', 'mod+a': 'Select all', 'mod+d': 'Duplicate', 'mod+i': 'Italic', 'mod+u': 'Underline',
+  'mod+c': 'Copy', 'mod+x': 'Cut', 'mod+v': 'Paste', 'mod+shift+v': 'Paste in the same place', 'mod+a': 'Select all', 'mod+d': 'Duplicate', 'mod+i': 'Italic', 'mod+u': 'Underline',
   ...(isMac ? { 'mod+h': 'Hide the app', 'mod+m': 'Minimise the window', 'mod+tab': 'Change the app', 'mod+space': 'Spotlight' } : { 'alt+f4': 'Close the window', 'alt+tab': 'Change the window' }),
 };
 
