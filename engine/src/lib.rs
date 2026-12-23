@@ -5,6 +5,7 @@ mod access;
 mod actions;
 mod annots;
 mod append;
+mod archive;
 mod arrange;
 mod articles;
 mod attach;
@@ -21,6 +22,7 @@ mod design;
 mod drawn;
 mod exchange;
 mod compose;
+mod copies;
 mod export;
 mod fields;
 mod file;
@@ -30,15 +32,18 @@ mod formdata;
 mod formula;
 mod forms;
 mod frames;
+mod glyphs;
 mod gradient;
 mod graphics;
 mod guess;
+mod icc;
 mod ids;
 mod labels;
 mod lasting;
 mod layers;
 mod light;
 mod links;
+mod looks;
 mod helper;
 mod incoming;
 mod keep;
@@ -64,6 +69,8 @@ mod props;
 mod recognise;
 mod redact;
 mod report;
+mod press;
+mod retune;
 mod safety;
 mod seal;
 mod shapes;
@@ -72,6 +79,7 @@ mod shrink;
 mod sign;
 mod space;
 mod split;
+mod standard;
 mod stamps;
 mod sums;
 mod surgery;
@@ -82,15 +90,19 @@ mod talk;
 mod text;
 mod textbox;
 mod trust;
+mod typefaces;
 mod typeset;
+mod usage;
 mod walk;
 mod webfont;
+mod xmp;
 mod withdrawn;
 
 pub use access::*;
 pub use labels::Numerals;
 pub use actions::{send, Action, Letter, Unrun};
 pub use annots::*;
+pub use archive::{Copy as ArchiveCopy, Note as ArchiveNote};
 pub use articles::*;
 pub use attach::*;
 pub use barcode::Barcode;
@@ -100,6 +112,7 @@ pub use check::*;
 pub use filecheck::*;
 pub use clean::{Hidden, HIDDEN_KINDS};
 pub use compare::*;
+pub use copies::CopiedNotes;
 pub use design::*;
 pub use exchange::*;
 pub use fonts::FontStore;
@@ -110,6 +123,7 @@ pub use frames::*;
 pub use gradient::Paint;
 pub use ids::{fingerprint, read_certificate, DigitalId, NewId, Person};
 pub use links::*;
+pub use looks::*;
 pub use lock::{Protection, Rights};
 pub use objects::*;
 pub use ocg::{Layer, LayerChange};
@@ -125,6 +139,7 @@ pub use keep::Copy;
 pub use layout::*;
 pub use ocr::*;
 pub use pictures::{PictureInfo, Tiff};
+pub use press::{Place as PressPlace, PressRemark, HAIR};
 pub use places::Named;
 pub use portfolio::*;
 pub use print::*;
@@ -140,6 +155,7 @@ pub use shrink::{Fine, Level, Limits, Shrunk};
 pub use space::Space;
 pub use sign::*;
 pub use split::*;
+pub use standard::{Fault, Help, Standard};
 pub use stamps::*;
 pub use sums::{Allowed, Calc, FieldFormat};
 pub use tags::*;
@@ -240,6 +256,13 @@ pub const LIBRARY: &str = if cfg!(windows) {
     "libpdfium.so"
 };
 
+/// The library works for one thread at a time. Tests that load it wait for each other here.
+#[cfg(test)]
+pub(crate) fn alone() -> std::sync::MutexGuard<'static, ()> {
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    ONE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 pub struct Engine {
     p: P,
     fonts: Rc<FontStore>,
@@ -309,6 +332,7 @@ impl Engine {
             rewrite: false,
             sample: None,
             job: None,
+            work: None,
             found: None,
             packed: false,
             seen: ocg::Seen::default(),
@@ -549,6 +573,8 @@ pub struct Doc {
     sample: Option<(u64, usize, Box<Doc>)>,
     /// Making the file smaller, while that is going on.
     job: Option<shrink::Job>,
+    /// A copy for archiving, while it is being made.
+    work: Option<archive::Work>,
     /// The pictures that are being saved as files, with the revision they were found in.
     found: Option<(u64, lopdf::Document, Vec<lopdf::ObjectId>)>,
     /// Objects are packed together when the file is written.
@@ -817,16 +843,33 @@ impl Doc {
             None => Ok(b),
         }
     }
-    /// Saves the document, after checking that what is written opens again.
-    pub fn save(&mut self, path: &Path) -> Result<()> {
+    /// The file as it would be saved, after checking that it opens again.
+    pub fn checked_bytes(&mut self) -> Result<Vec<u8>> {
         let bytes = self.to_bytes()?;
         let check = self.lock.as_ref().map_or(Ok(bytes.clone()), |l| l.readable(&bytes))?;
         Raw::load(self.p, Rc::new(check), self.lock.as_ref().map(|l| l.password())).map_err(|e| anyhow!("The saved copy did not open again ({e}), so the file was not replaced."))?;
+        Ok(bytes)
+    }
+    /// Saves the document, after checking that what is written opens again.
+    pub fn save(&mut self, path: &Path) -> Result<()> {
+        let bytes = self.checked_bytes()?;
         replace_file(path, &bytes)?;
         self.path = Some(path.to_owned());
         self.saved_rev = self.rev;
         self.disk_lock = self.lock.clone();
         Ok(())
+    }
+    /// The number of the state that the document is in.
+    pub fn revision(&self) -> u64 {
+        self.rev
+    }
+    /// The state `rev` was stored somewhere else than in a file of this computer. What was changed since then still counts as not saved.
+    pub fn stored(&mut self, rev: u64) {
+        self.saved_rev = rev;
+    }
+    /// What the document is called as long as it has no file on this computer.
+    pub fn call_it(&mut self, name: &str) {
+        self.name = Some(name.into());
     }
 }
 

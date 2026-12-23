@@ -1,11 +1,14 @@
 // Measuring lengths and areas with a scale. The result stays on the page as a comment.
-import { put } from '../../comment.js';
+import { onUsual, put, usual } from '../../comment.js';
 import { feature } from '../../features.js';
 import { call } from '../../host.js';
 import { S, hint, numberBox, refreshBar, setTool, settle, swatch, tools } from '../../tools.js';
 import { askForm, button, h, prefs, safely } from '../../ui.js';
 import { corners } from './corners.js';
+import { usualRows } from './looks.js';
 import { pen, row } from './parts.js';
+
+onUsual.measure = (l) => { color = l.color; width = l.width; prefs.set('measure-color', color); prefs.set('measure-width', width); };
 
 const WAYS = {
   distance: ['Distance', 'Drag from one point to the other. Shift keeps to steps of 45 degrees.'],
@@ -38,7 +41,7 @@ const collect = corners({
   tell: (p) => (finding ? null : say(on, p)),
   async done(pv, points) {
     if (finding) return known(pv, length(points));
-    ({ said: last } = await put(pv, 'add_measurement', { measurement: { extent: way, points, color, width, scale } }));
+    ({ said: last } = await put(pv, 'add_measurement', { measurement: { extent: way, points, color, width, scale }, dress: usual('measure') }));
     refreshBar();
   },
 });
@@ -71,6 +74,7 @@ tools.measure = {
       ['Line', [
         row('Colour', swatch('Colour', color, (c) => { color = c; prefs.set('measure-color', c); })),
         row('Line width', numberBox('Line width', width, { min: 0.5, max: 10, step: 0.5 }, (w) => { width = w; prefs.set('measure-width', w); })),
+        ...usualRows('measure'),
         hint(finding ? 'Drag along something whose real length you know.' : WAYS[way][1]),
       ]],
       last && ['Last result', [h('output', { class: 'result' }, last)]],

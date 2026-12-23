@@ -96,7 +96,7 @@ def lines(want):
     """Each sheet has all of these texts, made for its number."""
     def f(o, p, ms):
         for i in ms:
-            for w in (w(day(p)) if callable(w) else w for w in (want(i) if callable(want) else want)): assert w in T(p, i - 1), f"page {i} has no “{w}”: {T(p, i-1)[:90]} … {T(p, i-1)[-60:]}"
+            for w in (w(day(p, window=True)) if callable(w) else w for w in (want(i) if callable(want) else want)): assert w in T(p, i - 1), f"page {i} has no “{w}”: {T(p, i-1)[:90]} … {T(p, i-1)[-60:]}"
     return f
 case("hf default", H({}), on(ALL, lines(lambda i: [f"Page {i} of 8"])), undo="Add header and footer")
 case("hf layout page", H({"layout": "page"}), on(ALL, lambda o, p, ms: [must(m.third == "bc", f"{i}: {m.third}") for i, m in ms.items()]))
@@ -113,7 +113,7 @@ for n in [0, 5, 1000000]: case(f"hf first {n}", H({"first": n}), on(ALL, lines(l
 for n in [-1, 1.5]: case(f"hf first {n}", H({"first": n}), refused="First number")
 case("hf some pages count from one", H({"which": "some", "some": "3-5"}), on([3, 4, 5]))
 for b, w in {"Page number": "3", "Last number": "8", "Date": lambda d: str(d.year), "File name": "sample"}.items():
-    case(f"hf insert {b}", H({**own, "tr": "§"}, ["click", b]), on(ALL, lambda o, p, ms, w=w: (w := w(day(p)) if callable(w) else w, must(re.search("§ ?.*" + w + "|" + w + ".*§", T(p, 2)), T(p, 2)[:80]))))
+    case(f"hf insert {b}", H({**own, "tr": "§"}, ["click", b]), on(ALL, lambda o, p, ms, w=w: (w := w(day(p, window=True)) if callable(w) else w, must(re.search("§ ?.*" + w + "|" + w + ".*§", T(p, 2)), T(p, 2)[:80]))))
 case("hf font", H({"family": "Georgia"}), on(ALL, lambda o, p, ms: must("Georgia" in fonts(p), fonts(p))))
 case("hf size 4", H({"size": 4}), on(ALL)); case("hf size 20", H({**own, "bc": "HI", "size": 20}), on(ALL, height(14.4, 4)))
 case("hf size 144", H({"size": 144}), on(ALL), toast="over the edge")

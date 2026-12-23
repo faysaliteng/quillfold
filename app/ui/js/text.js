@@ -33,7 +33,7 @@ addDecorator(async (pv, ok) => {
   const kids = [];
   for (const b of blocks) {
     const angle = (b.angle * Math.PI) / 180;
-    for (const l of b.lines) {
+    for (const [k, l] of b.lines.entries()) {
       const { cx, cy, length, height } = lineBox(l, angle);
       const wide = measure(l, l.text).width * l.size;
       const span = h('span', { style: {
@@ -41,6 +41,7 @@ addDecorator(async (pv, ok) => {
         transform: `translate(${cx}px, ${cy}px) rotate(${angle}rad) translate(${-length / 2}px, ${-height / 2}px) scaleX(${wide ? length / wide : 1})`,
       } }, l.text);
       span.line = l;
+      span.at = { block: b.id, line: k };
       span.box = { cx, cy, length, height, angle };
       span.upright = Math.abs(b.angle) < 0.5;
       kids.push(span);
@@ -127,7 +128,7 @@ document.addEventListener('mousedown', (e) => {
 
 // ---- What is selected
 
-/** The selected pieces of lines: [{pv, span, text, rect}], in reading order. */
+/** The selected pieces of lines: [{pv, span, text, from, rect}], in reading order. `from` is where they begin in the line. */
 export function selection() {
   const sel = getSelection();
   if (sel.isCollapsed || !S.view) return [];
@@ -144,7 +145,7 @@ export function selection() {
       const rect = pv.toRect(r.getBoundingClientRect());
       if (r.collapsed || rect.w < 0.2) continue;
       if (span.upright) Object.assign(rect, { y: span.line.rect.y, h: span.line.rect.h });
-      out.push({ pv, span, text: r.toString(), rect });
+      out.push({ pv, span, text: r.toString(), from: r.startContainer === span ? 0 : r.startOffset, rect });
     }
   }
   return out;

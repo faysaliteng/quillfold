@@ -100,7 +100,7 @@ fn corners(p: &[Pt], need: usize) -> Result<Vec<Pt>> {
     Ok(v)
 }
 /// Half circles along the sides that bulge outwards.
-fn cloud(frame: &Frame, p: &[Pt], bump: f32) -> String {
+pub(crate) fn cloud(frame: &Frame, p: &[Pt], bump: f32) -> String {
     let out = if sweep(p) > 0.0 { 1.0 } else { -1.0 };
     let (x, y) = frame.at(p[0]);
     let mut s = format!("{x:.2} {y:.2} m ");

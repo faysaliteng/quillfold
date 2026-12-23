@@ -1,6 +1,7 @@
 // Tools for whole pages and whole files: marks on every page, cropping, sizes, order, splitting, saving as pictures,
 // smaller files, properties, hidden information, and all of that for many files at once.
 import { makeBox } from '../box.js';
+import { PDFA, archiveJob, askLevel as askArchive, levelField } from './archive.js';
 import { feature } from '../features.js';
 import { call, pickFiles, pickFolder } from '../host.js';
 import { pagesToUse } from '../pages.js';
@@ -955,6 +956,16 @@ const STEPS = {
     async run(d, v) {
       const pages = pagesOf(v, loose(d));
       if (pages.length) await call('stamp_pages', { doc: d.id, pages, place: CORNERS[v.place][1], stamp: { title: v.title.trim(), line: v.dated ? new Date().toLocaleDateString(undefined, { dateStyle: 'medium' }) : '', color: rgb(v.color), look: v.look } });
+    },
+  },
+  archive: {
+    title: 'Save a copy for archiving', extra: true, say: (v) => `${PDFA[v.level][0]}${v.pictures ? ', difficult pages as pictures' : ''}`,
+    ask: (v) => askArchive({ title: 'Save a copy for archiving', note: 'Files that cannot follow the standard are named at the end, and get no copy.', fields: [levelField(v?.level), { id: 'pictures', label: 'Pages that cannot be kept as they are become pictures', type: 'check', value: v?.pictures ?? true }] }),
+    async run(d, v, step, stopped) {
+      const [name] = PDFA[v.level];
+      const copy = await archiveJob(d.id, d.pages, v.level, () => v.pictures, () => {}, stopped);
+      if (!copy.good) { await call('archive_stop', { doc: d.id }); d.notes.push(`no copy for archiving: ${(copy.faults[0]?.text ?? 'a page would look different').replace(/\.$/, '')}`); return; }
+      d.notes.push(`saved as ${fileName(await call('archive_into', { doc: d.id, folder: d.run.folder, name: `${d.name} ${name.replace('/', '')}` }))}`);
     },
   },
   password: {

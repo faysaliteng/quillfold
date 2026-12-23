@@ -1,12 +1,12 @@
 // Text boxes and callouts: words in a frame on the page that stay a comment, and can be changed later.
 import { makeBox } from '../../box.js';
-import { addKind, cardActions, put, resizers, setKind, unpick } from '../../comment.js';
+import { addKind, cardActions, onUsual, put, resizers, setKind, unpick, usual } from '../../comment.js';
 import { call } from '../../host.js';
 import { S, css, numberBox, refreshBar, setTool, setUnfinished, swatch } from '../../tools.js';
 import { clamp, h, mod, on, prefs, report, safely, svg } from '../../ui.js';
+import { FAMILIES } from './looks.js';
 import { check, choose, drag, follow, maybeColor, pathOf, pen, row, sheet } from './parts.js';
 
-const FAMILIES = [['', 'Helvetica'], ['Times New Roman', 'Times'], ['Courier New', 'Courier'], ['Arial', 'Arial'], ['Georgia', 'Georgia'], ['Verdana', 'Verdana']];
 /** How the next one looks. */
 let look = { size: 12, color: [30, 30, 30], family: null, bold: false, border: [210, 45, 45], width: 1, fill: null, ...prefs.get('textbox', {}) };
 let open = null;
@@ -44,7 +44,7 @@ function edit(pv, t, a = null, reselect = false) {
   let box = null;
   const frame = () => {
     box?.remove();
-    box = makeBox(pv, rect, { class: 'writing', label: 'Text box', border: true, resize: true, move: async (r) => { rect = r; frame(); draw(); } });
+    box = makeBox(pv, rect, { class: 'writing', label: 'Text box', border: true, resize: true, sides: true, free: true, move: async (r) => { rect = r; frame(); draw(); } });
     // Escape and shortcuts belong to the text.
     box.append(area);
     pv.live.append(box);
@@ -73,7 +73,7 @@ function edit(pv, t, a = null, reselect = false) {
       if (!area.value.trim()) { if (a) await S.doc.run('delete_annot', { page: pv.i, id: a.id }, { pages: [pv.i] }); close(); return true; }
       const now = { rect, text: area.value, tip: tip ?? null, ...look };
       if (a) await S.doc.run('set_textbox', { page: pv.i, id: a.id, box: now }, { pages: [pv.i] });
-      else { setUnfinished(null); await put(pv, 'add_textbox', { box: now }); }
+      else { setUnfinished(null); await put(pv, 'add_textbox', { box: now, dress: usual('freetext') }); }
       await pv.painted();
       close();
       if (reselect) await setTool('select');
@@ -113,6 +113,8 @@ document.addEventListener('pointerdown', (e) => {
   if (open && !e.target.closest('.writing, .knob, #props, #props-handle, dialog, .menu')) { open.finish(); e.stopPropagation(); }
 }, true);
 on('active', () => open?.close());
+
+onUsual.freetext = ({ size, color, family, bold, border, width, fill }) => set({ size, color, family: family || null, bold, border, width, fill });
 
 const controls = () => [
   choose('Font', FAMILIES, look.family ?? '', (v) => set({ family: v || null })),
