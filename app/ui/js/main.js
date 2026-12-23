@@ -11,6 +11,7 @@ import './features/marks.js';
 import './features/forms.js';
 import { filesToPdf } from './features/convert.js';
 import './features/archive.js';
+import './features/ofd.js';
 import './features/secure.js';
 import './features/places.js';
 import './features/layers.js';

@@ -29,7 +29,7 @@ const TABS = [
   ['convert', 'Convert', [
     ['Scans', 'ocr ocr-quick ocr-check', ''],
     ['Save in another form', 'to-word to-excel to-slides', 'to-html to-markdown to-rtf to-text page-pictures all-pictures'],
-    ['Keep', 'save-archive', ''],
+    ['Keep', 'save-archive to-ofd', ''],
     ['Make a PDF', 'from-files from-clipboard', 'combine pictures'],
     ['New', 'new-blank new-template', ''],
     ['Files', 'smaller batch', ''],

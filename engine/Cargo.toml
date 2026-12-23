@@ -53,6 +53,12 @@ datamatrix = "0.4"
 [dev-dependencies]
 # Reads the barcodes back in the tests. It shares no code with what draws them.
 rxing = { version = "0.9", default-features = false, features = ["encoding_rs", "decoders", "qrcode", "pdf417", "datamatrix", "oned"] }
+# Two readers of OFD judge the files that are written. This one cannot draw what is cut by a path.
+ofd-core = "0.3"
+
+[target.'cfg(any(target_os = "macos", windows))'.dev-dependencies]
+# The other one can. Elsewhere it would need a C library to look for fonts.
+sofd = { version = "0.7", default-features = false, features = ["render"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "3"

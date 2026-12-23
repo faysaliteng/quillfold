@@ -30,7 +30,7 @@ node ui-test/run.mjs --only='^redact' core                 # only cases whose na
 | `secure.py` | Digital IDs, certificate signatures, time stamps, permissions, encryption for people, private data, whole pages, safety check |
 | `annotate.py` | Text boxes, shapes, marks on text, stamps, measuring, answers, links, bookmarks, attached files, reports, comparing, articles, sound and video |
 | `convert.py` | Text recognition, saving as Word, Excel, PowerPoint, web page, Markdown, rich and plain text, files of other kinds to PDF, new documents, the clipboard, the file check. LibreOffice reads and makes the office files, and `openpyxl` is needed for the sheets |
-| `archive.py` | Copies for archiving (PDF/A), the check for a standard, for print and for screen readers, putting fonts inside, thin lines, where the paper is cut |
+| `archive.py` | Copies for archiving (PDF/A), copies as OFD, the check for a standard, for print and for screen readers, putting fonts inside, thin lines, where the paper is cut |
 | `view.py` | Zoom, layouts, colours, magnifier, snapshot, full screen, the page grid, the keyboard, search and help |
 | `window.py` | Work that survives a crash, documents that open where they were left, settings and keys, layers, back and forward, guides, panels, page changes and finding in several files |
 
@@ -44,3 +44,7 @@ copies, if it is on the computer (it needs Java). GitHub does that for every cha
 ARCHIVE_SAMPLES="$PWD/tmp/judge" cargo test --profile checks --workspace --test archive samples
 python3 ui-test/verapdf.py tmp/judge
 ```
+
+Copies as OFD are judged in `engine/tests/ofd.rs` by two readers that share no code with Quillfold or with each other:
+the Rust packages `ofd-core` (MIT) and `sofd` (Apache-2.0). They draw every page, and the test compares it with ours.
+Only `sofd` can cut a drawing by a path, and it is used on Mac and Windows only. Both are for tests and are not shipped.
