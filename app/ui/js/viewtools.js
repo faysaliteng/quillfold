@@ -41,7 +41,7 @@ const look = () => {
     // Every page is drawn again.
     for (const d of S.docs) for (const p of d.pages) p.ver++;
     S.view?.update();
-    second?.update();
+    for (const p of panes) p.view.update();
   }
   document.body.dataset.paper = prefs.get('paper', '');
   document.body.classList.toggle('form-tint', prefs.get('form-tint', false));
@@ -251,40 +251,98 @@ function glide(yes) {
   emit('view');
 }
 
-// ---- Two places at once: a second pane that only shows, next to the one that is worked in
+// ---- Several places at once: panes that only show, next to the view that is worked in
 
-const SPLITS = [['', 'Not split'], ['side', 'Side by side'], ['stack', 'One above the other']];
-/** What the second pane shows: how it lies, and a document, or null for the one in front. */
+const SPLITS = [['', 'Not split'], ['side', 'Side by side'], ['stack', 'One above the other'], ['four', 'Into four']];
+/** How the window is split, and the document of the second pane, or null for the one in front. */
 let split = null;
-let second = null;
-const pane = h('div', { class: 'pane', 'aria-label': 'Second view' });
-const divider = h('div', { class: 'divider', onpointerdown: (e) => {
-  const r = $('views').getBoundingClientRect();
-  follow(e, (m) => $('views').style.setProperty('--at', `${clamp(100 * (split.lies === 'side' ? (m.clientX - r.left) / r.width : (m.clientY - r.top) / r.height), 15, 85)}%`));
-} });
-function splitView(lies, doc = null) {
+/** The panes: {view, el, row, column}. The view that is worked in has row 0 and column 0. */
+let panes = [];
+const divider = h('div', { class: 'divider', onpointerdown: part });
+const lower = h('div', { class: 'divider lower', onpointerdown: part });
+/** Moves the divider that was taken, or both where they cross. */
+function part(e) {
+  const held = [divider, lower].filter((d) => { const r = d.getBoundingClientRect(); return e.clientX >= r.left - 2 && e.clientX <= r.right + 2 && e.clientY >= r.top - 2 && e.clientY <= r.bottom + 2; });
+  follow(e, (m) => {
+    const r = $('views').getBoundingClientRect();
+    const [x, y] = [(m.clientX - r.left) / r.width, (m.clientY - r.top) / r.height].map((v) => `${clamp(100 * v, 15, 85)}%`);
+    if (held.includes(divider)) $('views').style.setProperty('--at', split.lies === 'stack' ? y : x);
+    if (held.includes(lower)) $('views').style.setProperty('--down', y);
+  });
+}
+async function splitView(lies, doc = null) {
+  // Common rows and columns need all pages in one strip.
+  if (lies === 'four' && S.view.paged) await arrange({ paged: false })();
   split = lies ? { lies, doc } : null;
   showSplit();
   emit('view');
 }
+function endSplit() {
+  for (const p of panes) p.el.remove();
+  divider.remove();
+  lower.remove();
+  panes = [];
+}
 function showSplit() {
   const doc = split?.doc ?? S.doc;
-  if (!S.doc || (split?.doc && !S.docs.includes(split.doc))) split = null;
+  if (!S.doc || (split?.doc && !S.docs.includes(split.doc)) || (split?.lies === 'four' && S.view.paged)) split = null;
   $('views').dataset.split = split?.lies ?? '';
-  if (!split) { pane.remove(); divider.remove(); second = null; return; }
-  if (second?.doc !== doc) {
-    second = new View(doc, true);
-    pane.replaceChildren(second.el, h('div', { class: 'pane-bar' }, h('span', {}, doc.info.name),
-      button({ icon: 'minus', label: 'Zoom the second view out', onclick: () => second.zoomTo(second.scale / 1.25) }), button({ icon: 'plus', label: 'Zoom the second view in', onclick: () => second.zoomTo(second.scale * 1.25) }),
-      button({ icon: 'close', label: 'Close the second view', onclick: () => splitView('') })));
-    const { el } = second;
-    el.addEventListener('pointerdown', (e) => { if (!e.button && e.target.closest('.page')) grab(e, { el }); });
+  if (!split) return endSplit();
+  const four = split.lies === 'four';
+  if (panes[0]?.view.doc !== doc || panes.length !== (four ? 3 : 1)) {
+    endSplit();
+    panes = (four ? [[0, 1], [1, 0], [1, 1]] : [[0, 1]]).map(([row, column]) => {
+      const view = new View(doc, true);
+      const zoom = (ic, label, by) => button({ icon: ic, label, onclick: () => view.zoomTo(view.scale * by) });
+      const bar = row === 0 && h('div', { class: 'pane-bar' }, !four && [h('span', {}, doc.info.name), zoom('minus', 'Zoom the second view out', 1 / 1.25), zoom('plus', 'Zoom the second view in', 1.25)],
+        button({ icon: 'close', label: four ? 'Close the other views' : 'Close the second view', onclick: () => splitView('') }));
+      view.el.addEventListener('pointerdown', (e) => { if (!e.button && e.target.closest('.page')) grab(e, view); });
+      view.el.addEventListener('scroll', () => follows(view), { passive: true });
+      return { view, row, column, el: h('div', { class: `pane at-${row}${column}`, 'aria-label': four ? ['', 'Top right', 'Bottom left', 'Bottom right'][2 * row + column] : 'Second view' }, view.el, bar) };
+    });
   }
-  $('views').append(pane, divider);
+  $('views').append(...panes.map((p) => p.el), divider, ...(four ? [lower] : []));
+  if (four) sameLook(S.view);
 }
-addSource(() => second?.nextPicture());
+const quad = () => (split?.lies === 'four' && panes.length === 3 ? [{ view: S.view, row: 0, column: 0 }, ...panes] : []);
+/** Where a pane was put by another one. Its own report of that is not passed on. */
+const put = new WeakMap();
+/** Panes in one row have the same height in the document, those in one column the same left edge. */
+function follows(view) {
+  const me = quad().find((p) => p.view === view);
+  const { scrollLeft, scrollTop } = view.el;
+  const was = put.get(view.el);
+  put.delete(view.el);
+  if (!me || (was && was[0] === scrollLeft && was[1] === scrollTop)) return;
+  for (const p of quad()) {
+    if (p === me) continue;
+    const { el } = p.view;
+    const old = [el.scrollLeft, el.scrollTop];
+    if (p.row === me.row) el.scrollTop = scrollTop;
+    if (p.column === me.column) el.scrollLeft = scrollLeft;
+    if (el.scrollLeft !== old[0] || el.scrollTop !== old[1]) put.set(el, [el.scrollLeft, el.scrollTop]);
+  }
+}
+let alike = false;
+/** All four show the pages in the same way and size. */
+function sameLook(view) {
+  if (alike || !quad().some((p) => p.view === view)) return;
+  alike = true;
+  for (const { view: v } of quad()) {
+    if (v === view || !v.tops && !v.el.clientWidth) continue;
+    v.fit = null;
+    if (v.turned !== S.view.turned || v.spread !== S.view.spread) { Object.assign(v, { turned: S.view.turned, spread: S.view.spread }); v.layout(); }
+    if (v.scale !== view.scale) v.zoomTo(view.scale);
+  }
+  alike = false;
+}
+on('zoom', sameLook);
+on('view', () => { if (split?.lies === 'four') { if (S.view?.paged) showSplit(); else if (S.view) sameLook(S.view); } });
+// The view that is worked in is another one for each document.
+document.addEventListener('scroll', (e) => { if (S.view && e.target === S.view.el) follows(S.view); }, { capture: true, passive: true });
+for (const p of [0, 1, 2]) addSource(() => panes[p]?.view.nextPicture());
 for (const name of ['active', 'tool']) on(name, showSplit);
-on('changed', (doc) => { if (second?.doc === doc && second.tops) second.layout(); });
+on('changed', (doc) => { for (const { view } of panes) if (view.doc === doc && view.tops) view.layout(); });
 const splitMenu = (el) => popupMenu(el, [
   ...SPLITS.map(([v, text]) => ({ text: `${(split?.lies ?? '') === v && !split?.doc ? '✓ ' : '    '}${text}`, run: () => splitView(v) })),
   ...S.docs.filter((d) => d !== S.doc).flatMap((d, i) => [!i && null, { text: `${split?.doc === d ? '✓ ' : '    '}Beside ${d.info.name}`, run: () => splitView('side', d) }]).filter((x) => x !== false),

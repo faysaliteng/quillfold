@@ -185,6 +185,23 @@ V("full screen begins again", [["goto", 7], ["present"], ["arrive", 0], ["key", 
 V("full screen stops at the end", [["goto", 6], ["present"], ["arrive", 7], ["pause", 1800], ["see"], ["key", "Escape"]], lambda o: must(at(o) == [7], at(o)), prefs={"advance": 1})
 V("full screen has the chosen colour around the page", page("Reading") + [["field", "Colour around the page", "#1e5a96"]] + CLOSE + [["present"], ["stage"], ["key", "Escape"], ["pause", 200], ["stage"]] + page("Reading") + [["click", "Back to Normal"]] + CLOSE + [["present"], ["stage"], ["key", "Escape"]], lambda o: must(o["stage"][0] == "rgb(30, 90, 150)" and o["stage"][1] not in (o["stage"][0], "rgb(0, 0, 0)") and o["stage"][2] == "rgb(0, 0, 0)", o["stage"]))
 
+# ---- Split into four
+FOUR = [["menu", "split-view", "Into four"], ["press", "zoom-100"], ["four"]]
+def places(o, k=-1): return [q["scroll"] for q in o["four"][k]]
+def tied(o, k=-1):
+    a, b, c, d = places(o, k); s = {round(q["s"], 4) for q in o["four"][k]}
+    must(near(a[1], b[1], 1) and near(c[1], d[1], 1) and near(a[0], c[0], 1) and near(b[0], d[0], 1) and len(s) == 1, (places(o, k), s))
+def grid_of(o, k=-1):
+    a, b, c, d = [q["box"] for q in o["four"][k]]; must(a[0] + a[2] <= b[0] and a[1] + a[3] <= c[1] and near(b[0], d[0], 1) and near(c[1], d[1], 1) and all(q["ink"] for q in o["four"][k]), o["four"][k])
+V("split into four", FOUR + [["scrollto", ".at-11 .view", 150, 900], ["four"], ["scrollto", "#views > .view", 60, 300], ["four"]], lambda o: ([(tied(o, k), grid_of(o, k)) for k in range(3)], must([q["name"] for q in o["four"][0]][1:] == ["Top right", "Bottom left", "Bottom right"]), must(places(o, 1) == [(m := places(o, 0)[0]), [150, m[1]], [m[0], 900], [150, 900]] and m != [150, 900], places(o, 1)), must(places(o)[0] == [60, 300] and places(o)[3] == [150, 900], places(o))))
+V("split into four zooms together", FOUR + [["key", "=", ["Mod"]], ["four"], ["press", "view-right"], ["four"], ["press", "fit-width"], ["four"]], lambda o: ([tied(o, k) for k in range(4)], must(o["four"][1][3]["s"] > o["four"][0][3]["s"] * 1.2, o["four"][1])))
+V("split into four reaches the end", FOUR + [["scrollto", "#views > .view", 0, 1e6], ["scrollto", ".at-10 .view", 0, 1e6], ["four"]], lambda o: (tied(o), must(all(near(q["scroll"][1], q["most"], 1) for q in o["four"][-1]), o["four"][-1])))
+V("split into four and its dividers", FOUR + [["panepull", ".divider", [-120, 0]], ["four"], ["panepull", ".divider.lower", [0, 90]], ["four"], ["panepull", ".divider.lower", [0, -90]], ["scrollto", "#views > .view", 0, 0], ["panepull", ".divider", [120, 60]], ["four"], ["panepull", ".divider", [0, -60]]], lambda o: ([grid_of(o, k) for k in range(4)], must(o["four"][3][0]["box"][2:] != o["four"][0][0]["box"][2:] and o["four"][1][1]["box"][2] > o["four"][0][1]["box"][2] + 100 and o["four"][2][2]["box"][3] < o["four"][0][2]["box"][3] - 70, o["four"])))
+V("split into four ends", FOUR + [["press", "one-page"], ["four"], ["press", "scrolled"]] + FOUR + [["hitit", "Close the other views"], ["four"]], lambda o: must([len(f) for f in o["four"]] == [4, 1, 4, 1], [len(f) for f in o["four"]]))
+V("split into four from one page at a time", [["press", "one-page"]] + FOUR, lambda o: (tied(o), grid_of(o)))
+V("split into four follows the document", FOUR + [["open", str(SAMPLES / "report.pdf")], ["four"]], lambda o: (tied(o), grid_of(o)), last=True)
+case("split into four shows changes", FOUR + [["press", "mark-square"], ["drag", 0, [100, 300], [220, 360]], ["four"]], lambda o, p: grid_of(o))
+
 # ---- Thin lines
 def lines():
     w = pypdf.PdfWriter(); p = w.add_blank_page(400, 300); s = DecodedStreamObject(); s.set_data(b"30 w 0 0 1 RG 50 200 m 350 200 l S 1 0 0 rg 50 50 100 50 re f"); p[N("/Contents")] = w._add_object(s); w.write(OUT / "lines.pdf")

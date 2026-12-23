@@ -644,7 +644,16 @@ dialog.batch { width: min(820px, 94vw); }
 .divider { position: absolute; z-index: 3; background: var(--line); touch-action: none; }
 [data-split=side] > .divider { left: calc(var(--at, 50%) - 3px); width: 6px; top: 0; bottom: 0; cursor: col-resize; }
 [data-split=stack] > .divider { top: calc(var(--at, 50%) - 3px); height: 6px; left: 0; right: 0; cursor: row-resize; }
+/* Into four: the columns share --at, the rows --down. */
+[data-split=four] > .view { right: calc(100% - var(--at, 50%) + 3px); bottom: calc(100% - var(--down, 50%) + 3px); }
+[data-split=four] > .at-01, [data-split=four] > .at-11 { left: calc(var(--at, 50%) + 3px); }
+[data-split=four] > .at-10 { right: calc(100% - var(--at, 50%) + 3px); }
+[data-split=four] > .at-01 { bottom: calc(100% - var(--down, 50%) + 3px); }
+[data-split=four] > .at-10, [data-split=four] > .at-11 { top: calc(var(--down, 50%) + 3px); }
+[data-split=four] > .divider { left: calc(var(--at, 50%) - 3px); width: 6px; top: 0; bottom: 0; cursor: col-resize; }
+[data-split=four] > .lower { top: calc(var(--down, 50%) - 3px); height: 6px; left: 0; right: 0; bottom: auto; width: auto; cursor: row-resize; }
 .pane-bar { position: absolute; z-index: 2; right: 18px; top: 8px; display: flex; align-items: center; gap: 2px; max-width: calc(100% - 36px); padding: 3px 4px 3px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); font-size: 12px; }
+.pane-bar:not(:has(span)) { padding: 3px; }
 .pane-bar span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-right: 4px; }
 .pane .page { cursor: grab; }
 .arranging > :is(.pane, .divider), .present :is(.pane, .divider) { display: none; }

@@ -182,6 +182,13 @@ const STEPS = {
   },
   /** What the second pane shows. */
   pane: async (o) => { await rest(); await sleep(150); const q = document.querySelector('.pane'); (o.pane ??= []).push(q && { name: q.querySelector('.pane-bar span').textContent, box: ['left', 'top', 'width', 'height'].map((k) => q.getBoundingClientRect()[k]), main: ['left', 'top', 'width', 'height'].map((k) => S.view.el.getBoundingClientRect()[k]), scroll: q.querySelector('.view').scrollTop, ink: [...q.querySelectorAll('.base')].some((c) => c.width > 10), text: q.querySelectorAll('.text span').length }); },
+  /** The view that is worked in and the panes beside it: place, scrolling, zoom and whether something is drawn. */
+  four: async (o) => {
+    await rest(); await sleep(200); await rest();
+    const all = [S.view.el, ...document.querySelectorAll('.pane .view')];
+    (o.four ??= []).push(all.map((e) => { const r = e.getBoundingClientRect(); return { name: e.parentElement.ariaLabel, box: [r.left, r.top, r.width, r.height], scroll: [e.scrollLeft, e.scrollTop], most: e.scrollHeight - e.clientHeight, s: +getComputedStyle(e).getPropertyValue('--s'), ink: [...e.querySelectorAll('.base')].some((c) => c.width > 10) }; }));
+  },
+  scrollto: async (o, sel, x, y) => { document.querySelectorAll(sel)[0].scrollTo(x, y); await sleep(80); await rest(); },
   panepull: async (o, sel, by) => { const a = middle(document.querySelector(sel)); await pull(a, [a[0] + by[0], a[1] + by[1]]); await rest(); },
   effect: async (o) => { (o.effect ??= []).push(getComputedStyle(document.querySelector('.view .page')).animationName); },
   slide: async (o, v) => { const el = document.querySelector('.zoom-slider'); el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); await rest(); },
