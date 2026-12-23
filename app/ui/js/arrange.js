@@ -556,7 +556,7 @@ function toggle(pv, item) {
 async function after(pv, e) {
   e.preventDefault();
   if (!(await editor.finish())) return;
-  pv.things = await things(pv);
+  pv.things = await things(pv.i);
   const i = hit(pv, pv.toPoint(e.clientX, e.clientY));
   if (i?.kind === 'text' && !i.locked) hooks.openText(pv, i.block, e);
 }
