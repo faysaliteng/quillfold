@@ -133,13 +133,18 @@ export async function measure({ path, copy, word, side = true }) {
     showSide('find');
     await pause(100);
     const said = () => document.querySelector('#side .count').textContent;
-    // All pages, for words that are not there, and again for others: the best of three, as one alone may meet a busy computer.
-    for (const [name, text] of [['find', 'qqqqq'], ['findAgain', 'zzzzz'], ['findAgain', 'xxxxx'], ['findAgain', 'zqzqz']]) {
+    // All pages, for words that are not there, and again for others. The work of the engine is measured by itself as well:
+    // the second time it is so short that the rest is only the drawing of the window, which takes long on some computers.
+    for (const [name, text] of [['find', 'qqqqq'], ['findAgain', 'zzzzz']]) {
       findText('');
       await until('an empty search', () => !said());
+      performance.clearResourceTimings();
       from = performance.now();
       findText(text);
-      out[name] = Math.min(out[name] ?? Infinity, await until('the end of the search', () => /Nothing/.test(said()), from));
+      out[name] = await until('the end of the search', () => /Nothing/.test(said()), from);
+      const asked = performance.getEntriesByType('resource').filter((e) => e.name.endsWith('/api/find'));
+      if (!asked.length) throw new Error('the engine was not asked');
+      out[`${name}Work`] = asked.reduce((n, e) => n + e.duration, 0);
       await calm();
     }
     showSide(null);

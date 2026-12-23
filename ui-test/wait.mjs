@@ -18,8 +18,8 @@ const WORD = { text: 'needle' };
  * What `--check` allows, about ten times as much as a busy computer needs. So this only fails if something has become many
  * times slower. The last ones compare two times of the same run, which any computer slows down alike.
  */
-const MOST = { open: 15000, jump: 3000, back: 3000, zoom: 10000, zoomFar: 6000, panel: 3000, find: 40000, findFirst: 6000, edit: 12000, save: 12000, scrollLongest: 1000, zoomLongest: 1000, scrollEmpty: 60, engineMB: 1500, windowMB: 3000 };
-const UNLIKE = { text: [['findAgain', 'find', 0.25]] };
+const MOST = { open: 15000, jump: 3000, back: 3000, zoom: 10000, zoomFar: 6000, panel: 3000, find: 40000, findAgain: 6000, findFirst: 6000, edit: 12000, save: 12000, scrollLongest: 1000, zoomLongest: 1000, scrollEmpty: 60, engineMB: 1500, windowMB: 3000 };
+const UNLIKE = { text: [['findAgainWork', 'findWork', 0.25]] };
 const folder = join(here, 'out', 'wait');
 
 if (spawnSync(python, [join(here, 'wait.py'), ...(CHECK ? ['small'] : [])], { stdio: 'inherit' }).status) process.exit(1);
