@@ -36,11 +36,6 @@ pub struct Place {
     pub own: bool,
 }
 
-/// The finished pages. Removed when the app quits.
-pub fn dir() -> PathBuf {
-    std::env::temp_dir().join(format!("quillfold-web-{}", std::process::id()))
-}
-
 /// Reads an address as people type it. Only pages of the web are taken: no files, and no other programs.
 fn read(text: &str) -> Result<Url> {
     let text = text.trim();
@@ -122,10 +117,7 @@ pub fn capture(app: &AppHandle, ask: &Ask) -> Result<Page> {
         bail!("{} does not answer.", url.host_str().unwrap_or(""));
     }
 
-    let folder = dir();
-    std::fs::create_dir_all(&folder).context("The page could not be written.")?;
-    #[cfg(unix)]
-    std::fs::set_permissions(&folder, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
+    let folder = crate::passing::WEB.dir()?;
     let to = (1..).map(|n| folder.join(format!("page-{n}.pdf"))).find(|p| !p.exists()).unwrap();
 
     #[cfg(target_os = "macos")]

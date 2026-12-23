@@ -42,6 +42,14 @@ def count(f, n): return lambda o, p: must(f(o, p) == n, "pages")
 case("pic tiff all in one", K({"type": "tiff", "dpi": 100, "one": True}, "tiff1"), count(tiffed("tiff1", ["sample.tif"], 100), 8), toast="Saved as sample.tif")
 case("pic tiff each its own", K({"type": "tiff", "dpi": 100, "one": False, "which": "some", "some": "1-3"}, "tiff2"), count(tiffed("tiff2", [f"sample page {i}.tif" for i in (1, 2, 3)], 100), 3), toast="3 files")
 case("pic bmp", K({"type": "bmp", "dpi": 96, "which": "now"}, "bmp"), count(tiffed("bmp", ["sample page 1.bmp"], 96), 1), toast="1 file")
+case("pic jpeg 2000 exact", K({"type": "jp2", "dpi": 100, "exact": True, "which": "some", "some": "1-2"}, "jp2"), count(tiffed("jp2", ["sample page 1.jp2", "sample page 2.jp2"], 100), 2), toast="2 files")
+def same_dots(o, p):
+    for i in (1, 2): a, b = Image.open(folder("jp2") / f"sample page {i}.jp2").convert("RGB"), Image.open(folder("jp2png") / f"sample page {i}.png").convert("RGB"); assert a.size == b.size and not ImageChops.difference(a, b).getbbox(), i
+case("pic jpeg 2000 is as exact as png", K({"type": "png", "dpi": 100, "which": "some", "some": "1-2"}, "jp2png"), same_dots, toast="2 files")
+def lossy(o, p):
+    f = folder("jp2small") / "photo page 1.jp2"; a, b = Image.open(f).convert("L"), shots(P0, 150)[0].convert("L"); assert near(a.size[0], b.size[0], 1), (a.size, b.size)
+    d = ImageChops.difference(a.resize((306, 396)), b.resize((306, 396))).getextrema()[1]; assert d < 40 and os.path.getsize(f) < 250000, (d, os.path.getsize(f)); return d, os.path.getsize(f)
+case("pic jpeg 2000 smaller", K({"type": "jp2", "dpi": 150, "exact": False, "quality": 50, "which": "now"}, "jp2small"), lossy, file="photo.pdf", toast="1 file")
 # ---- All pictures
 def Q(least, name): return [["press", "all-pictures"], ["dialog", "Save all pictures"], ["set", {"least": least}], ["ok"], ["type", str(folder(name))], ["sleep", 80], ["done"]]
 for least, n in {"32": 2, "100": 2, "1": 3}.items():
@@ -67,6 +75,15 @@ def takes(o, p):
 case("what takes the space", [["press", "space"], ["dialog", "What takes the space"], ["read"], ["shut"]], takes, file="photo.pdf")
 case("smaller lossless", Z("lossless"), lambda o, p: must(os.path.getsize(p) < os.path.getsize(A0) and not any(ImageChops.difference(a, b).getbbox() for a, b in zip(shots(A0), shots(p)))), file="all.pdf")
 for level, dots, share in [("print", 220, .6), ("screen", 150, .4), ("email", 100, .25)]: case(f"smaller {level}", Z(level), small(dots, share), file="photo.pdf")
+whole_font(OUT / "whole.pdf"); W0 = str(OUT / "whole.pdf")
+def thinner(o, p):
+    a, b = os.path.getsize(W0), os.path.getsize(p); assert b < a / 5, (a, b)
+    assert not any(ImageChops.difference(x, y).getbbox() for x, y in zip(shots(W0), shots(p))), "looks different"
+    assert raw(p, 0).split() == raw(W0, 0).split() and "+ArialMT" in run("pdffonts", p), run("pdffonts", p)
+    return f"{a} to {b}"
+def fonts(end): return Z("lossless", end)[:2] + [["set", {"level": "lossless", "fonts": True}]] + Z("lossless", end)[3:]
+case("smaller fonts", fonts("Keep"), lambda o, p: (thinner(o, p), must("1 font without unused letters" in " ".join(o["read"][0].split()), o["read"]))[0], file="whole.pdf")
+case("smaller fonts undone", fonts("Undo"), lambda o, p: same(W0, p, "undone") if o["changed"] else None, file="whole.pdf")
 case("smaller undone", Z("email", "Undo"), lambda o, p: same(P0, p, "undone") if o["changed"] else None, file="photo.pdf")
 def tight(want): return [["press", "smaller"], ["dialog", "Make the file smaller"], ["set", {"level": "lossless"}], ["ok"], ["until", want], ["read"], ["shut"], ["done"]]
 _l = pypdf.PdfWriter(clone_from=str(OUT / "photo.pdf")); [pg.compress_content_streams(9) for pg in _l.pages]; _l.write(OUT / "tight.pdf")
@@ -113,6 +130,13 @@ case("prop page 5", O({"page": 5}), lambda o, p: must(opens(p)[0] == 4, opens(p)
 for k, v in {"page": "/Fit", "width": "/FitH", "50": .5, "100": 1, "200": 2}.items(): case(f"prop zoom {k}", O({"zoom": k}), lambda o, p, v=v: must(opens(p)[1][0 if isinstance(v, str) else -1] == v, opens(p)))
 for n in [0, 9]: case(f"prop page {n}", O({"page": n}), refused="Opens at page")
 case("prop unchanged", O({}), lambda o, p: must(not o["changed"] and all(w in o["read"][0] for w in ["Page size", "Helvetica", "8"]), "changed")); case("prop facts", O({}), lambda o, p: must(all(w in o["read"][0] for w in ["279.4", "(A4)", "Letter, wide", "Helvetica"]), o["read"][0]))
+look = lambda p: root(p)["/ViewerPreferences"]
+def asks(want):
+    def f(o, p): v = look(p); assert {k: str(v[k]) for k in want} == want, v
+    return f
+case("prop asks for printing", O({"print_size": "actual", "print_sides": "book", "print_copies": 2, "print_pages": "1-3, 5", "right_to_left": True}), asks({"/PrintScaling": "/None", "/Duplex": "/DuplexFlipLongEdge", "/NumCopies": "2", "/PrintPageRange": "[1, 3, 5, 5]", "/Direction": "/R2L"}), undo="Change properties")
+for k, v in {"one": "/Simplex", "pad": "/DuplexFlipShortEdge"}.items(): case(f"prop asks for {k}", O({"print_sides": k}), asks({"/Duplex": v}))
+case("prop asks for no such page", O({"print_pages": "7-9"}), refused="8 pages"); case("prop asks for too many copies", O({"print_copies": 1000}), refused="Copies")
 # ---- Word count
 case("words", [["press", "word-count"], ["dialog", "Word count"], ["read"], ["shut"]], lambda o, p: must(re.search(r"Words\s+11\s+88", o["read"][0]), o["read"][0])); case("words chosen", [["choose", [0, 1]], ["press", "word-count"], ["dialog", "Word count"], ["read"], ["shut"]], lambda o, p: must(re.search(r"Words\s+22\s+88", o["read"][0]) and re.search(r"Pages\s+2\s+8", o["read"][0]), o["read"][0]))
 main()

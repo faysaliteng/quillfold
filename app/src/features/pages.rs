@@ -105,10 +105,13 @@ pub fn run(engine: &Engine, d: &mut Doc, cmd: &str, a: &Value) -> Result<Option<
         }
 
         // One of the levels, or own numbers for each kind of picture.
-        "shrink_start" => told(match arg::<Option<Limits>>(a, "own")? {
-            Some(l) => d.shrink_start(l)?,
-            None => d.shrink_start(arg::<Level>(a, "level")?)?,
-        }),
+        "shrink_start" => {
+            let fonts = arg::<Option<bool>>(a, "fonts")?.unwrap_or(false);
+            told(match arg::<Option<Limits>>(a, "own")? {
+                Some(l) => d.shrink_with(l, fonts)?,
+                None => d.shrink_with(arg::<Level>(a, "level")?, fonts)?,
+            })
+        }
         "shrink_step" => told(d.shrink_step()?),
         "shrink_stop" => {
             d.shrink_stop();

@@ -172,6 +172,7 @@ const TARGETS = {
   html: ['To web page', 'html', 'tohtml', 'Writes one file that every browser shows.', 'The text flows with the size of the window. Pictures are kept inside the file.'],
   markdown: ['To Markdown', 'md', 'tomarkdown', 'Writes headings, lists and tables as plain text.', 'Pictures go to a folder next to the file.'],
   rtf: ['To rich text', 'rtf', 'tortf', 'Writes a file that most text programs open.', 'Long documents can break into pages at other places than in the PDF.'],
+  xml: ['To XML', 'xml', 'toxml', 'Writes headings, lists, tables, links and fields so that programs can read them.', 'Follows the tags of the file, with its bookmarks and properties. In a file without tags, headings, lists and tables are found by their look, so look the result over. Pictures are only named, not written.'],
   text: ['To plain text', 'txt', 'txt', 'Writes only the text, with words where they stand on the page.', 'Columns and tables keep their places with blanks, so use a font with letters of equal width.'],
 };
 async function saveAs(kind) {
@@ -201,6 +202,15 @@ async function saveAs(kind) {
   const path = await pickSave(kind, `${bare(doc.info.path ?? doc.info.name)}.${ending}`);
   if (!path) return;
   const done = await job(title, async (step, stopped) => {
+    if (kind === 'xml') {
+      await tell('xml_start', { pages });
+      for (let at = 0, all = 1; at < all;) {
+        if (stopped()) throw CANCELLED;
+        [at, all] = await tell('xml_step');
+        step(at, all, `${Math.round((100 * at) / all)}% done`);
+      }
+      return tell('xml_write', { path });
+    }
     for (const [n, page] of pages.entries()) {
       if (stopped()) throw CANCELLED;
       step(n, pages.length, `Page ${n + 1} of ${pages.length}`);

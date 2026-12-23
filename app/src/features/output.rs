@@ -205,7 +205,7 @@ pub fn run(engine: &Engine, d: &mut Doc, cmd: &str, a: &Value) -> Result<Option<
             if Way::of(Path::new(&f.name)).is_none() {
                 return told(json!(null));
             }
-            let path = printer::folder()?.join(safe_name(&f.name, "File"));
+            let path = crate::passing::PRINT.fresh()?.join(safe_name(&f.name, "File"));
             std::fs::write(&path, d.attachment(f.id)?.0).with_context(|| format!("Could not write {}", f.name))?;
             told(json!(path))
         }
@@ -214,6 +214,11 @@ pub fn run(engine: &Engine, d: &mut Doc, cmd: &str, a: &Value) -> Result<Option<
             t.as_mut().context("The file is gone.")?.1.add(d, arg(a, "page")?, arg(a, "dpi")?)?;
             told(json!(null))
         }),
+        "save_page_jp2" => {
+            let path = free(&arg::<PathBuf>(a, "folder")?, &format!("{}.jp2", arg::<String>(a, "name")?));
+            std::fs::write(&path, d.page_jp2(arg(a, "page")?, arg(a, "dpi")?, arg(a, "quality")?)?).with_context(|| format!("Could not write {}", path.display()))?;
+            told(json!(path))
+        }
         "save_page_bitmap" => {
             let path = free(&arg::<PathBuf>(a, "folder")?, &format!("{}.bmp", arg::<String>(a, "name")?));
             std::fs::write(&path, d.page_bitmap(arg(a, "page")?, arg(a, "dpi")?)?).with_context(|| format!("Could not write {}", path.display()))?;
@@ -247,7 +252,10 @@ pub fn run(engine: &Engine, d: &mut Doc, cmd: &str, a: &Value) -> Result<Option<
             crate::mail::draft(&name, &pdf, &arg::<String>(a, "subject")?)?;
             told(json!(null))
         }
-        "print_press" => with_press(d, a, |p| told(json!({ "sizes": p.sizes, "coarse": p.coarse }))),
+        "print_press" => {
+            let (wish, leftwards) = d.print_wish()?;
+            with_press(d, a, |p| told(json!({ "sizes": p.sizes, "coarse": p.coarse, "wish": wish, "leftwards": leftwards })))
+        }
         // What the sheets would hold, without making them.
         "print_sheets" => with_press(d, a, |p| {
             let plan = plan()?;

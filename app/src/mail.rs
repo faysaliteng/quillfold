@@ -4,19 +4,9 @@ use anyhow::{Context, Result};
 use base64::{prelude::BASE64_STANDARD, Engine as _};
 use std::path::{Path, PathBuf};
 
-/// The files that were handed to the mail program. Removed when the app quits.
-pub fn dir() -> PathBuf {
-    std::env::temp_dir().join(format!("quillfold-mail-{}", std::process::id()))
-}
-
 /// Makes a new message with this file. The mail program reads it from a folder that nobody else can read.
 pub fn draft(name: &str, pdf: &[u8], subject: &str) -> Result<()> {
-    let dir = dir();
-    std::fs::create_dir_all(&dir).context("The file for the message could not be written.")?;
-    #[cfg(unix)]
-    std::fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
-    let own = (1..).map(|n| dir.join(n.to_string())).find(|p| !p.exists()).unwrap();
-    std::fs::create_dir(&own).context("The file for the message could not be written.")?;
+    let own = crate::passing::MAIL.fresh()?;
     let file = own.join(name);
     std::fs::write(&file, pdf).context("The file for the message could not be written.")?;
     start(&file, name, pdf, subject)

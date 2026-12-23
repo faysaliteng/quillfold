@@ -15,6 +15,7 @@ subsetter = "0.2"
 ttf-parser = "0.25"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "bmp", "webp", "tiff"] }
 tiff = "0.11"
+openjp2 = { version = "0.7", default-features = false, features = ["threads"] }
 lopdf = "0.48"
 anyhow = "1"
 similar = "2"

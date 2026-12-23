@@ -44,6 +44,12 @@ export function readPages(text, n, strict = true) {
   }
   return [...out].sort((a, b) => a - b);
 }
+/** The other way round: 1-3, 5. */
+export function writePages(list) {
+  const runs = [];
+  for (const i of list) if (runs.length && runs.at(-1)[1] === i - 1) runs.at(-1)[1] = i; else runs.push([i, i]);
+  return runs.map(([a, b]) => (a === b ? `${a + 1}` : `${a + 1}-${b + 1}`)).join(', ');
+}
 /** What the form for a choice of pages needs to know about the document. `many` is for several files. */
 export const place = () => ({ n: S.doc.pages.length, now: S.view.current ?? 0, chosen: S.tool === 'pages' ? pagesToUse() : [] });
 export function pageFields(at, first) {
@@ -569,16 +575,18 @@ async function split() {
 }
 
 const pictureFields = (v) => [
-  { id: 'type', label: 'Kind of picture', type: 'select', options: [['png', 'PNG, exact'], ['jpeg', 'JPEG, smaller'], ['tiff', 'TIFF, exact, can hold many pages'], ['bmp', 'BMP, exact and very large']], value: v?.type },
+  { id: 'type', label: 'Kind of picture', type: 'select', options: [['png', 'PNG, exact'], ['jpeg', 'JPEG, smaller'], ['tiff', 'TIFF, exact, can hold many pages'], ['jp2', 'JPEG 2000, for archives'], ['bmp', 'BMP, exact and very large']], value: v?.type },
   { id: 'one', label: 'All pages in one file', type: 'check', value: v?.one ?? true, when: (x) => x.type === 'tiff' },
   { id: 'dpi', label: 'Dots per inch', type: 'number', min: 10, max: 1200, step: 1, value: v?.dpi ?? 150 },
-  { id: 'quality', label: 'Quality of the JPEG', type: 'range', min: 30, max: 100, step: 5, value: v?.quality ?? 85, when: (x) => x.type === 'jpeg' },
+  { id: 'exact', label: 'Keep every dot exactly', type: 'check', value: v?.exact ?? true, when: (x) => x.type === 'jp2' },
+  { id: 'quality', label: 'Quality', type: 'range', min: 30, max: 100, step: 5, value: v?.quality ?? 85, when: (x) => x.type === 'jpeg' || (x.type === 'jp2' && !x.exact) },
 ];
 const pictureArgs = (v) => ({ dpi: v.dpi ?? 150, quality: v.type === 'jpeg' ? v.quality : null });
 const numbered = (i, n) => String(i + 1).padStart(String(n).length, '0');
 /** Writes one page as a picture into a folder. */
 async function savePage(doc, page, v, folder, name) {
   if (v.type === 'tiff') return saveTiff(doc, [page], v, folder, name);
+  if (v.type === 'jp2') return call('save_page_jp2', { doc, page, dpi: v.dpi, quality: v.exact ? null : v.quality, folder, name });
   if (v.type === 'bmp') return call('save_page_bitmap', { doc, page, dpi: v.dpi, folder, name });
   return call('save_page_picture', { doc, page, ...pictureArgs(v), folder, name });
 }
@@ -603,8 +611,8 @@ async function exportPages() {
     title: 'Save pages as pictures', ok: 'Save…', extra: say, fields: [...pictureFields(prefs.get('page-pictures')), ...pageFields(at)], check: complaint((x) => { if (!x.dpi) throw new Error('Type the dots per inch.'); pagesOf(x, at); }),
     change: (x) => { const p = S.doc.pages[at.now]; say.textContent = x.dpi ? `This page becomes ${Math.round((p.w / 72) * x.dpi)} × ${Math.round((p.h / 72) * x.dpi)} dots. 150 is good for screens, 300 for print.` : ''; },
   });
-  const { type, dpi, quality, one } = v;
-  prefs.set('page-pictures', { type, dpi, quality, one });
+  const { type, dpi, quality, one, exact } = v;
+  prefs.set('page-pictures', { type, dpi, quality, one, exact });
   const pages = pagesOf(v, at);
   const name = bare(S.doc.info.name);
   if (type === 'tiff' && one && pages.length > 1) {
@@ -642,16 +650,17 @@ const ownKind = (id, title, v) => [
 const levelFields = (v) => [
   { id: 'level', label: 'Pictures', type: 'select', options: Object.entries(LEVELS).map(([k, [t]]) => [k, t]), value: v?.level ?? 'screen' },
   ...ownKind('color', 'colour pictures', v), ...ownKind('gray', 'grey pictures', v),
+  { id: 'fonts', label: 'Take unused letters out of fonts', type: 'check', value: v?.fonts ?? false },
 ];
 const levelCheck = (v) => (v.level === 'own' && ['color', 'gray'].some((k) => v[`${k}On`] && !v[`${k}Dpi`]) ? 'Type the dots per inch.' : null);
 /** What the engine is told: a level, or numbers for each kind of picture. */
 const levelArgs = (v) => {
   const kind = (k) => (v[`${k}On`] ? { dpi: v[`${k}Dpi`], quality: v[`${k}Quality`] } : null);
-  return v.level === 'own' ? { own: { color: kind('color'), gray: kind('gray') } } : { level: v.level };
+  return { fonts: !!v.fonts, ...(v.level === 'own' ? { own: { color: kind('color'), gray: kind('gray') } } : { level: v.level }) };
 };
 async function askLevel(first, ok, note) {
   const say = h('p', { class: 'small level', role: 'status' });
-  return askForm({ title: 'Make the file smaller', ok, note, fields: levelFields(first), extra: say, check: levelCheck, change: (x) => { [, say.textContent] = LEVELS[x.level]; } });
+  return askForm({ title: 'Make the file smaller', ok, note, fields: levelFields(first), extra: say, check: levelCheck, change: (x) => { say.textContent = `${LEVELS[x.level][1]}${x.fonts ? ' Every page is drawn to make sure that it looks the same without the unused letters. If you add other letters to such text later, they come from a similar font.' : ''}`; } });
 }
 /** Does the work up to the last step, which changes the document. Returns false if it was stopped. */
 async function shrinkWork(doc, v, step, stopped) {
@@ -667,7 +676,7 @@ async function smaller() {
   const { doc } = S;
   const v = await askLevel({ ...prefs.get('smaller', {}), level: null }, 'Make Smaller', 'Text and drawings stay exactly as they are. You see the result before you save.');
   // The numbers are remembered, but not the choice, as some choices cost quality.
-  if (v.level === 'own') prefs.set('smaller', v);
+  if (v.level === 'own') { const { fonts, ...numbers } = v; prefs.set('smaller', numbers); }
   const info = await progress('Making the file smaller', async (step, stopped) => {
     if (!(await shrinkWork(doc.id, v, (k, n) => step(k, n, `${Math.round((100 * k) / n)}% done`), stopped))) throw CANCELLED;
     step(1, 1, 'Putting it together…');
@@ -677,7 +686,7 @@ async function smaller() {
   const bar = (label, bytes) => h('div', { class: 'measure' }, h('span', {}, label), h('i', { style: { width: `${Math.max(1, (100 * bytes) / info.before)}%` } }), h('b', {}, size(bytes)));
   const keep = await dialog({
     title: `${Math.round(100 - (100 * info.after) / info.before)}% smaller`,
-    body: [h('div', { class: 'measures' }, bar('Before', info.before), bar('Now', info.after)), info.pictures ? `${plural(info.pictures, 'picture')} stored in a smaller way. Look through the pages before you save. Undo brings the old ones back.` : 'No picture was changed.'],
+    body: [h('div', { class: 'measures' }, bar('Before', info.before), bar('Now', info.after)), info.pictures ? `${plural(info.pictures, 'picture')} stored in a smaller way. Look through the pages before you save. Undo brings the old ones back.` : 'No picture was changed.', info.fonts ? `${plural(info.fonts, 'font')} without unused letters now. The pages look the same.` : v.fonts ? 'No font could be made smaller safely.' : ''].filter(Boolean),
     actions: [{ text: 'Undo', value: 'undo', apart: true }, { text: 'Keep', value: 'keep', primary: true }],
   });
   if (keep === 'undo') await doc.run('undo');
@@ -732,6 +741,7 @@ async function properties() {
   f.custom = [...own, ...others];
   const [mine, readMine] = ownFacts(own);
   const label = (l) => [l.name || 'A label without a name', [l.since && `set on ${new Date(`${l.since}T12:00`).toLocaleDateString(undefined, { dateStyle: 'medium' })}`, { hand: 'by a person', rule: 'by a rule' }[l.by], l.marks.length && `with a ${l.marks.join(', ')}`, l.protected && 'protects the file'].filter(Boolean).join(', ')].filter(Boolean).join(': ');
+  const asked = (x) => (x.print_pages.trim() ? readPages(x.print_pages, S.doc.pages.length) : []);
   const v = await askForm({
     title: 'Properties', ok: 'Save Changes', wide: 'wide properties',
     fields: [
@@ -749,8 +759,13 @@ async function properties() {
       { id: 'hide_tools', label: 'Without the tools of the viewer', type: 'check', value: f.hide_tools },
       { id: 'hide_menu', label: 'Without its menus', type: 'check', value: f.hide_menu },
       { id: 'hide_window', label: 'Without its panels and bars', type: 'check', value: f.hide_window },
+      { id: 'right_to_left', label: 'Read from right to left', type: 'check', value: f.right_to_left },
+      { id: 'print_size', label: 'Asks to be printed', type: 'select', options: [['', 'In any size'], ['actual', 'In actual size']], value: f.print.actual ? 'actual' : '' },
+      { id: 'print_sides', label: 'On', type: 'select', options: [['', 'One or both sides'], ['one', 'One side'], ['book', 'Both sides, turned like a book'], ['pad', 'Both sides, turned like a notepad']], value: f.print.sides },
+      { id: 'print_copies', label: 'Copies (0: any number)', type: 'number', min: 0, max: 999, step: 1, value: f.print.copies },
+      { id: 'print_pages', label: 'Pages to print', value: writePages(f.print.pages), placeholder: 'All, or for example 1-3, 5' },
     ],
-    check: () => { const names = readMine().map(([k]) => k); return names.includes('') ? 'Each fact of your own needs a name.' : new Set(names).size < names.length && 'Two facts of your own have the same name.'; },
+    check: (x) => { try { asked(x); } catch (e) { return e.message; } const names = readMine().map(([k]) => k); return names.includes('') ? 'Each fact of your own needs a name.' : new Set(names).size < names.length && 'Two facts of your own have the same name.'; },
     extra: h('div', { class: 'about-file' }, mine, facts([
       ['Sensitivity label', f.sensitivity.length > 0 && lines(f.sensitivity.map(label))],
       ['File', S.doc.info.path ?? 'Not saved yet'], ['Size on disk', f.bytes != null && `${size(f.bytes)} (${f.bytes.toLocaleString()} bytes)`],
@@ -760,7 +775,7 @@ async function properties() {
       ['Fonts', f.fonts.length ? lines(f.fonts.map((x) => `${x.name} (${x.kind}${x.embedded ? ', in the file' : ', not in the file'})`)) : 'None'],
     ])),
   });
-  const props = { ...Object.fromEntries(['title', 'author', 'subject', 'keywords', 'language', 'panel', 'layout', 'zoom'].map((k) => [k, v[k]])), page: (v.page ?? 1) - 1, show_title: !!v.title_bar, ...Object.fromEntries(['full_screen', 'fit_window', 'center_window', 'hide_tools', 'hide_menu', 'hide_window'].map((k) => [k, !!v[k]])), custom: [...readMine(), ...others] };
+  const props = { ...Object.fromEntries(['title', 'author', 'subject', 'keywords', 'language', 'panel', 'layout', 'zoom'].map((k) => [k, v[k]])), page: (v.page ?? 1) - 1, show_title: !!v.title_bar, ...Object.fromEntries(['full_screen', 'fit_window', 'center_window', 'hide_tools', 'hide_menu', 'hide_window', 'right_to_left'].map((k) => [k, !!v[k]])), custom: [...readMine(), ...others], print: { ...f.print, actual: !!v.print_size, sides: v.print_sides, copies: v.print_copies ?? 0, pages: asked(v) } };
   if (Object.entries(props).every(([k, x]) => JSON.stringify(x) === JSON.stringify(f[k]))) return;
   await S.doc.run('set_props', { props }, { pages: [] });
   toast('Properties changed.');
@@ -880,7 +895,7 @@ const STEPS = {
     async run(d, v) { await call('clean', { doc: d.id, kinds: CLEAN.filter((k) => v[k]) }); },
   },
   shrink: {
-    title: 'Make smaller', say: (v) => LEVELS[v.level][0].toLowerCase(), ask: (v) => askLevel(v, 'OK'),
+    title: 'Make smaller', say: (v) => LEVELS[v.level][0].toLowerCase() + (v.fonts ? ', without unused letters' : ''), ask: (v) => askLevel(v, 'OK'),
     async run(d, v, step, stopped) {
       if (!(await shrinkWork(d.id, v, () => {}, stopped))) throw CANCELLED;
       const r = await call('shrink_end', { doc: d.id });
@@ -918,6 +933,25 @@ const STEPS = {
       }
       if (fields.length) await call('add_fields', { doc: d.id, fields: fields.map((f) => ({ ...f, border: null })) });
       d.notes.push(fields.length ? `${plural(fields.length, 'field')} added` : 'no places to fill in');
+    },
+  },
+  tag: {
+    title: 'Tag for screen readers', say: (v) => `language ${v.lang}, only files without tags`,
+    ask: (v) => askForm({
+      title: 'Tag for screen readers', note: 'Marks headings, paragraphs, lists, tables and pictures, so that screen readers can follow. Files that have tags are left as they are. Descriptions of pictures are not written, and pages with many columns or tables without lines need a look afterwards.',
+      fields: [{ id: 'lang', label: 'Language, where a file does not say it', value: v?.lang ?? navigator.language, note: 'A short code, for example en, de or bn-BD.' }],
+      check: (x) => (/^[a-z]{2,3}(-[a-z0-9]{1,8})*$/i.test(x.lang.trim()) ? null : 'Give the language as a short code, for example en.'),
+    }),
+    async run(d, v, step, stopped) {
+      const { tagged, lang } = await call('access', { doc: d.id });
+      if (tagged) { d.notes.push('has tags already'); return; }
+      const plans = [];
+      for (const page of all(d.pages)) {
+        if (stopped()) throw CANCELLED;
+        plans.push(await call('tag_plan', { doc: d.id, page }));
+      }
+      const { tagged: t } = await call('tag_document', { doc: d.id, plans, lang: lang || v.lang.trim() });
+      d.notes.push(`tagged: ${plural(t.headings, 'heading')}, ${plural(t.paragraphs, 'paragraph')}`);
     },
   },
   redactWords: {
@@ -979,7 +1013,7 @@ const STEPS = {
     run: (d, v) => call('set_password', { doc: d.id, password: v.one }),
   },
   pagePictures: {
-    title: 'Save pages as pictures', extra: true, say: (v) => `${v.type.toUpperCase()}, ${v.dpi} dots per inch, ${sayPages(v)}`,
+    title: 'Save pages as pictures', extra: true, say: (v) => `${v.type === 'jp2' ? 'JPEG 2000' : v.type.toUpperCase()}, ${v.dpi} dots per inch, ${sayPages(v)}`,
     ask: (v) => askForm({ title: 'Save pages as pictures', fields: [...pictureFields(v), ...pageFields(null, v)], check: complaint((x) => { if (!x.dpi) throw new Error('Type the dots per inch.'); pagesOf(x, { n: 1e6, loose: true }); }) }),
     async run(d, v, step, stopped) {
       const pages = pagesOf(v, loose(d));
@@ -1127,7 +1161,7 @@ tool('Pages', 'reverse', 'Reverse', 'reverse', 'Put the last page first.', rever
 tool('Pages', 'interleave', 'Interleave', 'interleave', 'Mix the pages of two files, such as fronts and backs of a scan.', interleave);
 tool('Pages', 'flatten', 'Flatten', 'flatten', 'Make comments and form fields part of the page.', flatten);
 tool('Pages', 'unmark', 'Remove marks', 'unmark', 'Take off watermarks, headers, numbers and backgrounds added here.', removeMarks);
-tool('Convert', 'page-pictures', 'Pages as pictures', 'pagepictures', 'Save some or all pages as PNG, JPEG, TIFF or BMP.', exportPages);
+tool('Convert', 'page-pictures', 'Pages as pictures', 'pagepictures', 'Save some or all pages as PNG, JPEG, JPEG 2000, TIFF or BMP.', exportPages);
 tool('Convert', 'all-pictures', 'All pictures', 'allpictures', 'Save every picture in the document as a file.', exportPictures);
 tool('Convert', 'smaller', 'Make smaller', 'smaller', 'Shrink the file for sending or storing, and see how much it saves.', smaller);
 tool('Check', 'space', 'Space', 'space', 'See what makes the file large: pictures, fonts, attached files and more.', spaceReport);

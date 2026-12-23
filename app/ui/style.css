@@ -906,7 +906,8 @@ dialog.previewed.print { width: min(960px, 94vw); }
 
 .presets { margin: 6px 0; }
 .presets select { flex: 1; min-width: 0; }
-.measures.space .measure { grid-template-columns: minmax(130px, 38%) 1fr auto; }
+/* One width for all numbers, so that the bars can be compared. */
+.measures.space .measure { grid-template-columns: minmax(110px, 34%) 1fr 136px; }
 .measures.space .measure:last-child i { background: var(--soft); }
 .largest { margin: 4px 0; padding-inline-start: 24px; }
 

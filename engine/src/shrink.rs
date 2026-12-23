@@ -1,7 +1,8 @@
 //! Makes files smaller: large pictures are stored coarser, equal objects once, and everything is packed tightly.
 use crate::surgery::sub;
+use crate::thin::{thin, untouch, Thinned};
 use crate::walk::{images, is_image, shown_sizes};
-use crate::{file::*, lock, Doc, RESTRICTED};
+use crate::{file::*, lock, Doc, Raw, RESTRICTED};
 use anyhow::{anyhow, bail, Context, Result};
 use image::{imageops, DynamicImage, ExtendedColorType, GrayImage, ImageFormat, RgbImage};
 use lopdf::{Dictionary, Document, Object, ObjectId, Stream};
@@ -10,6 +11,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::io::{Read, Write};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
@@ -55,6 +57,8 @@ pub struct Shrunk {
     pub after: usize,
     /// How many pictures are stored in another way now.
     pub pictures: usize,
+    /// How many fonts have only the letters now that the document shows.
+    pub fonts: usize,
 }
 
 /// Work in progress. It happens on a copy, so stopping halfway leaves the document alone.
@@ -67,11 +71,23 @@ pub(crate) struct Job {
     pictures: HashSet<ObjectId>,
     shown: HashMap<ObjectId, (f32, f32)>,
     changed: usize,
+    fonts: Vec<Thinned>,
+    look: Option<Look>,
+}
+/// The pages are drawn as they were and with thinned fonts. Only what looks the same stays.
+struct Look {
+    pages: Vec<ObjectId>,
+    at: usize,
+    raw: Raw,
 }
 
 impl Doc {
     /// Prepares the work. Returns how many steps it has.
     pub fn shrink_start(&mut self, how: impl Into<Limits>) -> Result<usize> {
+        self.shrink_with(how, false)
+    }
+    /// The same, and `fonts` leaves out the letters of fonts that the document does not show.
+    pub fn shrink_with(&mut self, how: impl Into<Limits>, fonts: bool) -> Result<usize> {
         let limits = how.into();
         if [limits.color, limits.gray].iter().flatten().any(|f| !(20.0..=2400.0).contains(&f.dpi) || !(10..=100).contains(&f.quality)) {
             bail!("Choose from 20 to 2400 dots per inch, and a quality from 10 to 100.");
@@ -88,20 +104,61 @@ impl Doc {
             pages.iter().for_each(|&p| shown_sizes(&f, p, &mut shown));
         }
         let pictures: HashSet<ObjectId> = images(&f, &pages).into_iter().map(|i| i.0).collect();
-        for p in pages {
+        for &p in &pages {
             // Viewers draw the small pictures of the pages themselves.
             f.get_dictionary_mut(p)?.remove(b"Thumb");
         }
         f.prune_objects();
+        let fonts = if fonts { thin(&mut f, &pages) } else { vec![] };
+        let look = if fonts.is_empty() { None } else { Some(Look { raw: self.raw_of(&f)?, pages, at: 0 }) };
         let todo: Vec<ObjectId> = f.objects.iter().filter(|(_, o)| matches!(o, Object::Stream(_))).map(|(&id, _)| id).collect();
-        let n = todo.len();
-        self.job = Some(Job { rev: self.rev, limits, f, todo, at: 0, pictures, shown, changed: 0 });
+        let n = todo.len() + look.as_ref().map_or(0, |l| l.pages.len());
+        self.job = Some(Job { rev: self.rev, limits, f, todo, at: 0, pictures, shown, changed: 0, fonts, look });
         Ok(n)
     }
     /// Works for a moment. Returns how many steps are done.
     pub fn shrink_step(&mut self) -> Result<usize> {
-        let j = self.job.as_mut().context("This has been stopped.")?;
+        let mut j = self.job.take().context("This has been stopped.")?;
+        let r = self.shrink_more(&mut j);
+        self.job = Some(j);
+        r
+    }
+    fn raw_of(&self, f: &Document) -> Result<Raw> {
+        Raw::load(self.p, Rc::new(save(&mut f.clone())?), None)
+    }
+    fn shrink_more(&mut self, j: &mut Job) -> Result<usize> {
         let start = Instant::now();
+        if j.rev != self.rev {
+            bail!("The document has changed in the meantime. Start again.");
+        }
+        let mut before = 0;
+        if let Some(l) = &mut j.look {
+            while l.at < l.pages.len() && start.elapsed() < Duration::from_millis(200) {
+                let (w, h) = self.geo(l.at)?.size();
+                let scale = (1600.0 / w.max(h)).min(3.0);
+                let old = self.render(l.at, scale, None)?;
+                std::mem::swap(&mut self.raw, &mut l.raw);
+                let new = self.render(l.at, scale, None);
+                std::mem::swap(&mut self.raw, &mut l.raw);
+                if new.is_ok_and(|n| n == old) {
+                    l.at += 1;
+                    continue;
+                }
+                // The fonts of this page go back, or all of them, and the page is looked at again.
+                if !untouch(&mut j.f, l.pages[l.at], &mut j.fonts) {
+                    if j.fonts.is_empty() {
+                        l.at += 1;
+                        continue;
+                    }
+                    std::mem::take(&mut j.fonts).into_iter().for_each(|t| t.put_back(&mut j.f));
+                }
+                l.raw = self.raw_of(&j.f)?;
+            }
+            before = l.at;
+            if l.at < l.pages.len() {
+                return Ok(before);
+            }
+        }
         while j.at < j.todo.len() && start.elapsed() < Duration::from_millis(200) {
             let id = j.todo[j.at];
             j.at += 1;
@@ -112,14 +169,14 @@ impl Doc {
                 tighter(s);
             }
         }
-        Ok(j.at)
+        Ok(before + j.at)
     }
     /// Forgets the work.
     pub fn shrink_stop(&mut self) {
         self.job = None;
     }
     pub fn shrink_end(&mut self) -> Result<Shrunk> {
-        let mut j = self.job.take().filter(|j| j.at == j.todo.len() && j.rev == self.rev).context("The document has changed in the meantime. Start again.")?;
+        let mut j = self.job.take().filter(|j| j.at == j.todo.len() && j.look.as_ref().is_none_or(|l| l.at == l.pages.len()) && j.rev == self.rev).context("The document has changed in the meantime. Start again.")?;
         let on_disk = self.path.as_ref().filter(|_| !self.dirty()).and_then(|p| std::fs::metadata(p).ok()).map(|m| m.len() as usize);
         let before = match on_disk {
             Some(n) => n,
@@ -143,10 +200,10 @@ impl Doc {
             if after as f64 > before as f64 * 0.995 { Err(anyhow!(LARGER)) } else { Ok(()) }
         });
         match r {
-            Ok(()) => Ok(Shrunk { before, after, pictures: j.changed }),
+            Ok(()) => Ok(Shrunk { before, after, pictures: j.changed, fonts: j.fonts.len() }),
             Err(e) => {
                 self.packed = was;
-                if e.to_string() == LARGER { Ok(Shrunk { before, after: before, pictures: 0 }) } else { Err(e) }
+                if e.to_string() == LARGER { Ok(Shrunk { before, after: before, pictures: 0, fonts: 0 }) } else { Err(e) }
             }
         }
     }

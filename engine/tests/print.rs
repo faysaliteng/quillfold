@@ -418,3 +418,62 @@ fn what_cannot_be_printed_is_said() {
     no(PrintPlan { way: PrintWay::Poster { scale: 100.0, overlap: 0.0, marks: false, names: false, whole: true }, paper: (100.0, 100.0), ..plan(1) }, "more than");
     no(PrintPlan { way: PrintWay::Poster { scale: 3.0, overlap: 560.0, marks: false, names: false, whole: true }, ..plan(1) }, "no room");
 }
+
+/// The settings that a file asks for, as they stand in it.
+fn wishes_of(b: &[u8]) -> String {
+    let f = load(b);
+    let v = f.catalog().unwrap().get(b"ViewerPreferences").and_then(|v| f.dereference(v)).map(|v| v.1.clone()).unwrap_or(lopdf::Object::Null);
+    let Ok(v) = v.as_dict() else { return String::new() };
+    let mut all: Vec<String> = v.iter().map(|(k, o)| format!("{} {}", String::from_utf8_lossy(k), format!("{o:?}").replace(['/', ','], ""))).collect();
+    all.sort();
+    all.join("; ")
+}
+#[test]
+fn a_file_asks_how_to_be_printed() {
+    let mut m = Mk::new();
+    for i in 1..=6 {
+        m.page(&text_at(72, 700, &format!("Leaf {i}")), helv(), dictionary! {});
+    }
+    // Something that this app does not know stays.
+    let b = m.done_with(dictionary! { "ViewerPreferences" => dictionary! { "PickTrayByPDFSize" => true } }, dictionary! {});
+    let mut d = open(&b);
+    assert_eq!(d.print_wish().unwrap(), (PrintWish::default(), false));
+    let wish = PrintWish { actual: true, sides: "pad".into(), copies: 3, pages: vec![0, 1, 2, 4] };
+    let p = Props { print: wish.clone(), right_to_left: true, panel: "none".into(), ..Props::default() };
+    d.set_props(&p).unwrap();
+    let out = d.to_bytes().unwrap();
+    let said = wishes_of(&out);
+    for w in ["Direction R2L", "Duplex DuplexFlipShortEdge", "NumCopies 3", "PickTrayByPDFSize true", "PrintPageRange [1 3 5 5]", "PrintScaling None"] {
+        assert!(said.contains(w), "{w}: {said}");
+    }
+    let mut e = open(&out);
+    assert_eq!((e.print_wish().unwrap(), e.facts().unwrap().props), ((wish.clone(), true), p.clone()));
+    // The pages that are asked for are followed: 1, 2, 3 and 5 of the old ones.
+    let after = |f: &dyn Fn(&mut Doc)| {
+        let mut e = open(&out);
+        f(&mut e);
+        let e = &mut open(&e.to_bytes().unwrap());
+        let on = e.print_wish().unwrap().0.pages;
+        (on.iter().map(|i| e.text(*i).unwrap().trim().to_owned()).collect::<Vec<_>>().join(", "), on)
+    };
+    assert_eq!(after(&|e| e.delete_pages(&[1]).unwrap()), ("Leaf 1, Leaf 3, Leaf 5".into(), vec![0, 1, 3]));
+    assert_eq!(after(&|e| e.move_pages(&[4], 0).unwrap()), ("Leaf 5, Leaf 1, Leaf 2, Leaf 3".into(), vec![0, 1, 2, 3]));
+    assert_eq!(after(&|e| e.insert_blank(2).unwrap()), ("Leaf 1, Leaf 2, Leaf 3, Leaf 5".into(), vec![0, 1, 3, 5]));
+    assert_eq!(after(&|e| e.delete_pages(&[0, 1, 2, 4]).unwrap()), (String::new(), vec![]));
+    // Taken back by one undo, and taken out by hand.
+    d.undo().unwrap();
+    assert_eq!(d.print_wish().unwrap(), (PrintWish::default(), false));
+    e.set_props(&Props { print: PrintWish::default(), right_to_left: false, ..p.clone() }).unwrap();
+    assert_eq!(wishes_of(&e.to_bytes().unwrap()), "DisplayDocTitle false; PickTrayByPDFSize true".replace("DisplayDocTitle false; ", ""));
+    for bad in [PrintWish { copies: 1000, ..wish.clone() }, PrintWish { sides: "both".into(), ..wish.clone() }, PrintWish { pages: vec![6], ..wish.clone() }, PrintWish { pages: vec![2, 1], ..wish.clone() }] {
+        assert!(e.set_props(&Props { print: bad, ..p.clone() }).is_err());
+    }
+    // Nonsense in a file is no wish.
+    let odd = |v: lopdf::Dictionary| {
+        let mut m = Mk::new();
+        m.page(&text_at(72, 700, "One"), helv(), dictionary! {});
+        open(&m.done_with(dictionary! { "ViewerPreferences" => v }, dictionary! {})).print_wish().unwrap().0
+    };
+    assert_eq!(odd(dictionary! { "NumCopies" => -4, "Duplex" => 7, "PrintScaling" => "AppDefault", "PrintPageRange" => ints(&[3, 1, -9, 0, 5]) }), PrintWish::default());
+    assert_eq!(odd(dictionary! { "NumCopies" => 1_000_000, "PrintPageRange" => ints(&[-5, 99_999]) }), PrintWish { copies: 999, pages: vec![0], ..PrintWish::default() });
+}

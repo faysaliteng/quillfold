@@ -1,7 +1,7 @@
 """The same steps for many files."""
 from common import *
 S0 = str(OUT / "sample.pdf"); O3 = str(OUT / "other3.pdf"); LOCK = str(SAMPLES / "locked-aes256.pdf"); PH = str(OUT / "photo.pdf")
-other(OUT / "other3.pdf", 3); with_everything(OUT / "all.pdf"); photo(OUT / "photo.pdf")
+other(OUT / "other3.pdf", 3); with_everything(OUT / "all.pdf"); photo(OUT / "photo.pdf"); whole_font(OUT / "whole.pdf")
 def go(name, files, steps, *more, ends="done"):
     """Opens the window, takes out what is there, adds files and steps, and runs."""
     out = [["press", "batch"], ["dialog", "Batch"], ["emptyplan"], ["click", "Add files…"], ["type", ", ".join(files)]]
@@ -26,6 +26,15 @@ case("ba resize", go("b7", [S0, O3], [("resize", {"paper": "a5"})]), check("b7",
 case("ba flatten", go("b8", [str(OUT / "all.pdf"), O3], [("flatten", {})]), check("b8", ["all.pdf", "other3.pdf"], lambda o, d: must([a.get_object()["/Subtype"] for a in reader(d["all.pdf"]).pages[0]["/Annots"]] == ["/Link"])))
 case("ba clean", go("b9", [str(OUT / "all.pdf")], [("clean", {})]), check("b9", ["all.pdf"], lambda o, d: must("Secret title" not in run("pdfinfo", d["all.pdf"]) and b"PIECESECRET" not in Path(d["all.pdf"]).read_bytes())))
 case("ba smaller", go("b10", [PH], [("shrink", {"level": "email"})]), check("b10", ["photo.pdf"], lambda o, d: must(os.path.getsize(d["photo.pdf"]) < 400000)))
+case("ba fonts", go("b40", [str(OUT / "whole.pdf")], [("shrink", {"level": "lossless", "fonts": True})]), check("b40", ["whole.pdf"], lambda o, d: must(os.path.getsize(d["whole.pdf"]) < 150000 and "+ArialMT" in run("pdffonts", d["whole.pdf"]) and "Garden tea" in raw(d["whole.pdf"], 0))))
+case("ba fonts only when asked", go("b43", [str(OUT / "whole.pdf")], [("shrink", {"level": "lossless"})]), check("b43", ["whole.pdf"], lambda o, d: must("+ArialMT" not in run("pdffonts", d["whole.pdf"]))))
+case("ba jpeg 2000", go("b44", [O3], [("pagePictures", {"type": "jp2", "dpi": 72})]), check("b44", [f"other3 page {i}.jp2" for i in (1, 2, 3)], lambda o, d: must(all(Image.open(q).format == "JPEG2000" for q in d.values()))))
+def tagged(o, d):
+    r = reader(d["other3.pdf"]).trailer["/Root"]; assert r["/MarkInfo"]["/Marked"] and "/StructTreeRoot" in r and r["/Lang"] == "de", dict(r)
+    kinds = run("pdfinfo", "-struct", d["other3.pdf"]); assert "P" in kinds.split() or "H1" in kinds.split(), kinds
+    assert "tagged:" in o["read"][0], o["read"]
+case("ba tag", go("b41", [O3], [("tag", {"lang": "de"})]), check("b41", ["other3.pdf"], tagged))
+case("ba tag twice", go("b42", [O3], [("tag", {"lang": "de"}), ("tag", {"lang": "en"})]), check("b42", ["other3.pdf"], lambda o, d: (tagged(o, d), must("has tags already" in o["read"][0], o["read"]))))
 def pw(o, d):
     r = pypdf.PdfReader(d["other3.pdf"]); assert r.is_encrypted and r.decrypt("wrong") == 0 and r.decrypt("test-pw") > 0
 case("ba password", go("b11", [O3], [("password", {"one": "test-pw", "two": "test-pw"})]), check("b11", ["other3.pdf"], pw))

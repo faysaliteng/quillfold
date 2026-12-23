@@ -91,6 +91,7 @@ fn boxes_are_remembered_even_when_empty() {
 #[test]
 fn text_runs_on_to_a_new_page() {
     let mut d = open(&two(0));
+    d.number_pages(&[0, 1], Numerals::RomanSmall, "", 1).unwrap();
     let a = sheet(&mut d, 0, "One");
     let steps = vec![
         FlowStep { page: 0, ids: vec![a.id], lines: Lines { lines: vec![line(1, 0, (0, 0), "One stands here")], ..Lines::default() }, from: vec![] },
@@ -99,12 +100,14 @@ fn text_runs_on_to_a_new_page() {
     let boxes = vec![frame(1, 0, &a, 14.0), FlowBox { id: 2, nth: 1, page: 1, x: 72.0, y: 60.0, w: 300.0, h: 600.0, ..FlowBox::default() }];
     d.flow_text(&Flow { flow: 5, add: Some((1, 1)), steps, boxes }).unwrap();
     assert_eq!(d.page_count(), 3);
+    assert_eq!(d.labels(), ["i", "", "ii"], "the other pages keep what they are called");
     let bytes = d.to_bytes().unwrap();
     assert!(!poppler_page(&bytes, 0).contains("Two") && poppler_page(&bytes, 1).contains("Two stands") && poppler_page(&bytes, 2).contains("Three"));
     let s = sheet(&mut d, 1, "Two");
     assert!((s.origin.0 - 72.0).abs() < 0.2 && (s.origin.1 - 60.0).abs() < 0.2, "{:?}", s.origin);
     d.undo().unwrap();
     assert_eq!(d.page_count(), 2);
+    assert_eq!(d.labels(), ["i", "ii"]);
 }
 
 #[test]

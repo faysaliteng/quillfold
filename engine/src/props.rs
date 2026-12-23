@@ -1,6 +1,7 @@
 //! Facts about a document: title, author, how it opens, fonts, sizes. And counting its words.
 use crate::surgery::{dict as inner, sub};
 use crate::walk::each_resources;
+use crate::wishes::{self, PrintWish};
 use crate::{file::*, lock, Doc};
 use anyhow::{bail, Result};
 use lopdf::{decode_text_string, text_string, Dictionary, Document, Object, ObjectId, Stream};
@@ -35,6 +36,9 @@ pub struct Props {
     pub hide_window: bool,
     pub fit_window: bool,
     pub center_window: bool,
+    /// The pages follow each other from right to left, as in Arabic, Hebrew and older Japanese books.
+    pub right_to_left: bool,
+    pub print: PrintWish,
     /// Facts under names that somebody chose.
     pub custom: Vec<(String, String)>,
 }
@@ -106,6 +110,7 @@ impl Doc {
         let info = dict(&f, &f.trailer, "Info").cloned().unwrap_or_default();
         let text = |x: &Dictionary, k: &str| get(&f, x, k).and_then(|v| decode_text_string(v).ok()).unwrap_or_default();
         let cat = f.catalog()?;
+        let look = dict(&f, cat, "ViewerPreferences").cloned().unwrap_or_default();
         let props = Props {
             title: text(&info, "Title"),
             author: text(&info, "Author"),
@@ -113,6 +118,8 @@ impl Doc {
             keywords: text(&info, "Keywords"),
             language: text(cat, "Lang"),
             custom: own_facts(&f, &info),
+            print: wishes::read(&f, &look, pages.len()),
+            right_to_left: name(&f, &look, "Direction") == "R2L",
             ..opens(&f, &pages)?
         };
         let mut fonts: Vec<FontUse> = vec![];
@@ -153,6 +160,7 @@ impl Doc {
 
     pub fn set_props(&mut self, p: &Props) -> Result<()> {
         self.check(&[p.page])?;
+        wishes::check(&p.print, self.page_count())?;
         let mut names = std::collections::HashSet::new();
         for (k, _) in &p.custom {
             if k.trim().is_empty() || USUAL.contains(&k.trim()) || !names.insert(k.trim()) {
@@ -188,6 +196,10 @@ impl Doc {
                         look.set(k, yes);
                     }
                 }
+                wishes::write(&mut look, &old.print, &p.print);
+                if p.right_to_left != old.right_to_left {
+                    if p.right_to_left { look.set("Direction", "R2L") } else { drop(look.remove(b"Direction")) }
+                }
                 let panel = PANELS.iter().find(|t| t.0 == p.panel).map(|t| t.1);
                 match (p.full_screen, panel) {
                     (true, panel) => {
@@ -204,7 +216,7 @@ impl Doc {
                     Some(t) => cat.set("PageLayout", t.1),
                     None => drop(cat.remove(b"PageLayout")),
                 }
-                if !look.is_empty() { cat.set("ViewerPreferences", look) }
+                if look.is_empty() { drop(cat.remove(b"ViewerPreferences")) } else { cat.set("ViewerPreferences", look) }
                 // Another way to open, such as a script or an exact place, stays unless the choice has changed.
                 if (p.page, &p.zoom) != (old.page, &old.zoom) {
                     let page: Object = pages[p.page].into();
