@@ -48,6 +48,9 @@ pub fn run(engine: &Engine, d: &mut Doc, cmd: &str, a: &Value) -> Result<Option<
             Done::Told(json!(engine::send(&arg::<String>(a, "url")?, &l)?))
         }
         "unrun" => told(d.unrun()?)?,
+        // ---- 3D models
+        "models" => told(d.models(page()?)?)?,
+        "model" => Done::File(d.model(page()?, id()?)?),
         // ---- Data
         "form_data" => told(d.form_data()?)?,
         "export_form" => {

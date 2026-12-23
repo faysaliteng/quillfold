@@ -49,6 +49,7 @@ for f in sorted((vendor / "pdfium-licenses").rglob("*")):
     if f.is_file():
         section(f"Part of PDFium: {f.name}", f.read_text(errors="replace").strip())
 section("The table of PDF417 code words, from the Rust package pdf417 0.2.1 (https://crates.io/crates/pdf417)", (ROOT / "engine/src/pdf417.LICENSE").read_text().strip())
+section("Universal 3D Sample Software (https://github.com/ningfei/u3d), used for the reader of 3D models", (ROOT / "engine/src/u3d.LICENSE").read_text().strip())
 for text, who in sorted(texts.items(), key=lambda x: x[1]):
     section("\n".join(sorted(set(who))), text)
 if missing:

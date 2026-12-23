@@ -31,9 +31,9 @@ node ui-test/run.mjs --only='^redact' core                 # only cases whose na
 | `annotate.py` | Text boxes, shapes, marks on text, stamps, measuring, answers, links, bookmarks, attached files, reports, comparing, articles, sound and video |
 | `convert.py` | Text recognition, saving as Word, Excel, PowerPoint, web page, Markdown, rich and plain text, files of other kinds to PDF, new documents, the clipboard, the file check. LibreOffice reads and makes the office files, and `openpyxl` is needed for the sheets |
 | `ai.py` | The assistant: setting it up, what is sent and when, answers, new words for chosen text, translated pages and copies. The models are played by `models.py`, a small server on this computer only |
-| `cloud.py` | Files in the cloud: signing in, folders, search, opening, saving back, conflicts, copies, breaks and refusals. `clouds.py` plays all services on this computer; no real one is asked |
+| `cloud.py` | Files in the cloud: signing in, folders, search, opening, saving back, conflicts, copies, breaks and refusals. Sending for signature, and sensitivity labels. `clouds.py` plays all services on this computer; no real one is asked |
 | `output.py` | Printing: the finished sheets and what the printer would be told, portfolios, the message with the file attached, pages of the web. Nothing is sent to a printer or a mail program. The web page comes from the test server itself |
-| `archive.py` | Copies for archiving (PDF/A), the check for a standard, for print and for screen readers, putting fonts inside, thin lines, where the paper is cut |
+| `archive.py` | Copies for archiving (PDF/A), copies as OFD, the check for a standard, for print and for screen readers, putting fonts inside, thin lines, where the paper is cut |
 | `view.py` | Zoom, layouts, colours, magnifier, snapshot, full screen, the page grid, the keyboard, search and help |
 | `window.py` | Work that survives a crash, documents that open where they were left, settings and keys, layers, back and forward, guides, panels, page changes and finding in several files |
 
@@ -52,6 +52,16 @@ copies, if it is on the computer (it needs Java). GitHub does that for every cha
 ```sh
 ARCHIVE_SAMPLES="$PWD/tmp/judge" cargo test --profile checks --workspace --test archive samples
 python3 ui-test/verapdf.py tmp/judge
+```
+
+Copies as OFD are judged by two readers that share no code with Quillfold or with each other: the Rust packages `ofd-core`
+(MIT) and `sofd` (Apache-2.0). They draw every page, and the test compares it with ours. Only `sofd` can cut a drawing by a
+path, and it is used on Mac and Windows only. So what is cut is judged by one of them only. The same goes for pages with
+closed lines, whose last corner `sofd` leaves open, and with signs like `&`, next to which it loses blanks: these are judged
+by `ofd-core` alone. Neither is shipped. They have a package of their own, so that they change nothing in the other tests:
+
+```sh
+cargo test --profile checks --manifest-path ofd-judge/Cargo.toml
 ```
 
 ## How long a person waits

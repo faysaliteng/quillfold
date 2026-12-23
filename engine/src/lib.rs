@@ -19,6 +19,7 @@ mod cms;
 mod compare;
 mod cut;
 mod design;
+mod drawing;
 mod drawn;
 mod exchange;
 mod compose;
@@ -41,6 +42,7 @@ mod ids;
 mod labels;
 mod lasting;
 mod layers;
+mod letterforms;
 mod light;
 mod links;
 mod looks;
@@ -50,12 +52,14 @@ mod keep;
 mod layout;
 mod lock;
 mod media;
+mod models;
 mod objects;
 mod ocg;
 mod order;
 mod outlines;
 mod ocr;
 mod office;
+mod ofd;
 mod pages;
 mod paint;
 mod people;
@@ -68,11 +72,13 @@ mod proof;
 mod props;
 mod recognise;
 mod redact;
+mod refs;
 mod report;
 mod press;
 mod retune;
 mod safety;
 mod seal;
+mod sensitivity;
 mod shapes;
 mod show;
 mod shrink;
@@ -87,16 +93,21 @@ mod tags;
 mod tagtables;
 mod tagtree;
 mod talk;
+mod tape;
 mod text;
 mod textbox;
+mod thin;
 mod trust;
 mod typefaces;
 mod typeset;
+mod u3d;
 mod usage;
 mod walk;
 mod webfont;
-mod xmp;
+mod wishes;
 mod withdrawn;
+mod xml;
+mod xmp;
 
 pub use access::*;
 pub use labels::Numerals;
@@ -129,6 +140,7 @@ pub use objects::*;
 pub use ocg::{Layer, LayerChange};
 pub use people::{cannot_receive, NEED_ID};
 pub use media::*;
+pub use models::*;
 pub use outlines::*;
 pub use compose::{read_text, Paper, Source};
 pub use export::*;
@@ -146,6 +158,7 @@ pub use print::*;
 pub use private::*;
 pub use proof::*;
 pub use props::*;
+pub use refs::*;
 pub use report::*;
 pub use safety::*;
 pub use seal::*;
@@ -153,6 +166,8 @@ pub use shapes::{Copied, Moved, Shape};
 pub use show::Turn;
 pub use shrink::{Fine, Level, Limits, Shrunk};
 pub use space::Space;
+pub use wishes::PrintWish;
+pub use xml::XmlJob;
 pub use sign::*;
 pub use split::*;
 pub use standard::{Fault, Help, Standard};
@@ -161,6 +176,7 @@ pub use sums::{Allowed, Calc, FieldFormat};
 pub use tags::*;
 pub use tagtables::{Faults, TagCell, TagTable};
 pub use tagtree::*;
+pub use tape::*;
 pub use text::*;
 pub use textbox::*;
 
@@ -334,6 +350,7 @@ impl Engine {
             sample: None,
             job: None,
             work: None,
+            ofd: None,
             found: None,
             packed: false,
             parts: None,
@@ -386,6 +403,12 @@ struct Raw {
     fresh: bool,
     /// What `light` has made of a fresh file.
     light: OnceCell<Option<Rc<Vec<u8>>>>,
+    /// Another number each time that a page is let go. Handles that somebody has kept may be void then.
+    round: usize,
+}
+fn next_round() -> usize {
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
+    N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 /// Pages that are kept open. Reading a page again takes longer than drawing it.
 const OPEN_PAGES: usize = 24;
@@ -407,6 +430,7 @@ impl Raw {
             if doc.is_null() {
                 match p.FPDF_GetLastError() as u32 {
                     4 => bail!(NEED_PASSWORD),
+                    _ if sensitivity::rights(&data) => bail!(sensitivity::RIGHTS),
                     5 => bail!("This PDF uses a kind of encryption that is not supported."),
                     _ => bail!("This file is damaged or is not a PDF."),
                 }
@@ -428,7 +452,7 @@ impl Raw {
             i.FFI_ExecuteNamedAction = Some(cb_named);
             i.FFI_SetTextFieldFocus = Some(cb_focus);
             let form = p.FPDFDOC_InitFormFillEnvironment(doc, &mut info.info);
-            Ok(Raw { p, doc, form, pages, _info: info, data, clean: false, fresh: false, light: OnceCell::new(), saved: RefCell::default(), recent: vec![] })
+            Ok(Raw { p, doc, form, pages, _info: info, data, clean: false, fresh: false, light: OnceCell::new(), round: next_round(), saved: RefCell::default(), recent: vec![] })
         }
     }
     fn page(&mut self, i: usize) -> Result<FPDF_PAGE> {
@@ -442,9 +466,7 @@ impl Raw {
         // Keep memory flat while scrolling through long documents.
         if self.recent.len() >= OPEN_PAGES {
             let old = self.recent.remove(0);
-            if let Some(h) = self.pages.remove(&old) {
-                self.close(h);
-            }
+            self.drop_page(old);
         }
         unsafe {
             let h = self.p.FPDF_LoadPage(self.doc, i as c_int);
@@ -485,7 +507,15 @@ impl Raw {
             self.p.FPDF_ClosePage(h);
         }
     }
+    fn drop_page(&mut self, i: usize) {
+        self.round = next_round();
+        self.recent.retain(|&n| n != i);
+        if let Some(h) = self.pages.remove(&i) {
+            self.close(h);
+        }
+    }
     fn drop_pages(&mut self) {
+        self.round = next_round();
         self.recent.clear();
         let all: Vec<_> = self.pages.drain().map(|p| p.1).collect();
         all.into_iter().for_each(|h| self.close(h));
@@ -628,6 +658,8 @@ pub struct Doc {
     job: Option<shrink::Job>,
     /// A copy for archiving, while it is being made.
     work: Option<archive::Work>,
+    /// A copy as OFD, while it is being made.
+    ofd: Option<Box<ofd::Work>>,
     /// The pictures that are being saved as files, with the revision they were found in.
     found: Option<(u64, lopdf::Document, Vec<lopdf::ObjectId>)>,
     /// Objects are packed together when the file is written.

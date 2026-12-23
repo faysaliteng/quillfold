@@ -1,0 +1,35 @@
+# Two other readers of OFD judge the files that the engine writes. They are a package of their own, because they switch
+# parts of other libraries on (another zlib, for one). In the workspace, all tests would run with what nobody gets.
+[workspace]
+
+[package]
+name = "ofd-judge"
+version = "1.0.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[lib]
+path = "lib.rs"
+test = false
+doctest = false
+
+[dev-dependencies]
+engine = { path = "../engine" }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+lopdf = "0.48"
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
+# This one cannot draw what is cut by a path.
+ofd-core = "0.3"
+
+[target.'cfg(any(target_os = "macos", windows))'.dev-dependencies]
+# The other one can. Elsewhere it would need a C library to look for fonts.
+sofd = { version = "0.7", default-features = false, features = ["render"] }
+
+# As in the workspace.
+[profile.checks]
+inherits = "release"
+lto = "off"
+codegen-units = 16
+incremental = true
+strip = false

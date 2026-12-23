@@ -1,6 +1,6 @@
 //! Box. https://developer.box.com/reference
 //! Box gives every program a secret and has no PKCE, so that each firm or person uses a registration of its own.
-use super::drive::{Between, Client, Drive, Item, Listing, Person};
+use super::drive::{Between, Client, Drive, Item, Listing, Person, Place};
 use super::net::{enc, piece, plain, Answer, Ask, Res, Trouble};
 use super::signin::{Back, Door, Tokens};
 use base64::{prelude::BASE64_STANDARD, Engine as _};
@@ -24,8 +24,9 @@ static DOOR: Door = Door {
     back: Back::Any { host: "127.0.0.1", path: "/box" },
     scope: "",
     extra: &[],
-    pkce: false,
+    pkce: None,
     secret: true,
+    browser: true,
 };
 
 pub struct BoxCom;
@@ -156,7 +157,7 @@ fn large(c: &Client, what: For, data: &Arc<Vec<u8>>) -> Res<Option<Item>> {
     if r.is_err() {
         // Nothing is left lying about there. Otherwise it would end by itself after some days.
         let calm = Arc::default();
-        let _ = Client { cloud: c.cloud, account: c.account, hosts: c.hosts, job: &calm }.ask(|| Ask::delete(&end));
+        let _ = Client { cloud: c.cloud, account: c.account, service: c.service, job: &calm }.ask(|| Ask::delete(&end));
     }
     r
 }
@@ -214,7 +215,7 @@ fn lost() -> Trouble {
     Trouble::other("The connection broke at the very end, so it is not known whether the file arrived. Look at it in Box before you save again.")
 }
 
-impl Drive for BoxCom {
+impl Place for BoxCom {
     fn door(&self) -> &Door {
         &DOOR
     }
@@ -226,6 +227,13 @@ impl Drive for BoxCom {
         let id = v["id"].as_str().ok_or_else(|| Trouble::other("Box did not say who signed in, so nothing was connected."))?;
         Ok(Person { id: id.into(), name: v["login"].as_str().or(v["name"].as_str()).unwrap_or("Box account").into() })
     }
+    fn revoke(&self, c: &Client) -> Res<()> {
+        let (Some(t), Some(p)) = (c.token(), c.cloud.program("box").ok().flatten()) else { return Ok(()) };
+        let secret = p.secret.as_ref().map(|s| s.show()).unwrap_or_default();
+        good(c.net().ask(Ask::post("https://api.box.com/oauth2/revoke").form(&[("client_id", &p.client), ("client_secret", secret), ("token", t.show())]), c.job)?).map(drop)
+    }
+}
+impl Drive for BoxCom {
     fn list(&self, c: &Client, folder: Option<&str>, next: Option<&str>) -> Res<Listing> {
         let id = folder.unwrap_or("0");
         Ok(Listing { here: Some(id.into()), ..page(c, &format!("{API}/folders/{}/items?sort=name&direction=ASC", enc(id)), next)? })
@@ -284,10 +292,5 @@ impl Drive for BoxCom {
             }
         }
         Err(lost())
-    }
-    fn revoke(&self, c: &Client) -> Res<()> {
-        let (Some(t), Some(p)) = (c.token(), c.cloud.program("box").ok().flatten()) else { return Ok(()) };
-        let secret = p.secret.as_ref().map(|s| s.show()).unwrap_or_default();
-        good(c.net().ask(Ask::post("https://api.box.com/oauth2/revoke").form(&[("client_id", &p.client), ("client_secret", secret), ("token", t.show())]), c.job)?).map(drop)
     }
 }

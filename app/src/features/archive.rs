@@ -24,6 +24,12 @@ pub fn run(_engine: &Engine, d: &mut Doc, cmd: &str, a: &Value) -> Result<Option
             told(json!(path))
         }
         "archive_stop" => told(json!(d.archive_stop())),
+        // A copy as OFD: start, one command for each page, what is different, then write.
+        "ofd_start" => told(json!(d.ofd_start()?)),
+        "ofd_page" => told(json!(d.ofd_page(page()?)?)),
+        "ofd_notes" => told(json!(d.ofd_notes()?)),
+        "ofd_write" => told(json!(d.ofd_write(&arg::<PathBuf>(a, "path")?)?)),
+        "ofd_stop" => told(json!(d.ofd_stop())),
         "check_standard" => told(json!(d.check_standard(arg(a, "level")?)?)),
         "check_print" => told(json!(d.check_print(&pages()?, arg(a, "least")?)?)),
         "embed_fonts" => Ok(Some(Done::Changed(json!({ "left": d.embed_fonts()? })))),

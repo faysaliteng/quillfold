@@ -117,6 +117,32 @@ impl Doc {
         out.get_mut(38..46).context("The picture could not be made.")?.copy_from_slice(&[n, n].concat());
         Ok(out)
     }
+    /// A page as JPEG 2000: exact to the dot, or smaller with this quality.
+    pub fn page_jp2(&mut self, page: usize, dpi: f32, quality: Option<u8>) -> Result<Vec<u8>> {
+        use openjp2::{ColorSpace, CoreImage, CoreImageComp, EncodeParameters, Image};
+        let i = self.page_dots(page, dpi)?;
+        let (w, h) = i.dimensions();
+        // The work needs some 30 bytes for each dot.
+        if w as u64 * h as u64 > 100_000_000 {
+            bail!("Page {} is too large for a JPEG 2000 with this many dots per inch.", page + 1);
+        }
+        let comps = (0..3)
+            .map(|k| CoreImageComp { dx: 1, dy: 1, w, h, x0: 0, y0: 0, prec: 8, bpp: 8, sgnd: 0, resno_decoded: 0, factor: 0, alpha: 0, data: i.as_raw()[k..].iter().step_by(3).map(|&v| v as i32).collect() })
+            .collect();
+        drop(i);
+        let all = CoreImage { x0: 0, y0: 0, x1: w, y1: h, numcomps: 3, color_space: ColorSpace::Srgb, comps, icc_profile_buf: vec![], icc_profile_is_cielab: false };
+        // Each halving of the size needs dots to work with.
+        let mut p = EncodeParameters::new().num_resolutions((w.min(h).ilog2() + 1).min(6));
+        if let Some(q) = quality {
+            p = p.irreversible(true);
+            let l = p.low_level();
+            // How close it comes, in decibels. A page is mostly paper, so thin letters need high numbers.
+            (l.cp_fixed_quality, l.tcp_numlayers) = (1, 1);
+            l.tcp_distoratio[0] = 40.0 + q.clamp(30, 100) as f32 * 0.15;
+        }
+        let out = Image::from_core_image(all).encode_jp2(p).map_err(|e| anyhow::anyhow!("The picture could not be made: {e}"))?;
+        jp2_with_size(out, dpi).context("The picture could not be made.")
+    }
     /// Draws a page as it is on paper: with the answers in the fields, but without what helps to find the fields.
     fn on_paper(&mut self, page: usize, scale: f32) -> Result<(u32, u32, Vec<u8>)> {
         if !self.fields(page)?.is_empty() {
@@ -210,4 +236,24 @@ fn alone(f: &Document, id: ObjectId) -> Result<Vec<u8>> {
     let c = d.add_object(dictionary! { "Type" => "Catalog", "Pages" => root });
     d.trailer.set("Root", c);
     save(&mut d)
+}
+
+/// Writes the dots per inch into the head of a JPEG 2000 file, which is a list of boxes with their lengths in front.
+fn jp2_with_size(mut b: Vec<u8>, dpi: f32) -> Option<Vec<u8>> {
+    let mut at = 0;
+    loop {
+        let len = u32::from_be_bytes(b.get(at..at + 4)?.try_into().ok()?);
+        if b.get(at + 4..at + 8)? == b"jp2h" {
+            // Dots for each metre, down and across, as fractions.
+            let n = ((dpi / 0.0254).round() as u16).to_be_bytes();
+            let mut size = [&26u32.to_be_bytes()[..], b"res ", &18u32.to_be_bytes(), b"resc"].concat();
+            size.extend([n[0], n[1], 0, 1, n[0], n[1], 0, 1, 0, 0]);
+            let end = at + len as usize;
+            b[at..at + 4].copy_from_slice(&(len + size.len() as u32).to_be_bytes());
+            b.splice(end..end, size);
+            return Some(b);
+        }
+        // The dots themselves come last, with a length of nothing.
+        at += (len >= 8).then_some(len as usize)?;
+    }
 }

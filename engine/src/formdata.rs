@@ -48,7 +48,7 @@ pub enum DataKind {
     Json,
 }
 
-fn values(d: &Document, id: ObjectId) -> Vec<String> {
+pub(crate) fn values(d: &Document, id: ObjectId) -> Vec<String> {
     let v = crate::paint::chosen(d, id);
     match kind(d, id) {
         "check" | "radio" => v.into_iter().filter(|v| v != "Off" && !v.is_empty()).take(1).collect(),

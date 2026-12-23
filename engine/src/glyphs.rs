@@ -1,4 +1,5 @@
 //! Reads font programs that are inside a file: which shapes they hold, what those are called and how wide they are.
+use crate::letterforms::Type1;
 use std::collections::HashMap;
 use std::sync::OnceLock;
 use ttf_parser::{cff, Face, GlyphId, RawFace, Tag};
@@ -13,6 +14,15 @@ pub(crate) struct Named {
     pub own: HashMap<u8, u16>,
     /// Thousandths of the size for each shape. None where the shape could not be read.
     pub widths: Vec<Option<f32>>,
+    pub shapes: Shapes,
+}
+/// The data that the outlines are read from.
+#[derive(Default)]
+pub(crate) enum Shapes {
+    #[default]
+    None,
+    Cff(Vec<u8>),
+    Type1(Type1),
 }
 pub(crate) enum Program {
     TrueType(Vec<u8>),
@@ -281,7 +291,7 @@ fn cff_widths(d: &[u8]) -> Option<Vec<Option<f32>>> {
 fn named(d: &[u8]) -> Option<Named> {
     let t = cff::Table::parse(d)?;
     let widths = cff_widths(d)?;
-    let mut n = Named { widths, ..Named::default() };
+    let mut n = Named { widths, shapes: Shapes::Cff(d.to_vec()), ..Named::default() };
     let all = (0..t.number_of_glyphs()).map(GlyphId);
     if t.glyph_cid(GlyphId(0)).is_some() {
         n.cids = Some(all.filter_map(|g| Some((t.glyph_cid(g)?, g.0))).collect());
@@ -377,6 +387,25 @@ fn type1_width(s: &[u8]) -> Option<f64> {
         }
     }
 }
+/// The pieces that shapes share. Each comes as `dup`, its number, how long it is, one word, one blank, and the data.
+fn pieces(d: &[u8], from: usize, lead: usize) -> Vec<Vec<u8>> {
+    let (mut out, mut w) = (vec![], Words(d, from));
+    while let Some(t) = w.next() {
+        if t != b"dup" {
+            continue;
+        }
+        let mut next = || w.next().and_then(int).and_then(|v| usize::try_from(v).ok());
+        let (Some(n), Some(len)) = (next().filter(|n| *n < 65536), next()) else { continue };
+        w.next();
+        let Some(s) = (w.1 + 1).checked_add(len).and_then(|end| d.get(w.1 + 1..end)) else { break };
+        w.1 += 1 + len;
+        if out.len() <= n {
+            out.resize(n + 1, vec![]);
+        }
+        out[n] = unlock(s, 4330, lead);
+    }
+    out
+}
 fn type1(d: &[u8]) -> Option<Named> {
     // Fonts for Windows are cut into parts with a head of six bytes each.
     let mut joined = vec![];
@@ -403,11 +432,15 @@ fn type1(d: &[u8]) -> Option<Named> {
     } else {
         unlock(locked, 55665, 4)
     };
-    let scale = find(open, b"/FontMatrix", 0).and_then(|p| Words(open, p + 11).find_map(|w| std::str::from_utf8(w).ok()?.parse::<f64>().ok())).filter(|s| *s > 0.0).unwrap_or(0.001);
+    let matrix: Vec<f32> = find(open, b"/FontMatrix", 0).map_or(vec![], |p| Words(open, p + 11).filter_map(|w| std::str::from_utf8(w).ok()?.parse().ok()).take(6).collect());
+    let matrix = <[f32; 6]>::try_from(matrix).ok().filter(|m| m[0] > 0.0).unwrap_or([0.001, 0.0, 0.0, 0.001, 0.0, 0.0]);
+    let scale = matrix[0] as f64;
     let lead = find(&inner, b"/lenIV", 0).and_then(|p| int(Words(&inner, p + 6).next()?)).and_then(|n| usize::try_from(n).ok()).unwrap_or(4);
     // Number 0 always stands for letters that are missing, wherever its shape is in the file.
     let mut n = Named { widths: vec![None], ..Named::default() };
-    let mut w = Words(&inner, find(&inner, b"/CharStrings", 0)? + 12);
+    let begin = find(&inner, b"/CharStrings", 0)?;
+    let (mut shapes, pieces) = (vec![vec![]], find(&inner[..begin], b"/Subrs", 0).map_or(vec![], |p| pieces(&inner[..begin], p + 6, lead)));
+    let mut w = Words(&inner, begin + 12);
     // Each shape: its name, how long it is, one word, one blank, and the data.
     loop {
         let Some(t) = w.next() else { break };
@@ -420,18 +453,22 @@ fn type1(d: &[u8]) -> Option<Named> {
         let from = w.1 + 1;
         let s = inner.get(from..from.checked_add(len)?)?;
         w.1 = from + len;
-        let width = type1_width(&unlock(s, 4330, lead)).map(|v| (v * scale * 1000.0) as f32);
+        let s = unlock(s, 4330, lead);
+        let width = type1_width(&s).map(|v| (v * scale * 1000.0) as f32);
         if name == b".notdef" {
             n.names.insert(".notdef".into(), 0);
             n.widths[0] = width;
+            shapes[0] = s;
         } else {
             n.names.insert(String::from_utf8_lossy(name).into(), n.widths.len() as u16);
             n.widths.push(width);
+            shapes.push(s);
         }
     }
     if n.names.is_empty() {
         return None;
     }
+    n.shapes = Shapes::Type1(Type1 { matrix, shapes, pieces, letters: Type1::letters(&n.names) });
     let table = find(open, b"/Encoding", 0)? + 9;
     let mut w = Words(open, table);
     if w.next()? == b"StandardEncoding" {

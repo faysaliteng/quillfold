@@ -15,6 +15,7 @@ subsetter = "0.2"
 ttf-parser = "0.25"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "bmp", "webp", "tiff"] }
 tiff = "0.11"
+openjp2 = { version = "0.7", default-features = false, features = ["threads"] }
 lopdf = "0.48"
 anyhow = "1"
 similar = "2"
@@ -50,6 +51,9 @@ unicode-linebreak = "0.1"
 unicode-normalization = "0.1"
 qrcodegen = "1.8"
 datamatrix = "0.4"
+num-bigint = "0.4"
+num-rational = "0.4"
+num-traits = "0.2"
 
 [dev-dependencies]
 # Reads the barcodes back in the tests. It shares no code with what draws them.

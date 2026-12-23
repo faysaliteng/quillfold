@@ -70,7 +70,7 @@ const AS_PDF: i64 = 1 << 8;
 // ---- Reading
 
 /// The whole name of a field.
-fn full_name(d: &Document, id: ObjectId) -> String {
+pub(crate) fn full_name(d: &Document, id: ObjectId) -> String {
     let mut parts = vec![];
     let mut at = Some(id);
     for _ in 0..64 {

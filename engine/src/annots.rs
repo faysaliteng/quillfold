@@ -79,6 +79,10 @@ impl Drop for A {
 
 impl A {
     /// How many pieces of text it marks.
+    /// What kind it is, as a number of PDFium.
+    pub(crate) fn kind(&self) -> u32 {
+        unsafe { self.0.FPDFAnnot_GetSubtype(self.1) as u32 }
+    }
     pub(crate) fn quads(&self) -> usize {
         unsafe { self.0.FPDFAnnot_CountAttachmentPoints(self.1) }
     }
@@ -144,6 +148,7 @@ impl Doc {
                 let part = p.FPDFAnnot_HasKey(a.1, c"IRT".as_ptr()) != 0 && !answers;
                 let variant = match (t as u32, said(c"IT").as_str()) {
                     _ if part => "part",
+                    (FPDF_ANNOT_STAMP, _) if p.FPDFAnnot_HasKey(a.1, crate::tape::KEPT.as_ptr()) != 0 => "tape",
                     (FPDF_ANNOT_POLYLINE, "PolyLineDimension") => "path",
                     (FPDF_ANNOT_POLYLINE, _) => "polyline",
                     (_, "LineDimension") => "distance",

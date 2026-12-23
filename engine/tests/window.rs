@@ -254,3 +254,74 @@ fn search_can_ignore_accents() {
     assert!(d.text(0).unwrap().contains("Café milk and cafe"));
     assert!(d.replace(&Query { pattern: true, text: "(s)oren".into(), ..q }, "$1", None).is_err());
 }
+
+/// What is kept of a file for later searches gives the same answers as the file, for every kind of search.
+#[test]
+fn words_that_were_kept_are_found_like_in_the_file() {
+    let samples = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests-pdf");
+    let mut files = vec![one(&[text_at(72, 700, "Caf\\351 cr\\350me and cafe"), text_at(72, 686, "that goes on in the next line")].concat(), dictionary! {})];
+    files.extend(["report.pdf", "quartz.pdf", "rtl.pdf", "rtl-web.pdf"].iter().map(|n| std::fs::read(samples.join(n)).unwrap()));
+    let q = |text: &str| Query { text: text.into(), ..Query::default() };
+    let asked = [
+        q("e"),
+        q("cafe that"),
+        q("  "),
+        Query { accents: true, ..q("CAFE") },
+        Query { case: true, ..q("T") },
+        Query { words: true, ..q("the") },
+        Query { wild: true, ..q("t*e") },
+        Query { pattern: true, ..q(r"\s") },
+        Query { pattern: true, ..q(r"\w+\s+\w+$") },
+        Query { pattern: true, accents: true, ..q(r"^.") },
+    ];
+    let mut some = 0;
+    for b in files {
+        let mut d = open(&b);
+        for page in 0..d.page_count() {
+            let words: Words = serde_json::from_slice(&serde_json::to_vec(&d.page_words(page).unwrap()).unwrap()).unwrap();
+            for q in &asked {
+                let live: Vec<_> = d.find(page..page + 1, q).unwrap().into_iter().map(|f| (!f.rects.is_empty(), Found { rects: vec![], ..f })).map(|(placed, f)| format!("{f:?} {placed}")).collect();
+                let kept: Vec<_> = q.ready().unwrap().look(page, &words).into_iter().map(|(f, placed)| format!("{f:?} {placed}")).collect();
+                assert_eq!(live, kept, "{q:?}");
+                some += live.len();
+            }
+        }
+    }
+    assert!(some > 200, "{some}");
+    assert!(Query { pattern: true, ..q("(") }.ready().is_err());
+}
+
+/// Wide lines on the page and in a form are drawn thin on demand. Filled areas, text and the file itself stay as they are.
+#[test]
+fn lines_are_thin_on_demand_and_wide_again() {
+    let mut m = Mk::new();
+    let form = m.form(dictionary! {}, "20 w 1 0 0 RG 100 300 m 500 300 l S");
+    let mut res = helv();
+    res.set("XObject", dictionary! { "F" => form });
+    m.page("20 w 0 0 1 RG 100 500 m 500 500 l S 0 1 0 rg 100 100 200 50 re f /F Do", res, dictionary! {});
+    let mut d = open(&m.done());
+    let pic = |d: &mut Doc, thin: bool, k: f32| {
+        let (w, h, px) = if thin { d.with_thin_lines(0, |d| d.render(0, k, None)).unwrap() } else { d.render(0, k, None).unwrap() };
+        Pic { w: w as usize, h: h as usize, px: px.chunks_exact(4).flat_map(|c| [c[0], c[1], c[2]]).collect() }
+    };
+    let high = |p: &Pic, y: f32, k: f32| (0..60).filter(|i| { let c = p.at(300. * k, y * k - 30. + *i as f32); c != [255; 3] }).count();
+    let was = pic(&mut d, false, 1.);
+    assert_eq!((high(&was, 292., 1.), high(&was, 492., 1.)), (20, 20));
+    // Also when the page is shown large.
+    for k in [1., 4.] {
+        let thin = pic(&mut d, true, k);
+        assert!((1..=2).contains(&high(&thin, 292., k)) && (1..=2).contains(&high(&thin, 492., k)), "{} {}", high(&thin, 292., k), high(&thin, 492., k));
+        assert_eq!(thin.at(200. * k, 667. * k), [0, 255, 0]);
+    }
+    assert!(pic(&mut d, false, 1.).px == was.px, "the widths are back");
+    // Whatever happens while they are thin.
+    assert!(d.with_thin_lines(0, |_| -> anyhow::Result<()> { anyhow::bail!("no") }).is_err());
+    assert!(pic(&mut d, false, 1.).px == was.px);
+    d.with_thin_lines(0, |d| d.add_text(0, 72.0, 730.0, None, "Now", &Restyle::default())).unwrap();
+    d.undo().unwrap();
+    assert!(pic(&mut d, false, 1.).px == was.px);
+    d.with_thin_lines(0, |d| d.render(0, 1., None)).unwrap();
+    d.add_text(0, 72.0, 700.0, None, "Hello", &Restyle::default()).unwrap();
+    let out = d.to_bytes().unwrap();
+    assert_eq!((high(&poppler(&out, 0), 292., 1.), high(&poppler(&out, 0), 492., 1.)), (20, 20));
+}

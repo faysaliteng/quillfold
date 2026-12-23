@@ -196,7 +196,7 @@ const state = () => {
 const STEPS = {
   // For cloud.py.
   /** Forgets all connections and names the world that the server is to play. */
-  clouds: async (o, client) => { for (const a of (await call('cloud_state')).accounts) await call('cloud_disconnect', { account: a.id }); for (const app of ['microsoft', 'google', 'dropbox', 'box']) await call('cloud_setup', { app, client, secret: client && (app === 'google' || app === 'box') ? 'made-up' : null }); },
+  clouds: async (o, client) => { for (const a of (await call('cloud_state')).accounts) await call('cloud_disconnect', { account: a.id }); for (const app of ['microsoft', 'google', 'dropbox', 'box', 'docusign', 'esign']) await call('cloud_setup', { app, client, secret: client && ['google', 'box', 'esign'].includes(app) ? 'made-up' : null, place: { docusign: 'account-d.docusign.com', esign: 'eu1.foxitesign.foxit.com' }[app] ?? null }); },
   /** Waits until a list has been read. */
   cloudlist: async () => { await until('the list', () => top()?.querySelector('.cloud-list') && !/Looking…/.test(top().innerText)); await rest(); },
   cloudrow: async (o, name) => { const b = await until(name, () => [...document.querySelectorAll('.cloud-row > button:first-child')].find((x) => x.title === name)); await tap(middle(b)); await sleep(20); },
@@ -230,6 +230,13 @@ const STEPS = {
   },
   /** What the second pane shows. */
   pane: async (o) => { await rest(); await sleep(150); const q = document.querySelector('.pane'); (o.pane ??= []).push(q && { name: q.querySelector('.pane-bar span').textContent, box: ['left', 'top', 'width', 'height'].map((k) => q.getBoundingClientRect()[k]), main: ['left', 'top', 'width', 'height'].map((k) => S.view.el.getBoundingClientRect()[k]), scroll: q.querySelector('.view').scrollTop, ink: [...q.querySelectorAll('.base')].some((c) => c.width > 10), text: q.querySelectorAll('.text span').length }); },
+  /** The view that is worked in and the panes beside it: place, scrolling, zoom and whether something is drawn. */
+  four: async (o) => {
+    await rest(); await sleep(200); await rest();
+    const all = [S.view.el, ...document.querySelectorAll('.pane .view')];
+    (o.four ??= []).push(all.map((e) => { const r = e.getBoundingClientRect(); return { name: e.parentElement.ariaLabel, box: [r.left, r.top, r.width, r.height], scroll: [e.scrollLeft, e.scrollTop], most: e.scrollHeight - e.clientHeight, s: +getComputedStyle(e).getPropertyValue('--s'), ink: [...e.querySelectorAll('.base')].some((c) => c.width > 10) }; }));
+  },
+  scrollto: async (o, sel, x, y) => { document.querySelectorAll(sel)[0].scrollTo(x, y); await sleep(80); await rest(); },
   panepull: async (o, sel, by) => { const a = middle(document.querySelector(sel)); await pull(a, [a[0] + by[0], a[1] + by[1]]); await rest(); },
   effect: async (o) => { (o.effect ??= []).push(getComputedStyle(document.querySelector('.view .page')).animationName); },
   slide: async (o, v) => { const el = document.querySelector('.zoom-slider'); el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); await rest(); },
@@ -305,7 +312,7 @@ const STEPS = {
   dialog: async (o, title) => { await until(`the window “${title}”`, () => top()?.getAttribute('aria-label').startsWith(title)); },
   set: async (o, fields) => {
     const d = await until('a window', top);
-    for (const [id, v] of Object.entries(fields)) put(d.querySelector(`#f-${id}`) ?? d.querySelector(`[aria-label="${id}"]`), v);
+    for (const [id, v] of Object.entries(fields)) { const el = d.querySelector(`[id="f-${id}"]`) ?? d.querySelector(`[aria-label="${id}"]`); if (!el) throw new Error(`no field ${id}`); put(el, v); }
   },
   tick: async (o, values) => { for (const i of (await until('a window', top)).querySelectorAll('input[type=checkbox]')) if (i.checked !== values.includes(i.value)) i.click(); },
   click: async (o, text) => { const d = await until('a window', top); const b = named(d, text); if (!b) throw new Error(`no button ${text}`); await hit(d, b); await sleep(20); },
@@ -319,6 +326,17 @@ const STEPS = {
     if (c) { o.refused = c.textContent; await hit(d, named(d, 'Cancel')); }
   },
   read: async (o) => { (o.read ??= []).push((await until('a window', top)).innerText); },
+  /** The commands that were sent to the engine since the last time. */
+  asked: async (o) => { (o.asked ??= []).push(performance.getEntriesByType('resource').map((e) => e.name.split('/api/')[1]).filter(Boolean)); performance.clearResourceTimings(); },
+  /** What can be switched on and off in the find panels, and what is on. */
+  bar: async (o) => { await rest(); (o.bar ??= []).push([...document.querySelectorAll('#quick button')].map((b) => b.ariaLabel + (b.disabled ? ' off' : ''))); },
+  /** Where these lie in the window: [left, top, width, height]. */
+  places: async (o, sel) => { await rest(); (o.places ??= []).push([...document.querySelectorAll(sel)].map((e) => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; })); },
+  stage: async (o) => { await rest(); (o.stage ??= []).push(getComputedStyle(document.getElementById('stage')).backgroundColor); },
+  options: async (o) => { await rest(); (o.options ??= []).push([...document.querySelectorAll('#side [data-option]')].map((b) => [b.dataset.option, b.checked ?? b.getAttribute('aria-pressed') === 'true'])); },
+  /** What stands out of the sidebar to the right, where it is cut off. */
+  cut: async (o) => { await rest(); const end = document.querySelector('#side .panel').getBoundingClientRect().right; (o.cut ??= []).push([...document.querySelectorAll('#side .panel :is(input, select, button, p)')].filter((e) => e.getClientRects().length && e.getBoundingClientRect().right > end - 1).map((e) => e.ariaLabel || e.textContent)); },
+  side: async (o, text) => { await until(text, () => document.getElementById('side').innerText.includes(text)); },
   shut: async () => { const d = await until('a window', top); await hit(d, named(d, 'Close') ?? named(d, 'OK') ?? named(d, 'Keep') ?? named(d, 'Cancel')); },
   rest: async () => rest(),
   emptyplan: async () => { for (const l of ["Password of protected files", "Add to the names"]) put(top().querySelector(`[aria-label="${l}"]`), ""); for (let b; (b = named(top(), 'Leave out')); await sleep(20)) b.click(); },
@@ -351,7 +369,10 @@ const STEPS = {
     const find = () => [...document.querySelectorAll('button')].find((b) => b.ariaLabel === name || b.innerText.trim() === name);
     const [b, at] = [await until(name, find), middle(find())];
     await robot([['move', ...at], ['press', ...at]]);
-    emit('changed', S.doc); emit('view');
+    // The bar is only drawn anew when something in it changes: here another button comes to its end, or goes.
+    const bar = ['open', 'save', 'print', 'undo', 'redo'];
+    prefs.set('quick', prefs.get('quick', bar).length > bar.length ? bar : [...bar, 'hand']);
+    emit('settings', 'quick');
     (o.anew ??= []).push(!b.isConnected);
     await sleep(60); await robot([['release', ...at]]); await rest();
   },
@@ -375,6 +396,37 @@ const STEPS = {
   patch: async (o, i, [x, y, w, hh]) => { await rest(); const pv = S.view.mounted.get(S.doc.pages[i]); await pv.painted(); const k = pv.base.width / pv.page.w; let sum = 0; for (const v of pv.base.getContext('2d').getImageData(Math.round(x * k), Math.round(y * k), Math.round(w * k), Math.round(hh * k)).data) sum = (sum * 31 + v) >>> 0; (o.patch ??= []).push(sum); },
   until_bar: async (o, text) => { await until(`the setup to say “${text}”`, () => document.querySelector('.setup-bar')?.innerText.includes(text)); await rest(); },
   gone: async (o, sel) => { await rest(); if (document.querySelector(sel)) throw new Error(`${sel} is still there`); },
+  // What a 3D model looks like: the sides of everything that is not background, as parts of its area, the share of it, and its mean colour.
+  // With a page, the model on it is opened first.
+  model: async (o, page) => {
+    if (page != null) {
+      if (S.view.current !== page) S.view.goTo(page);
+      await rest();
+      const spot = await until('the 3D model', () => [...S.view.mounted.values()].find((v) => v.i === page)?.el.querySelector('.model-spot'));
+      const said = document.getElementById('toast'); said.className = 'off';
+      await tap(middle(spot));
+      await until('the 3D model to open', () => document.querySelector('.model-bar') || said.className !== 'off', 30000);
+    }
+    await rest(); await new Promise((r) => { requestAnimationFrame(() => requestAnimationFrame(r)); });
+    const c = document.querySelector('.model canvas'), bar = document.querySelector('.model-bar');
+    if (!c || !bar) return void (o.model ??= []).push(null);
+    const k = document.createElement('canvas'), g = k.getContext('2d', { willReadFrequently: true });
+    [k.width, k.height] = [c.width, c.height]; g.drawImage(c, 0, 0);
+    const { data } = g.getImageData(0, 0, k.width, k.height), back = [...data.subarray(0, 3)], sum = [0, 0, 0];
+    let [n, x0, y0, x1, y1] = [0, 1e9, 1e9, -1, -1];
+    for (let i = 0; i < data.length; i += 4) {
+      if (Math.max(...back.map((v, j) => Math.abs(v - data[i + j]))) < 12) continue;
+      const x = (i / 4) % k.width, y = Math.floor(i / 4 / k.width);
+      n++; sum.forEach((v, j) => { sum[j] = v + data[i + j]; });
+      [x0, y0, x1, y1] = [Math.min(x0, x), Math.min(y0, y), Math.max(x1, x), Math.max(y1, y)];
+    }
+    const r = c.getBoundingClientRect(), views = bar.querySelector('.model-views');
+    (o.model ??= []).push({ sides: [x0 / k.width, y0 / k.height, (x1 + 1) / k.width, (y1 + 1) / k.height], share: n / (k.width * k.height), scale: S.view.scale, tone: sum.map((v) => v / (n || 1)), back, size: [r.width / S.view.scale, r.height / S.view.scale], views: views && [...views.options].map((v) => v.text), view: views?.selectedOptions[0].text, mode: bar.querySelector('select:not(.model-views)').value });
+  },
+  // Dragging over a model, in parts of its area.
+  spin: async (o, dx, dy, held) => { const r = document.querySelector('.model canvas').getBoundingClientRect(); const p = [r.left + r.width / 2, r.top + r.height / 2]; await pull(p, [p[0] + dx * r.width, p[1] + dy * r.height], hold(held)); await rest(); },
+  // As on a computer that cannot draw in three dimensions.
+  flat: async (o, on) => { const p = HTMLCanvasElement.prototype; p.usual ??= p.getContext; p.getContext = on ? function (kind, ...a) { return kind === 'webgl2' ? null : p.usual.call(this, kind, ...a); } : p.usual; },
   units: async (o) => { await rest(); (o.units ??= []).push([...document.querySelectorAll('.units li')].map((l) => l.innerText.replace(/\s+/g, ' ').trim())); },
   /** The one thing that a small window asks for. */
   setone: async (o, value) => { put((await until('a window', top)).querySelector('input, select, textarea'), value); },
@@ -447,6 +499,18 @@ const STEPS = {
   writepress: async (o, text, sel, key) => {
     const at = middle(await until(sel, () => document.querySelector(sel)));
     await robot([['move', ...at], ['text', text], ...(key ? [['down', key], ['up', key]] : []), ['press', ...at], ['wait', 250], ['release', ...at]]); await sleep(60); await rest();
+  },
+  /** Whether the browser would now do something of its own, such as showing its menu or loading the page anew. `keys` or a right click on `sel`. */
+  byitself: async (o, sel, ...keys) => {
+    let does = null;
+    const type = keys.length ? 'keydown' : 'contextmenu';
+    const look = (e) => { does = !e.defaultPrevented; e.preventDefault(); };
+    addEventListener(type, look);
+    if (keys.length) await robot([['down', ...keys], ['up', ...keys]]);
+    else { const at = middle(await until(sel, () => document.querySelector(sel))); await robot([['move', ...at], ['press', ...at, { button: 'right' }], ['release', ...at, { button: 'right' }]]); }
+    await sleep(60);
+    removeEventListener(type, look);
+    (o.byitself ??= []).push(does);
   },
   /** Scrolls the panel on the right by the wheel. */
   panelwheel: async (o, dy) => { const r = document.querySelector('.props-list').getBoundingClientRect(); await robot([['wheel', r.left + 6, r.top + r.height / 2, dy], ['wait', 150]]); await rest(); },
@@ -539,6 +603,7 @@ const STEPS = {
   path: async (o, i, points) => { const q = await pageOf(i, ...points); await robot([['move', ...q[0]], ['press', ...q[0]], ...q.map((p) => ['move', ...p, { button: 'held' }]), ['release', ...q.at(-1)]]); await sleep(60); await rest(); },
   chosen: async (o) => { const { pick } = await import('/js/arrange.js'); (o.chosen ??= []).push((pick?.items ?? []).map((x) => [x.kind, x.rect.x, x.rect.y, x.rect.w, x.rect.h, x.shape ?? null])); },
   /** How many things there are for a selector, and what they say. */
+  style: async (o, sel, name) => { const e = await until(sel, () => document.querySelector(sel)); await rest(); (o.style ??= []).push(getComputedStyle(e)[name]); },
   count: async (o, sel) => { await rest(); const all = [...document.querySelectorAll(sel)].filter((e) => e.getClientRects().length); (o.count ??= []).push([all.length, all.map((e) => [e.innerText, ...[...e.querySelectorAll('textarea')].map((t) => t.value)].join(' ').trim()).join(' | ')]); },
   /** How the things for a selector look: one property, as the browser has worked it out. */
   looks: async (o, sel, prop) => { await rest(); (o.looks ??= []).push([...document.querySelectorAll(sel)].map((e) => getComputedStyle(e)[prop])); },
@@ -607,7 +672,7 @@ const STEPS = {
 Object.assign(STEPS, {
   /** Waits until the newest answer has come to its end. */
   // Starts long work and stops it at once, before it can come to an end.
-  halt: async (o, name) => { named(document, name).click(); (await until('the window with Stop', () => top() && named(top(), 'Stop'))).click(); await until('the work to end', () => !dialogs().length, 60000); await rest(); },
+  begin_stop: async (o, name) => { named(document, name).click(); (await until('the window with Stop', () => top() && named(top(), 'Stop'))).click(); await until('the work to end', () => !dialogs().length, 60000); await rest(); },
   answered: async () => { await until('the answer', () => { const all = document.querySelectorAll('.assistant .entry'); return all.length && !all[all.length - 1].querySelector('.waiting') && [...document.querySelectorAll('.assistant button.primary')].some((b) => b.textContent === 'Send'); }, 60000); await rest(); },
   /** Waits until the newest answer says this. */
   hears: async (o, words) => { await until(words, () => [...document.querySelectorAll('.assistant .entry')].at(-1)?.innerText.includes(words), 20000); },
@@ -688,7 +753,8 @@ async function rest_of(c, out, o, first) {
   if (document.querySelector('.glass')) press('loupe');
   if (localStorage.getItem('props-folded') === 'true') document.getElementById('props-handle').click();
   if (document.body.classList.contains('present')) await robot([['down', 'Escape'], ['up', 'Escape']]);
-  for (const k of ['effect', 'layout', 'paper', 'theme', 'ruler', 'gridlines', 'signature', 'comment-colors', 'pen-width', 'text-style', 'stamp-date', 'stamp-name', 'speech-rate', 'stamp-server', 'keep-every', 'reopen', 'remember-places', 'keys', 'open-fit', 'form-tint', 'form-hello', 'recent-count', 'snap-grid', 'grid-step', 'guides', 'guide-lines', 'heed-opening', 'heed-turns', 'advance', 'advance-loop', 'find-files', 'glide', 'author', 'keep-tool', 'print', 'print-sets', 'web', 'smaller', 'page-pictures', 'usual-looks', 'look-open', 'shape-width', 'shape-fill', 'textbox', 'measure-color', 'measure-width', 'single-keys']) if (!(c.keep ?? []).includes(k)) prefs.set(k, undefined);
+  for (const i of await call('index_list')) await call('index_remove', { folder: i.folder });
+  for (const k of ['effect', 'layout', 'paper', 'theme', 'ruler', 'gridlines', 'signature', 'comment-colors', 'pen-width', 'text-style', 'stamp-date', 'stamp-name', 'speech-rate', 'stamp-server', 'keep-every', 'reopen', 'remember-places', 'keys', 'open-fit', 'form-tint', 'form-hello', 'recent-count', 'snap-grid', 'grid-step', 'guides', 'guide-lines', 'heed-opening', 'heed-turns', 'advance', 'advance-loop', 'present-back', 'quick', 'thin-lines', 'find-files', 'glide', 'author', 'keep-tool', 'print', 'print-sets', 'web', 'smaller', 'page-pictures', 'usual-looks', 'look-open', 'shape-width', 'shape-fill', 'textbox', 'measure-color', 'measure-width', 'single-keys', 'tape-decimals', 'bookmark-size', 'compare-colors', 'ref-look', 'ref-order']) if (!(c.keep ?? []).includes(k)) prefs.set(k, undefined);
   // Every part of the app reads them again.
   emit('settings', '');
   if (S.doc) await STEPS.sidepages();

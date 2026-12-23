@@ -20,6 +20,21 @@ pub(crate) struct Elem {
     pub marks: Vec<(usize, i64)>,
     /// Links and fields directly in it.
     pub annots: Vec<ObjectId>,
+    /// Its marks and the elements in it, as they follow each other.
+    pub parts: Vec<Inside>,
+}
+/// Something directly in an element.
+pub(crate) enum Inside {
+    /// Its place among the marks of the element.
+    Mark(usize),
+    /// Its place among all elements.
+    Inner(usize),
+}
+impl Elem {
+    fn mark(&mut self, page: usize, n: i64) {
+        self.parts.push(Inside::Mark(self.marks.len()));
+        self.marks.push((page, n));
+    }
 }
 /// All elements, in reading order.
 pub(crate) fn elements(d: &Document) -> Vec<Elem> {
@@ -44,7 +59,7 @@ fn walk(d: &Document, o: &Object, up: Option<usize>, page: Option<usize>, pages:
     match v {
         Object::Integer(n) => {
             if let (Some(u), Some(p)) = (up, page) {
-                out[u].marks.push((p, *n));
+                out[u].mark(p, *n);
             }
         }
         Object::Array(a) if depth < 200 => a.iter().for_each(|k| walk(d, k, up, page, pages, roles, out, seen, depth + 1)),
@@ -53,7 +68,7 @@ fn walk(d: &Document, o: &Object, up: Option<usize>, page: Option<usize>, pages:
             match (name(d, x, "Type").as_str(), up) {
                 ("MCR", Some(u)) => {
                     if let (Some(p), Ok(n)) = (page, x.get(b"MCID").and_then(Object::as_i64)) {
-                        out[u].marks.push((p, n));
+                        out[u].mark(p, n);
                     }
                 }
                 ("OBJR", Some(u)) => out[u].annots.extend(x.get(b"Obj").and_then(Object::as_reference).ok()),
@@ -68,7 +83,10 @@ fn walk(d: &Document, o: &Object, up: Option<usize>, page: Option<usize>, pages:
                         }
                     }
                     let me = out.len();
-                    out.push(Elem { id, up, kind, alt: fields::text_of(d, x, "Alt"), marks: vec![], annots: vec![] });
+                    out.push(Elem { id, up, kind, alt: fields::text_of(d, x, "Alt"), marks: vec![], annots: vec![], parts: vec![] });
+                    if let Some(u) = up {
+                        out[u].parts.push(Inside::Inner(me));
+                    }
                     kids(x).into_iter().for_each(|k| walk(d, &k, Some(me), page, pages, roles, out, seen, depth + 1));
                 }
             }
@@ -124,6 +142,8 @@ pub(crate) struct Shown {
     pub marks: HashMap<i64, (Rect, String)>,
     /// Text that is neither marked nor a decoration.
     pub loose: usize,
+    /// That text itself.
+    pub rest: String,
     /// Pictures: which one, where, and whether it is marked or a decoration.
     pub pictures: Vec<(usize, Rect, Option<i64>, bool)>,
 }
@@ -136,6 +156,7 @@ impl Doc {
         let p = self.p;
         let mut out = Shown::default();
         let mut number = 0;
+        let mut of: HashMap<usize, i64> = HashMap::new();
         let decoration = |o: FPDF_PAGEOBJECT| unsafe {
             (0..p.FPDFPageObj_CountMarks(o)).any(|i| {
                 let mut b = [0u16; 24];
@@ -148,6 +169,7 @@ impl Doc {
             let top: Vec<FPDF_PAGEOBJECT> = (0..p.FPDFPage_CountObjects(h)).map(|k| p.FPDFPage_GetObject(h, k)).collect();
             let mut todo: Vec<(Vec<FPDF_PAGEOBJECT>, Option<i64>, bool, [f32; 6], usize)> = vec![(top, None, false, [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], 0)];
             let mut before = Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 };
+            let mut last = before;
             while let Some((objs, up, off, m, depth)) = todo.pop() {
                 for o in objs {
                     let id = Some(p.FPDFPageObj_GetMarkedContentID(o) as i64).filter(|i| *i >= 0).filter(|_| up.is_none()).or(up);
@@ -180,6 +202,7 @@ impl Doc {
                             let e = out.marks.entry(i).or_insert((rect, String::new()));
                             e.0 = e.0.union(rect);
                             if let Some(t) = text {
+                                of.insert(o as usize, i);
                                 // The space between two words is often only a gap. A narrow 1 leaves nearly as much room after it.
                                 let apart = rect.y > before.y + before.h || before.y > rect.y + rect.h || rect.x - before.x - before.w > 0.34 * rect.h.max(before.h) || rect.x < before.x - rect.h;
                                 e.1 += if apart && !e.1.is_empty() && !e.1.ends_with(char::is_whitespace) && !t.starts_with(char::is_whitespace) { " " } else { "" };
@@ -190,9 +213,26 @@ impl Doc {
                                 before = rect;
                             }
                         }
-                        None if !off => out.loose += text.map_or(0, |t| t.chars().filter(|c| !c.is_whitespace()).count()),
+                        None if !off => {
+                            if let Some(t) = text.filter(|t| !t.trim().is_empty()) {
+                                out.loose += t.chars().filter(|c| !c.is_whitespace()).count();
+                                let near = rect.y < last.y + last.h && last.y < rect.y + rect.h && rect.x - last.x - last.w < 0.17 * rect.h.max(last.h) && rect.x >= last.x;
+                                out.rest += if near || out.rest.is_empty() || out.rest.ends_with(char::is_whitespace) { "" } else { " " };
+                                out.rest += t;
+                                last = rect;
+                            }
+                        }
                         None => {}
                     }
+                }
+            }
+        }
+        // Words that run from right to left are drawn in another order than they are read, and signs stand on letters.
+        let other = |t: &str| t.chars().any(|c| crate::order::rtl(c) || crate::order::sign(c));
+        if out.marks.values().any(|m| other(&m.1)) {
+            for (i, t) in self.page_text(page)?.as_read(&of) {
+                if let Some(m) = out.marks.get_mut(&i).filter(|m| other(&m.1)) {
+                    m.1 = t;
                 }
             }
         }

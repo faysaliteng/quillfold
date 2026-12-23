@@ -5,7 +5,7 @@ import { call } from '../host.js';
 import { mark } from '../redact.js';
 import { asPicture } from '../sign.js';
 import { S, floatAt, setTool, setUnfinished } from '../tools.js';
-import { CANCELLED, ask, askForm, button, clamp, dialog, emit, fileName, h, icon, plural, prefs, progress, report, safely, toast } from '../ui.js';
+import { CANCELLED, ask, askForm, button, clamp, dialog, emit, fileName, h, icon, pageList, plural, prefs, progress, report, safely, toast } from '../ui.js';
 import { lookOptions, looks, manageLooks } from './looks.js';
 import { addProof, badServer, base, certificates, checkSignatures, confirmTrust, day, distrust, makeLasting, pickOne, saveAs, serverField, trusted } from './trust.js';
 
@@ -464,18 +464,6 @@ async function findPrivate() {
   toast(`${plural(picked.length, 'place')} marked. Look at the marks, then choose “Apply redaction”.`);
 }
 
-/** Reads “1, 3-5” as page indexes. Null if it is not that. */
-function pageList(text, n) {
-  const out = new Set();
-  for (const part of text.split(',').map((t) => t.trim()).filter(Boolean)) {
-    const m = /^(\d+)(?:\s*[-–]\s*(\d+))?$/.exec(part);
-    if (!m) return null;
-    const [a, b] = [+m[1], +(m[2] ?? m[1])];
-    if (a < 1 || b > n || a > b) return null;
-    for (let i = a; i <= b; i++) out.add(i - 1);
-  }
-  return out.size ? [...out].sort((a, b) => a - b) : null;
-}
 async function redactPages() {
   needChanges();
   const { doc } = S;

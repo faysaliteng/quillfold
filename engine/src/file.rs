@@ -74,6 +74,7 @@ pub(crate) fn set_pages(d: &mut Document, pages: &[ObjectId]) -> Result<()> {
     let root = d.catalog()?.get(b"Pages")?.as_reference()?;
     let before = refs(d, d.get_dictionary(root)?, "Kids");
     crate::labels::follow(d, &before, pages)?;
+    crate::wishes::follow(d, &before, pages)?;
     for &p in pages {
         d.get_dictionary_mut(p)?.set("Parent", root);
     }
