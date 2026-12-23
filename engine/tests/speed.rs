@@ -214,11 +214,15 @@ fn going_back_a_page_does_not_read_it_again() {
     let mut m = Mk::new();
     // Beside the page, so that reading takes long and drawing does not.
     let c = "-90 -90 5 5 re f ".repeat(20_000);
-    (0..28).for_each(|_| drop(m.page(&c, helv(), dictionary! {})));
+    for _ in 0..28 {
+        m.page(&c, helv(), dictionary! {});
+    }
     let mut d = open(&m.done());
     let mut turn = |i: usize| best(1, || drop(d.render(i, 0.1, None).unwrap()));
     // 24 pages stay open, so the 25th closes one.
-    (0..20).for_each(|i| drop(turn(i)));
+    for i in 0..20 {
+        turn(i);
+    }
     let read: Duration = (20..28).map(&mut turn).sum();
     let back: Duration = (20..28).rev().map(&mut turn).sum();
     println!("8 pages for the first time {read:?}, and back {back:?}");
