@@ -87,6 +87,7 @@ mod tags;
 mod tagtables;
 mod tagtree;
 mod talk;
+mod tape;
 mod text;
 mod textbox;
 mod trust;
@@ -161,6 +162,7 @@ pub use sums::{Allowed, Calc, FieldFormat};
 pub use tags::*;
 pub use tagtables::{Faults, TagCell, TagTable};
 pub use tagtree::*;
+pub use tape::*;
 pub use text::*;
 pub use textbox::*;
 

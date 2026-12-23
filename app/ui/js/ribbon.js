@@ -59,7 +59,7 @@ const TABS = [
     ['Notes', `${MARKS[1]} mark-textbox mark-callout pin`, ''],
     ['Draw', MARKS[2], 'mark-polygon mark-cloud mark-polyline mark-eraser'],
     ['Stamp', 'stamps ticks', ''],
-    ['Measure', 'measure-distance measure-path measure-area', ''],
+    ['Measure', 'measure-distance measure-path measure-area', 'calculator'],
     ['Look at', '', 'comments-hide notes-open'],
     ['Copies', '', 'comments-copy comments-paste comments-paste-same'],
     ['Manage', 'compare', 'comments-report comments-export comments-import comments-name keep-tool single-keys'],

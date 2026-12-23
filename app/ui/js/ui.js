@@ -321,6 +321,7 @@ const PATHS = {
   hidenotes: 'M4 4h12v9h-5l-3.500 3.500V13H4z|M3 17L17 3',
   opennotes: 'M3 4h8v6H6.500L4.500 12v-2H3z|M13 8h4v6h-1.500v2L13.500 14H9v-2',
   findhere: 'M5 3h6v11l-3-2.500L5 14z|M17 10h-4.500M14.500 7.500L12 10l2.500 2.500',
+  calculator: 'M4.500 2.500h11v15h-11zM7 5.500h6v2.500H7z|M7.200 11h.1M10 11h.1M12.800 11h.1M7.200 14h.1M10 14h.1M12.800 14h.1',
   sample: 'M3 15.500L7 5l4 10.500M4.500 12h5|M13 6h4M13 10h4M13 14h4',
 };
 /** What comes after a bar in a path is drawn in the accent colour. */
