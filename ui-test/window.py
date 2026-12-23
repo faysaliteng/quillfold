@@ -38,6 +38,7 @@ REPORT = str(SAMPLES / "report.pdf")
 AGAIN = [["restart", "window"], ["rest"], ["see"]]
 def left(o, a=0, b=-1):
     x, y = see(o, a), see(o, b)
+    must(y["marked"] == x["marked"] == [str(y["page"] + 1)], ("marked at the side", x["marked"], y["marked"], y["page"]))
     must(x["tabs"] == y["tabs"] and x["page"] == y["page"] and near(x["zoom"], y["zoom"], .1) and all(near(p, q, 3) for p, q in zip(x["box"], y["box"])), [(s["tabs"], s["page"], s["zoom"], s["box"]) for s in (x, y)])
 V("open again at a page", [["goto", 5], ["pause", 400], ["see"]] + AGAIN, lambda o: (left(o), must(see(o)["page"] == 5, see(o)["page"])), last=True)
 V("open again zoomed", [["press", "zoom-100"], ["view", 3], ["goto", 3], ["wheel", 150], ["pause", 400], ["see"]] + AGAIN, lambda o: (left(o), must(see(o)["zoom"] > 200)), last=True)

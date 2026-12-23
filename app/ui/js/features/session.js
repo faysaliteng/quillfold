@@ -54,5 +54,7 @@ export function putBack({ doc, view } = S) {
   view.el.scrollTop = view.tops[p.page] + p.at[1] * view.scale;
   view.update();
   emit('view');
+  // The page was not turned to, so nobody has heard of it yet, such as the list of pages.
+  emit('page', view);
   return true;
 }

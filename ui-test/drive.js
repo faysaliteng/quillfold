@@ -194,6 +194,7 @@ const state = () => {
     body: document.body.className, paper: document.body.dataset.paper, scheme: document.documentElement.style.colorScheme, rulers: document.querySelectorAll('.ruler').length,
     active: document.getElementById('active')?.hidden === false ? document.getElementById('active').innerText : '',
     notice: document.getElementById('notice').hidden ? '' : document.getElementById('notice').innerText, dialog: top()?.innerText ?? '', glass: !!document.querySelector('.glass:not([hidden])'),
+    marked: [...document.querySelectorAll('#side .thumbs .thumb.chosen span')].map((x) => x.textContent),
     chosen: [...document.querySelectorAll('#grid .chosen')].map((t) => +t.innerText.trim()), selected: getSelection().toString(), full: !!document.fullscreenElement, back: getComputedStyle(document.body).backgroundColor,
     labels: [...document.querySelectorAll('#props:not([hidden]) [aria-label]')].map((e) => e.ariaLabel), status_hint: document.getElementById('hint').textContent, undo: S.doc?.info.undo, redo: S.doc?.info.redo, bar: document.querySelector('.selection-bar')?.innerText ?? '', props: document.getElementById('props')?.innerText ?? '',
   };
