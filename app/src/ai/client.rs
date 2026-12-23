@@ -6,10 +6,11 @@ use serde::Serialize;
 use serde_json::Value;
 use std::io::Read;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use ureq::http::{header::HeaderValue, Response, Uri};
-use ureq::{Agent, Body, Error, Timeout};
+use ureq::http::{header::HeaderValue, response, Uri};
+use ureq::{Agent, Error, Timeout};
 
 /// What went wrong, in plain words.
 #[derive(Serialize, Clone, Debug)]
@@ -63,14 +64,23 @@ impl Default for Times {
     }
 }
 
-/// Ends a request from another thread, also while it waits.
+/// For tests: connections that go on although they were told to end, as it happens on Windows.
+#[cfg(test)]
+pub static DEAF: AtomicBool = AtomicBool::new(false);
+
+/// Ends a request from another thread, also while it waits. Whoever asked is free at once. The connection is told to
+/// end as well, but not every system does that while it waits for the other side.
 #[derive(Clone, Default)]
 pub struct Stop(Arc<(AtomicBool, Mutex<Option<Agent>>)>);
 impl Stop {
     pub fn stop(&self) {
         self.0 .0.store(true, SeqCst);
         if let Some(a) = self.agent().take() {
-            a.shutdown();
+            #[cfg(test)]
+            if DEAF.load(SeqCst) {
+                return;
+            }
+            std::thread::spawn(move || a.shutdown());
         }
     }
     pub fn stopped(&self) -> bool {
@@ -97,6 +107,50 @@ impl Stop {
             std::thread::sleep(Duration::from_millis(50));
         }
         Ok(())
+    }
+}
+
+/// What comes from a server.
+enum News {
+    Head(Box<response::Parts>),
+    Bytes(Vec<u8>),
+    End,
+}
+/// The other end of a request, which runs on a thread of its own.
+struct Line<'a> {
+    news: Receiver<Result<News, Error>>,
+    place: &'a Place,
+    stop: &'a Stop,
+}
+impl Line<'_> {
+    /// Waits for the next thing, but never longer than until it is stopped. What comes after that is lost.
+    fn next(&self, reading: bool) -> Result<News, Fault> {
+        loop {
+            let news = self.news.recv_timeout(Duration::from_millis(40));
+            if self.stop.stopped() {
+                return Err(Fault::stopped());
+            }
+            match news {
+                Ok(Ok(n)) => return Ok(n),
+                Ok(Err(e)) => return Err(self.place.trouble(&e, self.stop, reading)),
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return Err(Fault::new(Kind::Other, "Something went wrong inside the assistant.")),
+            }
+        }
+    }
+    /// The next bytes of the answer, or nothing at its end.
+    fn read(&self) -> Result<Option<Vec<u8>>, Fault> {
+        match self.next(true)? {
+            News::Bytes(b) => Ok(Some(b)),
+            _ => Ok(None),
+        }
+    }
+    fn all(&self) -> Result<Vec<u8>, Fault> {
+        let mut all = vec![];
+        while let Some(b) = self.read()? {
+            all.extend(b);
+        }
+        Ok(all)
     }
 }
 
@@ -163,7 +217,7 @@ impl Place {
         }
     }
 
-    fn send(&self, path: &str, body: Option<&Value>, times: Times, stop: &Stop) -> Result<Response<Body>, Fault> {
+    fn send<'a>(&'a self, path: &str, body: Option<&Value>, times: Times, stop: &'a Stop) -> Result<(response::Parts, Line<'a>), Fault> {
         if ONLY_HERE && !self.here {
             return Err(Fault::new(Kind::Other, "The test server only talks to this computer."));
         }
@@ -191,16 +245,35 @@ impl Place {
             headers.push((name, value));
         }
         headers.extend(self.provider.headers().iter().map(|(k, v)| (*k, HeaderValue::from_static(v))));
-        let done = match body {
-            Some(b) => headers.into_iter().fold(agent.post(&url).content_type("application/json"), |r, (k, v)| r.header(k, v)).send(b.to_string()),
-            None => headers.into_iter().fold(agent.get(&url), |r, (k, v)| r.header(k, v)).call(),
-        };
-        let mut r = done.map_err(|e| self.trouble(&e, stop, false))?;
-        let status = r.status().as_u16();
+        let body = body.map(Value::to_string);
+        // A few pieces may wait here. When nobody listens any more, the thread ends with the next one.
+        let (tx, news) = mpsc::sync_channel(16);
+        std::thread::spawn(move || {
+            let work = || -> Result<(), Error> {
+                let r = match body {
+                    Some(b) => headers.into_iter().fold(agent.post(&url).content_type("application/json"), |r, (k, v)| r.header(k, v)).send(b),
+                    None => headers.into_iter().fold(agent.get(&url), |r, (k, v)| r.header(k, v)).call(),
+                }?;
+                let (head, body) = r.into_parts();
+                let mut open = tx.send(Ok(News::Head(Box::new(head)))).is_ok();
+                let (mut from, mut buf) = (body.into_with_config().limit(256 << 20).reader(), vec![0; 16 << 10]);
+                while open {
+                    let n = from.read(&mut buf)?;
+                    open = tx.send(Ok(if n == 0 { News::End } else { News::Bytes(buf[..n].to_vec()) })).is_ok() && n > 0;
+                }
+                Ok(())
+            };
+            if let Err(e) = work() {
+                let _ = tx.send(Err(e));
+            }
+        });
+        let line = Line { news, place: self, stop };
+        let News::Head(head) = line.next(false)? else { return Err(Fault::new(Kind::Other, "Something went wrong inside the assistant.")) };
+        let status = head.status.as_u16();
         if (200..300).contains(&status) {
-            return Ok(r);
+            return Ok((*head, line));
         }
-        let header = |k: &str| r.headers().get(k).and_then(|v| v.to_str().ok()).map(str::to_owned);
+        let header = |k: &str| head.headers.get(k).and_then(|v| v.to_str().ok()).map(str::to_owned);
         let (wait, to) = (header("retry-after").and_then(|w| w.trim().parse().ok()), header("location"));
         if (300..400).contains(&status) {
             let to = to.and_then(|t| t.parse::<Uri>().ok()?.host().map(str::to_owned)).map(|h| self.clean(&h, 100));
@@ -210,9 +283,12 @@ impl Place {
             }));
         }
         let mut text = vec![];
-        let _ = r.body_mut().as_reader().take(64 << 10).read_to_end(&mut text);
-        if stop.stopped() {
-            return Err(Fault::stopped());
+        while text.len() < 64 << 10 {
+            match line.read() {
+                Ok(Some(b)) => text.extend(b),
+                Err(f) if f.kind == Kind::Stopped => return Err(f),
+                _ => break,
+            }
         }
         let v = serde_json::from_slice::<Value>(&text).unwrap_or(Value::Null);
         // Gemini may put its error into a list.
@@ -304,9 +380,8 @@ impl Place {
         }
     }
     fn talk_once(&self, ask: &Request, times: Times, stop: &Stop, hear: &mut dyn FnMut(Bit)) -> Result<Why, Fault> {
-        let mut r = self.send(&ask.path, Some(&ask.body), times, stop)?;
-        let whole = self.provider.events() && r.headers().get("content-type").and_then(|t| t.to_str().ok()).is_some_and(|t| t.starts_with("application/json"));
-        let mut body = r.body_mut().with_config().limit(256 << 20).reader();
+        let (head, line) = self.send(&ask.path, Some(&ask.body), times, stop)?;
+        let whole = self.provider.events() && head.headers.get("content-type").and_then(|t| t.to_str().ok()).is_some_and(|t| t.starts_with("application/json"));
         let (mut why, mut end, mut heard) = (None, false, false);
         let mut take = |piece: &[u8]| -> Result<bool, Fault> {
             heard = true;
@@ -320,20 +395,16 @@ impl Place {
             }
             Ok(end)
         };
-        let failed = |e: std::io::Error| self.trouble(&Error::from(e), stop, true);
         if whole {
-            let mut all = vec![];
-            body.read_to_end(&mut all).map_err(failed)?;
-            take(&all)?;
+            take(&line.all()?)?;
         } else {
             let mut pieces = Pieces::new(self.provider.events());
-            let (mut buf, mut out) = (vec![0; 16 << 10], vec![]);
+            let mut out = vec![];
             'all: loop {
-                let n = body.read(&mut buf).map_err(failed)?;
-                if n == 0 {
-                    pieces.finish(&mut out);
-                } else {
-                    pieces.push(&buf[..n], &mut out)?;
+                let more = line.read()?;
+                match &more {
+                    Some(b) => pieces.push(b, &mut out)?,
+                    None => pieces.finish(&mut out),
                 }
                 for p in out.drain(..) {
                     if stop.stopped() {
@@ -343,7 +414,7 @@ impl Place {
                         break 'all;
                     }
                 }
-                if n == 0 {
+                if more.is_none() {
                     break;
                 }
             }
@@ -366,9 +437,7 @@ impl Place {
         let mut all: Vec<Model> = vec![];
         let mut after = None;
         for _ in 0..20 {
-            let mut r = self.send(&self.provider.models_path(after.as_deref()), None, times, stop)?;
-            let mut text = vec![];
-            r.body_mut().with_config().limit(32 << 20).reader().read_to_end(&mut text).map_err(|e| self.trouble(&Error::from(e), stop, true))?;
+            let text = self.send(&self.provider.models_path(after.as_deref()), None, times, stop)?.1.all()?;
             let list = serde_json::from_slice(&text).ok().and_then(|v| self.provider.read_models(&v));
             let Some((models, next)) = list else { return Err(Fault::new(Kind::Broken, format!("The list of models from {} could not be read. Check the address, or type the name of the model.", self.name()))) };
             all.extend(models);

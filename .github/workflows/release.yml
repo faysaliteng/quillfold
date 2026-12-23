@@ -35,6 +35,13 @@ jobs:
       - name: Make the installer
         working-directory: app
         run: npx --yes @tauri-apps/cli@2.13.1 build ${{ matrix.args }}
+        # The registrations of Quillfold at cloud services, see docs/CONNECTORS.md. It can be built without them.
+        env:
+          QUILLFOLD_MICROSOFT_CLIENT: ${{ vars.QUILLFOLD_MICROSOFT_CLIENT }}
+          QUILLFOLD_DROPBOX_CLIENT: ${{ vars.QUILLFOLD_DROPBOX_CLIENT }}
+          QUILLFOLD_DOCUSIGN_CLIENT: ${{ vars.QUILLFOLD_DOCUSIGN_CLIENT }}
+          QUILLFOLD_GOOGLE_CLIENT: ${{ vars.QUILLFOLD_GOOGLE_CLIENT }}
+          QUILLFOLD_GOOGLE_SECRET: ${{ secrets.QUILLFOLD_GOOGLE_SECRET }}
       - name: Install it, open a PDF, and see that it stays open (Mac)
         if: runner.os == 'macOS'
         run: |

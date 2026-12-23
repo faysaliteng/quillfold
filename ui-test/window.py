@@ -55,6 +55,10 @@ V("a document opens at the start when switched off", [["goto", 5], ["pause", 400
 V("no menu of the browser", [["byitself", s_] for s_ in ("#stage .page", "#ribbon", "#side", "#tabs", "#status")], lambda o: must(o["byitself"] == [False] * 5, o["byitself"]))
 V("the menu for writing stays", [["byitself", "#seek input"]], lambda o: must(o["byitself"] == [True], o["byitself"]))
 V("the window is never loaded anew", [["byitself", "", *k_] for k_ in (("r", ["Control"]), ("R", ["Control", "Shift"]), ("r", ["Meta"]), ("F5", ["Control"]))], lambda o: must(o["byitself"] == [False] * 4, o["byitself"]))
+# WebKit closes a menu that is opened by pressing the right button as soon as the button is let go.
+V("a menu opens when the right button is let go", [["press", "edit-all"], ["rest"], ["rightheld", "#stage .page"]], lambda o: must(o["rightheld"] == [[False, True]], o["rightheld"]))
+# WebKit, which only a Mac has, empties the clipboard when nothing is chosen and nobody says that there is nothing to copy.
+V("copying nothing keeps the clipboard", [["copykept"], ["hitit", "#seek input"], ["copykept", "#seek input"], ["write", "abc"], ["key", "a", ["Mod"]], ["copykept", "#seek input"]], lambda o: must(o["copykept"] == [sys.platform == "darwin"] * 2 + [False], o["copykept"]))
 
 # ---- Settings, and keys of one's own
 def text(o, k=-1): return o["texts"][k]
@@ -224,7 +228,7 @@ QUICK = [["press", "quick-bar"], ["dialog", "Quick bar"]]
 PUT = [["hitit", "#tab-home"], ["hitit", "#ribbon [data-id=hand]", 0, {"button": "right"}], ["menuitem", "Put into the quick bar"]]
 case("quick bar at first", [["bar"], ["press", "rotate-right"], ["bar"], ["hitit", "#quick [data-id=undo]"], ["bar"], ["hitit", "#quick [data-id=redo]"]], lambda o, p: must(bars(o) == [USUAL, ["Open", "Save", "Print", "Undo", "Redo off"], ["Open", "Save off", "Print", "Undo off", "Redo"]] and int(reader(p).pages[0].get("/Rotate", 0)) % 360 == 90, (bars(o), reader(p).pages[0].get("/Rotate"))))
 V("quick bar by a right click", PUT + [["bar"], ["hitit", "#quick [data-id=hand]"], ["see"], ["hitit", "#quick [data-id=hand]", 0, {"button": "right"}], ["menuitem", "Take out"], ["bar"]], lambda o: must(bars(o) == [[*USUAL, "Hand"], USUAL] and see(o)["tool"] == "hand", (bars(o), see(o)["tool"])))
-V("quick bar button with a menu", [["hitit", "#ribbon [data-id=zoom]", 0, {"button": "right"}], ["menuitem", "Put into the quick bar"], ["hitit", "#quick [data-id=zoom]"], ["menuitem", "200%"], ["see"]], lambda o: must(near(see(o)["zoom"], 200, .1), see(o)["zoom"]))
+V("quick bar button with a menu", [["hitit", "#tab-home"], ["hitit", "#ribbon [data-id=zoom]", 0, {"button": "right"}], ["menuitem", "Put into the quick bar"], ["hitit", "#quick [data-id=zoom]"], ["menuitem", "200%"], ["see"]], lambda o: must(near(see(o)["zoom"], 200, .1), see(o)["zoom"]))
 V("quick bar changed in its window", QUICK + [["field", "Search tools to add", "magnifier"], ["hitit", "dialog >> Add: Magnifier"], ["bar"], ["hitit", "dialog >> Further to the front: Magnifier"], ["bar"], ["hitit", "dialog >> Take out: Print"], ["bar"]] + CLOSE + [["restart", "window"], ["rest"], ["bar"]] + QUICK + [["hitit", "dialog >> Back to Normal"]] + CLOSE + [["bar"]], lambda o: must(bars(o) == [[*USUAL, "Magnifier"], [*USUAL[:4], "Magnifier", USUAL[4]], ["Open", "Save off", "Undo off", "Magnifier", "Redo off"], ["Open", "Save off", "Undo off", "Magnifier", "Redo off"], USUAL], bars(o)), last=True)
 V("quick bar from the settings", page("Look") + [["click", "Change…"], ["dialog", "Quick bar"]] + CLOSE, lambda o: None)
 V("quick bar when it is full", QUICK + [["hitit", ".quick-all button", 0]] * 7 + [["read"], ["bar"]] + CLOSE + [["places", "#quick button, #name, #seek"]], lambda o: must(len(bars(o)[0]) == 12 and "The bar is full" in o["read"][0] and apart(o["places"][0]), (bars(o), o["places"])))
