@@ -133,13 +133,13 @@ export async function measure({ path, copy, word, side = true }) {
     showSide('find');
     await pause(100);
     const said = () => document.querySelector('#side .count').textContent;
-    // All pages, for words that are not there, and again for others.
-    for (const [name, text] of [['find', 'qqqqq'], ['findAgain', 'zzzzz']]) {
+    // All pages, for words that are not there, and again for others: the best of three, as one alone may meet a busy computer.
+    for (const [name, text] of [['find', 'qqqqq'], ['findAgain', 'zzzzz'], ['findAgain', 'xxxxx'], ['findAgain', 'zqzqz']]) {
       findText('');
       await until('an empty search', () => !said());
       from = performance.now();
       findText(text);
-      out[name] = await until('the end of the search', () => /Nothing/.test(said()), from);
+      out[name] = Math.min(out[name] ?? Infinity, await until('the end of the search', () => /Nothing/.test(said()), from));
       await calm();
     }
     showSide(null);

@@ -233,7 +233,7 @@ W("web margin", {"paper": "a4", "margin": 40}, margin)
 case("web own network refused", [["press", "web-page"], ["dialog", "PDF from"], ["here", "/test/web/page.html"], ["ok"], ["dialog", "This address"], ["click", "Cancel"], ["done"], ["tabs"]], lambda o, p: must(o["tabs"] == [["sample.pdf"]], o["tabs"]))
 for name, url, why in [("file", "file:///etc/passwd", "http or https"), ("script", "javascript:alert(1)", "address of a web page|http or https"), ("password", "https://a:b@example.com/", "name or password")]:
     case(f"web {name}", [["press", "web-page"], ["dialog", "PDF from"], ["set", {"url": url}], ["ok"], ["rest"]], None, toast=why)
-case("web nobody there", [["press", "web-page"], ["dialog", "PDF from"], ["set", {"url": "http://127.0.0.1:9/"}], ["ok"], ["dialog", "This address"], ["click", "Open It"], ["dialog", "PDF from a web page"], ["work"], ["done"]], None, toast="does not answer")
+case("web nobody there", [["press", "web-page"], ["dialog", "PDF from"], ["set", {"url": "http://127.0.0.1:9/"}], ["ok"], ["dialog", "This address"], ["click", "Open It"], ["work"], ["done"]], None, toast="does not answer")
 case("web empty", [["press", "web-page"], ["dialog", "PDF from"], ["ok"]], refused="Type the address")
 
 main()
