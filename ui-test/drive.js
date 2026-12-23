@@ -146,6 +146,19 @@ const state = () => {
 };
 
 const STEPS = {
+  // For cloud.py.
+  /** Forgets all connections and names the world that the server is to play. */
+  clouds: async (o, client) => { for (const a of (await call('cloud_state')).accounts) await call('cloud_disconnect', { account: a.id }); for (const app of ['microsoft', 'google', 'dropbox', 'box']) await call('cloud_setup', { app, client, secret: client && (app === 'google' || app === 'box') ? 'made-up' : null }); },
+  /** Waits until a list has been read. */
+  cloudlist: async () => { await until('the list', () => top()?.querySelector('.cloud-list') && !/Looking…/.test(top().innerText)); await rest(); },
+  cloudrow: async (o, name) => { const b = await until(name, () => [...document.querySelectorAll('.cloud-row > button:first-child')].find((x) => x.title === name)); await tap(middle(b)); await sleep(20); },
+  arrived: async (o, name) => { await until(name, () => S.doc?.cloud?.name === name && !dialogs().length); await rest(); },
+  /** Waits until the work in the corner is under way, and stops it. */
+  transfer: async (o, words, stop = true) => { const t = await until(words, () => [...document.querySelectorAll('.transfer')].find((x) => x.innerText.includes(words))); await sleep(400); if (stop) await tap(middle(t.querySelector('button'))); },
+  quick: async (o, cmd, args) => { const t = performance.now(); await S.doc.run(cmd, args); (o.quick ??= []).push(performance.now() - t); },
+  rowmark: async (o, name) => { const b = [...document.querySelectorAll('.cloud-row > button:first-child')].find((x) => x.title === name); (o.rowmarks ??= []).push(b.querySelector('.badge')?.title ?? null); },
+  hears: async (o, cmd) => { (o.hears ??= []).push(await call(cmd)); },
+  ribbon: async (o, id) => { for (const t of document.querySelectorAll('#ribbon-tabs [role=tab]')) { t.click(); const b = document.querySelector(`#ribbon [data-id="${id}"]`); if (b) { (o.ribbon ??= []).push(!b.disabled); return; } } },
   // With mouse and keyboard. Places are in points from the top left of a page, counted from 0.
   drag: async (o, i, a, b, held) => { const [p, q] = await pageOf(i, a, b); await pull(p, q, hold(held)); await rest(); },
   tap: async (o, i, at, more = {}) => { const [p] = await pageOf(i, at); await tap(p, { ...more, held: hold(more.held) }); await rest(); },

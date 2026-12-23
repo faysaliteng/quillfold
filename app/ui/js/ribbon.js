@@ -11,6 +11,7 @@ const MARKS = ['mark-highlight mark-underline mark-strikeout', 'mark-note', 'mar
 const TABS = [
   ['file', 'File', [
     ['Document', 'open save save-as', 'print close'],
+    ['Cloud', 'cloud', ''],
     ['Make a PDF', 'from-files new-blank web-page', 'combine pictures from-clipboard portfolio-new'],
     ['Save in another form', 'to-word export-png save-archive', ''],
     ['Send', 'send-mail', 'portfolio-show'],
@@ -88,6 +89,10 @@ const TABS = [
     ['Sign', 'sign sign-certificate certify', 'time-stamp digital-ids signature-looks'],
     ['Check', 'check-signatures lasting trusted-places', ''],
   ], 'Protect and sign'],
+  ['share', 'Share', [
+    ['Cloud', 'cloud cloud-save', ''],
+    ['Send', 'send-mail', ''],
+  ], 'Share'],
   ['check', 'Accessibility', [
     ['Check', 'access-setup access-check', ''],
     ['Tags', 'access-tag access-order access-pictures access-tables', ''],

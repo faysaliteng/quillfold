@@ -296,6 +296,8 @@ const PATHS = {
   reword: 'M3 5h9M3 9h6M3 13h4|M9.500 16.500l.7-2.700 5.600-5.600 2 2-5.600 5.600z',
   translate: 'M2.500 4.500h9M7 2.500v2M4 11.500c3-1.500 5-4 5.500-7M4.500 7.500c1 2 2.700 3.200 5 4|M10 17.500l3.500-8.500 3.500 8.500M11.200 14.700h4.600',
   options: 'M3 5.500h6M13 5.500h4M3 14.500h2M9 14.500h8|M11 3.500a2 2 0 1 1 0 4 2 2 0 1 1 0-4zM7 12.500a2 2 0 1 1 0 4 2 2 0 1 1 0-4z',
+  clouds: 'M5.500 15.500a3.500 3.500 0 0 1-.4-7 5 5 0 0 1 9.600-.7 3.900 3.900 0 0 1-.4 7.700z',
+  cloudsave: 'M6 13.500H5a3.300 3.300 0 0 1 0-6.600 5 5 0 0 1 9.600-.7 3.700 3.700 0 0 1 .4 7.300h-1|M10 17V9.500M7 12.200l3-3 3 3',
   spelling: 'M3 11l3.200-8 3.200 8M4 8.500h4.500M12 3v8M12 7.500c0-3 4.500-3 4.500.7s-4.500 3.700-4.500.7|M7 15l2.500 2.500L15 13',
 
   // Comments: pictures of notes, several at once, copies.
@@ -490,7 +492,8 @@ export function popupMenu(anchor, items) {
   const m = h('div', { class: 'menu', role: 'menu', popover: 'auto' }, items.map((i) => i
     ? h('button', { type: 'button', role: i.on == null ? 'menuitem' : 'menuitemradio', 'aria-checked': i.on == null ? null : String(i.on), dataset: i.id ? { id: i.id } : {}, disabled: i.disabled, onclick: () => { m.hidePopover(); i.run(); } }, i.icon && icon(i.icon), i.icon ? h('span', {}, i.text) : i.text)
     : h('hr')));
-  document.body.append(m);
+  // An open window lets nothing outside of it be used.
+  (anchor.closest?.('dialog') ?? document.body).append(m);
   m.addEventListener('toggle', (e) => {
     if (e.newState !== 'closed') return;
     m.remove();
