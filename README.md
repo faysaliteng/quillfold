@@ -187,8 +187,8 @@ cargo test --workspace               # needs poppler, and OpenSSL 3 (on a Mac: b
 On top of these, more than three thousand cases show the app's window in Chrome, press its buttons with a mouse and keyboard, choose the
 options of the tools, save, and let *other* programs judge the file: poppler, pypdf, OpenSSL and LibreOffice. The copies for archiving are judged by
 [veraPDF](https://verapdf.org), and the copies as OFD by two other readers. After each change, undo
-and redo are checked as well. See [ui-test/README.md](ui-test/README.md). Both run on macOS and Windows. Each installer is also
-installed and opened on both systems before it is offered.
+and redo are checked as well. See [ui-test/README.md](ui-test/README.md). Both run on macOS and Windows. Before a release is
+offered, its installers are used on both systems with a real mouse, keyboard and clipboard, see `ui-real`.
 
 ## Licence and thanks
 
