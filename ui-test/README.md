@@ -48,3 +48,5 @@ python3 ui-test/verapdf.py tmp/judge
 Copies as OFD are judged in `engine/tests/ofd.rs` by two readers that share no code with Quillfold or with each other:
 the Rust packages `ofd-core` (MIT) and `sofd` (Apache-2.0). They draw every page, and the test compares it with ours.
 Only `sofd` can cut a drawing by a path, and it is used on Mac and Windows only. Both are for tests and are not shipped.
+Where they disagree, the standard decides: `sofd` leaves the last corner of closed lines open and loses blanks next to signs
+like `&`, so pages with these are judged by `ofd-core` alone.
