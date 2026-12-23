@@ -173,6 +173,11 @@ impl Doc {
         let low = geo_low(geo, b).min(was.t0);
         let rtl = crate::order::most(text.chars()) == Some(true);
         let main = b.lines.iter().flat_map(|l| &l.objs).copied().max_by_key(|&o| t.objs[o].chars.len()).unwrap();
+        // A heading or a name on a line of its own keeps its look, if the new words have the same lines.
+        let mut looks = b.looks(&t.objs);
+        if looks.len() != text.split('\n').count() {
+            looks = vec![main; text.split('\n').count()];
+        }
         // A bullet or a number at the start stays the one that it is, and with it the way the lines are set in.
         let same = |(k, c): &(usize, char)| !rtl && !c.is_alphabetic() && b.lines[0].chars.get(*k).is_some_and(|o| o.u == *c);
         let kept = text.chars().enumerate().take_while(same).count();
@@ -182,11 +187,14 @@ impl Doc {
             if part < 1.0 && t.objs[main].eff() * part < TINY {
                 break;
             }
+            let mut line = 0;
             let new: Vec<NewCh> = text
                 .chars()
                 .enumerate()
                 .map(|(k, u)| {
                     let old = (k < kept).then_some((0, k));
+                    let main = looks[line];
+                    line += (u == '\n') as usize;
                     let o = old.map_or(main, |(i, k)| b.lines[i].chars[k].obj);
                     let mut style = Style::of(o, &t.objs[o]);
                     style.size *= part;
@@ -237,16 +245,24 @@ fn clean(text: &str) -> String {
 }
 
 impl Block {
-    fn flowing(&self) -> String {
+    /// For each line, whether the one after it goes on with the same sentence.
+    fn soft_ends(&self) -> Vec<bool> {
         let right = if self.align() == Align::Both { self.flush_right() } else { self.right() };
+        (0..self.lines.len()).map(|i| self.soft(i, right)).collect()
+    }
+    fn flowing(&self) -> String {
+        let soft = self.soft_ends();
         let mut out = String::new();
         for (i, l) in self.lines.iter().enumerate() {
             let t = l.text();
             let t = t.trim();
-            if i > 0 && self.soft(i - 1, right) {
-                // A word that was divided at the end of a line.
+            if i > 0 && soft[i - 1] {
+                // A word that was divided at the end of a line. In "one-\nto-one" the hyphen belongs there.
+                let word = t.split(' ').next().unwrap_or_default();
                 if out.ends_with(['-', '\u{2010}']) && out.chars().rev().nth(1).is_some_and(char::is_lowercase) && t.starts_with(char::is_lowercase) {
-                    out.pop();
+                    if !word.contains('-') {
+                        out.pop();
+                    }
                 } else if !out.is_empty() && !t.is_empty() {
                     out.push(' ');
                 }
@@ -256,6 +272,17 @@ impl Block {
             out += t;
         }
         out.trim().to_owned()
+    }
+    /// The look that most letters have, for each part that ends with a line end of its own.
+    fn looks(&self, objs: &[Obj]) -> Vec<usize> {
+        let mut parts: Vec<Vec<usize>> = vec![vec![]];
+        for (l, soft) in self.lines.iter().zip(self.soft_ends()) {
+            parts.last_mut().unwrap().extend(&l.objs);
+            if !soft {
+                parts.push(vec![]);
+            }
+        }
+        parts.iter().filter_map(|p| p.iter().copied().max_by_key(|&o| objs[o].chars.len())).collect()
     }
     fn span(&self) -> Span {
         let (a, z) = (&self.lines[0], &self.lines[self.lines.len() - 1]);

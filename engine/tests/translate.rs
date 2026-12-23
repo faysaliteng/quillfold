@@ -46,6 +46,10 @@ fn a_paragraph_is_read_as_one_text() {
     let text: String = lines.iter().enumerate().map(|(i, l)| text_at(72, 700 - 14 * i as i32, l)).collect();
     let mut d = open(&one(&text, lopdf::dictionary! {}));
     assert!(d.wordings(0).unwrap()[0].text.contains("goes to the harbour, where"), "{:#?}", d.wordings(0).unwrap());
+    let lines = ["This line is long enough to be a full one, and it tells about the one-", "to-one talks between the people at the harbour and those who came", "later."];
+    let text: String = lines.iter().enumerate().map(|(i, l)| text_at(72, 700 - 14 * i as i32, l)).collect();
+    let mut d = open(&one(&text, lopdf::dictionary! {}));
+    assert!(d.wordings(0).unwrap()[0].text.contains("the one-to-one talks"), "{:#?}", d.wordings(0).unwrap());
 }
 
 #[test]
@@ -202,4 +206,29 @@ fn neighbours_that_grow_share_the_room() {
     let after = d.render(0, 1.0, None).unwrap();
     let blue = |p: &(u32, u32, Vec<u8>)| p.2.chunks(4).filter(|c| like([c[0], c[1], c[2]], [51, 102, 204]) || like([c[2], c[1], c[0]], [51, 102, 204])).count();
     assert!(blue(&before) > 10000 && blue(&after) == blue(&before), "{} {}", blue(&before), blue(&after));
+}
+
+#[test]
+fn lines_of_their_own_keep_their_look() {
+    // A name, a place and an address in one paragraph, each in its own look.
+    let mut m = Mk::new();
+    let mut c = String::new();
+    for (i, (f, color, t)) in [("F1", "0.8 0 0", "Harbour master"), ("F1", "0 0 0", "Pier"), ("F2", "0 0 0", "room 7 on the second floor of the office")].into_iter().enumerate() {
+        c += &format!("BT {color} rg /{f} 12 Tf 72 {} Td ({t}) Tj ET ", 700 - 14 * i);
+    }
+    let mono = lopdf::dictionary! { "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Courier", "Encoding" => "WinAnsiEncoding" };
+    m.page(&c, lopdf::dictionary! { "Font" => lopdf::dictionary! { "F1" => helv(), "F2" => mono } }, lopdf::dictionary! {});
+    let mut d = open(&m.done());
+    let all = d.wordings(0).unwrap();
+    assert!(all.len() == 1 && all[0].text.lines().count() == 3, "{all:#?}");
+    assert!(put(&mut d, &[(all[0].id, all[0].text.replace("Harbour master", "Hafenmeister").replace("Pier", "Mole"))]).unwrap().is_empty());
+    let b = find(&mut d, 0, "Hafenmeister");
+    let look: Vec<_> = b.lines.iter().map(|l| (l.text.as_str(), l.mono)).collect();
+    assert_eq!(look, [("Hafenmeister", false), ("Mole", false), ("room 7 on the second floor of the office", true)]);
+    let pic = d.render(0, 1.0, None).unwrap();
+    let red = |l: usize| {
+        let r = b.lines[l].rect;
+        (r.y as usize..(r.y + r.h) as usize).flat_map(|y| (r.x as usize..(r.x + r.w) as usize).map(move |x| (y * 612 + x) * 4)).filter(|&i| pic.2[i].abs_diff(pic.2[i + 2]) > 90).count()
+    };
+    assert!(red(0) > 20 && red(1) == 0 && red(2) == 0, "{} {} {}", red(0), red(1), red(2));
 }
