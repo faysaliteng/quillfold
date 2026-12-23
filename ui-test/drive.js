@@ -273,6 +273,9 @@ const STEPS = {
   /** The commands that were sent to the engine since the last time. */
   asked: async (o) => { (o.asked ??= []).push(performance.getEntriesByType('resource').map((e) => e.name.split('/api/')[1]).filter(Boolean)); performance.clearResourceTimings(); },
   /** What can be switched on and off in the find panels, and what is on. */
+  bar: async (o) => { await rest(); (o.bar ??= []).push([...document.querySelectorAll('#quick button')].map((b) => b.ariaLabel + (b.disabled ? ' off' : ''))); },
+  /** Where these lie in the window: [left, top, width, height]. */
+  places: async (o, sel) => { await rest(); (o.places ??= []).push([...document.querySelectorAll(sel)].map((e) => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; })); },
   stage: async (o) => { await rest(); (o.stage ??= []).push(getComputedStyle(document.getElementById('stage')).backgroundColor); },
   options: async (o) => { await rest(); (o.options ??= []).push([...document.querySelectorAll('#side [data-option]')].map((b) => [b.dataset.option, b.checked ?? b.getAttribute('aria-pressed') === 'true'])); },
   /** What stands out of the sidebar to the right, where it is cut off. */
@@ -637,7 +640,7 @@ async function rest_of(c, out, o, first) {
   if (localStorage.getItem('props-folded') === 'true') document.getElementById('props-handle').click();
   if (document.body.classList.contains('present')) await robot([['down', 'Escape'], ['up', 'Escape']]);
   for (const i of await call('index_list')) await call('index_remove', { folder: i.folder });
-  for (const k of ['effect', 'layout', 'paper', 'theme', 'ruler', 'gridlines', 'signature', 'comment-colors', 'pen-width', 'text-style', 'stamp-date', 'stamp-name', 'speech-rate', 'stamp-server', 'keep-every', 'reopen', 'remember-places', 'keys', 'open-fit', 'form-tint', 'form-hello', 'recent-count', 'snap-grid', 'grid-step', 'guides', 'guide-lines', 'heed-opening', 'heed-turns', 'advance', 'advance-loop', 'present-back', 'find-files', 'glide', 'author', 'keep-tool', 'print', 'print-sets', 'web', 'smaller', 'page-pictures', 'usual-looks', 'look-open', 'shape-width', 'shape-fill', 'textbox', 'measure-color', 'measure-width', 'single-keys']) if (!(c.keep ?? []).includes(k)) prefs.set(k, undefined);
+  for (const k of ['effect', 'layout', 'paper', 'theme', 'ruler', 'gridlines', 'signature', 'comment-colors', 'pen-width', 'text-style', 'stamp-date', 'stamp-name', 'speech-rate', 'stamp-server', 'keep-every', 'reopen', 'remember-places', 'keys', 'open-fit', 'form-tint', 'form-hello', 'recent-count', 'snap-grid', 'grid-step', 'guides', 'guide-lines', 'heed-opening', 'heed-turns', 'advance', 'advance-loop', 'present-back', 'quick', 'find-files', 'glide', 'author', 'keep-tool', 'print', 'print-sets', 'web', 'smaller', 'page-pictures', 'usual-looks', 'look-open', 'shape-width', 'shape-fill', 'textbox', 'measure-color', 'measure-width', 'single-keys']) if (!(c.keep ?? []).includes(k)) prefs.set(k, undefined);
   // Every part of the app reads them again.
   emit('settings', '');
   if (S.doc) await STEPS.sidepages();

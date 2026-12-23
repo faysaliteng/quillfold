@@ -25,6 +25,7 @@ import { settings } from './features/settings.js';
 import { offer } from './features/recovery.js';
 import { freeze, lastTime, putBack, reopens } from './features/session.js';
 import { addCommands, checkIds, everything, find, refreshRibbon, show as showTab } from './ribbon.js';
+import { drawQuick } from './quick.js';
 import { kindButtons } from './comment.js';
 import { VIEW_COMMANDS, layoutButtons } from './viewtools.js';
 import { findText, step } from './find.js';
@@ -288,6 +289,8 @@ addCommands({
   save: { icon: 'save', label: 'Save', off: () => !S.doc || saved(S.doc) },
   'save-as': { icon: 'copy', label: 'Save as', title: 'Save under another name' },
   close: { icon: 'close', label: 'Close', title: 'Close this document' },
+  undo: { icon: 'undo', label: 'Undo', title: () => (S.doc?.info.undo ? `Undo ${S.doc.info.undo}` : 'Nothing to undo'), off: () => !S.doc?.info.undo },
+  redo: { icon: 'redo', label: 'Redo', title: () => (S.doc?.info.redo ? `Redo ${S.doc.info.redo}` : 'Nothing to redo'), off: () => !S.doc?.info.redo },
   combine: { icon: 'combine', label: 'Combine PDFs', title: 'Make one PDF from several', off: () => false },
   pictures: { icon: 'pictures2pdf', label: 'Pictures to PDF', off: () => false },
   'export-png': { icon: 'pages2picture', label: 'Page as picture', title: 'Save this page as a PNG picture' },
@@ -351,12 +354,7 @@ on('zoom', refreshRibbon);
 
 function toolbar() {
   const doc = S.doc?.info;
-  const cmd = (name, ic, label, disabled, title = label) => button({ icon: ic, label, title, disabled, onclick: () => command(name) });
-  $('quick').replaceChildren(
-    cmd('open', 'open', 'Open', false), cmd('save', 'save', 'Save', !doc || saved(S.doc)),
-    cmd('print', 'print', 'Print', !doc),
-    cmd('undo', 'undo', 'Undo', !doc?.undo, doc?.undo ? `Undo ${doc.undo}` : 'Nothing to undo'), cmd('redo', 'redo', 'Redo', !doc?.redo, doc?.redo ? `Redo ${doc.redo}` : 'Nothing to redo'),
-  );
+  drawQuick();
   $('name').textContent = doc ? doc.name : '';
   refreshRibbon();
 }

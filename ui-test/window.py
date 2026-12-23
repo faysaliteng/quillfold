@@ -185,6 +185,20 @@ V("full screen begins again", [["goto", 7], ["present"], ["arrive", 0], ["key", 
 V("full screen stops at the end", [["goto", 6], ["present"], ["arrive", 7], ["pause", 1800], ["see"], ["key", "Escape"]], lambda o: must(at(o) == [7], at(o)), prefs={"advance": 1})
 V("full screen has the chosen colour around the page", page("Reading") + [["field", "Colour around the page", "#1e5a96"]] + CLOSE + [["present"], ["stage"], ["key", "Escape"], ["pause", 200], ["stage"]] + page("Reading") + [["click", "Back to Normal"]] + CLOSE + [["present"], ["stage"], ["key", "Escape"]], lambda o: must(o["stage"][0] == "rgb(30, 90, 150)" and o["stage"][1] not in (o["stage"][0], "rgb(0, 0, 0)") and o["stage"][2] == "rgb(0, 0, 0)", o["stage"]))
 
+# ---- The quick bar
+USUAL = ["Open", "Save off", "Print", "Undo off", "Redo off"]
+def bars(o): return o["bar"]
+QUICK = [["press", "quick-bar"], ["dialog", "Quick bar"]]
+PUT = [["hitit", "#tab-home"], ["hitit", "#ribbon [data-id=hand]", 0, {"button": "right"}], ["menuitem", "Put into the quick bar"]]
+case("quick bar at first", [["bar"], ["press", "rotate-right"], ["bar"], ["hitit", "#quick [data-id=undo]"], ["bar"], ["hitit", "#quick [data-id=redo]"]], lambda o, p: must(bars(o) == [USUAL, ["Open", "Save", "Print", "Undo", "Redo off"], ["Open", "Save off", "Print", "Undo off", "Redo"]] and int(reader(p).pages[0].get("/Rotate", 0)) % 360 == 90, (bars(o), reader(p).pages[0].get("/Rotate"))))
+V("quick bar by a right click", PUT + [["bar"], ["hitit", "#quick [data-id=hand]"], ["see"], ["hitit", "#quick [data-id=hand]", 0, {"button": "right"}], ["menuitem", "Take out"], ["bar"]], lambda o: must(bars(o) == [[*USUAL, "Hand"], USUAL] and see(o)["tool"] == "hand", (bars(o), see(o)["tool"])))
+V("quick bar button with a menu", [["hitit", "#ribbon [data-id=zoom]", 0, {"button": "right"}], ["menuitem", "Put into the quick bar"], ["hitit", "#quick [data-id=zoom]"], ["menuitem", "200%"], ["see"]], lambda o: must(near(see(o)["zoom"], 200, .1), see(o)["zoom"]))
+V("quick bar changed in its window", QUICK + [["field", "Search tools to add", "magnifier"], ["hitit", "dialog >> Add: Magnifier"], ["bar"], ["hitit", "dialog >> Further to the front: Magnifier"], ["bar"], ["hitit", "dialog >> Take out: Print"], ["bar"]] + CLOSE + [["restart", "window"], ["rest"], ["bar"]] + QUICK + [["hitit", "dialog >> Back to Normal"]] + CLOSE + [["bar"]], lambda o: must(bars(o) == [[*USUAL, "Magnifier"], [*USUAL[:4], "Magnifier", USUAL[4]], ["Open", "Save off", "Undo off", "Magnifier", "Redo off"], ["Open", "Save off", "Undo off", "Magnifier", "Redo off"], USUAL], bars(o)), last=True)
+V("quick bar from the settings", page("Look") + [["click", "Change…"], ["dialog", "Quick bar"]] + CLOSE, lambda o: None)
+V("quick bar when it is full", QUICK + [["hitit", ".quick-all button", 0]] * 7 + [["read"], ["bar"]] + CLOSE + [["places", "#quick button, #name, #seek"]], lambda o: must(len(bars(o)[0]) == 12 and "The bar is full" in o["read"][0] and apart(o["places"][0]), (bars(o), o["places"])))
+def apart(rs): rs = sorted(r for r in rs if r[2] > 0); return len(rs) >= 13 and all(a[0] + a[2] <= b[0] + .5 for a, b in zip(rs, rs[1:]))
+V("quick bar after forgetting everything", PUT + page("Privacy") + [["click", "Forget everything…"], ["dialog", "Forget all"], ["click", "Forget Everything"], ["rest"]] + CLOSE + [["bar"]], lambda o: must(bars(o) == [USUAL], bars(o)))
+
 # ---- The start page
 def starts(name): return [["hitit", "#tabs .tab", 0], ["hitit", f".welcome >> {name}"], ["type", str(SAMPLES / "report.pdf")], ["rest"], ["pause", 200], ["see"], ["texts", "#ribbon-tabs [aria-selected=true]"]]
 for t, tool, tab in (("Edit a PDF…", "edit", "Edit"), ("Organise pages…", "pages", "Organise"), ("Convert a PDF…", "select", "Convert")):

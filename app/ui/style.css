@@ -54,7 +54,7 @@ input[type=color] { width: 30px; min-height: 22px; height: 22px; padding: 2px; }
 #quick { grid-area: quick; }
 #seek { grid-area: seek; }
 #ends { grid-area: ends; justify-content: flex-end; }
-#name { grid-area: quick; justify-self: end; max-width: calc(100% - 190px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--soft); }
+#name { grid-area: quick; justify-self: end; max-width: max(0px, 100% - var(--quick, 5) * 36px - 12px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--soft); }
 #quick button, #ends button { padding: 3px 7px; }
 #seek { position: relative; }
 #seek > input { width: 100%; min-height: 28px; padding-left: 30px; border-radius: 7px; }
@@ -344,6 +344,15 @@ dialog .logo { width: 72px; display: block; margin: 4px auto 12px; }
 
 @media (prefers-reduced-motion: no-preference) { button { transition: background-color .1s; } }
 @media (max-width: 1000px) { #name { display: none; } #ribbon-tabs button { padding: 0 9px; } #props { width: 220px; } #side { width: 190px; } }
+
+/* The quick bar and its window */
+.quick-edit { display: grid; grid-template-columns: 270px minmax(0, 1fr); gap: 18px; }
+.quick-edit input { width: 100%; }
+.quick-edit > div > button { border-color: var(--line); }
+.quick-now { display: grid; margin-bottom: 8px; }
+.quick-now > div { display: flex; align-items: center; gap: 2px; min-height: 32px; border-bottom: 1px solid var(--line); }
+.quick-now .name { flex: 1; min-width: 0; margin-left: 7px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.quick-all { height: min(56vh, 480px); }
 
 /* All tools, and dialogs with many fields */
 dialog.gallery-box { width: min(860px, 94vw); }

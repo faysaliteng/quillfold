@@ -40,7 +40,7 @@ const PAGES = [
     ]],
   ]],
   ['look', 'Look', 'theme', () => [
-    ['Window', [choice('theme', '', 'Light or dark', [['', 'Like the computer'], ['light', 'Light'], ['dark', 'Dark']])]],
+    ['Window', [choice('theme', '', 'Light or dark', [['', 'Like the computer'], ['light', 'Light'], ['dark', 'Dark']]), act('Quick bar', 'The buttons at the top left.', 'Change…', () => 'quick-bar')]],
     ['Pages', [
       part('layout', 'spread', 'one', layout, { kind: 'choice', label: 'Pages side by side', options: [['one', 'One page'], ['two', 'Two pages'], ['cover', 'Book, with the first page alone']] }),
       part('layout', 'paged', false, layout, { kind: 'tick', label: 'Show one page at a time instead of a long strip' }),
