@@ -65,8 +65,8 @@ const picked = (page) => (pick?.page === page ? pick.items : pick?.far?.find((f)
 export const chooseLater = (page, list) => { wanted = { page, list, ver: page.ver }; };
 
 /** Everything on a page that can be chosen, the topmost last. */
-async function things(pv) {
-  const [blocks, objects] = await Promise.all([S.doc.get('blocks', pv.i), S.doc.get('objects', pv.i)]);
+export async function things(i) {
+  const [blocks, objects] = await Promise.all([S.doc.get('blocks', i), S.doc.get('objects', i)]);
   return [
     ...objects.map((o) => ({ ...o })),
     ...blocks.map((b) => ({ kind: 'text', id: b.id, rect: b.rect, locked: !b.editable, block: b })),
@@ -92,7 +92,7 @@ const reach = (pv, i) => (!i.away && (reaches() === 'all' ? !drawn(i) || !large(
 const place = (el, r) => Object.assign(el.style, { left: `${r.x}px`, top: `${r.y}px`, width: `${r.w}px`, height: `${r.h}px` });
 addDecorator(async (pv, ok) => {
   if (S.tool !== 'edit') return;
-  const all = await things(pv);
+  const all = await things(pv.i);
   if (!ok()) return;
   pv.things = all;
   if (wanted?.page === pv.page) {

@@ -19,6 +19,7 @@ import './features/places.js';
 import { saveBack } from './features/cloud.js';
 import './features/layers.js';
 import './features/panels.js';
+import './features/contents.js';
 import './features/findfiles.js';
 import { openAsAsked } from './features/viewing.js';
 import { settings } from './features/settings.js';

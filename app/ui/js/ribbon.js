@@ -73,7 +73,7 @@ const TABS = [
     ['Reading', 'speak autoscroll present', 'effect page-turns word-count article-read'],
     ['Paper', 'shade', 'ruler gridlines thin-lines snap-grid guides guides-clear'],
     ['Window', 'theme', 'sidebar format quick-bar'],
-    ['Panels', 'layers', 'panel-places panel-signatures panel-security panel-tags'],
+    ['Panels', 'layers panel-contents', 'panel-places panel-signatures panel-security panel-tags'],
   ]],
   ['forms', 'Form', [
     ['Use', 'hand select', ''],

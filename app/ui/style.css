@@ -995,6 +995,9 @@ dialog.settings-box { width: min(760px, 94vw); }
 
 /* Layers */
 .leaf.layer { padding-left: 4px; }
+.leaf.group { font-weight: 600; touch-action: auto; }
+.leaf.thing { padding-left: 24px; touch-action: auto; }
+.leaf.group small, .leaf.thing small { display: inline !important; flex: none; white-space: nowrap; }
 .leaf .see { min-height: 22px; padding: 2px 3px; }
 .leaf.off .name { color: var(--soft); }
 

@@ -307,5 +307,26 @@ if NEW_RUN: holder(OUT / "holder.pdf")
 V("find in attached documents", [["press", "find-files"], ["field", "Where to look", "attached"], ["field", "Find in several files", "resume"]] + GO + [["hitit", "#side details .item"], ["pause", 300], ["see"], ["spot", ".hit.now"]], lambda o: must(text(o) == ["inside.pdf"] and see(o)["name"] == "inside.pdf" and see(o)["page"] == 1 and o["spot"][0], (see(o, 0)["side"], see(o)["name"], see(o)["page"], o["spot"])), file="holder.pdf", last=True)
 V("find in attached documents when there are none", [["press", "find-files"], ["field", "Where to look", "attached"], ["field", "Find in several files", "resume"], ["hitit", "#side >> Search"], ["pause", 200], ["see"]], lambda o: must("No PDF is attached" in see(o)["toast"], see(o)["toast"]))
 
+# ---- What is on the page
+def heap():
+    """A picture under a drawing, two texts, a line, something beside the page, and an empty page."""
+    w = accents(["Alpha words", "x"]); p = w.pages[0]; i = DecodedStreamObject(); i.set_data(bytes([200, 60, 0]) * 400)
+    i.update({N("/Type"): N("/XObject"), N("/Subtype"): N("/Image"), N("/Width"): NumberObject(20), N("/Height"): NumberObject(20), N("/BitsPerComponent"): NumberObject(8), N("/ColorSpace"): N("/DeviceRGB")})
+    p["/Resources"][N("/XObject")] = DictionaryObject({N("/I"): w._add_object(i)}); s = DecodedStreamObject()
+    s.set_data(p["/Contents"].get_object().get_data() + b"\nBT /F1 14 Tf 40 30 Td (Beta) Tj ET q 80 0 0 60 100 60 cm /I Do Q 0 0 1 rg 90 50 100 80 re f 2 w 250 100 m 350 100 l S 1 0 0 rg 900 50 20 20 re f"); p[N("/Contents")] = w._add_object(s)
+    w.add_blank_page(400, 300); w.write(OUT / "heap.pdf")
+if NEW_RUN: heap()
+HEAP = [["press", "panel-contents"], ["rest"]]
+THINGS = [["texts", "#side .leaf .name"]]
+def ON(kind, n=0): return ["hitit", f'#side .thing[data-thing^="{kind} "]', n]
+def H(name, steps, check): V("on this page " + name, HEAP + steps, check, file="heap.pdf")
+H("lists what is there", THINGS + [["see"]], lambda o: must(text(o) == ["Text", "Alpha words", "Beta", "Pictures", "Picture 1", "Drawings", "Drawing 1", "Drawing 2", "Drawing 3"] and "beside the page" in see(o)["side"] and "Page 1" in see(o)["side"], (text(o), see(o)["side"])))
+H("chooses a covered picture", [ON("image"), ["chosen"], ["see"], ["texts", "#side [aria-selected=true] .name"], ["key", "Escape"]], lambda o: must([c[0] for c in o["chosen"][0]] == ["image"] and all(near(a, b, 1) for a, b in zip(o["chosen"][0][0][1:5], (100, 180, 80, 60))) and see(o)["tool"] == "edit" and text(o) == ["Picture 1"], (o["chosen"], text(o))))
+H("chooses several", [ON("image"), ["hitit", '#side .thing[data-thing^="text "]', 1, {"held": ["Shift"]}], ["chosen"], ["hitit", '#side .thing[data-thing^="image "]', 0, {"held": ["Shift"]}], ["chosen"], ON("path", 1), ["chosen"], ["key", "Escape"]], lambda o: must([sorted(c[0] for c in k) for k in o["chosen"]] == [["image", "text"], ["text"], ["path"]], o["chosen"]))
+H("marks what is chosen on the page", [["press", "edit-all"], ["tap", 0, [300, 200]], ["texts", "#side [aria-selected=true] .name"], ["tap", 0, [380, 20]], ["texts", "#side [aria-selected=true] .name"], ["press", "select"]], lambda o: must(o["texts"] == [["Drawing 2"], []], o["texts"]))
+H("follows the page", THINGS + [["goto", 1]] + THINGS + [["goto", 2], ["see"]], lambda o: must(o["texts"][1] == ["Text", "x"] and "nothing on this page" in see(o)["side"], (o["texts"], see(o)["side"])))
+H("folds and goes by the keyboard", [["hitit", "#side .leaf.group", 0], *THINGS, ["key", "ArrowDown"], ["key", "ArrowDown"], ["key", "Enter"], ["chosen"], ["hitit", "#side .leaf.group", 0], *THINGS], lambda o: must(text(o, 0)[:3] == ["Text", "Pictures", "Picture 1"] and [c[0] for c in o["chosen"][0]] == ["image"] and len(o["texts"][1]) == 9, (o["texts"], o["chosen"])))
+case("on this page and take away what is covered", HEAP + [ON("image"), ["key", "Delete"], ["rest"]] + THINGS, lambda o, p: must("Pictures" not in text(o) and "Drawing 3" in text(o) and "Do" not in reader(p).pages[0].get_contents().get_data().decode("latin1").split(), text(o)), file="heap.pdf")
+
 main()
 if NEW_RUN: fill_folder()
