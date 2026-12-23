@@ -6,7 +6,7 @@ import { $, button, h, icon, on, prefs, safely } from './ui.js';
 
 /** Panels by id: [name, element, icon]. */
 const PANELS = { pages: ['Pages', column.el, 'pages'], find: ['Find and replace', findPanel, 'find'] };
-const ORDER = ['bookmarks', 'pages', 'comments', 'attachments', 'layers', 'places', 'signatures', 'security', 'tags', 'findfiles'];
+const ORDER = ['bookmarks', 'refs', 'pages', 'comments', 'attachments', 'layers', 'places', 'signatures', 'security', 'tags', 'findfiles'];
 const rank = (id) => (ORDER.includes(id) ? ORDER.indexOf(id) : ORDER.length);
 const FILLERS = {};
 /** Adds a panel with a button in the icon strip. `fill()` runs when it is shown, and again after every change while it is open. */

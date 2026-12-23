@@ -200,6 +200,9 @@ const PATHS = {
   weblink: 'M10 2.500a7.500 7.500 0 1 0 0 15 7.500 7.500 0 0 0 0-15z|M2.500 10h15M10 2.500c-4.500 4.500-4.500 10.500 0 15M10 2.500c4.500 4.500 4.500 10.500 0 15',
   article: 'M3 3h5.500v8H3zM11.500 9H17v8h-5.500z|M8.500 6h5.500v1M12.500 5.500L14 7.200l1.500-1.700M5.700 11v3h4M8.200 12.500L9.700 14l-1.500 1.500',
   media: 'M2.500 4h15v12h-15zM5.500 4v12M14.500 4v12|M8.500 7.700l3.800 2.300-3.800 2.300z',
+  frame: 'M3 4h14v12H3z|M6.500 7.500h7v5h-7z',
+  lettersup: 'M2.500 15.500L6.500 5l4 10.500M4 11.800h5|M13 8h5M15.500 5.500v5',
+  lettersdown: 'M2.500 15.500L6.500 5l4 10.500M4 11.800h5|M13 8h5',
   crossref: 'M3 3h8.500v14H3zM5.500 6h3.500|M7 11.500h10M14 8.500l3 3-3 3',
   list: 'M7.500 5h9.500M7.500 10h9.500M7.500 15h9.500|M3.500 5h.1M3.500 10h.1M3.500 15h.1',
   headings: 'M3.500 4v7M8.500 4v7M3.500 7.500h5|M12 5.500h5M12 9.500h5M3.500 14h13.500M3.500 17h9',
@@ -422,6 +425,19 @@ export async function ask({ title, label, value = '', type = 'text', ok = 'OK', 
   const r = await dialog({ title, body: [note, h('label', { class: 'field' }, label, input)].filter(Boolean), actions: [{ text: 'Cancel', value: '' }, { text: ok, value: 'ok', primary: true }] });
   if (r !== 'ok') throw CANCELLED;
   return input.value;
+}
+
+/** Reads “1, 3-5” as page indexes. Null if it is not that. */
+export function pageList(text, n) {
+  const out = new Set();
+  for (const part of text.split(',').map((t) => t.trim()).filter(Boolean)) {
+    const m = /^(\d+)(?:\s*[-–]\s*(\d+))?$/.exec(part);
+    if (!m) return null;
+    const [a, b] = [+m[1], +(m[2] ?? m[1])];
+    if (a < 1 || b > n || a > b) return null;
+    for (let i = a; i <= b; i++) out.add(i - 1);
+  }
+  return out.size ? [...out].sort((a, b) => a - b) : null;
 }
 
 /**

@@ -5,7 +5,7 @@ import { feature } from '../../features.js';
 import { call, openLink, pickFiles } from '../../host.js';
 import { clearSelection, selectedAreas, selectionActions } from '../../text.js';
 import { S, addDecorator, css, hint, setTool, settle, tools } from '../../tools.js';
-import { CANCELLED, askForm, button, dialog, emit, fileName, h, on, plural, progress, safely, toast } from '../../ui.js';
+import { CANCELLED, askForm, button, dialog, emit, fileName, h, on, plural, prefs, progress, safely, toast } from '../../ui.js';
 import '../../viewtools.js';
 import { isTrusted } from '../places.js';
 import { findHeadings } from './bookmarks.js';
@@ -96,7 +96,7 @@ addDecorator(async (pv, ok) => {
   if (!ok()) return;
   const mine = S.tool === 'link' ? links.map((l) => makeBox(pv, l.rect, {
     class: 'linked', label: `Link: ${say(l.to)}. Enter changes it, Delete removes it.`, title: say(l.to), resize: true, sides: true, free: true,
-    open: safely(() => change(pv.i, l)),
+    open: safely(() => changeLink(pv.i, l)),
     move: (to) => S.doc.run('move_link', { page: pv.i, id: l.id, to }, { pages: [pv.i] }),
     remove: () => S.doc.run('delete_link', { page: pv.i, id: l.id }, { pages: [pv.i] }),
   })) : links.flatMap((l) => l.parts.map((r) => h('a', { class: 'link', title: say(l.to), style: { left: `${r.x}px`, top: `${r.y}px`, width: `${r.w}px`, height: `${r.h}px` } })));
@@ -145,6 +145,22 @@ function aim() {
 on('active', () => endAim?.(null));
 
 const FRAMES = [['none', 'Not visible'], ['solid', 'Solid'], ['dashed', 'Dashed'], ['dotted', 'Dotted'], ['under', 'A line below']];
+/** The fields of a form that ask for the frame of links. */
+export function frameFields(frame) {
+  const there = frame.width > 0;
+  const style = !there ? 'none' : frame.under ? 'under' : FRAMES.some(([v]) => v === frame.dash) ? frame.dash : 'dashed';
+  return [
+    { id: 'frame', label: 'Frame', type: 'select', value: style, options: FRAMES },
+    { id: 'color', label: 'Colour of the frame', type: 'color', value: hexOf(there ? frame.color : [42, 111, 176]), when: (x) => x.frame !== 'none' },
+    { id: 'width', label: 'Width of the frame', type: 'number', min: 0.5, max: 12, step: 0.5, value: there ? frame.width : 1, when: (x) => x.frame !== 'none' },
+  ];
+}
+/** The frame that was asked for with these fields. */
+export const frameOf = (v) => ({ color: [1, 3, 5].map((i) => parseInt(v.color.slice(i, i + 2), 16)), width: v.frame === 'none' ? 0 : v.width, dash: ['dashed', 'dotted'].includes(v.frame) ? v.frame : 'solid', under: v.frame === 'under' });
+const hexOf = (c) => `#${c.map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+const BARE = { width: 0, color: [42, 111, 176], dash: 'solid', under: false };
+/** The frame that new cross references get. */
+export const refLook = () => prefs.get('ref-look', BARE);
 /**
  * Asks what a link opens, and how it looks: resolves with {steps, frame}. With `places`, a heading is offered first.
  * Without `frame`, only one more step is asked for.
@@ -163,8 +179,6 @@ async function askTarget(title, steps, places, ok, frame) {
       button({ icon: 'close', label: 'Remove this step', onclick: () => { more.splice(i, 1); draw(); } })))) : '',
     button({ icon: 'plus', text: 'Then also open…', onclick: safely(async () => { more.push((await askTarget('And then', [], places.offered ? null : places, 'Add Step')).steps[0]); draw(); }) }));
   draw();
-  const style = !frame || !(frame.width > 0) ? 'none' : frame.under ? 'under' : FRAMES.some(([v]) => v === frame.dash) ? frame.dash : 'dashed';
-  const hex = `#${(frame?.width > 0 ? frame.color : [42, 111, 176]).map((v) => v.toString(16).padStart(2, '0')).join('')}`;
   const file = { full: now?.kind === 'file' ? now.path : '' };
   const v = await askForm({
     title, ok, fields: [
@@ -174,11 +188,7 @@ async function askTarget(title, steps, places, ok, frame) {
       { id: 'again', label: now?.kind === 'view' ? `Choose another view than ${say(now).toLowerCase()}` : 'Choose the view', type: 'check', value: now?.kind !== 'view', when: (x) => x.kind === 'view' && now?.kind === 'view' },
       { id: 'url', label: 'Address', value: now?.kind === 'web' ? now.url : '', placeholder: 'https://example.org', when: (x) => x.kind === 'web' },
       { id: 'file', label: 'File', value: file.full, placeholder: 'Choose a file', when: (x) => x.kind === 'file', note: 'Files that are close to this document are found again when both are moved together.' },
-      ...(frame ? [
-        { id: 'frame', label: 'Frame', type: 'select', value: style, options: FRAMES },
-        { id: 'color', label: 'Colour of the frame', type: 'color', value: hex, when: (x) => x.frame !== 'none' },
-        { id: 'width', label: 'Width of the frame', type: 'number', min: 0.5, max: 12, step: 0.5, value: frame.width > 0 ? frame.width : 1, when: (x) => x.frame !== 'none' },
-      ] : []),
+      ...(frame ? frameFields(frame) : []),
     ],
     extra: frame ? [also] : [],
     change: (x, d) => {
@@ -193,11 +203,10 @@ async function askTarget(title, steps, places, ok, frame) {
   else if (v.kind === 'view') to = v.again ? await aim() : now;
   else to = v.kind === 'page' ? { kind: 'page', page: v.page - 1, y: now?.kind === 'page' && now.page === v.page - 1 ? now.y : null } : { kind: 'page', ...places[v.place][1] };
   if (!to) throw CANCELLED;
-  const c = v.color && [1, 3, 5].map((i) => parseInt(v.color.slice(i, i + 2), 16));
-  return { steps: [to, ...more], frame: frame && { color: c, width: v.frame === 'none' ? 0 : v.width, dash: ['dashed', 'dotted'].includes(v.frame) ? v.frame : 'solid', under: v.frame === 'under' } };
+  return { steps: [to, ...more], frame: frame && frameOf(v) };
 }
 const sameFrame = (a, b) => (!(a.width > 0) && !(b.width > 0)) || (css(a.color) === css(b.color) && a.width === b.width && a.dash === b.dash && a.under === b.under);
-async function change(i, l) {
+export async function changeLink(i, l) {
   const about = await call('link_about', { doc: S.doc.id, page: i, id: l.id });
   const old = about.steps.filter((s) => s.kind !== 'other');
   const lost = about.steps.length - old.length;
@@ -210,7 +219,8 @@ async function change(i, l) {
 async function addTo(areas, places) {
   // The view may be moved before the link is made.
   const all = areas.map(([pv, parts]) => [pv.page, parts]);
-  const { steps, frame } = await askTarget(places ? 'Cross reference' : 'Add link', [], places, 'Add Link', { width: 0, color: [42, 111, 176], dash: 'solid', under: false });
+  const { steps, frame } = await askTarget(places ? 'Cross reference' : 'Add link', [], places, 'Add Link', places ? refLook() : BARE);
+  if (places) prefs.set('ref-look', frame);
   for (const [page, parts] of all) {
     const i = S.doc.pages.indexOf(page);
     if (i >= 0) await S.doc.run('add_link_with', { page: i, parts, steps, frame: frame.width > 0 ? frame : null }, { pages: [i] });
@@ -218,7 +228,7 @@ async function addTo(areas, places) {
   toast(`Link to ${steps[0].kind === 'web' ? steps[0].url : `${say(steps[0])[0].toLowerCase()}${say(steps[0]).slice(1)}`}${steps.length > 1 ? ' and more' : ''} added.`);
 }
 /** Links the selected text, or takes up the tool to draw the area. */
-const begin = (cross) => safely(async () => {
+export const begin = (cross) => safely(async () => {
   const areas = selectedAreas();
   refs = null;
   if (cross) {

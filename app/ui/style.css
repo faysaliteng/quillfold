@@ -548,14 +548,14 @@ dialog.compare-box { width: 96vw; height: 94vh; max-width: none; max-height: non
 .compare-page canvas { width: 100%; height: 100%; display: block; }
 .marks-over i { position: absolute; border-radius: 2px; background: color-mix(in srgb, var(--kind) 18%, transparent); }
 .marks-over i.now { background: color-mix(in srgb, var(--kind) 28%, transparent); box-shadow: 0 0 0 2px var(--kind); }
-.compare .added { --kind: #2c8a4b; }
-.compare .removed { --kind: #c8362b; }
-.compare .changed { --kind: #c98a10; }
-.compare .look { --kind: #6a5acd; }
+.compare .added { --kind: var(--c-added); }
+.compare .removed { --kind: var(--c-removed); }
+.compare .changed { --kind: var(--c-changed); }
+.compare .look { --kind: var(--c-look); }
 .chips { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 8px; }
 .chip { padding: 1px 8px; border-radius: 9px; font-size: 11.5px; background: color-mix(in srgb, var(--kind) 22%, transparent); }
-.compare ins { text-decoration: none; background: #2c8a4b38; color: var(--ink); }
-.compare del { background: #c8362b30; color: var(--ink); }
+.compare ins { text-decoration: none; background: color-mix(in srgb, var(--c-added) 24%, transparent); color: var(--ink); }
+.compare del { background: color-mix(in srgb, var(--c-removed) 20%, transparent); color: var(--ink); }
 .same { display: flex; align-items: center; gap: 6px; }
 
 /* Reading aloud */
@@ -1142,3 +1142,7 @@ dialog.tape small { color: var(--soft); }
 .tape-row.wrong .tape-value { border-color: #c8362b; box-shadow: 0 0 0 1px #c8362b; }
 .tape-act { min-width: 34px; border-color: var(--line); background: var(--raised); }
 .tape-sum { min-width: 130px; font-size: 18px; font-weight: 600; overflow-wrap: anywhere; }
+
+/* Cross references */
+.ref .name b { overflow-wrap: anywhere; }
+.refs-said { margin: 4px 10px; }

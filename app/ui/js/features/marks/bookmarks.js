@@ -4,7 +4,7 @@ import { feature } from '../../features.js';
 import { addPanel, showSide } from '../../side.js';
 import { clearSelection, selection, selectionActions } from '../../text.js';
 import { S, settle } from '../../tools.js';
-import { button, dialog, h, icon, on, plural, popupMenu, progress, safely, toast } from '../../ui.js';
+import { button, dialog, h, icon, on, plural, popupMenu, prefs, progress, safely, toast } from '../../ui.js';
 import { check, follow, goTo, place } from './parts.js';
 import { openWeb } from './links.js';
 
@@ -348,6 +348,21 @@ async function load() {
   all = marks;
   draw();
 }
+// How large the letters of the list are, in dots.
+const SIZES = [11, 12, 13, 15, 17, 20, 24];
+const lettersNow = () => { const n = SIZES.indexOf(prefs.get('bookmark-size', 13)); return n < 0 ? 2 : n; };
+const less = button({ icon: 'lettersdown', label: 'Smaller letters', onclick: () => letters(-1) });
+const more = button({ icon: 'lettersup', label: 'Bigger letters', onclick: () => letters(1) });
+function letters(by = 0) {
+  const n = Math.min(Math.max(lettersNow() + by, 0), SIZES.length - 1);
+  if (by) prefs.set('bookmark-size', SIZES[n]);
+  list.style.fontSize = `${SIZES[n]}px`;
+  less.disabled = n === 0;
+  more.disabled = n === SIZES.length - 1;
+}
+letters();
+on('settings', () => letters());
+search.after(less, more);
 bar.append(
   button({ icon: 'plus', label: 'Add a bookmark here', onclick: () => add() }),
   button({ icon: 'headings', label: 'Make bookmarks from headings', onclick: fromHeadings }),

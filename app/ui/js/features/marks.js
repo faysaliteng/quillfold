@@ -1,6 +1,7 @@
 // Bookmarks, links, articles, sound and video, attachments, stamps, text boxes, shapes, measuring, proof marks, looks, groups, calculator tapes, reports, comparing and reading aloud.
 import './marks/bookmarks.js';
 import './marks/links.js';
+import './marks/refs.js';
 import './marks/articles.js';
 import './marks/media.js';
 import './marks/files.js';

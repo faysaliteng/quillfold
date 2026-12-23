@@ -44,6 +44,7 @@ pub fn run(_: &Engine, d: &mut Doc, cmd: &str, a: &Value) -> Result<Option<Done>
             extra = json!({ "ids": d.paste_annots(page()?, &c, arg(a, "dx")?, arg(a, "dy")?)? });
         }
 
+        "cross_refs" => return told(d.cross_refs(page()?)?),
         "tape_sums" => return told(arg::<Tape>(a, "tape")?.sums()),
         "tape" => return told(d.tape(page()?, id()?)?),
         "add_tape" => drop(d.add_tape(page()?, arg(a, "at")?, &arg(a, "tape")?)?),

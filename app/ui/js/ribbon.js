@@ -40,7 +40,7 @@ const TABS = [
     ['Use', 'hand select', ''],
     ['Change', 'edit-text edit-objects edit-join spelling find', ''],
     ['Add', 'text picture shapes article-draw', 'barcode'],
-    ['Links and bookmarks', 'web-links link-add bookmark-add link-cross bookmark-headings', 'bookmark-sample bookmark-here'],
+    ['Links and bookmarks', 'web-links link-add bookmark-add link-cross bookmark-headings', 'bookmark-sample bookmark-here link-refs'],
     ['Insert', 'insert', ''],
     ['Chosen object', '', 'object-order object-align object-turn object-clip object-outside'],
   ], 'Edit'],
