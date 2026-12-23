@@ -6,7 +6,7 @@ import { everything } from '../ribbon.js';
 import { newStyle } from '../rich.js';
 import { METRIC } from '../snap.js';
 import { swatch } from '../tools.js';
-import { button, dialog, emit, h, icon, prefs, toast } from '../ui.js';
+import { button, dialog, emit, h, icon, plural, prefs, size, toast } from '../ui.js';
 import { runFeature } from '../features.js';
 import { voices } from './marks/speak.js';
 
@@ -20,6 +20,10 @@ const color = (label, get, set, key) => ({ key, label, get, set, kind: 'color' }
 const part = (key, name, normal, all, o) => ({ ...o, key, get: () => all()[name] ?? normal, set: (v) => prefs.set(key, { ...all(), [name]: v }) });
 const act = (label, note, text, run) => ({ kind: 'act', label, note, text, run });
 
+/** The folders whose words are kept for a quick search. */
+let indexes = [];
+const loadIndexes = async () => { indexes = await call('index_list'); };
+const dropIndex = async (i) => { await call('index_remove', { folder: i.folder }); await loadIndexes(); emit('settings', 'index'); };
 const layout = () => ({ spread: 'one', paged: false, ...prefs.get('layout', {}) });
 const mark = (k, label) => color(label, () => colorOf(k), (c) => setColor(k, c), 'comment-colors');
 
@@ -36,7 +40,7 @@ const PAGES = [
     ]],
   ]],
   ['look', 'Look', 'theme', () => [
-    ['Window', [choice('theme', '', 'Light or dark', [['', 'Like the computer'], ['light', 'Light'], ['dark', 'Dark']])]],
+    ['Window', [choice('theme', '', 'Light or dark', [['', 'Like the computer'], ['light', 'Light'], ['dark', 'Dark']]), act('Quick bar', 'The buttons at the top left.', 'Change…', () => 'quick-bar')]],
     ['Pages', [
       part('layout', 'spread', 'one', layout, { kind: 'choice', label: 'Pages side by side', options: [['one', 'One page'], ['two', 'Two pages'], ['cover', 'Book, with the first page alone']] }),
       part('layout', 'paged', false, layout, { kind: 'tick', label: 'Show one page at a time instead of a long strip' }),
@@ -44,6 +48,7 @@ const PAGES = [
       choice('paper', '', 'Paper colour', [['', 'As it is'], ['cream', 'Cream'], ['green', 'Soft green'], ['grey', 'Grey'], ['night', 'Night']], 'On screen only. The file stays as it is.'),
       tick('ruler', false, 'Ruler'),
       tick('gridlines', false, 'Grid'),
+      tick('thin-lines', false, 'Thin lines', 'Every line of drawings as thin as the screen can show it. The file stays as it is.'),
     ]],
   ]],
   ['editing', 'Editing', 'edittext', (fonts) => [
@@ -82,6 +87,7 @@ const PAGES = [
     ['Full screen', [choice('effect', '', 'How pages change', [['', 'None'], ['fade', 'Fade'], ['slide', 'Slide'], ['rise', 'Rise'], ['wipe', 'Wipe'], ['grow', 'Grow']]),
       number('advance', 0, 'Go on by itself after seconds', 0, 3600, 1, '0 waits for you.'),
       tick('advance-loop', false, 'Start again after the last page'),
+      color('Colour around the page', () => prefs.get('present-back', [0, 0, 0]), (c) => prefs.set('present-back', c), 'present-back'),
       tick('heed-turns', true, 'Use the page changes and times that a file has', 'They count before the settings here.'),
     ]],
   ]],
@@ -92,14 +98,16 @@ const PAGES = [
       act('Digital IDs and trusted certificates', 'Only where the files are. Passwords are never kept.', 'Show…', () => 'digital-ids'),
       act('Trusted files and folders', 'Their links open without a question.', 'Show…', () => 'trusted-places'),
     ]],
+    ...(indexes.length ? [['Search in folders', indexes.map((i) => ({ ...act(i.folder, `The words of ${plural(i.files, 'file')} are kept, ${size(i.bytes)}. The files themselves stay as they are.`, 'Remove', () => dropIndex(i)), done: 'The index is removed.' }))]] : []),
     ['Signing', [words('stamp-server', '', 'Address of the time stamp server', 'It is only asked when you want a time stamp, and gets a check number of the document, not the document.', { placeholder: 'https://', check: (v) => (!v || /^https?:\/\/\S+$/.test(v) ? null : 'The address has to start with https://') })]],
     ['Everything', [act('All settings and lists', 'The app is then as it was on the first day. Your documents stay as they are.', 'Forget everything…', forgetAll)]],
   ]],
   ['keyboard', 'Keyboard', 'keyboard', null],
 ];
 async function forgetAll() {
-  const sure = await dialog({ title: 'Forget all settings and lists?', body: 'Your own stamps, saved plans, colours, keys, the drawn signature and the lists of files are gone then.', actions: [{ text: 'Cancel', value: '' }, { text: 'Forget Everything', value: 'ok', danger: true }] });
-  if (!sure) return;
+  const sure = await dialog({ title: 'Forget all settings and lists?', body: 'Your own stamps, saved plans, colours, keys, the drawn signature, the lists of files and the search indexes are gone then.', actions: [{ text: 'Cancel', value: '' }, { text: 'Forget Everything', value: 'ok', danger: true }] });
+  if (!sure) return false;
+  for (const i of indexes) await dropIndex(i);
   try { localStorage.clear(); } catch { /* Blocked: then nothing is remembered anyway. */ }
   emit('settings', 'keys');
 }
@@ -116,7 +124,7 @@ function control(s, again, say) {
   else if (s.kind === 'number') el = h('input', { ...o, type: 'number', class: 'number', min: s.min, max: s.max, step: s.step, value: get(), onchange: (e) => { const v = Math.max(s.min, Math.min(s.max, +e.target.value)); if (e.target.value && Number.isFinite(v)) set(v); e.target.value = get(); } });
   else if (s.kind === 'color') el = swatch(s.label, get(), set);
   else if (s.kind === 'words') el = h('input', { ...o, type: 'text', value: get(), placeholder: s.placeholder ?? '', onchange: (e) => { const v = e.target.value.trim(); const why = s.check?.(v); if (why) return say(why); set(v); } });
-  else el = button({ text: s.text, onclick: async () => { const to = await s.run(); if (to) return again(to); emit('settings', ''); toast(s.text.startsWith('Forget') ? 'Forgotten.' : ''); again(); } });
+  else el = button({ text: s.text, onclick: async () => { const to = await s.run(); if (to === false) return; if (to) return again(to); emit('settings', ''); toast(s.done ?? 'Forgotten.'); again(); } });
   const text = h('span', { class: 'what' }, h('span', {}, s.label), s.note && h('small', {}, s.note));
   return h(s.kind === 'act' ? 'div' : 'label', { class: `setting is-${s.kind}` }, s.kind === 'tick' ? [el, text] : [text, el]);
 }
@@ -174,7 +182,7 @@ let page = 'general';
 /** Opens the window, on a page if one is named. */
 export async function settings(on = page) {
   page = on;
-  const fonts = await call('fonts');
+  const [fonts] = await Promise.all([call('fonts'), loadIndexes()]);
   const [nav, body] = [h('nav', { class: 'settings-nav', role: 'tablist', 'aria-orientation': 'vertical', 'aria-label': 'Settings' }), h('div', { class: 'settings-page', role: 'tabpanel' })];
   const complaint = h('div', { class: 'complaint', role: 'alert' });
   const say = (text, ...more) => complaint.replaceChildren(text, ...more);

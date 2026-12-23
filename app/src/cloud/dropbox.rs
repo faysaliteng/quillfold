@@ -1,6 +1,6 @@
 //! Dropbox. https://docs.dropboxapi.com/dropbox-api
 //! Files are known by their id, which stays the same when they are moved. Folders are known by their path; the first is `/`.
-use super::drive::{Between, Client, Drive, Item, Listing, Person};
+use super::drive::{Between, Client, Drive, Item, Listing, Person, Place};
 use super::net::{plain, Answer, Ask, Res, Trouble};
 use super::signin::{Back, Door, Tokens};
 use serde_json::{json, Value};
@@ -21,8 +21,9 @@ static DOOR: Door = Door {
     back: Back::Fixed { ports: PORTS, host: "localhost", path: "/" },
     scope: "account_info.read files.metadata.read files.content.read files.content.write",
     extra: &[("token_access_type", "offline")],
-    pkce: true,
+    pkce: Some("S256"),
     secret: false,
+    browser: true,
 };
 /// The window shows these addresses in the steps for setting up.
 pub const PORTS: &[u16] = &[47814, 47815];
@@ -215,7 +216,7 @@ fn lost() -> Trouble {
     Trouble::other("The connection broke at the very end, so it is not known whether the file arrived. Look at it in Dropbox before you save again.")
 }
 
-impl Drive for Dropbox {
+impl Place for Dropbox {
     fn door(&self) -> &Door {
         &DOOR
     }
@@ -230,6 +231,11 @@ impl Drive for Dropbox {
         let id = if root != home { format!("{id}|{}", root.unwrap_or_default()) } else { id };
         Ok(Person { id, name: s(&v["email"]).or(s(&v["name"]["display_name"])).unwrap_or("Dropbox account".into()) })
     }
+    fn revoke(&self, c: &Client) -> Res<()> {
+        call(c, "auth/token/revoke", &Value::Null).map(drop)
+    }
+}
+impl Drive for Dropbox {
     fn list(&self, c: &Client, folder: Option<&str>, next: Option<&str>) -> Res<Listing> {
         let path = folder.unwrap_or("/");
         let v = match next {
@@ -286,8 +292,5 @@ impl Drive for Dropbox {
             }
         }
         Err(lost())
-    }
-    fn revoke(&self, c: &Client) -> Res<()> {
-        call(c, "auth/token/revoke", &Value::Null).map(drop)
     }
 }

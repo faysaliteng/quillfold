@@ -43,7 +43,7 @@
     "homepage": "https://github.com/faysaliteng/quillfold",
     "copyright": "MIT licence, Quillfold contributors",
     "shortDescription": "Free, open-source PDF editor",
-    "longDescription": "Edit text, pictures, forms, pages and comments in PDF files, sign them and black out what others should not see. Your documents stay on your computer, unless you save them to a cloud drive or ask the assistant that you set up.",
+    "longDescription": "Edit text, pictures, forms, pages and comments in PDF files, sign them and black out what others should not see. Your documents stay on your computer, unless you save them to a cloud drive, send them for signature or ask the assistant that you set up.",
     "licenseFile": "../LICENSE",
     "resources": {
       "../THIRD-PARTY-LICENSES.txt": "THIRD-PARTY-LICENSES.txt",

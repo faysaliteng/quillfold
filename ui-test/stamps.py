@@ -36,6 +36,5 @@ class Answer(http.server.BaseHTTPRequestHandler):
 class Server(http.server.HTTPServer):
     timeout = 3600
     def handle_timeout(self): sys.exit()
-try: server = Server(("127.0.0.1", port), Answer)
-except OSError: sys.exit()  # The one of the last run still answers.
+server = Server(("127.0.0.1", port), Answer)
 while True: server.handle_request()

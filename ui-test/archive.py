@@ -2,6 +2,8 @@
 
 What this set can see without another program is looked at here. Whether a copy really keeps every rule of PDF/A is judged by veraPDF, see verapdf.py."""
 from common import *
+import zipfile
+from xml.etree import ElementTree
 sample(OUT / "sample.pdf"); other(OUT / "other3.pdf", 3)
 A = OUT / "archive"; A.mkdir(parents=True, exist_ok=True)
 D, Ar, S_ = DictionaryObject, ArrayObject, TextStringObject
@@ -69,6 +71,36 @@ case("archive stopped", SA + [["ok"], ["halt", "page"], ["done"]], lambda o, p: 
 case("archive a protected file", SA + [["ok"], ["work"], ["done"]], lambda o, p: must(not o["changed"]), file="restricted.pdf", toast="owner's passw")
 case("archive over the document itself", SA + [["ok"], ["work"], ["dialog", "The copy is ready"], ["ok"], ["type", str(OUT / "sample.pdf")], ["done"]], lambda o, p: must(not o["changed"]), toast="Choose another name")
 case("archive remembers the level", save("again", "a3b") + SA + [["fields"], ["click", "Cancel"]], lambda o, p: must(o["fields"]["level"] == "a3b", o["fields"]))
+
+# ---- Copies as OFD. Whether they look right in other programs is judged in ofd-judge/tests/ofd.rs.
+def ofd(name, *words, pages, gone=()):
+    """The file is a sound OFD package with so many pages and these words, and the document is as it was."""
+    def f(o, p):
+        must(not o["changed"], "the document itself was changed")
+        z = zipfile.ZipFile(folder(name) / "out.ofd"); must(z.testzip() is None, "a damaged package")
+        for n in z.namelist():
+            if n.endswith(".xml"): ElementTree.fromstring(z.read(n))
+        n = {"o": "http://www.ofdspec.org/2016"}
+        d = ElementTree.fromstring(z.read("Doc_0/Document.xml")); at = [x.get("BaseLoc") for x in d.findall("o:Pages/o:Page", n)]
+        must(len(at) == pages, at)
+        t = "\n".join(x.text for i in at for x in ElementTree.fromstring(z.read("Doc_0/" + i)).iter("{%s}TextCode" % n["o"]))
+        for w in words: must(w in t, f"{w!r} is not in {t[:600]!r}")
+        for w in gone: must(w not in t, f"{w!r} is in {t[:600]!r}")
+        files = set(z.namelist())
+        for r in ("PublicRes", "DocumentRes"):
+            if f"Doc_0/{r}.xml" not in files: continue
+            for x in ElementTree.fromstring(z.read(f"Doc_0/{r}.xml")).iter():
+                if x.tag.endswith(("FontFile", "MediaFile")): must("Doc_0/Res/" + x.text in files, f"{x.text} is missing")
+    return f
+OF = [["press", "to-ofd"], ["dialog", "Save as OFD"], ["ok"], ["work"]]
+def put(name): return [["type", str(folder(name) / "out.ofd")], ["done"]]
+case("ofd a file", OF + put("ofd1"), ofd("ofd1", "First page of words", "Behind the glass", pages=2), file="archive/glass.pdf", toast="Saved as OFD")
+case("ofd tells what is different", OF + [["dialog", "The copy is ready"], ["read"], ["ok"]] + put("ofd2"), lambda o, p: (ofd("ofd2", pages=len(reader(SAMPLES / "form.pdf").pages))(o, p), must("Form fields are part of the pages now" in o["read"][0] and "Page" in o["read"][0], o["read"])), file="form.pdf", toast="Saved as OFD")
+case("ofd cancelled before", [["press", "to-ofd"], ["dialog", "Save as OFD"], ["click", "Cancel"], ["done"]], lambda o, p: must(not o["changed"]))
+case("ofd cancelled after", OF + [["dialog", "The copy is ready"], ["click", "Cancel"], ["done"]], lambda o, p: must(not o["changed"]), file="form.pdf")
+case("ofd stopped", [["press", "to-ofd"], ["dialog", "Save as OFD"], ["ok"], ["halt", "Page"], ["done"]], lambda o, p: must(not o["changed"]), file="form.pdf")
+case("ofd of a protected file", OF + [["done"]], lambda o, p: must(not o["changed"]), file="restricted.pdf", toast="owner's passw")
+case("ofd over the document itself", OF + [["type", str(OUT / "archive/glass.pdf")], ["done"]], lambda o, p: must(not o["changed"]), file="archive/glass.pdf", toast="Choose another name")
 
 # ---- The check
 def look(goal, **f): return [["press", "check-standard"], ["dialog", "Check for a standard"], ["set", {"goal": goal, **f}], ["ok"], ["work"], ["aside"]]

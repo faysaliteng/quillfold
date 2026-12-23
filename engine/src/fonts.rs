@@ -13,10 +13,12 @@ use std::sync::OnceLock;
 #[derive(Default)]
 pub struct FontStore {
     fallback: RefCell<HashMap<(char, bool, bool), Option<ID>>>,
+    /// What `pick` has found. Comparing the names of all fonts takes long, and it is asked for each letter.
+    picked: RefCell<HashMap<Look, ID>>,
 }
 
 /// What is known about a font from its name and flags.
-#[derive(Clone, Debug, PartialEq, Default)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
 pub struct Look {
     pub family: String,
     pub bold: bool,
@@ -190,6 +192,14 @@ impl FontStore {
         self.db().with_face_data(id, read).flatten().unwrap_or_default()
     }
     pub fn pick(&self, l: &Look) -> Result<ID> {
+        if let Some(f) = self.picked.borrow().get(l) {
+            return Ok(*f);
+        }
+        let f = self.choose(l)?;
+        self.picked.borrow_mut().insert(l.clone(), f);
+        Ok(f)
+    }
+    fn choose(&self, l: &Look) -> Result<ID> {
         let generic = if l.mono { "Courier New" } else if l.serif { "Times New Roman" } else { "Arial" };
         for fam in [l.family.as_str(), generic, "Arial", "Helvetica", "DejaVu Sans"] {
             let want = squash(fam);

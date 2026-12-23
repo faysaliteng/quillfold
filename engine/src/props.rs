@@ -63,6 +63,8 @@ pub struct Facts {
     pub sizes: Vec<(f32, f32, usize)>,
     pub fonts: Vec<FontUse>,
     pub tagged: bool,
+    /// Microsoft's sensitivity labels, which are only shown.
+    pub sensitivity: Vec<crate::sensitivity::Label>,
 }
 
 const PANELS: [(&str, &str); 5] = [("none", "UseNone"), ("bookmarks", "UseOutlines"), ("thumbnails", "UseThumbs"), ("layers", "UseOC"), ("files", "UseAttachments")];
@@ -149,6 +151,7 @@ impl Doc {
             version: if newer > f.version { newer } else { f.version.clone() },
             bytes: self.path.as_ref().and_then(|p| std::fs::metadata(p).ok()).map(|m| m.len()),
             tagged: dict(&f, cat, "MarkInfo").and_then(|m| get(&f, m, "Marked")?.as_bool().ok()) == Some(true),
+            sensitivity: crate::sensitivity::labels(&f, &info),
             props,
             sizes,
             fonts,

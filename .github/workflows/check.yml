@@ -47,6 +47,11 @@ jobs:
           (Get-ChildItem "$env:RUNNER_TEMP\poppler" -Recurse -Filter pdftotext.exe)[0].DirectoryName >> $env:GITHUB_PATH
       - name: Test
         run: cargo test --profile checks --workspace --locked --no-fail-fast
+      # Not in the workspace, see ofd-judge/Cargo.toml.
+      - name: Let two other readers judge the copies as OFD
+        run: cargo test --profile checks --locked --no-fail-fast --manifest-path ofd-judge/Cargo.toml
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
       # The key store of the system itself. Only here, because this computer is thrown away afterwards: on a Mac that
       # somebody uses, these lines would put another Keychain in the place of theirs.
       - name: Make a Keychain of our own (Mac)
@@ -68,7 +73,8 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-15, windows-2025]
-        sets: [marks order files batch core view archive, window ai cloud, annotate edit, objects output, forms secure convert]
+        # About the same work in each. The slowest share decides how long everything takes.
+        sets: [forms marks order files batch core view archive, window ai cloud, annotate edit, objects output, secure convert]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:
@@ -109,14 +115,20 @@ jobs:
         run: node ui-test/run.mjs --parts=3 ${{ matrix.sets }}
         env:
           PYTHONUTF8: 1
+      # Large files, with limits that only something many times slower goes over.
+      - name: See that nobody has to wait
+        if: contains(matrix.sets, 'core')
+        run: node ui-test/wait.mjs --check
+        env:
+          PYTHONUTF8: 1
       - name: Keep the results if something failed
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ui-test-${{ matrix.os }}-${{ strategy.job-index }}
           path: |
-            ui-test/out/results-*.json
-            ui-test/out/files-*/**
+            ui-test/out/*/results-*.json
+            ui-test/out/*/files-*/**
           if-no-files-found: ignore
 
   # Files saved for archiving, judged by veraPDF, the reference checker for PDF/A. It shares no code with Quillfold.

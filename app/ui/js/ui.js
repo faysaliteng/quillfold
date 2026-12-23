@@ -52,6 +52,7 @@ const PATHS = {
   cover: 'M10.500 2.500h6v6.500h-6zM3.500 11h6v6.500h-6z|M10.500 11h6v6.500h-6z',
   shade: 'M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14z|M10 3v14M10 6.500h3.800M10 10h7M10 13.500h3.800',
   ruler: 'M2.500 7h15v6.500h-15z|M5.500 7v2.500M8.500 7v3.500M11.500 7v2.500M14.500 7v3.500',
+  thinlines: 'M3 4.500h14M3 8h14|M3 12h14v4H3z',
   gridlines: 'M3 3h14v14H3z|M7.700 3v14M12.300 3v14M3 7.700h14M3 12.300h14',
   autoscroll: 'M5 2.500h10v15H5z|M10 5.500v8M7.500 11l2.500 2.700 2.500-2.700',
   present: 'M2.500 3.500h15v10h-15zM10 13.500v3M7 17h6|M8.500 6.300l4 2.200-4 2.200z',
@@ -121,6 +122,7 @@ const PATHS = {
   template: 'M4 2.500h12v15H4z|M6.500 6h7M6.500 9h7M6.500 12h7M6.500 15h7',
   checkfile: 'M4.500 2.500h11V9M4.500 2.500v15H9M7 6h6M7 9h3.500|M11 14.500l2.300 2.500 4.700-5.500',
   archive: 'M3 3.500h14v4H3zM4 7.500h12v9H4z|M8 10.500h4',
+  toofd: 'M5 3h7l3 3v3.500M5 3v14h3|M7.500 7.500h3|M13.500 11a3 3 0 1 0 0 6a3 3 0 0 0 0-6z',
   standard: 'M5 2.500h10v15H5z|M7.500 6l1 1 1.800-2M12 6h.800M7.500 10l1 1 1.800-2M12 10h.800M7.500 14l1 1 1.800-2M12 14h.800',
   warn: 'M10 3l7.500 13.500h-15zM10 8v4.500M10 14.500v.1',
   close: 'M5.5 5.5l9 9M14.5 5.5l-9 9',
@@ -201,6 +203,9 @@ const PATHS = {
   weblink: 'M10 2.500a7.500 7.500 0 1 0 0 15 7.500 7.500 0 0 0 0-15z|M2.500 10h15M10 2.500c-4.500 4.500-4.500 10.500 0 15M10 2.500c4.500 4.500 4.500 10.500 0 15',
   article: 'M3 3h5.500v8H3zM11.500 9H17v8h-5.500z|M8.500 6h5.500v1M12.500 5.500L14 7.200l1.500-1.700M5.700 11v3h4M8.200 12.500L9.700 14l-1.500 1.500',
   media: 'M2.500 4h15v12h-15zM5.500 4v12M14.500 4v12|M8.500 7.700l3.800 2.300-3.800 2.300z',
+  frame: 'M3 4h14v12H3z|M6.500 7.500h7v5h-7z',
+  lettersup: 'M2.500 15.500L6.500 5l4 10.500M4 11.800h5|M13 8h5M15.500 5.500v5',
+  lettersdown: 'M2.500 15.500L6.500 5l4 10.500M4 11.800h5|M13 8h5',
   crossref: 'M3 3h8.500v14H3zM5.500 6h3.500|M7 11.500h10M14 8.500l3 3-3 3',
   list: 'M7.500 5h9.500M7.500 10h9.500M7.500 15h9.500|M3.500 5h.1M3.500 10h.1M3.500 15h.1',
   headings: 'M3.500 4v7M8.500 4v7M3.500 7.500h5|M12 5.500h5M12 9.500h5M3.500 14h13.500M3.500 17h9',
@@ -290,12 +295,16 @@ const PATHS = {
   polyline: 'M3 15l4.500-8 4 5.500L17 4|M3 15h.1M7.500 7h.1M11.500 12.500h.1M17 4h.1',
   curve: 'M3 14c1.500-9 5-11 6.500-6.500S14 14.500 17 5',
   whiteout: 'M2.500 4.500h15M2.500 15.500h15M2.500 10h2|M6.500 7.500h8.500v5H6.500zM17 10h.5',
+  signsend: 'M2.500 14.500h8|M3 11.500c2-.8 4.500-6 3.500-7.300S4 7.500 5.300 9.500s2.700-1 3.500-1|M11 12.500h6M14.500 10l2.500 2.500-2.500 2.500',
+  signsent: 'M4 2.500h8l3.500 3.500v5M4 2.500v15h4|M6.500 7h5M6.500 10h4|M10.500 14.500l2.500 2.500 4.500-5',
   assistant: 'M3 4.500h14v9.500H9l-4 3v-3H3z|M10 6.200l.9 2.200 2.200.9-2.200.9-.9 2.200-.9-2.200-2.200-.9 2.200-.9z',
   summary: 'M4 2.500h12v15H4z|M7 6h6M7 9h6M7 12h3',
   explain: 'M7.500 14.500c0-2-2.500-3-2.500-6a5 5 0 0 1 10 0c0 3-2.500 4-2.500 6zM8 17.500h4|M10 14v-4.500M8.300 8.500L10 9.700l1.700-1.200',
   keypoints: 'M8.500 5h8.500M8.500 10h8.500M8.500 15h8.500|M3 5l1.200 1.200L6.300 4M3 10l1.200 1.200L6.300 9M3 15l1.200 1.200L6.300 14',
   reword: 'M3 5h9M3 9h6M3 13h4|M9.500 16.500l.7-2.700 5.600-5.600 2 2-5.600 5.600z',
   translate: 'M2.500 4.500h9M7 2.500v2M4 11.500c3-1.500 5-4 5.500-7M4.500 7.500c1 2 2.700 3.200 5 4|M10 17.500l3.500-8.500 3.500 8.500M11.200 14.700h4.600',
+  quickbar: 'M2.500 5.500h15v9h-15zM5.500 8.500v3M8.500 8.500v3|M13.500 8v4M11.500 10h4',
+  contents: 'M3 3h14v14H3z|M6 6.500h8M6 9h5M6 11.500h3.500v3H6zM12 11.500h2v3h-2z',
   options: 'M3 5.500h6M13 5.500h4M3 14.500h2M9 14.500h8|M11 3.500a2 2 0 1 1 0 4 2 2 0 1 1 0-4zM7 12.500a2 2 0 1 1 0 4 2 2 0 1 1 0-4z',
   clouds: 'M5.500 15.500a3.500 3.500 0 0 1-.4-7 5 5 0 0 1 9.600-.7 3.900 3.900 0 0 1-.4 7.700z',
   cloudsave: 'M6 13.500H5a3.300 3.300 0 0 1 0-6.600 5 5 0 0 1 9.600-.7 3.700 3.700 0 0 1 .4 7.300h-1|M10 17V9.500M7 12.200l3-3 3 3',
@@ -322,6 +331,7 @@ const PATHS = {
   hidenotes: 'M4 4h12v9h-5l-3.500 3.500V13H4z|M3 17L17 3',
   opennotes: 'M3 4h8v6H6.500L4.500 12v-2H3z|M13 8h4v6h-1.500v2L13.500 14H9v-2',
   findhere: 'M5 3h6v11l-3-2.500L5 14z|M17 10h-4.500M14.500 7.500L12 10l2.500 2.500',
+  calculator: 'M4.500 2.500h11v15h-11zM7 5.500h6v2.500H7z|M7.200 11h.1M10 11h.1M12.800 11h.1M7.200 14h.1M10 14h.1M12.800 14h.1',
   sample: 'M3 15.500L7 5l4 10.500M4.500 12h5|M13 6h4M13 10h4M13 14h4',
 };
 /** What comes after a bar in a path is drawn in the accent colour. */
@@ -341,6 +351,7 @@ export const emit = (name, detail) => bus.dispatchEvent(new CustomEvent(name, { 
 
 export const $ = (id) => document.getElementById(id);
 export const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+export const size = (bytes) => (bytes < 1000 ? `${bytes} bytes` : bytes < 1e6 ? `${(bytes / 1e3).toFixed(0)} KB` : `${(bytes / 1e6).toFixed(bytes < 1e7 ? 2 : 1)} MB`);
 export const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 
 export const APP = 'Quillfold';
@@ -422,6 +433,19 @@ export async function ask({ title, label, value = '', type = 'text', ok = 'OK', 
   const r = await dialog({ title, body: [note, h('label', { class: 'field' }, label, input)].filter(Boolean), actions: [{ text: 'Cancel', value: '' }, { text: ok, value: 'ok', primary: true }] });
   if (r !== 'ok') throw CANCELLED;
   return input.value;
+}
+
+/** Reads “1, 3-5” as page indexes. Null if it is not that. */
+export function pageList(text, n) {
+  const out = new Set();
+  for (const part of text.split(',').map((t) => t.trim()).filter(Boolean)) {
+    const m = /^(\d+)(?:\s*[-–]\s*(\d+))?$/.exec(part);
+    if (!m) return null;
+    const [a, b] = [+m[1], +(m[2] ?? m[1])];
+    if (a < 1 || b > n || a > b) return null;
+    for (let i = a; i <= b; i++) out.add(i - 1);
+  }
+  return out.size ? [...out].sort((a, b) => a - b) : null;
 }
 
 /**

@@ -8,7 +8,7 @@ import { pagesToUse } from '../pages.js';
 import { selection } from '../text.js';
 import { S, addDecorator, hint, numberBox, redecorate, refreshBar, setTool, tools } from '../tools.js';
 import { datePattern } from './forms-kit.js';
-import { CANCELLED, ask, askForm, button, clamp, dialog, fileName, h, icon, plural, prefs, progress, safely, toast } from '../ui.js';
+import { CANCELLED, ask, askForm, button, clamp, dialog, fileName, h, icon, plural, prefs, progress, safely, size, toast } from '../ui.js';
 
 const tell = (cmd, args) => call(cmd, { doc: S.doc.id, ...args });
 const all = (n) => Array.from({ length: n }, (_, i) => i);
@@ -26,7 +26,6 @@ export const toUnit = (pt) => +(pt / PER).toFixed(INCH ? 2 : 1);
 export const toPt = (v) => (v ?? 0) * PER;
 const STEP = INCH ? 0.05 : 1;
 
-const size = (bytes) => (bytes < 1000 ? `${bytes} bytes` : bytes < 1e6 ? `${(bytes / 1e3).toFixed(0)} KB` : `${(bytes / 1e6).toFixed(bytes < 1e7 ? 2 : 1)} MB`);
 
 // ---- Choosing pages
 
@@ -737,7 +736,11 @@ async function properties() {
   };
   const more = (list, n) => [...list.slice(0, n), ...(list.length > n ? [`and ${list.length - n} more`] : [])];
   const lines = (list) => list.map((t) => h('div', {}, t));
-  const [mine, readMine] = ownFacts(f.custom);
+  // The entries of sensitivity labels are not facts of one's own. They stay in the file as they are.
+  const [others, own] = [f.custom.filter(([k]) => /^MSIP_Label_/.test(k)), f.custom.filter(([k]) => !/^MSIP_Label_/.test(k))];
+  f.custom = [...own, ...others];
+  const [mine, readMine] = ownFacts(own);
+  const label = (l) => [l.name || 'A label without a name', [l.since && `set on ${new Date(`${l.since}T12:00`).toLocaleDateString(undefined, { dateStyle: 'medium' })}`, { hand: 'by a person', rule: 'by a rule' }[l.by], l.marks.length && `with a ${l.marks.join(', ')}`, l.protected && 'protects the file'].filter(Boolean).join(', ')].filter(Boolean).join(': ');
   const asked = (x) => (x.print_pages.trim() ? readPages(x.print_pages, S.doc.pages.length) : []);
   const v = await askForm({
     title: 'Properties', ok: 'Save Changes', wide: 'wide properties',
@@ -764,6 +767,7 @@ async function properties() {
     ],
     check: (x) => { try { asked(x); } catch (e) { return e.message; } const names = readMine().map(([k]) => k); return names.includes('') ? 'Each fact of your own needs a name.' : new Set(names).size < names.length && 'Two facts of your own have the same name.'; },
     extra: h('div', { class: 'about-file' }, mine, facts([
+      ['Sensitivity label', f.sensitivity.length > 0 && lines(f.sensitivity.map(label))],
       ['File', S.doc.info.path ?? 'Not saved yet'], ['Size on disk', f.bytes != null && `${size(f.bytes)} (${f.bytes.toLocaleString()} bytes)`],
       ['Pages', String(S.doc.pages.length)], ['Page size', lines(more(f.sizes.map(paper), 5))],
       ['Created', f.created], ['Changed', f.modified], ['Written with', f.creator], ['Made by', f.producer], ['PDF version', f.version],
@@ -771,7 +775,7 @@ async function properties() {
       ['Fonts', f.fonts.length ? lines(f.fonts.map((x) => `${x.name} (${x.kind}${x.embedded ? ', in the file' : ', not in the file'})`)) : 'None'],
     ])),
   });
-  const props = { ...Object.fromEntries(['title', 'author', 'subject', 'keywords', 'language', 'panel', 'layout', 'zoom'].map((k) => [k, v[k]])), page: (v.page ?? 1) - 1, show_title: !!v.title_bar, ...Object.fromEntries(['full_screen', 'fit_window', 'center_window', 'hide_tools', 'hide_menu', 'hide_window', 'right_to_left'].map((k) => [k, !!v[k]])), custom: readMine(), print: { ...f.print, actual: !!v.print_size, sides: v.print_sides, copies: v.print_copies ?? 0, pages: asked(v) } };
+  const props = { ...Object.fromEntries(['title', 'author', 'subject', 'keywords', 'language', 'panel', 'layout', 'zoom'].map((k) => [k, v[k]])), page: (v.page ?? 1) - 1, show_title: !!v.title_bar, ...Object.fromEntries(['full_screen', 'fit_window', 'center_window', 'hide_tools', 'hide_menu', 'hide_window', 'right_to_left'].map((k) => [k, !!v[k]])), custom: [...readMine(), ...others], print: { ...f.print, actual: !!v.print_size, sides: v.print_sides, copies: v.print_copies ?? 0, pages: asked(v) } };
   if (Object.entries(props).every(([k, x]) => JSON.stringify(x) === JSON.stringify(f[k]))) return;
   await S.doc.run('set_props', { props }, { pages: [] });
   toast('Properties changed.');

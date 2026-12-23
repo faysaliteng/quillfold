@@ -13,18 +13,22 @@ import { filesToPdf } from './features/convert.js';
 import './features/output.js';
 import './features/portfolio.js';
 import './features/archive.js';
+import './features/ofd.js';
 import './features/secure.js';
 import './features/ai.js';
 import './features/places.js';
 import { saveBack } from './features/cloud.js';
+import './features/signing.js';
 import './features/layers.js';
 import './features/panels.js';
+import './features/contents.js';
 import './features/findfiles.js';
 import { openAsAsked } from './features/viewing.js';
 import { settings } from './features/settings.js';
 import { offer } from './features/recovery.js';
 import { freeze, lastTime, putBack, reopens } from './features/session.js';
-import { addCommands, checkIds, everything, find, refreshRibbon } from './ribbon.js';
+import { addCommands, checkIds, everything, find, refreshRibbon, show as showTab } from './ribbon.js';
+import { drawQuick } from './quick.js';
 import { kindButtons } from './comment.js';
 import { VIEW_COMMANDS, layoutButtons } from './viewtools.js';
 import { findText, step } from './find.js';
@@ -199,6 +203,11 @@ async function unlock() {
   }
 }
 function notice() {
+  // Another program has put the real document into this one, locked.
+  if (S.doc?.folio?.cover != null) {
+    $('notice').hidden = false;
+    return void $('notice').replaceChildren(icon('lock'), h('span', {}, S.doc.folio.cover === 'MicrosoftIRMServices' ? 'This is only a cover. The real document inside is protected by Microsoft’s rights service, and Quillfold cannot open it. Microsoft Edge can, if you were given the right to read it.' : 'This is only a cover. The real document inside is protected in a way that Quillfold cannot open.'));
+  }
   $('notice').hidden = !S.doc?.info.restricted;
   $('notice').replaceChildren(icon('lock'), h('span', {}, 'The author of this PDF does not allow changes.'), button({ text: 'Enter owner’s password…', onclick: safely(unlock) }));
 }
@@ -225,10 +234,13 @@ const COMMANDS = {
   combine, pictures,
   quit: async () => {
     freeze(true);
+    let ends = false;
     try {
       for (const d of [...docs]) if (!(await close(d))) return;
+      ends = true;
       await quit();
-    } finally { freeze(false); }
+    // The window lives a moment longer. It must not note then that nothing was open.
+    } finally { if (!ends) freeze(false); }
   },
 };
 /** These need an open document. */
@@ -267,6 +279,7 @@ on('open-files', safely(async (paths) => {
 // Documents that a tool has made.
 on('new-doc', safely((info) => activate(show(info))));
 on('show-doc', safely(activate));
+on('cover', notice);
 // A place in a file. `done` gets the document, or null if it did not open.
 on('open-at', async ({ path, info, doc, done }) => {
   await safely(async () => { if (path) await openPaths([path]); else await activate(doc ?? show(info)); })();
@@ -281,6 +294,13 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && S.doc && !editable() && !e.defaultPrevented && !document.querySelector(':popover-open, dialog[open]')) setTool('select');
 });
 
+// What a browser does by itself has no place here. Its menu and its keys could load the window anew, and the work would be lost.
+document.addEventListener('contextmenu', (e) => {
+  const marked = e.target.closest?.('.page') && String(getSelection()).trim();
+  if (!marked && !e.target.closest?.('input, textarea, [contenteditable]')) e.preventDefault();
+});
+document.addEventListener('keydown', (e) => { if ((e.ctrlKey || e.metaKey) && (e.code === 'KeyR' || /^(r|F5)$/i.test(e.key))) e.preventDefault(); });
+
 // ---- Quick buttons, ribbon, tabs and status bar
 
 addCommands({
@@ -288,6 +308,8 @@ addCommands({
   save: { icon: 'save', label: 'Save', off: () => !S.doc || saved(S.doc) },
   'save-as': { icon: 'copy', label: 'Save as', title: 'Save under another name' },
   close: { icon: 'close', label: 'Close', title: 'Close this document' },
+  undo: { icon: 'undo', label: 'Undo', title: () => (S.doc?.info.undo ? `Undo ${S.doc.info.undo}` : 'Nothing to undo'), off: () => !S.doc?.info.undo },
+  redo: { icon: 'redo', label: 'Redo', title: () => (S.doc?.info.redo ? `Redo ${S.doc.info.redo}` : 'Nothing to redo'), off: () => !S.doc?.info.redo },
   combine: { icon: 'combine', label: 'Combine PDFs', title: 'Make one PDF from several', off: () => false },
   pictures: { icon: 'pictures2pdf', label: 'Pictures to PDF', off: () => false },
   'export-png': { icon: 'pages2picture', label: 'Page as picture', title: 'Save this page as a PNG picture' },
@@ -351,12 +373,7 @@ on('zoom', refreshRibbon);
 
 function toolbar() {
   const doc = S.doc?.info;
-  const cmd = (name, ic, label, disabled, title = label) => button({ icon: ic, label, title, disabled, onclick: () => command(name) });
-  $('quick').replaceChildren(
-    cmd('open', 'open', 'Open', false), cmd('save', 'save', 'Save', !doc || saved(S.doc)),
-    cmd('print', 'print', 'Print', !doc),
-    cmd('undo', 'undo', 'Undo', !doc?.undo, doc?.undo ? `Undo ${doc.undo}` : 'Nothing to undo'), cmd('redo', 'redo', 'Redo', !doc?.redo, doc?.redo ? `Redo ${doc.redo}` : 'Nothing to redo'),
-  );
+  drawQuick();
   $('name').textContent = doc ? doc.name : '';
   refreshRibbon();
 }
@@ -437,13 +454,25 @@ let inMenu = new Set();
 const tellMenu = async () => { inMenu = new Set(await menuKeys(forMenu())); };
 on('settings', safely(async (what) => { if (what === 'keys') await tellMenu(); if (!S.doc) welcome(); refreshBar(); refresh(); }));
 
+/** Opens a file, and goes on with a tool and its tab of the ribbon. */
+const openFor = (tab, tool) => async () => {
+  await COMMANDS.open();
+  if (!S.doc) return;
+  showTab(tab);
+  if (tool) await command(tool);
+};
+const STARTS = [
+  ['Edit a PDF…', 'edit', openFor('edit', 'edit-all')], ['Organise pages…', 'pages', openFor('pages', 'pages')], ['Convert a PDF…', 'toword', openFor('convert')],
+  ['Sign a PDF…', 'sign', openFor('protect', 'sign')], ['Combine PDFs…', 'combine', () => command('combine')], ['Pictures to PDF…', 'pictures2pdf', () => command('pictures')],
+];
 function welcome() {
   const recent = prefs.get('recent', []).slice(0, recentCount());
   $('views').replaceChildren(h('div', { class: 'welcome' },
     h('img', { src: 'icon.svg', alt: '', class: 'logo' }),
     h('h1', {}, APP),
     h('p', {}, inApp ? 'Drop a PDF here, or open one.' : 'Open a PDF to start.'),
-    h('div', { class: 'row' }, button({ class: 'primary', text: 'Open PDF…', onclick: () => command('open') }), button({ text: 'Combine PDFs…', onclick: () => command('combine') }), button({ text: 'Pictures to PDF…', onclick: () => command('pictures') })),
+    h('div', { class: 'row' }, button({ class: 'primary', text: 'Open PDF…', onclick: () => command('open') })),
+    h('div', { class: 'starts', role: 'group', 'aria-label': 'Start with' }, STARTS.map(([text, ic, run]) => button({ text, icon: ic, onclick: safely(run) }))),
     recent.length > 0 && h('div', { class: 'recent' }, h('h2', {}, 'Recent'), recent.map((p) => h('button', { type: 'button', title: p, onclick: safely(() => openPaths([p])) }, icon('file'), h('span', {}, fileName(p)), h('small', {}, p.slice(0, -fileName(p).length - 1)))))));
 }
 

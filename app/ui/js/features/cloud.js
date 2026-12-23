@@ -1,6 +1,6 @@
 // Files in the cloud: connecting a service, looking through its folders, opening, saving back and saving copies.
 // Nothing goes online before the person presses a button for it. What the services need lies in app/src/cloud.
-import { feature } from '../features.js';
+import { feature, runFeature } from '../features.js';
 import { call, openLink } from '../host.js';
 import { withPassword } from '../doc.js';
 import { addCommands } from '../ribbon.js';
@@ -8,14 +8,14 @@ import { S, settle } from '../tools.js';
 import { $, CANCELLED, ask, button, dialog, emit, h, icon, plural, popupMenu, report, safely, toast } from '../ui.js';
 
 let count = 0;
-const newJob = () => `job-${++count}`;
-const time = (t) => (t ? new Date(t).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '');
+export const newJob = () => `job-${++count}`;
+export const time = (t) => (t ? new Date(t).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '');
 const size = (n) => (n == null ? '' : n < 1e6 ? `${Math.max(1, Math.round(n / 1000))} KB` : `${(n / 1e6).toFixed(1)} MB`);
 
 // ---- Work that takes a while: shown in the corner, while the window stays usable
 
 /** Runs a command that can be watched and stopped. */
-async function transfer(title, cmd, args) {
+export async function transfer(title, cmd, args) {
   const job = newJob();
   const bar = h('progress', { 'aria-label': title });
   const text = h('small', {}, 'Starting…');
@@ -147,6 +147,28 @@ const SETUP = {
       'Copy the App key into the field here. The App secret is not needed.',
     ],
   },
+  docusign: {
+    page: 'https://admindemo.docusign.com/apps-and-keys',
+    steps: [
+      'Open the page below and sign in with a developer account of DocuSign, which costs nothing. Add an app. Any name will do.',
+      'Where it asks whether the app can keep a client secret safe, choose No, and take Authorization Code Grant with PKCE.',
+      ['Add both of these return addresses, exactly as they stand here:', 'http://localhost:47814/\nhttp://localhost:47815/'],
+      'Copy the integration key into the field for the client ID here.',
+      'With a developer account, documents are only for trying out and have no legal force. For real documents DocuSign has to look over the app first, and you need a paid account.',
+    ],
+  },
+  esign: {
+    secret: true,
+    names: ['API key', 'API secret'],
+    place: 'Region of your account',
+    note: 'Foxit eSign has no sign-in for programs. It gives each account a key and a secret of its own, if the plan includes them.',
+    page: 'https://developersguide.foxitesign.foxit.com/',
+    steps: [
+      'Sign in at Foxit eSign as an administrator, and open Settings, then API. This entry is only there if your plan includes the API.',
+      'Fill in the form there to get an API key and an API secret.',
+      'Copy both into the fields here, and choose the region of your account. The secret stays in the key store of this computer. Everybody who has it can send documents in your name.',
+    ],
+  },
   box: {
     secret: true,
     page: 'https://account.box.com/developers/console',
@@ -161,6 +183,8 @@ const SETUP = {
 };
 const ABOUT = {
   box: 'Files and folders that you can see in Box.',
+  docusign: 'Send documents to people who sign them, with your own DocuSign account.',
+  esign: 'Send documents to people who sign them, with your own Foxit eSign account.',
   dropbox: 'Files in your Dropbox, and folders that others share with you.',
   google: 'Files that you choose in Google Drive, and files that Quillfold puts there. Google shows Quillfold no others.',
   onedrive: 'Files in your OneDrive, with a personal, work or school account.',
@@ -195,7 +219,7 @@ async function cloud() {
   const again = async () => { state = await call('cloud_state'); };
 
   function start() {
-    show(null, h('h3', {}, 'Your files in the cloud'), h('p', {}, 'Open PDFs from a service that you use, and save them back or put copies there. Choose a service on the left.'), h('p', {}, 'Nothing goes online before you press a button for it, and only what you send yourself leaves this computer.'));
+    show(null, h('h3', {}, 'Your files in the cloud'), h('p', {}, 'Open PDFs from a service that you use, and save them back or put copies there. Or send them to people who sign them. Choose a service on the left.'), h('p', {}, 'Nothing goes online before you press a button for it, and only what you send yourself leaves this computer.'));
   }
 
   // -- Connecting
@@ -204,7 +228,7 @@ async function cloud() {
     : button({ class: LOGOS[s.id] ? 'branded' : 'primary', text: [LOGOS[s.id] && h('img', { src: LOGOS[s.id], alt: '' }), text], onclick: safely(() => connect(s)) }));
   function offer(s) {
     show(s.id, h('h3', {}, s.name), h('p', {}, ABOUT[s.id]),
-      h('p', {}, 'Your browser opens, and you sign in there. Quillfold never sees your password. The permission that it gets is kept in the key store of this computer.'),
+      h('p', {}, SETUP[s.app].place ? 'Quillfold signs in with the key and the secret from Set Up. They are kept in the key store of this computer.' : 'Your browser opens, and you sign in there. Quillfold never sees your password. The permission that it gets is kept in the key store of this computer.'),
       h('div', { class: 'row' }, signIn(s, `Connect ${s.name}…`), button({ text: 'Set up…', onclick: safely(() => setUp(s)) })));
   }
   async function connect(s, choose = false) {
@@ -222,23 +246,25 @@ async function cloud() {
     if (mine === turn) await enter(state.accounts.find((a) => a.id === got.account));
   }
   async function setUp(s) {
-    const { page, steps, secret } = SETUP[s.app];
-    const id = h('input', { type: 'text', value: s.client ?? '', 'aria-label': 'Client ID', spellcheck: false, autocomplete: 'off', onkeydown: enterMeans(() => keep()) });
-    const word = secret && h('input', { type: 'password', 'aria-label': 'Client secret', placeholder: s.secret ? 'Kept. Type a new one to replace it.' : '', autocomplete: 'off', onkeydown: enterMeans(() => keep()) });
+    const { page, steps, secret, note, names = ['Client ID', 'Client secret'], place: region = 'Kind of account' } = SETUP[s.app];
+    const id = h('input', { type: 'text', value: s.client ?? '', 'aria-label': names[0], spellcheck: false, autocomplete: 'off', onkeydown: enterMeans(() => keep()) });
+    const word = secret && h('input', { type: 'password', 'aria-label': names[1], placeholder: s.secret ? 'Kept. Type a new one to replace it.' : '', autocomplete: 'off', onkeydown: enterMeans(() => keep()) });
+    const where = s.places.length > 0 && h('select', { 'aria-label': region }, s.places.map(([v, text]) => h('option', { value: v, selected: v === s.place }, text)));
     const keep = safely(async () => {
-      if (!id.value.trim() && !s.client) throw new Error('Enter the client ID first.');
-      await call('cloud_setup', { app: s.app, client: id.value, secret: word ? word.value : null });
+      if (!id.value.trim() && !s.client) throw new Error(`Enter the ${names[0].replace('Client', 'client')} first.`);
+      await call('cloud_setup', { app: s.app, client: id.value, secret: word ? word.value : null, place: where ? where.value : null });
       await again();
-      toast(id.value.trim() ? `${s.name} can be connected now.` : 'The client ID is removed.');
+      toast(id.value.trim() ? `${s.name} can be connected now.` : `The ${names[0].replace('Client', 'client')} is removed.`);
       const now = service(s.id);
       if (now.ready) offer(now); else await setUp(now);
     });
     show(s.id, h('h3', {}, `Set up ${s.name}`),
-      h('p', {}, s.built ? 'Quillfold brings its own registration along. You only need this if your firm wants its own.' : 'Quillfold has to be registered at this service once. This costs nothing, and you or your administrator can do it.'),
+      h('p', {}, note ?? (s.built ? 'Quillfold brings its own registration along. You only need this if your firm wants its own.' : 'Quillfold has to be registered at this service once. This costs nothing, and you or your administrator can do it.')),
       h('ol', { class: 'steps' }, steps.map((t) => h('li', {}, [t].flat().map((x, i) => (i ? h('code', {}, x) : x))))),
       h('div', { class: 'row' }, button({ icon: 'weblinks', text: 'Open the Page…', onclick: safely(async () => { if (await dialog({ title: 'Open this page in your browser?', body: h('p', { class: 'address' }, page), actions: [{ text: 'Cancel', value: '' }, { text: 'Open', value: 'ok', primary: true }] })) await openLink(page); }) })),
-      h('label', { class: 'field' }, 'Client ID', id),
-      word && h('label', { class: 'field' }, 'Client secret', word),
+      h('label', { class: 'field' }, names[0], id),
+      word && h('label', { class: 'field' }, names[1], word),
+      where && h('label', { class: 'field' }, region, where),
       h('div', { class: 'row' }, button({ class: 'primary', text: 'Save', onclick: keep }), s.ready && button({ text: 'Back', onclick: () => offer(s) })));
   }
 
@@ -247,6 +273,7 @@ async function cloud() {
   const enterMeans = (run) => (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); run(); } };
   async function enter(a, path = [], found = null) {
     const s = service(a.service);
+    if (s.signs) return desk(a, s);
     const folder = path.at(-1) ?? null;
     const list = h('div', { class: 'cloud-list', role: 'list' });
     const more = h('div', { class: 'row' });
@@ -286,6 +313,15 @@ async function cloud() {
     };
     await load();
   }
+  /** A signing service has no folders. What it does stands in the Share tab. */
+  function desk(a, s) {
+    place = { account: a.id, path: [] };
+    const go = (id) => safely(() => leave(() => runFeature(id)));
+    show(a.id, h('h3', {}, s.name), h('p', {}, `Connected as ${a.name}.`), h('p', {}, 'You find this in the Share tab as well:'),
+      h('div', { class: 'row' }, S.doc && button({ class: 'primary', text: 'Send for Signature…', onclick: go('sign-send') }), button({ text: 'Sent for Signature', onclick: go('sign-sent') })),
+      h('div', { class: 'row' }, button({ text: 'Disconnect…', onclick: safely(() => disconnect(a, s)) })),
+      a.asleep && h('p', {}, `${s.name} asks you to sign in again.`), a.asleep && h('div', { class: 'row' }, signIn(s, 'Sign In Again…')));
+  }
   const entry = (a, s, path, i) => h('div', { role: 'listitem', class: 'cloud-row' },
     h('button', { type: 'button', title: i.name, onclick: safely(() => (i.folder ? enter(a, [...path, { id: i.id, name: i.name }]) : leave(() => openFrom(a.id, i)))) },
       icon(i.folder ? 'open' : 'file'), h('span', {}, i.name), i.locked != null && h('span', { class: 'badge', title: i.locked ? `Checked out by ${i.locked}` : 'Checked out' }, icon('lock')),
@@ -313,7 +349,7 @@ async function cloud() {
   }
   async function disconnect(a, s) {
     const using = S.docs.filter((d) => d.cloud?.account === a.id).length;
-    const r = await dialog({ title: `Disconnect ${s.name}?`, body: [`Quillfold forgets the permission for ${a.name}. Your files in ${s.name} stay as they are.`, using > 0 && `${plural(using, 'open document')} can then only be saved on this computer, until you connect again.`].filter(Boolean), actions: [{ text: 'Cancel', value: '' }, { text: 'Disconnect', value: 'ok', danger: true }] });
+    const r = await dialog({ title: `Disconnect ${s.name}?`, body: [`Quillfold forgets the permission for ${a.name}. ${s.signs ? 'What was sent' : 'Your files'} in ${s.name} ${s.signs ? 'goes on' : 'stay'} as ${s.signs ? 'it is' : 'they are'}.`, using > 0 && `${plural(using, 'open document')} can then only be saved on this computer, until you connect again.`].filter(Boolean), actions: [{ text: 'Cancel', value: '' }, { text: 'Disconnect', value: 'ok', danger: true }] });
     if (!r) return;
     await call('cloud_disconnect', { account: a.id });
     place = null;
@@ -331,7 +367,7 @@ async function cloud() {
   if (after) await after();
 }
 
-feature({ id: 'cloud', group: 'Share', title: 'Cloud', text: 'Open PDFs from OneDrive, SharePoint, Google Drive, Dropbox or Box, and save them back.', icon: 'clouds', run: cloud, always: true });
+feature({ id: 'cloud', group: 'Share', title: 'Cloud', text: 'Connect OneDrive, SharePoint, Google Drive, Dropbox, Box, DocuSign and Foxit eSign. Open PDFs from there and save them back.', icon: 'clouds', run: cloud, always: true });
 addCommands({
   'cloud-save': { icon: 'cloudsave', label: 'Save back', title: 'Save the document to the service it came from', off: () => !S.doc?.cloud, run: safely(async () => { const { doc } = S; if (!(await settle())) return; await doc.last; await saveBack(doc); }) },
 });

@@ -211,7 +211,10 @@ fn cut(t: &Font, signs: bool, given: bool, codes: &Codes, d: &[u8], i: u32) -> O
     let all: Vec<u32> = if t.wide() { codes.keys().copied().collect() } else { (0..256).collect() };
     for c in all {
         let mut text = t.text(c).unwrap_or_default();
-        let mut chars = text.chars();
+        // The name of a letter says what is drawn. What is copied can be something else.
+        let named = if t.wide() { None } else { t.names[c as usize].as_deref().and_then(text_of) };
+        let letter = named.unwrap_or_else(|| text.clone());
+        let mut chars = letter.chars();
         let one = chars.next().filter(|_| chars.next().is_none());
         let g = if (t.symbolic || signs) && !t.wide() { sign(c) } else { None }.or_else(|| p.glyph_index(one?)).filter(|g| g.0 != 0);
         let own = g.and_then(|g| p.glyph_hor_advance(g)).map(|w| w as f32 * 1000.0 / em);

@@ -1,6 +1,6 @@
 """Files in the cloud: signing in, looking around, opening, saving back, keeping both, and what can go wrong. All services are played by clouds.py."""
 from common import *
-import urllib.request, zlib
+import base64, urllib.request, zlib
 D = OUT / "cloud"; D.mkdir(parents=True, exist_ok=True)
 # A port beside those of the run, see run.mjs. The page never learns it.
 PORT = int(os.environ.get("CLOUD_PORT") or 4888)
@@ -123,17 +123,63 @@ dropbox("dropbox, copy", [["cloudrow", "Reports"], ["cloudlist"], *COPY("Mine"),
 # ---- Box
 def box(name, steps, check, **more): cloud(name, steps, check, service="Box", **more)
 box("box, secret needed", [["click", "BoxNeeds setting up"], ["read"], ["set", {"Client ID": world("box, secret needed")}], ["click", "Save"], ["rest"], ["read"], ["click", "Connect Box…"], ["rest"], ["see"], ["click", "Set up…"], ["set", {"Client secret": "made-up"}], ["click", "Save"], ["rest"], ["click", "Connect Box…"], ["cloudlist"], ["read"], ["click", "Close"]],
-    lambda o, p: (heard("http://127.0.0.1/box", "Contract.pdf")(o, p), must("client secret" in o["see"][0]["toast"], o["see"][0]["toast"]), must(not any("made-up" in r for r in o["read"]))), start=[["clouds", ""], ["shut"], ["press", "cloud"]])
+    lambda o, p: (heard("http://127.0.0.1/box", "Contract.pdf")(o, p), must("the secret as well" in o["see"][0]["toast"], o["see"][0]["toast"]), must(not any("made-up" in r for r in o["read"]))), start=[["clouds", ""], ["shut"], ["press", "cloud"]])
 box("box, many files", [["cloudrow", "Many files"], ["cloudlist"], ["texts", ".cloud-row"], ["click", "Show More"], ["cloudlist"], ["texts", ".cloud-row"], ["click", "Close"]], lambda o, p: must([len(t) for t in o["texts"]] == [200, 250], [len(t) for t in o["texts"]]))
 box("box, save back", [*OPEN("Contract.pdf"), *CHANGE, *SAVE, ["see"]], back("box, save back", service="Box"))
 box("box, no room", [*OPEN("No room.pdf"), *CHANGE, *SAVE, ["see"]], lambda o, p: (must("not enough room" in o["see"][0]["toast"], o["see"][0]["toast"]), tab(o, "sample.pdf", "No room.pdf*!")))
 box("box, changed, replace theirs", [*OPEN("Changed.pdf"), *CHANGE, *SAVE, ["dialog", "“Changed.pdf” was changed"], ["read"], ["click", "Replace Theirs"], ["rest"], ["see"]], lambda o, p: (must("Rita Sample saved it" in o["read"][0]), tab(o, "sample.pdf", "Changed.pdf*"), turned(saved("box, changed, replace theirs")["Changed.pdf"])))
 box("box, copy", [*COPY("Mine"), ["see"]], lambda o, p: must("Saved in Box as “Mine.pdf”" in o["see"][0]["toast"], o["see"][0]["toast"]))
 
+# ---- Sending documents to people who sign them
+def sign(name, steps, check=None, *, service="DocuSign", **more):
+    cloud(name, [["until", "Connected as"], ["click", "Close"], *steps], check, start=[["click", service], ["click", f"Connect {service}…"]], service=service, **more)
+def who(subject, second="Anis Rahman"):
+    return [["press", "sign-send"], ["dialog", "Send for signature: who"], ["click", "Add a Person"], ["click", "Add a Person"], ["set", {"Name of person 1": "Rita Sample", "Email of person 1": "rita@example.org", "Name of person 2": second, "Email of person 2": "anis@example.org", "Name of person 3": "Omar Sample", "Email of person 3": "omar@example.org", "What person 3 does": "copy", "Subject": subject}], ["click", "Place the Fields"], ["dialog", "Send for signature: where"]]
+def where(second="Anis Rahman"):
+    return [["click", "Put It in the Middle"], ["click", "Date"], ["click", "Page after"], ["click", "Put It in the Middle"], ["click", second], ["click", "Signature"], ["click", "Put It in the Middle"], ["click", "Look It Over"], ["dialog", "Send this for signature?"]]
+LETTER = lambda name: json.loads((D / "saved" / world(name) / "sent.json").read_text())
+SENT = [["press", "sign-sent"], ["dialog", "Sent for signature"], ["until", "rita@example.org"]]
+def asked(o, p):
+    v = LETTER("sign, send"); r = v["recipients"]
+    must([(s["name"], s["routingOrder"]) for s in r["signers"]] == [("Rita Sample", "1"), ("আনিস রহমান", "2")], r); must(r["carbonCopies"][0]["email"] == "omar@example.org", r)
+    must([q.extract_text() for q in pypdf.PdfReader(io.BytesIO(base64.b64decode(v["documents"][0]["documentBase64"]))).pages] == [q.extract_text() for q in reader(str(OUT / "sample.pdf")).pages], "another document was sent"); must(v["emailBlurb"] == "Thank you", v["emailBlurb"])
+    tabs = r["signers"][0]["tabs"]; must((len(tabs["signHereTabs"]), tabs["signHereTabs"][0]["pageNumber"], tabs["dateSignedTabs"][0]["pageNumber"]) == (1, "1", "2"), tabs); must(r["signers"][1]["tabs"]["signHereTabs"][0]["pageNumber"] == "2", r)
+    heard("goes to DocuSign", "rita@example.org", "Signature on page 1. Date on page 2", "Gets a copy", "Each one is asked when the one before has finished", "আনিস রহমান (anis@example.org): not asked yet")(o, p); must("Sent with DocuSign" in o["see"][0]["toast"], o["see"][0]["toast"])
+sign("sign, send", [["press", "sign-send"], ["dialog", "Send for signature: who"], ["set", {"Message": "Thank you"}], ["click", "Cancel"], *who("The contract", "আনিস রহমান"), *where("আনিস রহমান"), ["read"], ["click", "Send"], ["rest"], ["see"], *SENT, ["read"], ["click", "Close"]], asked)
+sign("sign, look and go back", [*who("The contract"), ["click", "Put It in the Middle"], ["click", "Look It Over"], ["see"], ["dialog", "Send for signature: where"], ["click", "Back"], ["dialog", "Send for signature: who"], ["set", {"Email of person 2": "anis"}], ["click", "Place the Fields"], ["see"], ["dialog", "Send for signature: who"], ["click", "Cancel"], ["rest"]],
+     lambda o, p: (must("Anis Rahman has no place to sign" in o["see"][0]["toast"], o["see"][0]["toast"]), must("complete email address" in o["see"][1]["toast"], o["see"][1]["toast"]), must(not (D / "saved" / world("sign, look and go back") / "sent.json").exists(), "it was sent")))
+sign("sign, refused by the service", [*who("The full contract"), *where(), ["click", "Send"], ["rest"], ["see"], ["press", "sign-send"], ["dialog", "Send for signature: who"], ["click", "Place the Fields"], ["dialog", "Send for signature: where"], ["read"], ["click", "Cancel"]],
+     lambda o, p: (must("no more documents left" in o["see"][0]["toast"], o["see"][0]["toast"]), heard("3 fields on 2 pages")(o, p)))
+sign("sign, open the signed file", [*who("The finished contract"), *where(), ["click", "Send"], ["rest"], *SENT, ["read"], ["click", "Open Signed File"], ["rest"], ["see"]], lambda o, p: (heard("Finished", "Rita Sample (rita@example.org): has signed")(o, p), tab(o, "sample.pdf", "The finished contract (signed).pdf*")))
+sign("sign, declined", [*who("The declined contract"), *where(), ["click", "Send"], ["rest"], *SENT, ["read"], ["click", "Close"]], heard("Declined", "Reason: Wrong date", "has declined"))
+sign("sign, take back", [*who("The contract"), *where(), ["click", "Send"], ["rest"], *SENT, ["click", "Take Back…"], ["dialog", "Take back"], ["answer", "A mistake"], ["until", "Taken back"], ["read"], ["click", "Close"]],
+     lambda o, p: must(json.loads((D / "saved" / world("sign, take back") / "back.json").read_text()) == {"status": "voided", "voidedReason": "A mistake"}))
+def counted(o, p):
+    v = LETTER("foxit esign, send"); f = v["fields"][0]; q = reader(str(OUT / "sample.pdf")).pages[0].cropbox
+    middle = ((f["x"] + f["width"] / 2) * 3 / 4, (f["y"] + f["height"] / 2) * 3 / 4); must(abs(middle[0] - float(q.width) / 2) < 3 and abs(middle[1] - float(q.height) / 2) < 3, middle)
+    heard("goes to Foxit eSign", "Waiting")(o, p); must("Sent with Foxit eSign" in o["see"][0]["toast"], o["see"][0]["toast"])
+sign("foxit esign, send", [*who("The contract"), *where(), ["read"], ["click", "Send"], ["rest"], ["see"], *SENT, ["read"], ["click", "Close"]], counted, service="Foxit eSign")
+cloud("signing needs setting up", [["press", "sign-send"], ["dialog", "Connect a signing service first"], ["click", "Open Cloud"], ["dialog", "Cloud"], ["click", "DocuSignNeeds setting up"], ["read"], ["click", "Foxit eSignNeeds setting up"], ["read"], ["set", {"API key": world("signing needs setting up"), "Region of your account": "eu1.foxitesign.foxit.com"}], ["click", "Save"], ["rest"], ["click", "Connect Foxit eSign…"], ["see"], ["click", "Set up…"], ["set", {"API secret": "wrong"}], ["click", "Save"], ["rest"], ["click", "Connect Foxit eSign…"], ["rest"], ["see"], ["read"], ["click", "Close"]],
+      lambda o, p: (heard("http://localhost:47814/", "http://localhost:47815/", "PKCE", "no sign-in for programs")(o, p), must("secret" in o["see"][0]["toast"], o["see"][0]["toast"]), must("secret is wrong" in o["see"][1]["toast"], o["see"][1]["toast"]), must("Connected" not in o["read"][-1])), start=[["clouds", ""], ["shut"]])
+
+# ---- What Microsoft's labels and rights service leave in a file. Made here after their description, not with their programs.
+def labelled(path):
+    w = pypdf.PdfWriter(clone_from=str(OUT / "sample.pdf")); L = "/MSIP_Label_2096f6a2-d2f7-48be-b329-b73aaa526e5d_"
+    w.add_metadata({L + "Enabled": "true", L + "Name": "Confidential", L + "SetDate": "2026-12-01T10:00:00Z", L + "Method": "Privileged", L + "ContentBits": "2", "/Room": "12"}); w.write(path)
+def covered(path):
+    w = pypdf.PdfWriter(clone_from=str(OUT / "sample.pdf")); w.add_attachment("real.pdf", b"locked"); N = pypdf.generic.NameObject; X = pypdf.generic.DictionaryObject
+    spec = w._root_object["/Names"]["/EmbeddedFiles"]["/Names"][1].get_object(); spec[N("/AFRelationship")] = N("/EncryptedPayload"); spec[N("/EP")] = X({N("/Type"): N("/EncryptedPayload"), N("/Subtype"): N("/MicrosoftIRMServices")}); w.write(path)
+if sys.argv[1:] == []: labelled(D / "label.pdf"); covered(D / "cover.pdf"); (D / "locked.pdf").write_bytes(b".pfile\0\0 locked")
+def kept(o, p):
+    heard("Sensitivity label", "Confidential: set on", "by a person, with a footer")(o, p); must("MSIP" not in o["read"][0], "the raw entries show")
+    i = reader(str(D / "label-out.pdf")).metadata; must(i.title == "New title" and i["/Room"] == "12" and i["/MSIP_Label_2096f6a2-d2f7-48be-b329-b73aaa526e5d_Name"] == "Confidential", dict(i))
+case("label shown and kept", [["open", str(D / "label.pdf")], ["press", "properties"], ["dialog", "Properties"], ["read"], ["set", {"Title": "New title"}], ["click", "Save Changes"], ["rest"], ["press", "save-as"], ["type", str(D / "label-out.pdf")], ["rest"]], kept, last=True)
+case("only a cover", [["open", str(D / "cover.pdf")], ["rest"], ["texts", "#notice"], ["press", "close"], ["rest"], ["texts", "#notice:not([hidden])"], ["open", str(D / "locked.pdf")], ["rest"], ["see"]], lambda o, p: (must("This is only a cover" in o["texts"][0][0], o["texts"]), must(not o["texts"][1], o["texts"]), must("Microsoft's rights service" in o["see"][0]["toast"], o["see"][0]["toast"])), last=True)
+
 # ---- Nothing secret is written down anywhere
 def quiet(o, p):
     said = json.dumps(o) + "".join(f.read_text(errors="replace") for f in [D / "asked.txt", *OUT.glob("results-cloud-*.json")])
     must("ACCESS-" not in said and "REFRESH-" not in said and "SECRET IN THE ADDRESS" not in said and "SIGNED" not in said, "a secret shows itself")
-cloud("nothing secret in the window", [*OPEN("Contract.pdf"), ["stored"], ["press", "cloud"], ["cloudlist"], ["read"], ["hears", "cloud_state"], ["click", "Close"]], quiet)
+cloud("nothing secret in the window", [*OPEN("Contract.pdf"), ["stored"], ["press", "cloud"], ["cloudlist"], ["read"], ["told", "cloud_state"], ["click", "Close"]], quiet)
 
 if __name__ == "__main__": main()

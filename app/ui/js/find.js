@@ -1,5 +1,6 @@
 // Find and replace, with a list of what was found.
 import { call } from './host.js';
+import { goTo } from './features/marks/parts.js';
 import { S, addDecorator, redecorate, setTool, settle } from './tools.js';
 import { button, clamp, h, on, plural, prefs, safely, toast } from './ui.js';
 
@@ -22,15 +23,18 @@ const OPTIONS = {
   wild: ['* ?', 'Wildcards: * stands for any letters of a word, ? for one letter'],
   pattern: ['.*', 'Pattern: a regular expression. $1 in the new text stands for its first group'],
   comments: ['Comments', 'Look in comments too'],
+  bookmarks: ['Bookmarks', 'Look in the names of bookmarks too'],
 };
-const opts = { case: false, words: false, accents: false, wild: false, pattern: false, comments: false, ...prefs.get('find-options', {}) };
+const usual = Object.fromEntries(Object.keys(OPTIONS).map((k) => [k, false]));
+const opts = { ...usual, ...prefs.get('find-options', {}) };
+const press = () => [...options.children].forEach((b) => b.setAttribute('aria-pressed', String(opts[b.dataset.option])));
 const options = h('div', { class: 'tools', role: 'group', 'aria-label': 'Options' }, Object.entries(OPTIONS).map(([k, [text, title]]) => {
   const b = button({ text, title, pressed: opts[k], onclick: () => {
     opts[k] = !opts[k];
     // A pattern has its own wildcards.
     if (k === 'pattern' && opts.pattern) opts.wild = false;
     if (k === 'wild' && opts.wild) opts.pattern = false;
-    [...options.children].forEach((x) => x.setAttribute('aria-pressed', String(opts[x.dataset.option])));
+    press();
     prefs.set('find-options', opts);
     safely(search)(true);
   } });
@@ -66,14 +70,46 @@ async function search(jump, near = jump) {
   const mine = ++turn;
   const q = query();
   const { rev } = doc.info;
-  const result = [];
+  const key = JSON.stringify([q, opts.comments]);
   const stale = () => mine !== turn || doc !== S.doc || rev !== doc.info.rev;
+  const n = q.text.trim() ? doc.pages.length : 0;
+  const start = clamp(view.current ?? 0, 0, Math.max(0, n - 1));
+  const result = [];
+  let shown = null;
+  let filled = 0;
+  const take = (chosen) => {
+    hits = result.filter((x) => x.rects.length || x.path).sort((a, b) => a.page - b.page);
+    found = { doc, key: JSON.stringify(q), rev };
+    at = hits.indexOf(chosen);
+  };
   try {
-    // A long document is searched in steps, so that pages can be drawn in between.
-    for (let from = 0; q.text.trim() && from < doc.pages.length && result.length < 5000; from += 40) {
-      result.push(...await call('find', { doc: doc.id, from, to: from + 40, query: q }));
-      if (opts.comments) result.push(...await comments(doc, from, Math.min(from + 40, doc.pages.length), q));
+    if (opts.bookmarks && n) result.push(...await bookmarks(doc, q));
+    if (stale()) return;
+    // From the page in view to the end, and then from the beginning. Pages that did not change since the last time are known.
+    for (let done = 0; done < n && result.length < 5000;) {
+      const from = (start + done) % n;
+      const to = from < start ? start : n;
+      let page = from;
+      while (page < to && doc.pages[page].known.found?.key === key) page++;
+      if (page === from) page = await look(doc, from, to, q, key);
       if (stale()) return;
+      for (let i = from; i < page; i++) result.push(...doc.pages[i].known.found.hits.map((x) => Object.assign(x, { page: i })));
+      done += page - from;
+      // The first one is shown at once. The others follow.
+      if (near && done < n && (shown || result.some((x) => x.rects.length && x.page >= start))) {
+        take(shown ? hits[at] : null);
+        if (!shown) {
+          at = hits.findIndex((x) => x.page >= start);
+          shown = hits[at];
+          fill();
+          show(jump);
+          filled = performance.now();
+        } else if (performance.now() - filled > 300) {
+          fill();
+          show(false);
+          filled = performance.now();
+        } else count.textContent = `${at + 1} of ${hits.length}`;
+      }
     }
   } catch (e) {
     // A pattern that is still being typed.
@@ -86,40 +122,68 @@ async function search(jump, near = jump) {
     redecorate();
     return;
   }
-  hits = result.filter((x) => x.rects.length).sort((a, b) => a.page - b.page);
-  found = { doc, key: JSON.stringify(q), rev };
   // Start from the page in view, or stay at the same place after a replacement.
-  at = near ? Math.max(0, hits.findIndex((x) => x.page >= (view.current ?? 0))) : clamp(at, 0, hits.length - 1);
+  const was = at;
+  take(shown ? hits[at] : null);
+  if (!shown) at = near ? Math.max(0, hits.findIndex((x) => x.page >= start)) : clamp(was, 0, hits.length - 1);
   if (!hits.length) at = -1;
   fill();
-  show(jump);
+  show(jump && !shown);
+}
+/** Searches some pages from `from` on and notes on each what was found. Returns the page to go on with. */
+async function look(doc, from, to, q, key) {
+  const known = doc.pages.map((p) => p.known);
+  // Only for a short time, so that pages can be drawn in between.
+  const { hits: some, next } = await call('find', { doc: doc.id, from, to, query: q, most: 30 });
+  if (opts.comments) some.push(...await comments(doc, from, next, q));
+  for (let i = from; i < next; i++) known[i].found = { key, hits: [] };
+  for (const x of some) known[x.page].found.hits.push(x);
+  return next;
 }
 /** A text of the same length without accents. */
 const bare = (t) => [...t.normalize('NFC')].map((c) => { const b = PLAIN[c] ?? c.normalize('NFD').replace(/\p{M}/gu, ''); return b.length === c.length ? b : c; }).join('');
 const PLAIN = { ø: 'o', Ø: 'O', đ: 'd', Đ: 'D', ł: 'l', Ł: 'L', ħ: 'h', Ħ: 'H', ı: 'i', ŧ: 't', Ŧ: 'T' };
-/** Matches in the text of comments. */
-async function comments(doc, from, to, q) {
+/** A function that looks for the first match in a short text. */
+function seeker(q) {
   const seen = q.accents ? bare : (t) => t;
   q = { ...q, text: seen(q.text) };
   const plain = q.text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
   const body = q.pattern ? q.text : q.wild ? plain.replace(/\\\*/g, '\\S*').replace(/\\\?/g, '\\S') : plain;
   const re = new RegExp(q.words ? `(?<![\\p{L}\\p{N}_])(?:${body})(?![\\p{L}\\p{N}_])` : body, q.case ? 'u' : 'iu');
+  return (words) => {
+    const text = (q.accents ? words?.normalize('NFC') : words) ?? '';
+    const m = seen(text).match(re);
+    if (!m?.[0]) return null;
+    const end = m.index + m[0].length;
+    return { before: text.slice(Math.max(0, m.index - 32), m.index), hit: text.slice(m.index, end), after: text.slice(end, end + 48) };
+  };
+}
+/** Matches in the text of comments. */
+async function comments(doc, from, to, q) {
+  const look = seeker(q);
   const out = [];
   for (let page = from; page < to; page++) {
     for (const a of await doc.get('annots', page)) {
-      const text = (q.accents ? a.contents?.normalize('NFC') : a.contents) ?? '';
-      const m = seen(text).match(re);
-      if (!m?.[0]) continue;
-      const end = m.index + m[0].length;
-      out.push({ page, note: true, rects: [a.rect], before: text.slice(Math.max(0, m.index - 32), m.index), hit: text.slice(m.index, end), after: text.slice(end, end + 48) });
+      const m = look(a.contents);
+      if (m) out.push({ page, note: 'comment', rects: [a.rect], ...m });
     }
   }
   return out;
 }
+/** Matches in the names of bookmarks that lead to a page of this document. */
+async function bookmarks(doc, q) {
+  const look = seeker(q);
+  const below = (list, up) => list.flatMap((b, i) => {
+    const path = [...up, i];
+    const m = b.page != null && look(b.title);
+    return [...(m ? [{ page: b.page, note: 'bookmark', path, rects: [], ...m }] : []), ...below(b.kids, path)];
+  });
+  return below(await call('bookmarks', { doc: doc.id }), []);
+}
 function fill() {
   let page = -1;
-  list.replaceChildren(...hits.slice(0, LISTED).flatMap((x, i) => {
-    const row = h('button', { type: 'button', class: 'item', role: 'option', onclick: () => { at = i; show(true); } }, x.note && h('small', { class: 'said' }, 'In a comment'), x.before, h('b', {}, x.hit), x.after);
+  list.replaceChildren(...hits.slice(0, LISTED).flatMap((x) => {
+    const row = h('button', { type: 'button', class: 'item', role: 'option', onclick: () => { at = hits.indexOf(x); show(true); } }, x.note && h('small', { class: 'said' }, `In a ${x.note}`), x.before, h('b', {}, x.hit), x.after);
     const head = x.page !== page && h('h3', {}, `Page ${x.page + 1}`);
     page = x.page;
     return [head, row].filter(Boolean);
@@ -132,10 +196,16 @@ function show(jump) {
   rows.forEach((row, i) => { row.setAttribute('aria-selected', String(i === at)); });
   if (jump && hits[at]) {
     if (S.tool === 'pages') setTool('select');
-    S.view.goTo(hits[at].page, hits[at].rects[0]);
+    if (hits[at].path) safely(toBookmark)(hits[at]);
+    else S.view.goTo(hits[at].page, hits[at].rects[0]);
     rows[at]?.scrollIntoView({ block: 'nearest' });
   }
   redecorate();
+}
+async function toBookmark(x) {
+  const to = await call('bookmark_place', { doc: S.doc.id, path: x.path });
+  // Another match may have been chosen in the meantime.
+  if (hits[at] === x) await goTo(to?.page ?? x.page, to?.y);
 }
 export function step(by) {
   if (!hits.length) return;
@@ -168,7 +238,7 @@ async function replaceOne() {
   if (!fresh()) await search(true);
   const x = hits[at];
   if (!x) return;
-  if (x.note) return toast('Words in comments are changed in the comment itself.');
+  if (x.note) return toast(`Words in a ${x.note} are changed in the ${x.note} itself.`);
   if (!x.editable) return toast('This text cannot be edited.');
   await S.doc.run('replace_found', { query: query(), with: withText.value, only: [x.page, x.block, x.nth] }, { pages: [x.page] });
   await search(false);
@@ -187,5 +257,7 @@ async function replaceAll() {
   toast(n ? `${plural(n, 'match', 'matches')} replaced.${left}` : `Nothing was replaced.${left}`);
 }
 
+// All settings may have been put back.
+on('settings', (key) => { if (!key) { Object.assign(opts, usual, prefs.get('find-options', {})); press(); } });
 on('changed', (doc) => { if (panel.isConnected && doc === S.doc && doc.info.rev !== found.rev) safely(search)(false); });
 on('active', () => { hits = []; at = -1; found = {}; list.replaceChildren(); count.textContent = ''; if (panel.isConnected && S.doc) safely(search)(false); });

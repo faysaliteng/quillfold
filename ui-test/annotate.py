@@ -469,7 +469,7 @@ case("file on a page moved", [SELECT, ["tap", 1, [200, 400]], ["drag", 1, [200, 
 case("file on a page removed in the list", [["hitit", "#strip [aria-label='Attached files']"], ["rest"]] + [["hitit", ".item.file [aria-label^='Remove']"]], lambda o, p: must(not annots(p, 1)), before=PIN("oval.png"))
 
 # ---- Comparing
-COMPARE = lambda f, older="other", looks=True: [["press", "compare"], ["type", str(OUT / f)], ["until", "Which one is the older one"], ["set", {"older": older, "looks": looks}], ["ok"], ["until", "Report…" if f != "twin.pdf" else "No differences"], ["pause", 300], ["read"]]
+COMPARE = lambda f, older="other", looks=True, mine="", theirs="": [["press", "compare"], ["type", str(OUT / f)], ["until", "Which one is the older one"], ["set", {"older": older, "looks": looks, "mine": mine, "theirs": theirs}], ["ok"], ["until", "Report…" if f != "twin.pdf" else "No differences"], ["pause", 300], ["read"]]
 def differences(*want): return lambda o, p: must(all(w in o["read"][0] for w in want) and not o["changed"], o["read"][0])
 def count(o): return {k: int(n) for n, k in re.findall(r"(\d+) (added|removed|changed|looks different)", o["read"][0])}
 case("compare, this one is newer", COMPARE("plan2.pdf") + [["shut"]], lambda o, p: (differences("bark", "gravel")(o, p), must(count(o) == {"removed": 1, "changed": 2, "looks different": 1}, count(o)), must(re.search(r"Removed.*\n+.*gate", o["read"][0]), o["read"][0])))
@@ -482,6 +482,29 @@ for k, (fmt, f) in enumerate([("pdf", "d.pdf"), ("markdown", "d.md"), ("text", "
     def report(o, p, k=k, f=f):
         t = run("pdftotext", "-layout", made(f"c{k}", f), "-") if f == "d.pdf" else open(made(f"c{k}", f), encoding="utf-8").read(); must(all(w in t for w in ("gravel", "bark", "wheelbarrow", "gate", "plan2.pdf", "plan.pdf")), t[:300])
     case(f"compare, report as {fmt}", COMPARE("plan2.pdf") + [["click", "Report…"], ["until", "Report of the differences"], ["set", {"format": fmt}], ["ok"], ["type", made(f"c{k}", f)], ["rest"], ["shut"]], report)
+case("compare one page of each", COMPARE("plan2.pdf", mine="2", theirs="2") + [["shut"]], lambda o, p: (differences("wheelbarrow", "page 2")(o, p), must(count(o).get("changed") == 1 and not {"added", "removed"} & set(count(o)) and "gravel" not in o["read"][0], o["read"][0])))
+case("compare pages with other numbers", COMPARE("plan2.pdf", mine="1-2", theirs="2", looks=False) + [["shut"]], lambda o, p: must(count(o)["changed"] == 1 and count(o)["added"] >= 3 and "removed" not in count(o) and re.search(r"Changed\s+page 2\b", o["read"][0]), o["read"][0]))
+case("compare one page, report", COMPARE("plan2.pdf", mine="2", theirs="2-3") + [["click", "Report…"], ["until", "Report of the differences"], ["set", {"format": "text"}], ["ok"], ["type", made("c7", "d.txt")], ["rest"], ["shut"]], lambda o, p: (lambda t: must("plan.pdf (pages 2)" in t and "plan2.pdf (pages 2-3)" in t and "Pages only in the first document: 3." in t and "page 2 of the first document, page 2 of the second" in t, t))(open(made("c7", "d.txt"), encoding="utf-8").read()))
+for v in ("4", "0", "2-1", "all"): case(f"compare page {v}", [["press", "compare"], ["type", str(OUT / "plan2.pdf")], ["until", "Which one is the older one"], ["set", {"theirs": v}], ["ok"]], refused="page numbers of .plan2.pdf. from 1 to 3")
+case("compare, swapped", COMPARE("plan2.pdf") + [["click", "Swap Older and Newer"], ["until", "Report…"], ["pause", 300], ["read"], ["click", "Swap Older and Newer"], ["until", "Report…"], ["pause", 300], ["read"], ["shut"]], lambda o, p: must(count(o) == {"removed": 1, "changed": 2, "looks different": 1} and count({"read": o["read"][1:]}) == {"added": 1, "changed": 2, "looks different": 1} and re.search(r"bark\W+gravel", o["read"][0]) and re.search(r"gravel\W+bark", o["read"][1]) and o["read"][2] == o["read"][0], o["read"]))
+OWN = COMPARE("plan2.pdf") + [["click", "Colours…"], ["set", {"changed": "#1020c0"}], ["ok"], ["style", ".compare .item.changed", "borderLeftColor"], ["style", ".compare .item.removed", "borderLeftColor"]]
+case("compare with own colours", OWN + [["shut"]] + COMPARE("plan2.pdf") + [["style", ".compare .item.changed", "borderLeftColor"], ["shut"]], lambda o, p: must(o["style"] == ["rgb(16, 32, 192)", "rgb(200, 54, 43)", "rgb(16, 32, 192)"], o["style"]))
+case("compare with the usual colours again", OWN + [["click", "Colours…"], ["set", {"usual": True}], ["ok"], ["style", ".compare .item.changed", "borderLeftColor"], ["shut"]], lambda o, p: must(o["style"][-1] == "rgb(201, 138, 16)", o["style"]))
+# ---- The list of cross references, and the letters of the bookmarks
+REFS = [SELECT] + MORE("gravel", "gravel", "Link") + [["dialog", "Add link"], *PAGE(3), SELECT] + MORE("bed", "bed", "Link") + [["dialog", "Add link"], *PAGE(2), ["press", "link-refs"], ["rest"], ["pause", 200]]
+def listed(o, n, *words): t = o["count"][n]; at = [t[1].find(w) for w in words]; must(t[0] == len(words) and -1 not in at and at == sorted(at), t)
+def frames(p): return [([round(float(v) * 255) for v in a["/C"]], float(a["/BS"]["/W"])) if "/BS" in a else None for i in range(3) for a in links(p, i)]
+case("list of cross references", REFS + [["count", ".ref"], ["field", "Order of the references", "goal"], ["count", ".ref"], ["field", "Order of the references", "text"], ["count", ".ref"], ["field", "Order of the references", "place"], ["count", ".ref"]], lambda o, p: (listed(o, 0, "bed", "gravel"), listed(o, 1, "bed", "gravel"), listed(o, 2, "bed", "gravel"), listed(o, 3, "bed", "gravel"), must("Page 1 to page 2: 3. Watering" in o["count"][0][1] and "Page 1 to page 3: 5. Harvest" in o["count"][0][1], o["count"][0])), changes=2)
+case("cross references by where they lead", [SELECT] + MORE("gravel", "gravel", "Link") + [["dialog", "Add link"], *PAGE(2), SELECT] + MORE("bed", "bed", "Link") + [["dialog", "Add link"], *PAGE(3), ["press", "link-refs"], ["rest"], ["pause", 200], ["count", ".ref"], ["field", "Order of the references", "goal"], ["count", ".ref"]], lambda o, p: (listed(o, 0, "bed", "gravel"), listed(o, 1, "gravel", "bed")), changes=2)
+case("cross references filtered", REFS + [["field", "Only references with these words", "harvest"], ["count", ".ref"]], lambda o, p: listed(o, 0, "gravel"), changes=2)
+case("cross reference gone to", REFS + [["hitit", "#side [aria-label^='Go where gravel']"], ["pause", 200], ["see"]], lambda o, p: must(see(o)["page"] == 2, see(o)["page"]), changes=2)
+case("cross reference changed in the list", REFS + [["hitit", "#side [aria-label^='Change gravel']"], ["dialog", "Change link"], *PAGE(2), ["pause", 200], ["count", ".ref"]], lambda o, p: must(sorted(target(p, a)[0] for a in links(p)) == [1, 1] and "Harvest" not in o["count"][0][1], o["count"]), changes=3)
+case("cross reference removed in the list", REFS + [["hitit", "#side [aria-label^='Remove gravel']"], ["pause", 200], ["count", ".ref"]], lambda o, p: (listed(o, 0, "bed"), must(len(links(p)) == 1)), changes=3)
+case("look of all cross references", REFS + [["hitit", "#side [aria-label='Look of all cross references']"], ["set", {"frame": "solid"}], ["set", {"color": "#c01010", "width": "2"}], ["ok"]], lambda o, p: must(frames(p) == [([192, 16, 16], 2)] * 2, frames(p)), changes=3)
+case("look of all cross references is one step", REFS + [["hitit", "#side [aria-label='Look of all cross references']"], ["set", {"frame": "solid"}], ["set", {"width": "2"}], ["ok"], ["rest"], ["key", "z", ["Mod"]]], lambda o, p: must(not any(f and f[1] for f in frames(p)), frames(p)), changes=2)
+case("new cross reference gets the usual look", [["press", "link-refs"], ["rest"], ["hitit", "#side [aria-label='Look of all cross references']"], ["set", {"frame": "dashed"}], ["set", {"color": "#1020c0", "width": "1.5"}], ["ok"], SELECT] + MORE("bed", "bed", "Cross reference") + PLACE(4), lambda o, p: must(frames(p) == [([16, 32, 192], 1.5)], frames(p)))
+LETTERS = lambda way, n: [["hitit", f"#side [aria-label='{way} letters']"]] * n + [["style", ".leaf .name", "fontSize"]]
+case("letters of the bookmarks", MAKE + LETTERS("Bigger", 0) + LETTERS("Bigger", 2) + LETTERS("Smaller", 3) + [["count", "#side [aria-label='Smaller letters']:enabled"]], lambda o, p: must(o["style"] == ["13px", "17px", "12px"] and o["count"][0][0] == 1, (o["style"], o["count"])))
 # ---- Saved, closed and opened again
 def AGAIN(name, steps, panel, check):
     f = made(f"s-{name}", f"{name}.pdf")
@@ -847,4 +870,24 @@ case("key h marks what is selected", [SELECT, ["dragtext", 0, "gravel", "gravel"
 case("key v goes back", [["press", "mark-square"], ["focusview"], ["key", "v"], ["see"]], lambda o, p: must(see(o)["tool"] == "select" and not o["changed"], see(o)["tool"]))
 case("keys while writing are letters", [["press", "mark-note"], ["tap", 1, [300, 300]], ["write", "h"], ["key", "r"], ["hitit", ".card .primary"]], lambda o, p: must(one(o, p, "/Text")["/Contents"].startswith("h")))
 case("keys switched off", [["press", "single-keys"], ["dialog", "Keys for comment tools"], ["field", "Use single keys", False], ["click", "Save"], SELECT, ["focusview"], ["key", "r"], ["see"]], lambda o, p: must(see(o)["tool"] == "select" and not o["changed"], see(o)["tool"]))
+# ---- The calculator and its tape
+CALC = [["press", "calculator"], ["dialog", "Calculator"]]
+def typed(*l): return [x for v in l for x in ([["key", v]] if v in ("+", "-", "*", "/", "=", "Enter") else [["write", v]])]
+def tape(o, p, i=0): a = one(o, p, "/Stamp", i); must(a["/Subj"] == "Calculator tape" and "/QuillfoldTape" in a); return a["/Contents"].replace("\r", "\n").split("\n")
+PUTTAPE = [["click", "Put on the Page"], ["rest"]]
+def calc(name, steps, want, **more): case(f"calculator {name}", CALC + steps + PUTTAPE, lambda o, p: must(tape(o, p) == want, annots(p)[0]["/Contents"]), **more)
+calc("adds up exactly", typed("0.1", "+", "0.2", "="), ["+ 0.10", "+ 0.20", "= 0.30  Subtotal"])
+calc("with all keys", typed("100", "-", "10%", "*", "3", "/", "4", "=") + [["hitit", "dialog >> Total"]], ["+ 100.00", "- 10%", "× 3.00", "÷ 4.00", "= 67.50  Subtotal", "= 67.50  Total"])
+calc("with buttons, a title and notes", typed("1200") + [["field", "Note in line 1", "Wood"], ["hitit", "dialog >> Minus"], *typed("200"), ["hitit", "dialog >> Total"], ["field", "Title of the tape", "Shed"]], ["Shed", "+ 1,200.00  Wood", "- 200.00", "= 1,000.00  Total"])
+calc("with an earlier line corrected", typed("1200", "+", "80.5", "=") + [["field", "Number in line 1", "1000"]], ["+ 1,000.00", "+ 80.50", "= 1,080.50  Subtotal"])
+calc("with a line taken out", typed("1", "+", "2", "+", "3", "=") + [["hitit", "dialog >> Remove line 2"]], ["+ 1.00", "+ 3.00", "= 4.00  Subtotal"])
+calc("with other decimal places", typed("2", "/", "3", "=") + [["field", "Decimal places", "4"]], ["+ 2.0000", "÷ 3.0000", "= 0.6667  Subtotal"])
+case("calculator says what is wrong", CALC + typed("5", "+", "abc") + [["rest"], ["pause", 150], ["count", "dialog .complaint"], *PUTTAPE, ["count", "dialog .complaint"], ["shut"]], lambda o, p: must(all(n == 1 and "Line 2" in t and "abc" in t for n, t in o["count"]) and not o["changed"], o["count"]))
+case("calculator keeps what was not used", CALC + typed("5", "+", "6") + [["click", "Close"], ["press", "calculator"], ["dialog", "Calculator"], *PUTTAPE], lambda o, p: must(tape(o, p) == ["+ 5.00", "+ 6.00"]))
+case("calculator cleared", CALC + typed("5", "+", "6") + [["hitit", "dialog >> Clear"], *typed("7"), *PUTTAPE], lambda o, p: must(tape(o, p) == ["+ 7.00"]))
+SHED = CALC + typed("1200", "+", "80.5", "=") + PUTTAPE
+case("tape moved", [["shift", ".picked", [40, 30]]], lambda o, p: must(len(tape(o, p)) == 3), before=SHED)
+case("tape changed", [["hitit", ".card >> Change the tape"], ["dialog", "Calculator"], ["field", "Number in line 2", "100"], ["click", "Change the Tape"], ["rest"]], lambda o, p: must(tape(o, p) == ["+ 1,200.00", "+ 100.00", "= 1,300.00  Subtotal"], annots(p)[0]["/Contents"]), before=SHED)
+case("tape taken back in one step", SHED + [["key", "z", ["Mod"]]], nothing)
+
 main()

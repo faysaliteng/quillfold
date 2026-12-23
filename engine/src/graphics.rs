@@ -912,15 +912,21 @@ const SAME: Mat = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
 
 /// Lists the pictures and drawings of a page in the order they are drawn.
 pub(crate) fn items(pdf: &[u8], page: usize) -> Result<Vec<Item>> {
-    let mut d = Document::load_mem(pdf).context("This document has a structure that cannot be read.")?;
-    let id = page_id(&d, page)?;
-    let (mut res, data) = (resources(&d, id), page_bytes(&d, id));
+    items_of(&mut load(pdf)?, page)
+}
+pub(crate) fn load(pdf: &[u8]) -> Result<Document> {
+    Document::load_mem(pdf).context("This document has a structure that cannot be read.")
+}
+/// The same for a document that has been read already. It stays as it is.
+pub(crate) fn items_of(d: &mut Document, page: usize) -> Result<Vec<Item>> {
+    let id = page_id(d, page)?;
+    let (mut res, data) = (resources(d, id), page_bytes(d, id));
     let mut out = vec![];
     let mut decide = |i: &Item| {
         out.push(i.clone());
         Ok(Change::Keep)
     };
-    let mut w = Walk::new(&mut d, &mut decide, id, None);
+    let mut w = Walk::new(d, &mut decide, id, None);
     w.stream(&data, &mut res, SAME, ANYWHERE, 0, id)?;
     let all = w.texts;
     out.iter_mut().for_each(|i| i.texts = all - i.texts.min(all));
@@ -929,7 +935,7 @@ pub(crate) fn items(pdf: &[u8], page: usize) -> Result<Vec<Item>> {
 
 /// Copies of the objects with these numbers, each with its number.
 pub(crate) fn lift(pdf: &[u8], page: usize, ids: &[usize], pack: bool) -> Result<Vec<Loose>> {
-    let mut d = Document::load_mem(pdf).context("This document has a structure that cannot be read.")?;
+    let mut d = load(pdf)?;
     let id = page_id(&d, page)?;
     let (mut res, data) = (resources(&d, id), page_bytes(&d, id));
     let mut n = 0;

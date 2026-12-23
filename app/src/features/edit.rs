@@ -7,6 +7,7 @@ use engine::{Copied, Doc, Engine, Flow, Lines, Moved, Paint, Query, Rect, Restyl
 use serde_json::{json, Value};
 use std::cell::RefCell;
 use std::path::PathBuf;
+use std::time::Duration;
 
 thread_local! {
     /// What was copied last. The engine has only one thread.
@@ -25,6 +26,11 @@ pub fn run(_engine: &Engine, d: &mut Doc, cmd: &str, a: &Value) -> Result<Option
         "wide_font" => {
             let (name, data) = d.wide_font(page()?, arg(a, "from")?, &arg::<Restyle>(a, "style")?, arg(a, "wide")?)?;
             return told(json!([name, data]));
+        }
+        // Stops after some milliseconds, and says where to go on.
+        "find" if a.get("most").is_some() => {
+            let (hits, next) = d.find_within(arg(a, "from")?..arg(a, "to")?, &arg::<Query>(a, "query")?, Some(Duration::from_millis(arg(a, "most")?)))?;
+            return told(json!({ "hits": hits, "next": next }));
         }
         "flow_boxes" => return told(serde_json::to_value(d.flow_boxes(arg(a, "flow")?)?)?),
         "find" => return told(serde_json::to_value(d.find(arg(a, "from")?..arg(a, "to")?, &arg::<Query>(a, "query")?)?)?),

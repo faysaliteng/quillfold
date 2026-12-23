@@ -44,11 +44,17 @@ V("open again zoomed", [["press", "zoom-100"], ["view", 3], ["goto", 3], ["wheel
 V("open again turned", [["press", "view-right"], ["goto", 2], ["pause", 400], ["see"]] + AGAIN, left, last=True)
 V("open again as a book", [["press", "cover"], ["press", "one-page"], ["press", "fit-page"], ["goto", 3], ["pause", 400], ["see"]] + AGAIN, lambda o: (left(o), must(see(o)["shown"] == [3, 4], see(o)["shown"])), last=True)
 V("open again several", [["goto", 4], ["pause", 400], ["open", REPORT], ["pause", 400], ["hitit", "sample.pdf"], ["see"]] + AGAIN, left, last=True)
+V("open again after the app was ended", [["goto", 4], ["pause", 400], ["open", REPORT], ["pause", 400], ["see"], ["key", "q", ["Mod"]], ["pause", 400]] + AGAIN, lambda o: must(see(o)["tabs"] == see(o, 0)["tabs"], (see(o, 0)["tabs"], see(o)["tabs"])), last=True)
 V("open again not when switched off", [["goto", 4], ["pause", 400]] + AGAIN, lambda o: must(see(o)["tabs"] == ["Start*"], see(o)["tabs"]), prefs={"reopen": False}, last=True)
 V("open again what is protected", [["pause", 400]] + AGAIN, lambda o: must(see(o)["tabs"] == ["Start*"] and "locked-rc4.pdf" in see(o)["toast"], (see(o)["tabs"], see(o)["toast"])), file="locked-rc4.pdf", password="reader", last=True)
 V("a document opens where it was left", [["goto", 5], ["pause", 400], ["close"], ["rest"], ["open", S0], ["see"]], lambda o: must(see(o)["page"] == 5, see(o)["page"]), last=True)
 V("a document opens at the start when switched off", [["goto", 5], ["pause", 400], ["close"], ["rest"], ["open", S0], ["see"]], lambda o: must(see(o)["page"] == 0, see(o)["page"]), prefs={"remember-places": False}, last=True)
 
+
+# ---- What a browser does by itself has no place in an app: its menu, and loading the page anew, which would lose the work
+V("no menu of the browser", [["byitself", s_] for s_ in ("#stage .page", "#ribbon", "#side", "#tabs", "#status")], lambda o: must(o["byitself"] == [False] * 5, o["byitself"]))
+V("the menu for writing stays", [["byitself", "#seek input"]], lambda o: must(o["byitself"] == [True], o["byitself"]))
+V("the window is never loaded anew", [["byitself", "", *k_] for k_ in (("r", ["Control"]), ("R", ["Control", "Shift"]), ("r", ["Meta"]), ("F5", ["Control"]))], lambda o: must(o["byitself"] == [False] * 4, o["byitself"]))
 
 # ---- Settings, and keys of one's own
 def text(o, k=-1): return o["texts"][k]
@@ -183,6 +189,56 @@ V("fit to what is on the page", [["goto", 1], ["press", "fit-visible"], ["see"]]
 V("full screen goes on by itself", page("Reading") + [["field", "Go on by itself after seconds", 1]] + CLOSE + [["present"], ["arrive", 2], ["key", "Escape"], ["pause", 1500], ["see"], ["pause", 1500], ["see"]], lambda o: must(at(o)[0] == at(o)[1] >= 2, at(o)))
 V("full screen begins again", [["goto", 7], ["present"], ["arrive", 0], ["key", "Escape"]], lambda o: None, prefs={"advance": 1, "advance-loop": True})
 V("full screen stops at the end", [["goto", 6], ["present"], ["arrive", 7], ["pause", 1800], ["see"], ["key", "Escape"]], lambda o: must(at(o) == [7], at(o)), prefs={"advance": 1})
+V("full screen has the chosen colour around the page", page("Reading") + [["field", "Colour around the page", "#1e5a96"]] + CLOSE + [["present"], ["stage"], ["key", "Escape"], ["pause", 200], ["stage"]] + page("Reading") + [["click", "Back to Normal"]] + CLOSE + [["present"], ["stage"], ["key", "Escape"]], lambda o: must(o["stage"][0] == "rgb(30, 90, 150)" and o["stage"][1] not in (o["stage"][0], "rgb(0, 0, 0)") and o["stage"][2] == "rgb(0, 0, 0)", o["stage"]))
+
+# ---- Split into four
+FOUR = [["menu", "split-view", "Into four"], ["press", "zoom-100"], ["four"]]
+def places(o, k=-1): return [q["scroll"] for q in o["four"][k]]
+def tied(o, k=-1):
+    a, b, c, d = places(o, k); s = {round(q["s"], 4) for q in o["four"][k]}
+    must(near(a[1], b[1], 1) and near(c[1], d[1], 1) and near(a[0], c[0], 1) and near(b[0], d[0], 1) and len(s) == 1, (places(o, k), s))
+def grid_of(o, k=-1):
+    a, b, c, d = [q["box"] for q in o["four"][k]]; must(a[0] + a[2] <= b[0] and a[1] + a[3] <= c[1] and near(b[0], d[0], 1) and near(c[1], d[1], 1) and all(q["ink"] for q in o["four"][k]), o["four"][k])
+V("split into four", FOUR + [["scrollto", ".at-11 .view", 150, 900], ["four"], ["scrollto", "#views > .view", 60, 300], ["four"]], lambda o: ([(tied(o, k), grid_of(o, k)) for k in range(3)], must([q["name"] for q in o["four"][0]][1:] == ["Top right", "Bottom left", "Bottom right"]), must(places(o, 1) == [(m := places(o, 0)[0]), [150, m[1]], [m[0], 900], [150, 900]] and m != [150, 900], places(o, 1)), must(places(o)[0] == [60, 300] and places(o)[3] == [150, 900], places(o))))
+V("split into four zooms together", FOUR + [["key", "=", ["Mod"]], ["four"], ["press", "view-right"], ["four"], ["press", "fit-width"], ["four"]], lambda o: ([tied(o, k) for k in range(4)], must(o["four"][1][3]["s"] > o["four"][0][3]["s"] * 1.2, o["four"][1])))
+V("split into four reaches the end", FOUR + [["scrollto", "#views > .view", 0, 1e6], ["scrollto", ".at-10 .view", 0, 1e6], ["four"]], lambda o: (tied(o), must(all(near(q["scroll"][1], q["most"], 1) for q in o["four"][-1]), o["four"][-1])))
+V("split into four and its dividers", FOUR + [["panepull", ".divider", [-120, 0]], ["four"], ["panepull", ".divider.lower", [0, 90]], ["four"], ["panepull", ".divider.lower", [0, -90]], ["scrollto", "#views > .view", 0, 0], ["panepull", ".divider", [120, 60]], ["four"], ["panepull", ".divider", [0, -60]]], lambda o: ([grid_of(o, k) for k in range(4)], must(o["four"][3][0]["box"][2:] != o["four"][0][0]["box"][2:] and o["four"][1][1]["box"][2] > o["four"][0][1]["box"][2] + 100 and o["four"][2][2]["box"][3] < o["four"][0][2]["box"][3] - 70, o["four"])))
+V("split into four ends", FOUR + [["press", "one-page"], ["four"], ["press", "scrolled"]] + FOUR + [["hitit", "Close the other views"], ["four"]], lambda o: must([len(f) for f in o["four"]] == [4, 1, 4, 1], [len(f) for f in o["four"]]))
+V("split into four from one page at a time", [["press", "one-page"]] + FOUR, lambda o: (tied(o), grid_of(o)))
+V("split into four follows the document", FOUR + [["open", str(SAMPLES / "report.pdf")], ["four"]], lambda o: (tied(o), grid_of(o)), last=True)
+case("split into four shows changes", FOUR + [["press", "mark-square"], ["drag", 0, [100, 300], [220, 360]], ["four"]], lambda o, p: grid_of(o))
+
+# ---- Thin lines
+def lines():
+    w = pypdf.PdfWriter(); p = w.add_blank_page(400, 300); s = DecodedStreamObject(); s.set_data(b"30 w 0 0 1 RG 50 200 m 350 200 l S 1 0 0 rg 50 50 100 50 re f"); p[N("/Contents")] = w._add_object(s); w.write(OUT / "lines.pdf")
+if NEW_RUN: lines()
+DRAWN = [["rest"], ["pause", 300], ["pixel", 0, [200, 110]], ["pixel", 0, [100, 225]]]
+case("thin lines on and off", DRAWN + [["press", "thin-lines"]] + DRAWN + [["press", "rotate-right"], ["key", "z", ["Mod"]], ["press", "thin-lines"]] + DRAWN + [["press", "thin-lines"], ["press", "text"], ["tap", 0, [60, 30]], ["write", "Hello"], ["key", "Enter", ["Mod"]]], lambda o, p: must([tuple(x[:3]) for x in o["pixel"]] == [(0, 0, 255), (255, 0, 0), (255, 255, 255), (255, 0, 0), (0, 0, 255), (255, 0, 0)] and shots(p, 72)[0].getpixel((200, 110))[2] == 255 and shots(p, 72)[0].getpixel((200, 110))[0] == 0 and "Hello" in texts(p)[0], (o["pixel"], shots(p, 72)[0].getpixel((200, 110)))), file="lines.pdf")
+case("thin lines are not in pictures of pages", [["press", "thin-lines"], ["press", "export-png"], ["type", str(MADE / "saved" / "lines.png")], ["rest"], ["press", "rotate-right"]], lambda o, p: must(Image.open(MADE / "saved" / "lines.png").convert("RGB").resize((400, 300)).getpixel((200, 110)) == (0, 0, 255)), file="lines.pdf")
+V("thin lines in the settings", page("Look") + [["field", "Thin lines", True]] + CLOSE + DRAWN + page("Look") + [["click", "Back to Normal"]] + CLOSE + DRAWN, lambda o: must([tuple(x[:3]) for x in o["pixel"]][::2] == [(255, 255, 255), (0, 0, 255)], o["pixel"]), file="lines.pdf")
+
+# ---- The quick bar
+USUAL = ["Open", "Save off", "Print", "Undo off", "Redo off"]
+def bars(o): return o["bar"]
+QUICK = [["press", "quick-bar"], ["dialog", "Quick bar"]]
+PUT = [["hitit", "#tab-home"], ["hitit", "#ribbon [data-id=hand]", 0, {"button": "right"}], ["menuitem", "Put into the quick bar"]]
+case("quick bar at first", [["bar"], ["press", "rotate-right"], ["bar"], ["hitit", "#quick [data-id=undo]"], ["bar"], ["hitit", "#quick [data-id=redo]"]], lambda o, p: must(bars(o) == [USUAL, ["Open", "Save", "Print", "Undo", "Redo off"], ["Open", "Save off", "Print", "Undo off", "Redo"]] and int(reader(p).pages[0].get("/Rotate", 0)) % 360 == 90, (bars(o), reader(p).pages[0].get("/Rotate"))))
+V("quick bar by a right click", PUT + [["bar"], ["hitit", "#quick [data-id=hand]"], ["see"], ["hitit", "#quick [data-id=hand]", 0, {"button": "right"}], ["menuitem", "Take out"], ["bar"]], lambda o: must(bars(o) == [[*USUAL, "Hand"], USUAL] and see(o)["tool"] == "hand", (bars(o), see(o)["tool"])))
+V("quick bar button with a menu", [["hitit", "#ribbon [data-id=zoom]", 0, {"button": "right"}], ["menuitem", "Put into the quick bar"], ["hitit", "#quick [data-id=zoom]"], ["menuitem", "200%"], ["see"]], lambda o: must(near(see(o)["zoom"], 200, .1), see(o)["zoom"]))
+V("quick bar changed in its window", QUICK + [["field", "Search tools to add", "magnifier"], ["hitit", "dialog >> Add: Magnifier"], ["bar"], ["hitit", "dialog >> Further to the front: Magnifier"], ["bar"], ["hitit", "dialog >> Take out: Print"], ["bar"]] + CLOSE + [["restart", "window"], ["rest"], ["bar"]] + QUICK + [["hitit", "dialog >> Back to Normal"]] + CLOSE + [["bar"]], lambda o: must(bars(o) == [[*USUAL, "Magnifier"], [*USUAL[:4], "Magnifier", USUAL[4]], ["Open", "Save off", "Undo off", "Magnifier", "Redo off"], ["Open", "Save off", "Undo off", "Magnifier", "Redo off"], USUAL], bars(o)), last=True)
+V("quick bar from the settings", page("Look") + [["click", "Change…"], ["dialog", "Quick bar"]] + CLOSE, lambda o: None)
+V("quick bar when it is full", QUICK + [["hitit", ".quick-all button", 0]] * 7 + [["read"], ["bar"]] + CLOSE + [["places", "#quick button, #name, #seek"]], lambda o: must(len(bars(o)[0]) == 12 and "The bar is full" in o["read"][0] and apart(o["places"][0]), (bars(o), o["places"])))
+def apart(rs): rs = sorted(r for r in rs if r[2] > 0); return len(rs) >= 13 and all(a[0] + a[2] <= b[0] + .5 for a, b in zip(rs, rs[1:]))
+V("quick bar after forgetting everything", PUT + page("Privacy") + [["click", "Forget everything…"], ["dialog", "Forget all"], ["click", "Forget Everything"], ["rest"]] + CLOSE + [["bar"]], lambda o: must(bars(o) == [USUAL], bars(o)))
+
+# ---- The start page
+def starts(name): return [["hitit", "#tabs .tab", 0], ["hitit", f".welcome >> {name}"], ["type", str(SAMPLES / "report.pdf")], ["rest"], ["pause", 200], ["see"], ["texts", "#ribbon-tabs [aria-selected=true]"]]
+for t, tool, tab in (("Edit a PDF…", "edit", "Edit"), ("Organise pages…", "pages", "Organise"), ("Convert a PDF…", "select", "Convert")):
+    V(f"start page {t}", starts(t), lambda o, tool=tool, tab=tab: must(see(o)["name"] == "report.pdf" and see(o)["tool"] == tool and text(o) == [tab], (see(o)["name"], see(o)["tool"], text(o))), last=True)
+V("start page Sign a PDF…", [*starts("Sign a PDF…")[:4], ["dialog", "New signature"], ["see"], ["click", "Cancel"]], lambda o: must(see(o)["name"] == "report.pdf", see(o)["name"]), last=True)
+V("start page Combine PDFs…", [["hitit", "#tabs .tab", 0], ["hitit", ".welcome >> Combine PDFs…"], ["see"], ["shut"]], lambda o: must(see(o)["dialog"], see(o)["dialog"]), last=True)
+V("start page and no file chosen", [["hitit", "#tabs .tab", 0], ["hitit", ".welcome >> Edit a PDF…"], ["see"], ["click", "Cancel"], ["rest"], ["see"]], lambda o: must(see(o)["tabs"] == ["Start*", "sample.pdf"] and not see(o)["toast"], (see(o)["tabs"], see(o)["toast"])), last=True)
+
 TURN = [["press", "page-turns"], ["dialog", "Page changes"], ["set", {"effect": "wipe", "time": 0.4, "goes": True, "stay": 1}], ["ok"], ["rest"]]
 def trans(p): return [(str(x["/Trans"]["/S"]), float(x["/Dur"])) if "/Trans" in x else None for x in reader(p).pages]
 case("page changes in the file", TURN + [["present"], ["effect"], ["arrive", 1], ["key", "Escape"]], lambda o, p: must(trans(p) == [("/Wipe", 1.0)] * 8 and o["effect"] == ["wipe"], (trans(p), o["effect"])))
@@ -217,17 +273,66 @@ V("find without accents in comments", [["press", "find"], ["hitit", "é = e"], [
 many = folder("many"); (many / "below").mkdir(exist_ok=True)
 def fill_folder():
     accents(["One résumé here", "Nothing"]).write(many / "a.pdf"); accents(["A resume and a RESUME"]).write(many / "below" / "b.pdf"); accents(["Tea"]).write(many / "c.PDF")
+    accents(["Nothing"]).write(grown / "first.pdf")
     (many / "broken.pdf").write_bytes(b"%PDF-1.4 nothing"); (many / "notes.txt").write_text("resume")
     shutil.copy(SAMPLES / "locked-aes256.pdf", many / "locked.pdf")
 FILES_ = [["press", "find-files"], ["field", "Where to look", "folder"], ["hitit", "#side >> Choose…"], ["type", str(many)], ["rest"], ["field", "Find in several files", "resume"]]
 GO = [["hitit", "#side >> Search"], ["pause", 500], ["see"], ["texts", "#side details .name"]]
 V("find in a folder", FILES_ + GO + [["hitit", "#side details .item", 1], ["pause", 300], ["see"], ["spot", ".hit.now"]], lambda o: must(sorted(text(o)) == ["a.pdf", "b.pdf"] and "3 places in 2 files" in see(o, 0)["side"] and "locked.pdf: It is protected." in see(o, 0)["side"] and "broken.pdf" in see(o, 0)["side"] and see(o)["name"] in ("a.pdf", "b.pdf") and o["spot"][0], (see(o, 0)["side"], see(o)["name"], o["spot"])), last=True)
 V("find in a folder without those inside", FILES_ + [["field", "Folders inside it, too", False], ["field", "Ignore accents", False]] + GO, lambda o: must(text(o) == [] and "Nothing found" in see(o)["side"], see(o)["side"]))
+ROWS = [["texts", "#side details .item"], ["texts", "#side .find > [role=status]"], ["texts", "#side .find + .list section"]]
+MAKE_ = [["hitit", "#side >> Make an index"], ["side", "The index is ready."], ["rest"]]
+SHOWN = [["hitit", "#side details .item", 1], ["pause", 300], ["see"], ["spot", ".hit.now"]]
+def same(o): must(o["texts"][:3] == o["texts"][3:6] and len(o["texts"][0]) == 3, o["texts"])
+V("index finds the same", FILES_ + GO[:2] + ROWS + MAKE_ + [["see"], ["asked"]] + GO[:2] + ROWS + [["asked"]], lambda o: (same(o), must("Index of 3 files" in see(o)["side"] and "Not in the index (2)" in see(o)["side"] and "locked.pdf: It is protected." in see(o)["side"], see(o)["side"]), must("find" not in o["asked"][1] and "open" not in o["asked"][1] and "index_find" in o["asked"][1], o["asked"][1])))
+V("index leads to the place", FILES_ + GO[:2] + SHOWN + [["press", "find-files"]] + MAKE_ + GO[:2] + SHOWN, lambda o: must(o["spot"][0] and o["spot"][0] == o["spot"][1] and see(o, 0)["name"] == see(o)["name"], (o["spot"], see(o, 0)["name"], see(o)["name"])), last=True)
+V("index after a new start", FILES_ + GO[:2] + ROWS + MAKE_ + [["restart", "window"], ["rest"], ["press", "find-files"], ["field", "Find in several files", "resume"], ["asked"]] + GO[:2] + ROWS + [["asked"]], lambda o: (same(o), must("find" not in o["asked"][-1], o["asked"][-1])), last=True)
+grown = folder("grown")
+case("index follows a changed and a new file", [["press", "find-files"], ["field", "Where to look", "folder"], ["hitit", "#side >> Choose…"], ["type", str(grown)], ["rest"], ["field", "Find in several files", "zebra"]] + MAKE_ + GO + [["press", "text"], ["tap", 0, [60, 60]], ["write", "Zebra"], ["key", "Enter", ["Mod"]], ["press", "select"], ["press", "save-as"], ["type", str(grown / "second.pdf")], ["rest"], ["close"], ["rest"], ["open", str(SAMPLES / "report.pdf")], ["press", "find-files"], ["field", "Find in several files", "zebra"]] + GO, lambda o, p: must(o["texts"][0] == [] and o["texts"][1] == ["second.pdf"] and "Index of 2 files" in see(o)["side"], (o["texts"], see(o)["side"])), last=True)
+def ticked(o): return [[t[1] for t in ts] for ts in o["options"]]
+V("find is as at first after forgetting everything", FILES_ + [["field", "Folders inside it, too", False], ["field", "Ignore accents", False], ["options"], ["press", "find"], ["hitit", ".find [data-option=words]"], ["options"]] + page("Privacy") + [["click", "Forget everything…"], ["dialog", "Forget all"], ["click", "Forget Everything"], ["rest"]] + CLOSE + [["options"], ["press", "find-files"], ["options"], ["see"]], lambda o: must(ticked(o) == [[False, False, False, False], [False, True, False, False, False, False, False], [False] * 7, [True, False, False, True]] and "No folder chosen" in see(o)["side"] and "many" not in see(o)["side"], (ticked(o), see(o)["side"])))
+V("index leaves the panel as wide as it is", FILES_ + [["cut"]] + MAKE_ + [["cut"]] + GO[:2] + [["cut"]], lambda o: must(o["cut"] == [[], [], []], o["cut"]))
+V("index removed in the panel", FILES_ + MAKE_ + [["hitit", "#side .index button"], ["rest"], ["see"]] + GO, lambda o: must("Make an index" in see(o, 0)["side"] and "3 places in 2 files" in see(o)["side"], (see(o, 0)["side"], see(o)["side"])))
+V("index removed in the settings", FILES_ + MAKE_ + page("Privacy") + [["read"], ["click", "Remove"], ["pause", 300], ["read"]] + CLOSE + [["see"]], lambda o: must(str(many) in o["read"][0] and "3 files are kept" in o["read"][0] and str(many) not in o["read"][1] and "Make an index" in see(o)["side"], (o["read"], see(o)["side"])))
+
+def marked(path):
+    w = pypdf.PdfWriter(clone_from=S0); up = w.add_outline_item("Tea house", 0)
+    w.add_outline_item("The Café corner", 4, parent=up, fit=pypdf.generic.Fit.xyz(top=300)); w.add_outline_item("Cafe at the end", 7)
+    w.root_object["/Outlines"].get_object()["/Last"].get_object()[N("/Next")] = w._add_object(DictionaryObject({N("/Title"): TextStringObject("Cafe on the web"), N("/Parent"): w.root_object["/Outlines"].indirect_reference, N("/Prev"): w.root_object["/Outlines"].get_object().raw_get("/Last"), N("/A"): DictionaryObject({N("/S"): N("/URI"), N("/URI"): TextStringObject("https://cafe.example")})}))
+    w.root_object["/Outlines"].get_object()[N("/Last")] = w.root_object["/Outlines"].get_object()["/Last"].raw_get("/Next"); w.write(path)
+if NEW_RUN: marked(OUT / "marked.pdf")
+MARKS = [["press", "find"], ["field", "Find in document", "cafe"], ["key", "Enter"], ["pause", 400], ["texts", ".find .count"], ["hitit", "#side >> Bookmarks"], ["pause", 400], ["texts", ".find + .list .item"], ["see"]]
+OFF = [["hitit", ".find [data-option=bookmarks]"]]
+def in_marks(o): return [t.replace("\n", " ") for t in o["texts"][1]]
+V("find in bookmarks", MARKS + [["hitit", "é = e"], ["pause", 400], ["texts", ".find + .list .item"], ["see"], ["hitit", "é = e"]] + OFF, lambda o: must(o["texts"][0] == ["Nothing found"] and len(in_marks(o)) == 1 and "In a bookmark" in in_marks(o)[0] and see(o, 0)["page"] == 7 and len(o["texts"][2]) == 2, (o["texts"], see(o, 0)["page"], see(o)["page"])), file="marked.pdf")
+V("find goes to the place of a bookmark", [["hitit", "#strip >> Bookmarks"], ["hitit", "#side .leaf .name", 5], ["pause", 300], ["see"], ["goto", 0], ["press", "find"], ["field", "Find in document", "corner"], ["key", "Enter"], ["pause", 300], ["hitit", ".find [data-option=bookmarks]"], ["pause", 500], ["see"]] + OFF, lambda o: must(see(o, 0)["page"] == 4 and see(o, 0)["scroll"] == see(o)["scroll"] and see(o)["scroll"][1] > 0, (see(o, 0)["page"], see(o, 0)["scroll"], see(o)["scroll"])), file="marked.pdf")
+V("find does not replace in a bookmark", MARKS + [["hitit", "#side >> Replace"], ["pause", 200], ["see"]] + OFF, lambda o: must("Words in a bookmark" in see(o)["toast"], see(o)["toast"]), file="marked.pdf")
 def holder(path):
     w = pypdf.PdfWriter(clone_from=S0); b = io.BytesIO(); accents(["Tea", "The résumé inside"]).write(b); w.add_attachment("inside.pdf", b.getvalue()); w.add_attachment("words.txt", b"resume"); w.write(path)
 if NEW_RUN: holder(OUT / "holder.pdf")
-V("find in attached documents", [["press", "find-files"], ["field", "Where to look", "attached"], ["field", "Find in several files", "resume"]] + GO + [["hitit", "#side details .item"], ["pause", 300], ["see"], ["spot", ".hit.now"]], lambda o: must(text(o) == ["inside.pdf"] and see(o)["name"] == "inside.pdf" and see(o)["page"] == 1 and o["spot"][0], (see(o, 0)["side"], see(o)["name"], see(o)["page"], o["spot"])), file="holder.pdf", last=True)
+V("find in attached documents", [["press", "find-files"], ["field", "Where to look", "attached"], ["field", "Ignore accents", True], ["field", "Find in several files", "resume"]] + GO + [["hitit", "#side details .item"], ["pause", 300], ["see"], ["spot", ".hit.now"]], lambda o: must(text(o) == ["inside.pdf"] and see(o)["name"] == "inside.pdf" and see(o)["page"] == 1 and o["spot"][0], (see(o, 0)["side"], see(o)["name"], see(o)["page"], o["spot"])), file="holder.pdf", last=True)
 V("find in attached documents when there are none", [["press", "find-files"], ["field", "Where to look", "attached"], ["field", "Find in several files", "resume"], ["hitit", "#side >> Search"], ["pause", 200], ["see"]], lambda o: must("No PDF is attached" in see(o)["toast"], see(o)["toast"]))
+
+# ---- What is on the page
+def heap():
+    """A picture under a drawing, two texts, a line, something beside the page, and an empty page."""
+    w = accents(["Alpha words", "x"]); p = w.pages[0]; i = DecodedStreamObject(); i.set_data(bytes([200, 60, 0]) * 400)
+    i.update({N("/Type"): N("/XObject"), N("/Subtype"): N("/Image"), N("/Width"): NumberObject(20), N("/Height"): NumberObject(20), N("/BitsPerComponent"): NumberObject(8), N("/ColorSpace"): N("/DeviceRGB")})
+    p["/Resources"][N("/XObject")] = DictionaryObject({N("/I"): w._add_object(i)}); s = DecodedStreamObject()
+    s.set_data(p["/Contents"].get_object().get_data() + b"\nBT /F1 14 Tf 40 30 Td (Beta) Tj ET q 80 0 0 60 100 60 cm /I Do Q 0 0 1 rg 90 50 100 80 re f 2 w 250 100 m 350 100 l S 1 0 0 rg 900 50 20 20 re f"); p[N("/Contents")] = w._add_object(s)
+    w.add_blank_page(400, 300); w.write(OUT / "heap.pdf")
+if NEW_RUN: heap()
+HEAP = [["press", "panel-contents"], ["rest"]]
+THINGS = [["texts", "#side .leaf .name"]]
+def ON(kind, n=0): return ["hitit", f'#side .thing[data-thing^="{kind} "]', n]
+def H(name, steps, check): V("on this page " + name, HEAP + steps, check, file="heap.pdf")
+H("lists what is there", THINGS + [["see"]], lambda o: must(text(o) == ["Text", "Alpha words", "Beta", "Pictures", "Picture 1", "Drawings", "Drawing 1", "Drawing 2", "Drawing 3"] and "beside the page" in see(o)["side"] and "Page 1" in see(o)["side"], (text(o), see(o)["side"])))
+H("chooses a covered picture", [ON("image"), ["chosen"], ["see"], ["texts", "#side [aria-selected=true] .name"], ["key", "Escape"]], lambda o: must([c[0] for c in o["chosen"][0]] == ["image"] and all(near(a, b, 1) for a, b in zip(o["chosen"][0][0][1:5], (100, 180, 80, 60))) and see(o)["tool"] == "edit" and text(o) == ["Picture 1"], (o["chosen"], text(o))))
+H("chooses several", [ON("image"), ["hitit", '#side .thing[data-thing^="text "]', 1, {"held": ["Shift"]}], ["chosen"], ["hitit", '#side .thing[data-thing^="image "]', 0, {"held": ["Shift"]}], ["chosen"], ON("path", 1), ["chosen"], ["key", "Escape"]], lambda o: must([sorted(c[0] for c in k) for k in o["chosen"]] == [["image", "text"], ["text"], ["path"]], o["chosen"]))
+H("marks what is chosen on the page", [["press", "edit-all"], ["tap", 0, [300, 200]], ["texts", "#side [aria-selected=true] .name"], ["tap", 0, [380, 20]], ["texts", "#side [aria-selected=true] .name"], ["press", "select"]], lambda o: must(o["texts"] == [["Drawing 2"], []], o["texts"]))
+H("follows the page", THINGS + [["goto", 1]] + THINGS + [["goto", 2], ["see"]], lambda o: must(o["texts"][1] == ["Text", "x"] and "nothing on this page" in see(o)["side"], (o["texts"], see(o)["side"])))
+H("folds and goes by the keyboard", [["hitit", "#side .leaf.group", 0], *THINGS, ["key", "ArrowDown"], ["key", "ArrowDown"], ["key", "Enter"], ["chosen"], ["hitit", "#side .leaf.group", 0], *THINGS], lambda o: must(text(o, 0)[:3] == ["Text", "Pictures", "Picture 1"] and [c[0] for c in o["chosen"][0]] == ["image"] and len(o["texts"][1]) == 9, (o["texts"], o["chosen"])))
+case("on this page and take away what is covered", HEAP + [ON("image"), ["key", "Delete"], ["rest"]] + THINGS, lambda o, p: must("Pictures" not in text(o) and "Drawing 3" in text(o) and "Do" not in reader(p).pages[0].get_contents().get_data().decode("latin1").split(), text(o)), file="heap.pdf")
 
 main()
 if NEW_RUN: fill_folder()

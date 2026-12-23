@@ -54,9 +54,15 @@ pub fn tidy() {
 }
 
 fn make(temp: &Path, kind: &str) -> std::io::Result<(PathBuf, File)> {
-    let mut b = fs::DirBuilder::new();
+    #[cfg(not(unix))]
+    let b = fs::DirBuilder::new();
+    // Nobody else on this computer may look into it.
     #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+    let b = {
+        let mut b = fs::DirBuilder::new();
+        std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+        b
+    };
     let first = format!("quillfold-{kind}-{}", std::process::id());
     for n in 1..100 {
         let d = temp.join(if n == 1 { first.clone() } else { format!("{first}-{n}") });

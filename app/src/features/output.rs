@@ -179,7 +179,7 @@ pub fn run(engine: &Engine, d: &mut Doc, cmd: &str, a: &Value) -> Result<Option<
     let plan = || arg::<PrintPlan>(a, "plan");
     let id = || arg::<usize>(a, "id");
     match cmd {
-        "portfolio" => told(json!({ "on": d.is_portfolio()?, "files": d.attachments()?.into_iter().filter(|f| f.page.is_none()).collect::<Vec<_>>() })),
+        "portfolio" => told(json!({ "on": d.is_portfolio()?, "cover": d.cover_of()?, "files": d.attachments()?.into_iter().filter(|f| f.page.is_none()).collect::<Vec<_>>() })),
         "portfolio_set" => {
             d.set_portfolio(arg(a, "on")?)?;
             Ok(Some(Done::Changed(json!(null))))
