@@ -36,7 +36,9 @@ window.fetch = async (...a) => {
     // The whole answer has to be here, not only its beginning.
     const body = await r.arrayBuffer();
     if (window.LATE) await sleep(Math.random() * window.LATE);
-    return new Response(body, { status: r.status, headers: r.headers });
+    // Read at once. Else the window would seem to be at rest between the end of the answer and the moment the app has read it.
+    const said = () => new TextDecoder().decode(body);
+    return Object.assign(new Response(null, { status: r.status, headers: r.headers }), { arrayBuffer: async () => body, text: async () => said(), json: async () => JSON.parse(said()) });
   } finally { asked--; }
 };
 const SHORT = 400;
@@ -712,6 +714,8 @@ async function run(c, out, o, half) {
   clip = null;
   if (half) return rest_of(c, out, o, half.step);
   const old = S.doc;
+  // A menu that a case left open belongs to that case.
+  for (const m of document.querySelectorAll('.menu:popover-open')) m.hidePopover();
   for (const k of Object.keys(localStorage)) if (/^(mark-|page-pictures|batch-|text-style|list-signs|fonts-used|find-options|places$|session$|guide-lines$|find-files$)/.test(k)) localStorage.removeItem(k);
   for (const k of Object.keys(localStorage)) if (/^(mark-|page-pictures|batch-|ocr$|paper$|blank$|standard$|archive-level$)/.test(k)) localStorage.removeItem(k);
   for (const k of Object.keys(localStorage)) if (/^(mark-|page-pictures|batch-|field-look)/.test(k)) localStorage.removeItem(k);
