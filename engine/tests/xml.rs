@@ -59,10 +59,10 @@ fn tags_become_elements() {
         "<H1 page=\"1\" own-kind=\"Headline\">Tea &amp; &lt;cake&gt;</H1>",
         // The words around a link keep their blanks, and no others are made.
         "<P page=\"1\" xml:lang=\"en-GB\">See the <Link address=\"https://example.com/?a=1&amp;b=2\">garden</Link> of tea</P>",
-        "<TH page=\"1\" columns=\"2\">Both</TH>",
-        "<TD page=\"1\">Left</TD>\n",
+        "<TH columns=\"2\">Both</TH>",
+        "<TD>Left</TD>\n",
         "<Figure alt=\"A &quot;cup&quot;\"/>",
-        "<P page=\"1\">This goes on over the page.</P>",
+        "<P page=\"1\" to=\"2\">This goes on over the page.</P>",
         "<field name=\"name\" value=\"Ann &quot;A&quot;\"/>",
         "<text page=\"1\">Nobody marked this</text>",
     ] {
@@ -114,4 +114,20 @@ fn damaged_structures_do_no_harm() {
     let mut j = d.xml(&[0]).unwrap();
     while { let (at, all) = j.step(&mut d).unwrap(); at < all } {}
     assert!(j.finish(&mut d).unwrap_err().to_string().contains("nothing on these pages"));
+}
+
+/// Files that other programs made.
+#[test]
+fn files_of_other_programs() {
+    let get = |f: &str| { let mut d = sample(f); let n = d.page_count(); xml(&mut d, &(0..n).collect::<Vec<_>>()) };
+    // A browser cuts each paragraph into pieces. They are one text here.
+    let s = get("report.pdf");
+    assert!(s.contains("<P>This is an important paragraph about our results. It contains"), "{s}");
+    assert!(s.contains("<TR>\n          <TH>Item</TH>\n          <TH>Price</TH>") && !s.contains("NonStruct"), "{s}");
+    // Words that run from right to left stand as they are read.
+    let s = get("rtl.pdf");
+    let t = open(&std::fs::read(root().join("tests-pdf/rtl.pdf")).unwrap()).text(0).unwrap();
+    for l in t.lines().filter(|l| !l.trim().is_empty()) {
+        assert!(s.contains(&l.trim().replace('"', "&quot;")), "{l}\n{s}");
+    }
 }

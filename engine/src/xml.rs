@@ -73,7 +73,7 @@ impl XmlJob {
             marks.iter().for_each(|b| bookmark(&mut o, b, 2));
             o += "  </bookmarks>\n";
         }
-        let w = Writer::new(&f, &self.texts, &numbers, wanted, whole);
+        let w = Writer::new(&f, &facts.language, &self.texts, &numbers, wanted, whole);
         let mut body = String::new();
         for i in (0..w.nodes.len()).filter(|&i| w.nodes[i].up.is_none()) {
             w.block(&mut body, i, 2);
@@ -133,9 +133,15 @@ struct Node<'a> {
     up: Option<usize>,
     kind: String,
     items: Vec<Item<'a>>,
-    page: Option<usize>,
+    /// The first and the last page that it is on.
+    page: Option<(usize, usize)>,
     more: String,
+    lang: String,
 }
+/// Kinds that stand inside of a line.
+const INSIDE: [&str; 12] = ["NonStruct", "Span", "Link", "Quote", "Reference", "Code", "Em", "Strong", "Sub", "Annot", "BibEntry", "Lbl"];
+/// Kinds that hold others which stand below each other.
+const AROUND: [&str; 20] = ["Document", "DocumentFragment", "Part", "Art", "Sect", "Div", "Aside", "NonStruct", "Table", "THead", "TBody", "TFoot", "TR", "L", "LI", "TOC", "Index", "BlockQuote", "Form", "Private"];
 struct Writer<'a> {
     nodes: Vec<Node<'a>>,
     numbers: &'a [usize],
@@ -145,14 +151,20 @@ struct Writer<'a> {
     /// Whether something of it is on the pages that are wanted.
     here: Vec<bool>,
 }
+impl Node<'_> {
+    fn on(&mut self, page: usize) {
+        let (a, b) = self.page.unwrap_or((page, page));
+        self.page = Some((a.min(page), b.max(page)));
+    }
+}
 impl<'a> Writer<'a> {
-    fn new(f: &'a Document, texts: &'a HashMap<(usize, i64), (Rect, String)>, numbers: &'a [usize], wanted: HashSet<usize>, whole: bool) -> Writer<'a> {
+    fn new(f: &'a Document, language: &str, texts: &'a HashMap<(usize, i64), (Rect, String)>, numbers: &'a [usize], wanted: HashSet<usize>, whole: bool) -> Writer<'a> {
         let pages: HashMap<ObjectId, usize> = f.page_iter().enumerate().map(|(i, p)| (p, i)).collect();
         let all = elements(f);
-        let (mut nodes, mut here) = (vec![], vec![]);
+        let (mut nodes, mut here): (Vec<Node<'a>>, _) = (vec![], vec![]);
         for e in &all {
             let x = f.get_dictionary(e.id).ok();
-            let mut n = Node { up: e.up, kind: e.kind.clone(), items: vec![], page: None, more: String::new() };
+            let mut n = Node { up: e.up, kind: e.kind.clone(), items: vec![], page: None, more: String::new(), lang: e.up.map_or(language, |u| &nodes[u].lang).to_owned() };
             let mut some = false;
             for p in &e.parts {
                 match *p {
@@ -163,7 +175,7 @@ impl<'a> Writer<'a> {
                             continue;
                         }
                         some = true;
-                        n.page.get_or_insert(page);
+                        n.on(page);
                         if let Some((r, t)) = texts.get(&(page, k)).filter(|t| !t.1.is_empty()) {
                             n.items.push(Item::Text(*r, t));
                         }
@@ -175,7 +187,7 @@ impl<'a> Writer<'a> {
                 if let Some(t) = said(f, x, "ActualText") {
                     let _ = write!(n.more, " text=\"{}\"", line(&t));
                 }
-                for (k, as_) in [("T", "title"), ("Alt", "alt"), ("E", "long"), ("Lang", "xml:lang")] {
+                for (k, as_) in [("T", "title"), ("Alt", "alt"), ("E", "long")] {
                     if let Some(t) = said(f, x, k) {
                         let _ = write!(n.more, " {as_}=\"{}\"", line(&t));
                     }
@@ -185,6 +197,10 @@ impl<'a> Writer<'a> {
                     if v > 1 {
                         let _ = write!(n.more, " {as_}=\"{v}\"");
                     }
+                }
+                if let Some(t) = said(f, x, "Lang").filter(|t| *t != n.lang) {
+                    let _ = write!(n.more, " xml:lang=\"{}\"", line(&t));
+                    n.lang = t;
                 }
                 let own = name(f, x, "S");
                 if own != e.kind {
@@ -199,7 +215,7 @@ impl<'a> Writer<'a> {
                     continue;
                 }
                 some = true;
-                n.page = n.page.or(page);
+                page.into_iter().for_each(|p| n.on(p));
                 if name(f, x, "Subtype") == "Widget" {
                     n.items.push(Item::Field(format!("<field name=\"{}\" value=\"{}\"/>", line(&crate::actions::full_name(f, a)), line(&crate::formdata::values(f, a).join("\n")))));
                 } else if let Some(u) = dict(f, x, "A").and_then(|a| get(f, a, "URI")).and_then(|u| u.as_str().ok()).filter(|_| !opens) {
@@ -215,12 +231,17 @@ impl<'a> Writer<'a> {
         for i in (0..nodes.len()).rev() {
             if let Some(u) = nodes[i].up {
                 here[u] |= here[i];
-                if let Some(p) = nodes[i].page {
-                    nodes[u].page = Some(nodes[u].page.map_or(p, |q| q.min(p)));
+                if let Some((a, b)) = nodes[i].page {
+                    nodes[u].on(a);
+                    nodes[u].on(b);
                 }
             }
         }
-        let mut flowing: Vec<bool> = nodes.iter().map(|n| n.items.iter().any(|x| matches!(x, Item::Text(..)))).collect();
+        // A line of text: something with text of its own, or a paragraph that is made of pieces.
+        let mut flowing: Vec<bool> = nodes
+            .iter()
+            .map(|n| n.items.iter().any(|x| matches!(x, Item::Text(..))) || !AROUND.contains(&&*n.kind) && n.items.iter().all(|x| matches!(x, Item::Node(k) if INSIDE.contains(&&*nodes[*k].kind))))
+            .collect();
         for i in 0..nodes.len() {
             flowing[i] |= nodes[i].up.is_some_and(|u| flowing[u]);
         }
@@ -235,9 +256,13 @@ impl<'a> Writer<'a> {
         if !fine {
             let _ = write!(o, " kind=\"{}\"", line(&n.kind));
         }
-        // Inside of a paragraph, the page is only said where it is another one.
-        if let Some(p) = n.page.filter(|p| n.up.is_none_or(|u| !self.flowing[u] || self.nodes[u].page != Some(*p))) {
-            let _ = write!(o, " page=\"{}\"", self.numbers[p]);
+        // What is on one page as a whole says so for all that it holds.
+        let around = n.up.and_then(|u| self.nodes[u].page).is_some_and(|p| p.0 == p.1);
+        if let Some((a, b)) = n.page.filter(|_| !around) {
+            let _ = write!(o, " page=\"{}\"", self.numbers[a]);
+            if a != b {
+                let _ = write!(o, " to=\"{}\"", self.numbers[b]);
+            }
         }
         o.push_str(&n.more);
         tag
@@ -272,12 +297,17 @@ impl<'a> Writer<'a> {
         o.push('\n');
     }
     fn inline(&self, o: &mut String, i: usize) {
-        let tag = self.open(o, i);
+        let n = &self.nodes[i];
+        // Browsers cut each paragraph into pieces that mean nothing.
+        let bare = n.more.is_empty() && matches!(&*n.kind, "NonStruct" | "Span") && n.up.is_some_and(|u| self.flowing[u]);
+        let tag = if bare { String::new() } else { self.open(o, i) };
         if self.kids(i).next().is_none() {
-            o.push_str("/>");
+            o.push_str(if bare { "" } else { "/>" });
             return;
         }
-        o.push('>');
+        if !bare {
+            o.push('>');
+        }
         let mut before: Option<(Rect, bool)> = None;
         for k in self.kids(i) {
             let (first, last) = match k {
@@ -288,7 +318,7 @@ impl<'a> Writer<'a> {
             if let (Some((a, blank)), Some((b, open))) = (before, first) {
                 // Parts of one line that touch belong to one word, or to a word and the sign after it.
                 let level = (a.y + a.h).min(b.y + b.h) - a.y.max(b.y) > 0.5 * a.h.min(b.h);
-                if !(blank || open || level && (b.x - a.x - a.w).abs() < 0.17 * a.h.min(b.h)) {
+                if !(blank || open || level && (b.x - a.x - a.w).max(a.x - b.x - b.w).abs() < 0.17 * a.h.min(b.h)) {
                     o.push(' ');
                 }
             }
@@ -299,7 +329,9 @@ impl<'a> Writer<'a> {
                 Item::Field(t) => o.push_str(t),
             }
         }
-        let _ = write!(o, "</{tag}>");
+        if !bare {
+            let _ = write!(o, "</{tag}>");
+        }
     }
     /// The first or last text in an element, and whether a blank stands there.
     fn end(&self, i: usize, last: bool) -> Option<(Rect, bool)> {

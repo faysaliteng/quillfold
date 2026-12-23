@@ -156,6 +156,7 @@ impl Doc {
         let p = self.p;
         let mut out = Shown::default();
         let mut number = 0;
+        let mut of: HashMap<usize, i64> = HashMap::new();
         let decoration = |o: FPDF_PAGEOBJECT| unsafe {
             (0..p.FPDFPageObj_CountMarks(o)).any(|i| {
                 let mut b = [0u16; 24];
@@ -201,6 +202,7 @@ impl Doc {
                             let e = out.marks.entry(i).or_insert((rect, String::new()));
                             e.0 = e.0.union(rect);
                             if let Some(t) = text {
+                                of.insert(o as usize, i);
                                 // The space between two words is often only a gap. A narrow 1 leaves nearly as much room after it.
                                 let apart = rect.y > before.y + before.h || before.y > rect.y + rect.h || rect.x - before.x - before.w > 0.34 * rect.h.max(before.h) || rect.x < before.x - rect.h;
                                 e.1 += if apart && !e.1.is_empty() && !e.1.ends_with(char::is_whitespace) && !t.starts_with(char::is_whitespace) { " " } else { "" };
@@ -222,6 +224,15 @@ impl Doc {
                         }
                         None => {}
                     }
+                }
+            }
+        }
+        // Words that run from right to left are drawn in another order than they are read, and signs stand on letters.
+        let other = |t: &str| t.chars().any(|c| crate::order::rtl(c) || crate::order::sign(c));
+        if out.marks.values().any(|m| other(&m.1)) {
+            for (i, t) in self.page_text(page)?.as_read(&of) {
+                if let Some(m) = out.marks.get_mut(&i).filter(|m| other(&m.1)) {
+                    m.1 = t;
                 }
             }
         }

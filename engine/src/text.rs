@@ -146,6 +146,22 @@ impl PageText {
         }
         out
     }
+    /// The text of groups of objects, each in the order in which it is read. `of` says to which group an object belongs.
+    pub(crate) fn as_read(&self, of: &HashMap<usize, i64>) -> HashMap<i64, String> {
+        let mut out: HashMap<i64, (usize, String)> = HashMap::new();
+        for (n, l) in self.blocks.iter().flat_map(|b| &b.lines).enumerate() {
+            for c in &l.chars {
+                let Some(g) = of.get(&(self.objs[c.obj].h as usize)) else { continue };
+                let (line, t) = out.entry(*g).or_insert((n, String::new()));
+                if *line != n && !t.ends_with(char::is_whitespace) {
+                    t.push(' ');
+                }
+                *line = n;
+                t.push(c.u);
+            }
+        }
+        out.into_iter().map(|(g, (_, t))| (g, t)).collect()
+    }
 }
 
 #[derive(Serialize, Debug, Clone)]

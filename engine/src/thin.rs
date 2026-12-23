@@ -290,10 +290,10 @@ fn u16_at(b: &[u8], i: usize) -> Option<u16> {
 fn u32_at(b: &[u8], i: usize) -> Option<u32> {
     Some(u32::from_be_bytes(b.get(i..i + 4)?.try_into().ok()?))
 }
-/// What a font needs to be drawn, and to be known by its name.
+/// What a font needs to be drawn, and to be known by its name. Small pictures of the letters, for old screens, are not used.
 const NEEDED: [&[u8; 4]; 16] = [b"OS/2", b"cmap", b"cvt ", b"fpgm", b"gasp", b"glyf", b"head", b"hhea", b"hmtx", b"loca", b"maxp", b"name", b"post", b"prep", b"vhea", b"vmtx"];
 /// Tables that change or replace the shapes. Such a font is left alone.
-const STRANGE: [&[u8; 4]; 9] = [b"fvar", b"gvar", b"sbix", b"CBDT", b"EBDT", b"COLR", b"SVG ", b"CFF ", b"CFF2"];
+const STRANGE: [&[u8; 4]; 8] = [b"fvar", b"gvar", b"sbix", b"CBDT", b"COLR", b"SVG ", b"CFF ", b"CFF2"];
 
 /// The same font with empty shapes for all letters but these.
 fn only(data: &[u8], keep: &BTreeSet<u16>) -> Option<Vec<u8>> {
