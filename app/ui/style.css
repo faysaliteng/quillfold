@@ -1028,7 +1028,7 @@ dialog.compare-words { width: min(860px, 94vw); }
 .words > div { padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); white-space: pre-wrap; overflow-wrap: anywhere; }
 .words del { background: light-dark(#f6d5d2, #5c2b28); text-decoration: line-through; }
 .words ins { background: light-dark(#cfe9d6, #234a31); text-decoration: none; }
-.ticks { flex-wrap: wrap; gap: 6px 16px; margin-top: 8px; }
-.ticks > * { flex: none; }
+.which-parts { flex-wrap: wrap; gap: 6px 16px; margin-top: 8px; }
+.which-parts > * { flex: none; }
 .compare-words .small { margin: 10px 0 0; }
 dialog .facts + p { margin-top: 10px; }

@@ -22,7 +22,7 @@ const STEPS = [
     return !all.length ? ['good', 'There are no pictures that need a description.'] : open ? ['bad', `${open} of ${plural(all.length, 'picture')} have no description.`] : ['look', `All ${plural(all.length, 'picture')} have a description. Do the words fit?`];
   }, does: ['Describe pictures…', describePictures] },
   { title: 'Tables', tags: true, look: (a) => (!a.tables ? ['good', 'The tags know of no tables.'] : a.tables_without_head ? ['bad', `${a.tables_without_head} of ${plural(a.tables, 'table')} do not say which cells are headings.`] : ['look', `${plural(a.tables, 'table')} with headings. Are they the right ones?`]), does: ['Table headings…', checkTables, (a) => a.tables > 0] },
-  { title: 'Full check', look: () => ['look', 'The last step looks at the whole document again, also at the contrast of the text. It lists what is still open, and can be saved as a report.'], does: ['Run the check', checkAccess] },
+  { title: 'Full check', look: () => ['look', 'The last step looks at the whole document again, also at the contrast of the text. It lists what is still open, and can be saved as a report.'], does: ['Run the check', () => checkAccess()] },
 ];
 
 let now = null;
