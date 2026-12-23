@@ -1,0 +1,103 @@
+# Uses the installed app with a real mouse, keyboard and clipboard on both systems. See ui-real/real.py.
+# Started by hand it builds the app. A release has it use the installers that people will get.
+name: Real app
+
+on:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      installers:
+        description: Whether to use the installers that this run has made
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  drive:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            args: --target aarch64-apple-darwin --bundles app
+            files: target/aarch64-apple-darwin/release/bundle/macos
+          - os: windows-2025
+            args: ''
+            files: target/release/bundle/nsis
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: inputs.installers
+        with:
+          name: installer-${{ runner.os }}
+          path: ${{ matrix.files }}
+      # The app is only built again when something in it has changed.
+      - id: built
+        if: ${{ !inputs.installers }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ matrix.files }}
+          key: real-${{ matrix.os }}-${{ hashFiles('app/**', 'engine/**', 'Cargo.toml', 'Cargo.lock', 'scripts/get-pdfium.mjs') }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: ${{ !inputs.installers && steps.built.outputs.cache-hit != 'true' }}
+        with:
+          node-version: 24
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: ${{ !inputs.installers && steps.built.outputs.cache-hit != 'true' }}
+        with:
+          cache-on-failure: true
+      - name: Build the app
+        if: ${{ !inputs.installers && steps.built.outputs.cache-hit != 'true' }}
+        shell: bash
+        run: |
+          node scripts/get-pdfium.mjs
+          cd app && npx --yes @tauri-apps/cli@2.13.1 build ${{ matrix.args }}
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ !inputs.installers && steps.built.outputs.cache-hit != 'true' }}
+        with:
+          path: ${{ matrix.files }}
+          key: ${{ steps.built.outputs.cache-primary-key }}
+      - name: Install it (Mac)
+        if: runner.os == 'macOS'
+        run: |
+          cd "${{ matrix.files }}"
+          if [ -e *.dmg ]; then hdiutil attach *.dmg -mountpoint "$RUNNER_TEMP/dmg" -nobrowse; cd "$RUNNER_TEMP/dmg"; fi
+          cp -R Quillfold.app /Applications/
+          codesign --verify --deep --strict /Applications/Quillfold.app
+          echo "APP=/Applications/Quillfold.app" >> "$GITHUB_ENV"
+          brew install poppler
+      - name: Install it (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Start-Process (Get-ChildItem ${{ matrix.files }}/*.exe)[0].FullName -ArgumentList '/S' -Wait
+          "APP=$env:LOCALAPPDATA\Quillfold\quillfold.exe" >> $env:GITHUB_ENV
+          $zip = "$env:RUNNER_TEMP\poppler.zip"
+          Invoke-WebRequest https://github.com/oschwartz10612/poppler-windows/releases/download/v26.09.0-0/Release-26.09.0-0.zip -OutFile $zip
+          if ((Get-FileHash $zip).Hash -ne '7a6f256a0ddf7536182246a5733331bf4677cbcc34f4663774947ad34556c8d0') { throw 'The checksum of poppler is wrong.' }
+          Expand-Archive $zip "$env:RUNNER_TEMP\poppler"
+          (Get-ChildItem "$env:RUNNER_TEMP\poppler" -Recurse -Filter pdftotext.exe)[0].DirectoryName >> $env:GITHUB_PATH
+      - name: Get what the driving needs
+        run: $([ "$RUNNER_OS" = Windows ] && echo python || echo python3) -m pip install --break-system-packages pypdf==6.16.2 pillow
+        shell: bash
+      # Not in bash: on Windows that puts another program called pdftotext first, which is not poppler.
+      - name: Use it as a person does (Mac)
+        if: runner.os == 'macOS'
+        run: python3 -u ui-real/real.py "$APP" "$RUNNER_TEMP/real"
+      - name: Use it as a person does (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: python -u ui-real/real.py $env:APP "$env:RUNNER_TEMP\real"
+        env:
+          PYTHONUTF8: 1
+      - name: Keep pictures and files
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: real-${{ runner.os }}
+          path: ${{ runner.temp }}/real
+          if-no-files-found: ignore

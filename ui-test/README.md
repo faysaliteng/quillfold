@@ -90,3 +90,10 @@ the screen:
 | `engineMB`, `windowMB`, `engineCPU`, `windowCPU` | Memory at the end, and time on the processor in all, which hardly depends on what else the computer does |
 
 Compare two versions in the same call. Numbers from different days or computers say little.
+
+## The installed app
+
+What only the real app has, such as the clipboard of the system, the menu bar, dropped files, a crash, or drawing in 3D, is
+tried by `ui-real/real.py`. It moves the real mouse, types on the real keyboard and overwrites the clipboard, so it refuses
+to run anywhere but on GitHub's computers. Start the workflow "Real app" there by hand. A release runs it with the installers
+that people will get, and offers them only if everything passes. Its pictures and files are kept with the run.
